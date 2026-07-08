@@ -45,8 +45,8 @@ class SCSIDevice(object):
     NSDQR_SupportedCommands = 12 #pointer to 0-terminated array of commands.
     NSDQR_Size = 16
     #flags
-    IOTDB_WORDSYNC = 1<<4
-    IOTDB_INDEXSYNC = 1<<5
+    IOTDB_INDEXSYNC = 1<<4
+    IOTDB_WORDSYNC = 1<<5
     #tderr
     TDERR_NotSpecified = 20
     TDERR_NoSecHdr = 21

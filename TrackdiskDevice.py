@@ -38,8 +38,8 @@ class TrackdiskDevice(object):
     TD_GETGEOMETRY = 22
     TD_EJECT = 23
     TD_LASTCOMM = 24
-    IOTDB_WORDSYNC = 1<<4
-    IOTDB_INDEXSYNC = 1<<5
+    IOTDB_INDEXSYNC = 1<<4
+    IOTDB_WORDSYNC = 1<<5
     TDERR_NotSpecified = 20
     TDERR_NoSecHdr = 21
     TDERR_BadSecPreamble = 22
