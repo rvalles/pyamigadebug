@@ -42,6 +42,10 @@ class AmigaDebugger(object):
         return False
     def callargs(self, **kwargs):
         addr = kwargs["addr"]
+        #The callee's rts falls into Debug(), which needs a6 still holding ExecBase. The plain
+        #ExecBase-114 execdebug does not reload it, so a non-exec base reaches Debug() as garbage.
+        if "a6" in kwargs and kwargs["a6"] != self.execbase and self.execdebug == (self.execbase - 114):
+            raise ValueError(f"Refusing to call with a6={hex(kwargs['a6'])}: returning into Debug() needs a6=ExecBase ({hex(self.execbase)}). Build an AmigaSnippets first, which installs asm/debug.o as execdebug and reloads a6.")
         if "result" in kwargs:
             resultreg = kwargs["result"]
         else:

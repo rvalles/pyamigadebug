@@ -27,7 +27,8 @@ class RomWack(AmigaDebugger):
         self.baudrate = 9600
         self.serial.baudrate = self.baudrate
         self.sync()
-        self.execdebug = self.peek32(0x4) - 114
+        self.execbase = self.peek32(0x4)
+        self.execdebug = self.execbase - 114
         return
     def sync(self):
         while self.serial.in_waiting:
