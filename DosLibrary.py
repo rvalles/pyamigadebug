@@ -8,6 +8,7 @@ class DosLibrary(Library):
     LVOLock = -84
     LVOUnLock = -90
     LVOExamine = -102
+    LVOExNext = -108
     LVOInfo = -114
     LVODeviceProc = -174
     #v36+
@@ -106,6 +107,9 @@ class DosLibrary(Library):
         return
     def Examine(self, lock, FileInfoBlock):
         success = self.libcall(lvo=self.LVOExamine, d1=lock, d2=FileInfoBlock, result="d0")
+        return success
+    def ExNext(self, lock, FileInfoBlock):
+        success = self.libcall(lvo=self.LVOExNext, d1=lock, d2=FileInfoBlock, result="d0")
         return success
     def Info(self, lock, InfoData):
         success = self.libcall(lvo=self.LVOInfo, d1=lock, d2=InfoData, result="d0")
