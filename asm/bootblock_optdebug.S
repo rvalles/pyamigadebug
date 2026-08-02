@@ -8,24 +8,20 @@ _LVODebug equ -114
 _LVODisable equ -120
 _LVOEnable equ -126
 VPOSR equ $dff004
-_LVOAllocMem = -198
+_LVOAllocMem equ -198
 _LVOOldOpenLibrary equ -408
 _LVOCloseLibrary equ -414
 _LVODoIO equ -456
-_LVOAddIntServer equ -168
 _LVOLoadView equ -222
 _LVOWaitTOF equ -270
 rt_Init equ 22
+rt_EndSkip equ 6
 io_Command equ $1c
 io_Length equ $24
 TD_MOTOR equ 9
 MEMF_PUBLIC equ 1
-NT_INTERRUPT equ 2
-ln_Type equ 8
-ln_Pri equ 9
-ln_Name equ 10
-is_Data equ 14
-is_Code equ 18
+MAGIC equ $4E4D4921 ;NMI!
+ROMBASE equ $F80000 ;Kickstart ROM always lives in the top 512K
 header:
     dc.b "DOS"
     dc.b 0 ;fs flags
@@ -54,24 +50,89 @@ start:
     jsr _LVODisable(a6) ;else the vblank handler switches the copper straight back on
     move.w #$0180,DMACON ;a null view still runs gfx's copinit, which rewrites COLOR00 every frame
     btst #6,CIAAPRA
-    beq normalboot ;left mouse button always boot normally
+    bne.b .nolmb
+    move.w #$0FFF,COLOR00 ;white: left mouse button seen held in time, always boot normally
+    bra normalboot
+.nolmb
     bset #1,CIAAPRA ;filter off
     btst #14,SERDATR ;RBF
     bne dodebug ;if serial input, debug
     btst #2,POTINP ;DATLY
     beq dodebug ;right mouse always debug
-    move.l #22, d0
-    move.l #MEMF_PUBLIC, d1
-    jsr _LVOAllocMem(a6) ;get ram for Interrupt structure.
-    movea.l d0, a1
-    move.b #NT_INTERRUPT, ln_Type(a1)
-    move.b #0, ln_Pri(a1)
-    move.l #0, ln_Name(a1)
-    move.l #0, is_Data(a1)
-    lea.l _LVODebug(a6), a0
-    move.l a0, is_Code(a1)
-    move.l #15, d0 ;Level7 (NMI)
-    jsr _LVOAddIntServer(a6)
+    move.l $7c,d3 ;same setnmi.S mechanism: check if already set up by us first.
+    beq.b .nmiscan ;vector is zero, treat like ROM default
+    btst #0,d3
+    bne.b .nmileave ;odd vector: not ours, and not safe to dereference either
+    movea.l d3,a1
+    cmp.l #$2f3c5341,(a1) ;SAD's own entry sits in ROM, so test for it before the ROM check
+    bne.b .notsadvec
+    cmp.w #$44bf,4(a1)
+    beq.b .alreadyset
+.notsadvec
+    cmp.l #ROMBASE,d3
+    bhs.b .nmiscan ;vector still points into ROM, untouched default
+    cmp.l #MAGIC,12(a1)
+    beq.b .alreadyset
+.nmileave
+    move.w #$0730,COLOR00 ;brown: vector points at something else, leave it alone
+    bra normalboot
+.alreadyset
+    move.w #$0FF0,COLOR00 ;yellow: already set up
+    bra normalboot
+.nmiscan
+    lea.l execname(pc),a1
+    jsr _LVOFindResident(a6)
+    tst.l d0
+    bne.b .nmiscanok
+    move.w #$0808,COLOR00 ;dark magenta: exec.library not found (shouldn't happen)
+    bra normalboot
+.nmiscanok
+    movea.l d0,a0
+    movea.l rt_EndSkip(a0),a0
+    move.l #$0fff,d2
+.nmiscanloop
+    subq.l #2,a0
+    cmp.l #$2f3cf1e2,(a0)
+    bne.b .nmiscannext
+    cmp.w #$d3c4,4(a0)
+    beq.b .nmifound
+.nmiscannext
+    dbra d2,.nmiscanloop
+    lea.l $2000(a0),a0 ;the scan walked back exactly $1000 words; retry for SAD's own entry
+    move.l #$0fff,d2
+.sadscanloop
+    subq.l #2,a0
+    cmp.l #$2f3c5341,(a0)
+    bne.b .sadscannext
+    cmp.w #$44bf,4(a0)
+    beq.b .sadfound
+.sadscannext
+    dbra d2,.sadscanloop
+    move.w #$0088,COLOR00 ;teal: neither debugger's NMI entry was found
+    bra normalboot
+.sadfound
+    move.l a0,$7c.w ;SAD's entry is complete in itself, so nothing is allocated
+    move.w #$000F,COLOR00 ;blue: pointed at SAD's own NMI entry
+    bra normalboot
+.nmifound
+    movea.l a0,a3
+    move.l #20,d0
+    move.l #MEMF_PUBLIC,d1
+    jsr _LVOAllocMem(a6)
+    tst.l d0
+    bne.b .nmiinstall
+    move.w #$0864,COLOR00 ;muted orange: alloc failed
+    bra normalboot
+.nmiinstall
+    movea.l d0,a1
+    move.w #$2f3c,(a1)+
+    move.l #$1f,(a1)+
+    move.w #$4ef9,(a1)+
+    move.l a3,(a1)+
+    move.l #MAGIC,(a1)+
+    move.l d3,(a1)+
+    move.l d0,$7c.w
+    move.w #$00FF,COLOR00 ;cyan: fresh ROM-Wack NMI stub installed
 normalboot
     moveq #6,d0 ;hold it for six frames, else whatever repaints COLOR00 wipes it before it is seen
 .holdframe
@@ -108,13 +169,14 @@ dosname:
     dc.b "dos.library",0
 graphicsname:
     dc.b "graphics.library",0
+execname:
+    dc.b "exec.library",0
     even
 good:
     move.l d0,a0 ;a0 = romtag for dos.library
     move.l rt_Init(a0),a0
     clr.l d0 ;return good
     move.l (sp)+,a1 ;compatibility with early ks. They need a1=ioreq.
-    move.w #$024D,COLOR00 ;set color to show this custom bootblock is booting
     rts
 dodebug:
     move.l (sp),a1 ;peek ioreq (needed for i/o), leave it on the stack for later
@@ -127,9 +189,10 @@ dodebug:
     bra normalboot ;Debug() returned on its own (e.g. SAD connection timeout) -- continue booting normally instead of returning garbage to strap.
 .banner
     dc.b "bootblock_optdebug", 10
-    dc.b "Exec->Debug() on serial input or right mouse button held.",10
-    dc.b "Hold left mouse button to always boot normally.",10
-    dc.b "Disables audio filter and installs debug() as NMI server unless LMB held.",10
+    dc.b "LMB: normal boot.",10
+    dc.b "Serial input or RMB: Debug() now.",10
+    dc.b "Else: sets level-7 vector for later NMI entry (setnmi mechanism).",10
+    dc.b "Also disables audio filter unless LMB held.",10
     dc.b "*** Bundled with amigaXfer.",10
     dc.b "(C) 2026 Roc Valles Domenech",10
     dc.b "https://www.rvalles.net",0
