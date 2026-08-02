@@ -205,23 +205,23 @@ class RomFrame(wx.Frame):
         return
     def DumpWorker(self, localpath, debug):
         romdump = bytearray()
-        romaddr = self.romutil.getaddr()
-        length = self.romutil.getsize()
-        blocks = length // self.stepsize
+        blocks = self.romutil.getsize() // self.stepsize
         wx.CallAfter(self.UpdateProgressRange, blocks)
         block = 0
-        for addr in range(romaddr, romaddr+length, self.stepsize):
-            wx.CallAfter(self.UpdateStatus, f"{addr:x}")
-            wx.CallAfter(self.UpdateProgressValue, block)
-            print(f"read+crc size: {hex(self.stepsize)}, addr: {hex(addr)}.", end='\r', flush=True)
-            blockdump = self.snip.verifiedreadmem(addr, self.stepsize)
-            romdump += blockdump
-            block += 1
-            if self.abort.is_set():
-                wx.CallAfter(self.UpdateStatus, "UserStop.")
-                print("\nUser stopped.")
-                wx.CallAfter(self.Stop)
-                return
+        #A 1MB rom spans two windows, extended rom first, so walk the ranges rather than one span.
+        for (romaddr, length) in self.romutil.getranges():
+            for addr in range(romaddr, romaddr+length, self.stepsize):
+                wx.CallAfter(self.UpdateStatus, f"{addr:x}")
+                wx.CallAfter(self.UpdateProgressValue, block)
+                print(f"read+crc size: {hex(self.stepsize)}, addr: {hex(addr)}.", end='\r', flush=True)
+                blockdump = self.snip.verifiedreadmem(addr, self.stepsize)
+                romdump += blockdump
+                block += 1
+                if self.abort.is_set():
+                    wx.CallAfter(self.UpdateStatus, "UserStop.")
+                    print("\nUser stopped.")
+                    wx.CallAfter(self.Stop)
+                    return
         wx.CallAfter(self.UpdateStatus, "Write")
         print(f"\nWriting ROM dump to {localpath}.")
         with open(localpath, "wb") as fh:

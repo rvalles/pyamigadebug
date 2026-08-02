@@ -1,3 +1,4 @@
+from ExecLibrary import ExecLibrary
 class RomUtils(object):
     ROMSIG512K = 0x11144ef9
     ROMSIG256K = 0x11114ef9
@@ -5,6 +6,9 @@ class RomUtils(object):
         0x11114ef9: 256*1024,
         0x11144ef9: 512*1024
     }
+    #A 1MB ROM is not contiguous: the base kickstart sits at $F80000, the extended ROM at $E00000.
+    EXTROMADDR = 0xe00000
+    EXTROMSIZE = 512*1024
     def __init__(self, **kwargs):
         amiga = kwargs["debugger"]
         self.amiga = amiga
@@ -27,11 +31,45 @@ class RomUtils(object):
         self.rev = romrev
         self.addr = romaddr
         self.size = romsize
+        if "extrom" in kwargs:
+            self.extrom = kwargs["extrom"]
+            print(f"extended rom forced to {self.extrom}")
+        else:
+            self.extrom = self.detectextrom()
+        #Capitoline and the emulators lay a 1MB image out extended first, base kickstart second.
+        self.ranges = [(self.EXTROMADDR, self.EXTROMSIZE)] if self.extrom else []
+        self.ranges.append((self.addr, self.size))
+        self.total = sum(size for (addr, size) in self.ranges)
+        print(f"ranges: {[(hex(a), hex(s)) for (a, s) in self.ranges]}, total: {hex(self.total)}")
         return
+    def detectextrom(self):
+        #A ROM image merely visible in a window is not an extended ROM -- on a machine with an
+        #A500Flash board, $E00000 is a flash bank and carries whatever was last flashed there.
+        #Only exec having taken resident modules from that range shows the system truly uses it.
+        header = self.amiga.peek32(self.EXTROMADDR)
+        execbase = self.amiga.peek32(0x4)
+        resmodules = self.amiga.peek32(execbase + ExecLibrary.ResModules)
+        found = 0
+        while resmodules:
+            curmod = self.amiga.peek32(resmodules)
+            if not curmod:
+                break
+            if curmod & 0x80000000: #entry points at a continuation array rather than a resident
+                resmodules = curmod & 0x7fffffff
+                continue
+            if self.EXTROMADDR <= curmod < (self.EXTROMADDR + self.EXTROMSIZE):
+                found += 1
+            resmodules += 4
+        print(f"extended rom probe at {hex(self.EXTROMADDR)}: header {hex(header)}, residents in range: {found}")
+        return found > 0
     def getaddr(self):
         return self.addr
     def getsize(self):
-        return self.size
+        return self.total
+    def getranges(self):
+        return self.ranges
+    def hasextrom(self):
+        return self.extrom
     def getversion(self):
         return self.ver
     def getrevision(self):
