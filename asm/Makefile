@@ -1,14 +1,27 @@
 as = vasmm68k_mot
 asflags = -Fbin -phxass #-quiet
+hunkflags = -Fhunkexe -kick1hunks -phxass
 prepbb = ../helpers/bootblock_prepare.py
 .PHONY: all
-all: debug.o debug orange.o debugloop.o crc16.o crc16_xmodem.o crc32_nolut.o crc32c_nolut.o crc32.o crc32c.o memrecv.o memsend.o memsend_bne.o bootblock_dos.dd bootblock_debug.dd bootblock_optdebug.dd bootblock_strapexit.dd bootblock_warmdos.dd bootblock_noboot.dd floppyxfer.o
+all: debug.o debug setnmi unsetnmi checknmi nmistatus orange.o debugloop.o crc16.o crc16_xmodem.o crc32_nolut.o crc32c_nolut.o crc32.o crc32c.o memrecv.o memsend.o memsend_bne.o bootblock_dos.dd bootblock_debug.dd bootblock_optdebug.dd bootblock_strapexit.dd bootblock_warmdos.dd bootblock_noboot.dd floppyxfer.o
 debug.o: debug.S
 	@echo "* assembling debug (snippet to re-enter the debugger after a call)..."
 	$(as) $(asflags) $< -o $@
 debug: debug.S
 	@echo "* assembling debug (cli/wb tool to just enter the debugger)..."
-	$(as) -Fhunkexe -kick1hunks -phxass $< -o $@
+	$(as) $(hunkflags) $< -o $@
+setnmi: setnmi.S
+	@echo "* assembling setnmi (cli/wb tool to point the level-7 vector at this ROMs debugger NMI entry, RomWack stub or SADs own)..."
+	$(as) $(hunkflags) $< -o $@
+unsetnmi: unsetnmi.S
+	@echo "* assembling unsetnmi (cli/wb tool to undo setnmi, freeing a RomWack stub or pointing back at SADs RTE)..."
+	$(as) $(hunkflags) $< -o $@
+checknmi: checknmi.S
+	@echo "* assembling checknmi (cli/wb tool to report whether the level-7 vector holds a debugger NMI entry)..."
+	$(as) $(hunkflags) $< -o $@
+nmistatus: nmistatus.S
+	@echo "* assembling nmistatus (cli tool to print the level-7 vector and which debugger NMI entry it holds)..."
+	$(as) $(hunkflags) $< -o $@
 orange.o: orange.S
 	@echo "* assembling orange (set COLOR0 infinite loop)..."
 	$(as) $(asflags) $< -o $@
@@ -80,4 +93,4 @@ floppyxfer.o: floppyxfer.S
 	$(as) $(asflags) $< -o $@
 clean:
 	@echo "* Removing build artifacts..."
-	rm -f debug *.o *.dd
+	rm -f debug setnmi unsetnmi checknmi nmistatus *.o *.dd

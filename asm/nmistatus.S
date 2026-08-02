@@ -1,0 +1,127 @@
+;Prints the level-7 (NMI) vector, and if it's a setnmi stub, the stub's jump target and saved original vector, all in hex.
+_LVOOpenLibrary equ -552
+_LVOCloseLibrary equ -414
+_LVOOutput equ -60
+_LVOWrite equ -48
+MAGIC equ $4E4D4921 ;NMI!
+ROMBASE equ $F80000 ;Kickstart ROM always lives in the top 512K; a stub is never there
+start:
+    movea.l $4,a6
+    lea.l dosname(pc),a1
+    moveq.l #0,d0
+    jsr _LVOOpenLibrary(a6)
+    tst.l d0
+    beq .fail
+    movea.l d0,a5 ;dos.library base
+    movea.l a5,a6
+    jsr _LVOOutput(a6)
+    move.l d0,d7 ;filehandle, kept across calls
+    move.l $7c,d6 ;current vector value
+    lea.l vecmsg(pc),a2
+    move.l #vecmsglen,d3
+    bsr writestr
+    move.l d6,d0
+    bsr printhex
+    move.l d6,d0
+    beq .notset
+    movea.l d6,a1 ;SAD's own NMI entry lives in ROM, so test for it before the ROM check
+    cmp.l #$2f3c5341,(a1)
+    bne.b .notsad
+    cmp.w #$44bf,4(a1)
+    bne.b .notsad
+    lea.l sadmsg(pc),a2
+    move.l #sadmsglen,d3
+    bsr writestr
+    bra .done
+.notsad
+    cmp.l #ROMBASE,d6
+    bhs .isrom
+    movea.l d6,a1
+    cmp.l #MAGIC,12(a1)
+    bne .notset
+    movea.l a1,a3 ;stub address, kept here since a1 is scratch across writestr's Write() call
+    lea.l setmsg(pc),a2
+    move.l #setmsglen,d3
+    bsr writestr
+    lea.l targetmsg(pc),a2
+    move.l #targetmsglen,d3
+    bsr writestr
+    move.l 8(a3),d0
+    bsr printhex
+    lea.l origmsg(pc),a2
+    move.l #origmsglen,d3
+    bsr writestr
+    move.l 16(a3),d0
+    bsr printhex
+    bra .done
+.isrom
+    lea.l rommsg(pc),a2
+    move.l #rommsglen,d3
+    bsr writestr
+    bra .done
+.notset
+    lea.l notsetmsg(pc),a2
+    move.l #notsetmsglen,d3
+    bsr writestr
+.done
+    movea.l a5,a1
+    movea.l $4,a6
+    jsr _LVOCloseLibrary(a6)
+    moveq.l #0,d0
+    rts
+.fail
+    moveq.l #-1,d0
+    rts
+;a2 buffer, d3 length
+writestr:
+    move.l d7,d1
+    move.l a2,d2
+    movea.l a5,a6
+    jsr _LVOWrite(a6)
+    rts
+;d0 value, prints 8 hex digits + newline
+printhex:
+    lea.l hexbuf(pc),a1
+    moveq.l #7,d2
+.loop
+    rol.l #4,d0
+    move.b d0,d1
+    andi.b #$F,d1
+    addi.b #48,d1
+    cmpi.b #57,d1
+    bls.b .belowa
+    addi.b #7,d1
+.belowa
+    move.b d1,(a1)+
+    dbra d2,.loop
+    move.b #10,(a1)
+    lea.l hexbuf(pc),a2
+    move.l #9,d3
+    bra writestr
+dosname:
+    dc.b "dos.library",0
+    even
+vecmsg:
+    dc.b "NMI vector: "
+vecmsglen equ *-vecmsg
+setmsg:
+    dc.b "  is a setnmi stub",10
+setmsglen equ *-setmsg
+sadmsg:
+    dc.b "  is SAD's own NMI entry in ROM",10
+sadmsglen equ *-sadmsg
+notsetmsg:
+    dc.b "  is not a setnmi stub",10
+notsetmsglen equ *-notsetmsg
+rommsg:
+    dc.b "  points into ROM (default handler)",10
+rommsglen equ *-rommsg
+targetmsg:
+    dc.b "  stub target: "
+targetmsglen equ *-targetmsg
+origmsg:
+    dc.b "  saved orig:  "
+origmsglen equ *-origmsg
+    even
+hexbuf:
+    ds.b 9
