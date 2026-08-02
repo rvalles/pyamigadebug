@@ -4,6 +4,10 @@ import re
 import time
 import struct
 class RomWack(AmigaDebugger):
+    #ROM-Wack restores the opcode, backs the PC over the trap and frees the slot before the prompt.
+    autoclears = True
+    #The ROM has 16 slots; one is kept back for task #23's return pad.
+    maxbreaks = 15
     def __init__(self, **kwargs):
         super().__init__()
         if not "serial" in kwargs:
@@ -216,6 +220,9 @@ class RomWack(AmigaDebugger):
             self.poke8(addr, buf[-1])
         return
     def getreg(self, reg):
+        #The ! command only accepts D, A and U, so PC and SR have to come out of regs.
+        if reg.lower() in ("pc", "sr"):
+            return self.getmachinestate()[reg.lower()]
         if reg.lower() == "a7" or reg.lower() == "sp":
             reg = "u"
         self.serial.write(f'!{reg}'.encode("ascii"))
@@ -228,6 +235,12 @@ class RomWack(AmigaDebugger):
         value = int(buf.split(b' ')[1].decode("ascii"), 16)
         return value
     def setreg(self, reg, value):
+        if reg.lower() == "pc":
+            self.poke32(self._framebase(), value)
+            return
+        if reg.lower() == "sr":
+            self.poke16(self._framebase() + 4, value)
+            return
         if reg.lower() == "a7" or reg.lower() == "sp":
             reg = "u"
         self.serial.write(f'!{reg}'.encode("ascii"))
@@ -276,3 +289,63 @@ class RomWack(AmigaDebugger):
         self.serial.write(b'ig\r')
         self.serial.read(2)
         return
+    def _framebase(self):
+        #regs' SSP is the context frame's +$0A, which points at the exception frame's SR word, so the
+        #frame starts $56 earlier. The exit path copies frame+$00 and frame+$04 into the RTE slots,
+        #which makes them the only writable PC and SR.
+        ssp = self.getmachinestate()["ssp"]
+        base = ssp - 0x56
+        if base & 1 or not 0x400 <= base < 0x1000000:
+            raise ValueError(f"Refusing to touch the context frame: base {hex(base)} from ssp {hex(ssp)} is implausible.")
+        return base
+    def _setcurrent(self, addr):
+        self.serial.write(b':0\r')
+        self.serial.readline()
+        self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
+        self.serial.readline()
+        return
+    def _armbreak(self, addr):
+        saved = self.peek16(addr)
+        self._setcurrent(addr)
+        self.serial.write(b'set\r')
+        self.sync()
+        #set writes over the target word, so it silently does nothing on ROM. The slot is taken
+        #either way, so give it back before complaining.
+        if self.peek16(addr) != self.BREAKOPCODE:
+            self._disarmbreak(addr, saved)
+            raise RuntimeError(f"Breakpoint at {hex(addr)} did not take; not writable RAM?")
+        return saved
+    def _disarmbreak(self, addr, saved):
+        self._setcurrent(addr)
+        self.serial.write(b'clear\r')
+        self.sync()
+        if self.peek16(addr) != saved:
+            self.poke16(addr, saved)
+        return
+    def _stepraw(self, timeout=None):
+        self.serial.write(b'\t')
+        self.serial.flush()
+        self._waitstop(timeout)
+        return
+    def _waitstop(self, timeout=None):
+        self.serial.timeout = timeout
+        seen = b''
+        while not seen.endswith(b'rom-wack'):
+            c = self.serial.read(1)
+            if not c:
+                self.serial.timeout = None
+                raise TimeoutError("Timed out waiting for RomWack to stop.")
+            seen = (seen + c)[-8:]
+        self.serial.timeout = None
+        #The banner is followed by an unsolicited register dump; sync eats it.
+        self.sync()
+        return
+    def _stopcause(self, state):
+        cause = state["xcpt"]
+        if cause == 0x2F:
+            return ("breakpoint", cause)
+        if cause == 9:
+            return ("step", cause)
+        if cause == 0:
+            return ("debug", cause)
+        return ("exception", cause)

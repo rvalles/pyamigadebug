@@ -22,10 +22,16 @@ class SAD(AmigaDebugger):
                 ("WRITE_WORD", 0x02),
                 ("INVALID", 0x77)
                 ]
+    SAD_VBR = 0
     SAD_USP = 12
     SAD_D0 = 16
     SAD_A0 = 48
+    SAD_MAGIC = 76
+    SAD_SR = 80
     SAD_PC = 82
+    SAD_FRAMESIZE = 86
+    VEC_TRACE = 0x24
+    VEC_TRAP15 = 0xBC
     def __init__(self, **kwargs):
         super().__init__()
         self.debugger = "SAD"
@@ -43,6 +49,7 @@ class SAD(AmigaDebugger):
         self.readmem = self._readmem
         self.writemem = self._writemem
         self.entry = None
+        self._oldtrap15 = None
         self.serper = 372
         self.baudrate = 9600
         self.serial.baudrate = self.baudrate
@@ -256,6 +263,8 @@ class SAD(AmigaDebugger):
             addr = ctx + self.SAD_USP
         elif reg == "pc":
             addr = ctx + self.SAD_PC
+        elif reg == "sr":
+            addr = ctx + self.SAD_SR
         return addr
     def getreg(self, reg):
         self._flush()
@@ -265,7 +274,7 @@ class SAD(AmigaDebugger):
         if reg == "a7" or reg == "sp":
             reg = "usp"
         addr = self._getregaddr(reg)
-        value = self.peek32(addr)
+        value = self.peek16(addr) if self.regwidth(reg) == 2 else self.peek32(addr)
         return value
     def setreg(self, reg, value):
         self._flush()
@@ -275,5 +284,91 @@ class SAD(AmigaDebugger):
         if reg == "a7" or reg == "sp":
             reg = "usp"
         addr = self._getregaddr(reg)
-        self.poke32(addr, value)
+        if self.regwidth(reg) == 2:
+            self.poke16(addr, value)
+        else:
+            self.poke32(addr, value)
         return
+    def getmachinestate(self):
+        frame = self.readmem(self._ctxframe, self.SAD_FRAMESIZE)
+        machinestate = {}
+        machinestate["vbr"] = struct.unpack_from(">I", frame, self.SAD_VBR)[0]
+        machinestate["usp"] = struct.unpack_from(">I", frame, self.SAD_USP)[0]
+        machinestate["d"] = list(struct.unpack_from(">8I", frame, self.SAD_D0))
+        machinestate["a"] = list(struct.unpack_from(">7I", frame, self.SAD_A0))
+        machinestate["xcpt"] = struct.unpack_from(">I", frame, self.SAD_MAGIC)[0] & 0xFF
+        machinestate["sr"] = struct.unpack_from(">H", frame, self.SAD_SR)[0]
+        machinestate["pc"] = struct.unpack_from(">I", frame, self.SAD_PC)[0]
+        return machinestate
+    def _vbr(self):
+        return self.peek32(self._ctxframe + self.SAD_VBR)
+    def _turnonsingle(self):
+        #TURN_ON_SINGLE is meant to return the previous trace vector, but sad_cacheclear_then_status
+        #opens with move.l D0,D2 and so destroys it before the handler sends D2: what comes back is
+        #the command number. Read the vector ourselves and ignore the reply's longword.
+        oldvec = self.peek32(self._vbr() + self.VEC_TRACE)
+        self._flush()
+        self.serial.write(b'\xAF' + self.sadcmd['TURN_ON_SINGLE'])
+        self.serial.flush()
+        ack = self.serial.read(2)
+        res1 = self.serial.read(2)
+        clobbered = self.serial.read(4)
+        self._sync()
+        return oldvec
+    def _turnoffsingle(self, oldvec):
+        self._flush()
+        self.serial.write(b'\xAF' + self.sadcmd['TURN_OFF_SINGLE'])
+        self.serial.write(struct.pack(">I", oldvec))
+        self.serial.flush()
+        ack = self.serial.read(2)
+        res1 = self.serial.read(2)
+        value = struct.unpack(">I", self.serial.read(4))[0]
+        self._sync()
+        return value
+    def _stubaddr(self):
+        #SAD has no breakpoint command, so we borrow the entry stub it installs on the trace vector.
+        vbr = self._vbr()
+        oldvec = self._turnonsingle()
+        stub = self.peek32(vbr + self.VEC_TRACE)
+        self._turnoffsingle(oldvec)
+        return stub
+    def _armbreak(self, addr):
+        if self._oldtrap15 is None:
+            vbr = self._vbr()
+            self._oldtrap15 = self.peek32(vbr + self.VEC_TRAP15)
+            #Every TRAP #15 in the machine enters SAD while this is hooked, not just ours.
+            self.poke32(vbr + self.VEC_TRAP15, self._stubaddr())
+        saved = self.peek16(addr)
+        self.poke16(addr, self.BREAKOPCODE)
+        if self.peek16(addr) != self.BREAKOPCODE:
+            #Give the vector back rather than leaving it hooked for a breakpoint that never armed.
+            if not self.breakpoints:
+                self._breakteardown()
+            raise RuntimeError(f"Breakpoint at {hex(addr)} did not take; not writable RAM?")
+        return saved
+    def _disarmbreak(self, addr, saved):
+        self.poke16(addr, saved)
+        return
+    def _breakteardown(self):
+        if self._oldtrap15 is None:
+            return
+        self.poke32(self._vbr() + self.VEC_TRAP15, self._oldtrap15)
+        self._oldtrap15 = None
+        return
+    def _stepraw(self, timeout=None):
+        oldvec = self._turnonsingle()
+        self.resume()
+        self._waitstop(timeout)
+        self._turnoffsingle(oldvec)
+        return
+    def _waitstop(self, timeout=None):
+        #timeout is ignored: _sync() blocks until the banner arrives, bounded only by syncabort.
+        self._sync()
+        #Every re-entry builds a fresh frame on the supervisor stack, so the cached address is stale.
+        self._ctxframe = self._get_context_frame()
+        return
+    def _stopcause(self, state):
+        cause = state["xcpt"]
+        if cause == 0x3F:
+            return ("ambiguous", cause)
+        return ("exception", cause)
