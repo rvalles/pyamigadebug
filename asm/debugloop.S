@@ -3,7 +3,7 @@ debugloop:
     movea.l $4, a6
     jsr _LVODebug(a6)
     bra debugloop
-even
+    even
 .oldsp
     dc.l $0
 .oldpc
