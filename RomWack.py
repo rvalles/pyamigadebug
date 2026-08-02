@@ -54,17 +54,24 @@ class RomWack(AmigaDebugger):
         while self.serial.read(1) != b'\n':
             pass
         return
+    def _matchregs(self, regexp, what):
+        line = self.serial.readline().decode(errors="replace")
+        match = regexp.match(line)
+        if not match:
+            raise RuntimeError(f"Unparseable regs {what} line: {line!r}")
+        return match
     def getmachinestate(self):
         machinestate = {}
+        #regs is only parseable from a clean prompt, and a resumed session leaves an unread banner
+        #and register dump behind it.
+        self.sync()
         self.serial.write(b'regs\r')
         self.serial.readline()
-        regs = self.serial.readline().decode()
-        (machinestate["pc"], machinestate["sr"], machinestate["usp"], machinestate["ssp"], machinestate["xcpt"], machinestate["task"]) = [int(x, 16) for x in self.regsre1.match(regs).group(1, 2, 3, 4, 6, 7)]
-        regs = self.serial.readline().decode()
-        machinestate["d"] = [int(x, 16) for x in self.regsre2.match(regs).group(1).split(' ')[1:]]
-        regs = self.serial.readline().decode()
-        machinestate["a"] = [int(x, 16) for x in self.regsre3.match(regs).group(1).split(' ')[1:]]
-        regs = self.serial.readline().decode()
+        match = self._matchregs(self.regsre1, "header")
+        (machinestate["pc"], machinestate["sr"], machinestate["usp"], machinestate["ssp"], machinestate["xcpt"], machinestate["task"]) = [int(x, 16) for x in match.group(1, 2, 3, 4, 6, 7)]
+        machinestate["d"] = [int(x, 16) for x in self._matchregs(self.regsre2, "DR").group(1).split(' ')[1:]]
+        machinestate["a"] = [int(x, 16) for x in self._matchregs(self.regsre3, "AR").group(1).split(' ')[1:]]
+        self.serial.readline()
         return machinestate
     def peek16(self, addr):
         self.serial.write(b':2\r')
