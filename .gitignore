@@ -12,3 +12,6 @@ asm/debug
 *.kate-swp
 amigasnips.db
 TODO
+scripts/
+scratch/
+main.py
