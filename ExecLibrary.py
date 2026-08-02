@@ -317,8 +317,14 @@ class ExecLibrary(Library):
             name = self.amiga.readstr(nameptr)
             flags = self.amiga.peek8(curmod+self.rt_Flags)
             version = self.amiga.peek8(curmod+self.rt_Version)
+            restype = self.amiga.peek8(curmod+self.rt_Type)
             pri = self.amiga.speek8(curmod+self.rt_Pri)
-            print(f"addr {hex(curmod)} name: {name} flags: {bin(flags)} version: {version} pri: {pri}")
+            endskip = self.amiga.peek32(curmod+self.rt_EndSkip)
+            init = self.amiga.peek32(curmod+self.rt_Init)
+            idstring = self.amiga.peek32(curmod+self.rt_IdString)
+            if idstring != 0:
+                idstring = self.amiga.readstr(idstring)
+            print(f"addr {hex(curmod)}, name: {name}, flags: {bin(flags)}, version: {version}, type: {restype}, pri: {pri}, init: {hex(init)}, IdString: {idstring}, endskip: {hex(endskip)}")
             resmodules += 4
             curmod = self.amiga.peek32(resmodules)
         return
