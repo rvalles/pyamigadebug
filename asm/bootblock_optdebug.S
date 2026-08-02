@@ -1,15 +1,20 @@
 COLOR00 equ $dff180
+DMACON equ $dff096
 CIAAPRA equ $bfe001
 SERDATR equ $dff018
 POTINP equ $dff016
 _LVOFindResident equ -96
 _LVODebug equ -114
+_LVODisable equ -120
+_LVOEnable equ -126
+VPOSR equ $dff004
 _LVOAllocMem = -198
 _LVOOldOpenLibrary equ -408
 _LVOCloseLibrary equ -414
 _LVODoIO equ -456
 _LVOAddIntServer equ -168
 _LVOLoadView equ -222
+_LVOWaitTOF equ -270
 rt_Init equ 22
 io_Command equ $1c
 io_Length equ $24
@@ -40,10 +45,14 @@ start:
     movea.l d0,a6
     movea.l #0,a1
     jsr _LVOLoadView(a6) ;as kick wb floppy prompt leaves a view set.
+    jsr _LVOWaitTOF(a6) ;twice: LoadView only queues it, and gfx double-buffers copper lists, so
+    jsr _LVOWaitTOF(a6) ;the old list would keep repainting COLOR00 over ours for two more frames.
     movea.l a6,a1
     movea.l $4,a6
     jsr _LVOCloseLibrary(a6)
 .nographicslib
+    jsr _LVODisable(a6) ;else the vblank handler switches the copper straight back on
+    move.w #$0180,DMACON ;a null view still runs gfx's copinit, which rewrites COLOR00 every frame
     btst #6,CIAAPRA
     beq normalboot ;left mouse button always boot normally
     bset #1,CIAAPRA ;filter off
@@ -64,6 +73,20 @@ start:
     move.l #15, d0 ;Level7 (NMI)
     jsr _LVOAddIntServer(a6)
 normalboot
+    moveq #6,d0 ;hold it for six frames, else whatever repaints COLOR00 wipes it before it is seen
+.holdframe
+    move.l VPOSR,d1
+    and.l #$1ff00,d1
+    beq.b .holdframe ;still in the vblank we may already be sitting in
+.holdwait
+    move.l VPOSR,d1
+    and.l #$1ff00,d1
+    bne.b .holdwait
+    subq.l #1,d0
+    bne.b .holdframe
+.nohold
+    move.w #$8180,DMACON ;copper and bitplanes back on, so the boot's own display works from here
+    jsr _LVOEnable(a6)
     lea.l expansionname(pc),a1
     jsr _LVOOldOpenLibrary(a6)
     tst.l d0
