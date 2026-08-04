@@ -4,9 +4,12 @@ _LVOCloseLibrary equ -414
 _LVOOutput equ -60
 _LVOWrite equ -48
 MAGIC equ $4E4D4921 ;NMI!
-ROMBASE equ $F80000 ;Kickstart ROM always lives in the top 512K; a stub is never there
+KICKMASK equ $FFF80000 ;kickstart images are 512K and 512K-aligned, in ROM or soft-kicked into RAM
+LN_NAME equ 10
 start:
     movea.l $4,a6
+    move.l LN_NAME(a6),d5 ;exec's own name string is inside the running kickstart, wherever that was mapped
+    andi.l #KICKMASK,d5
     lea.l dosname(pc),a1
     moveq.l #0,d0
     jsr _LVOOpenLibrary(a6)
@@ -24,7 +27,9 @@ start:
     bsr printhex
     move.l d6,d0
     beq .notset
-    movea.l d6,a1 ;SAD's own NMI entry lives in ROM, so test for it before the ROM check
+    btst #0,d6
+    bne .notset ;odd vector: not ours, and not safe to dereference either
+    movea.l d6,a1 ;SAD's own NMI entry lives in the kickstart, so test for it before the kickstart check
     cmp.l #$2f3c5341,(a1)
     bne.b .notsad
     cmp.w #$44bf,4(a1)
@@ -34,11 +39,8 @@ start:
     bsr writestr
     bra .done
 .notsad
-    cmp.l #ROMBASE,d6
-    bhs .isrom
-    movea.l d6,a1
-    cmp.l #MAGIC,12(a1)
-    bne .notset
+    cmp.l #MAGIC,12(a1) ;identify the stub by its own bytes, since it can be allocated anywhere including 32-bit fast RAM
+    bne .notstub
     movea.l a1,a3 ;stub address, kept here since a1 is scratch across writestr's Write() call
     lea.l setmsg(pc),a2
     move.l #setmsglen,d3
@@ -54,7 +56,11 @@ start:
     move.l 16(a3),d0
     bsr printhex
     bra .done
-.isrom
+.notstub
+    move.l d6,d0
+    andi.l #KICKMASK,d0
+    cmp.l d5,d0
+    bne .notset
     lea.l rommsg(pc),a2
     move.l #rommsglen,d3
     bsr writestr
@@ -114,7 +120,7 @@ notsetmsg:
     dc.b "  is not a setnmi stub",10
 notsetmsglen equ *-notsetmsg
 rommsg:
-    dc.b "  points into ROM (default handler)",10
+    dc.b "  points into the running kickstart (default handler)",10
 rommsglen equ *-rommsg
 targetmsg:
     dc.b "  stub target: "

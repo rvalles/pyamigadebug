@@ -21,7 +21,8 @@ io_Length equ $24
 TD_MOTOR equ 9
 MEMF_PUBLIC equ 1
 MAGIC equ $4E4D4921 ;NMI!
-ROMBASE equ $F80000 ;Kickstart ROM always lives in the top 512K
+KICKMASK equ $FFF80000 ;kickstart images are 512K and 512K-aligned, in ROM or soft-kicked into RAM
+LN_NAME equ 10
 header:
     dc.b "DOS"
     dc.b 0 ;fs flags
@@ -64,15 +65,17 @@ start:
     btst #0,d3
     bne.b .nmileave ;odd vector: not ours, and not safe to dereference either
     movea.l d3,a1
-    cmp.l #$2f3c5341,(a1) ;SAD's own entry sits in ROM, so test for it before the ROM check
+    cmp.l #$2f3c5341,(a1) ;SAD's own entry sits in the kickstart, so test for it before the kickstart check
     bne.b .notsadvec
     cmp.w #$44bf,4(a1)
     beq.b .alreadyset
 .notsadvec
-    cmp.l #ROMBASE,d3
-    bhs.b .nmiscan ;vector still points into ROM, untouched default
-    cmp.l #MAGIC,12(a1)
+    cmp.l #MAGIC,12(a1) ;identify our own stub by its bytes, since AllocMem can put it in 32-bit fast RAM
     beq.b .alreadyset
+    move.l LN_NAME(a6),d1 ;exec's own name string is inside the running kickstart, wherever that was mapped
+    eor.l d3,d1
+    andi.l #KICKMASK,d1
+    beq.b .nmiscan ;same 512K region as the kickstart: untouched default
 .nmileave
     move.w #$0730,COLOR00 ;brown: vector points at something else, leave it alone
     bra normalboot
