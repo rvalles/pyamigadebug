@@ -8,6 +8,9 @@ class RomWack(AmigaDebugger):
     autoclears = True
     #The ROM has 16 slots; one is kept back for task #23's return pad.
     maxbreaks = 15
+    #The private area holds the context frame pointer at +$84 on 34.5 and +$86 on 37.175. Probe both and let the match identify the ROM, which needs no version table.
+    WACKBASE = 0x200
+    FRAMEPTROFFSETS = (0x84, 0x86)
     def __init__(self, **kwargs):
         super().__init__()
         if not "serial" in kwargs:
@@ -22,7 +25,7 @@ class RomWack(AmigaDebugger):
         else:
             self.syncabort = False
         self.debugger = "RomWack"
-        self.regsre1 = re.compile(r'PC: ([0-9A-F]{6,8}) +SR: ([0-9A-F]{4}) +USP: ([0-9A-F]{6,8}) +SSP: ([0-9A-F]{6,8}) +(XCPT|TRAP)+: ([0-9A-F]{4}) +TASK: ([0-9A-F]{6,8})')
+        self.regsre1 = re.compile(r'PC: ([0-9A-F]{6,8}) +SR: ([0-9A-F]{4}) +USP: ([0-9A-F]{6,8}) +SSP: ([0-9A-F]{6,8}) +(XCPT|TRAP)+: ([0-9A-F]{4,8}) +TASK: ([0-9A-F]{6,8})')
         self.regsre2 = re.compile(r'DR:+((?: [0-9A-F]{8}){8})')
         self.regsre3 = re.compile(r'AR:+((?: [0-9A-F]{8}){7})')
         self.readmem = self._readmem
@@ -31,6 +34,7 @@ class RomWack(AmigaDebugger):
         self.baudrate = 9600
         self.serial.baudrate = self.baudrate
         self.needsync = False
+        self.frameptroff = None
         self.sync()
         self.execbase = self.peek32(0x4)
         self.execdebug = self.execbase - 114
@@ -317,7 +321,20 @@ class RomWack(AmigaDebugger):
         #which makes them the only writable PC and SR.
         ssp = self.getmachinestate()["ssp"]
         base = ssp - 0x56
-        if base & 1 or not 0x400 <= base < 0x1000000:
+        if base & 1:
+            raise ValueError(f"Refusing to touch the context frame: base {hex(base)} from ssp {hex(ssp)} is odd.")
+        #Confirm against RomWack's own frame pointer rather than guessing where RAM is: the old range check assumed a 24-bit space and refused any accelerator with its stacks in fast RAM.
+        #Still catches what that check was really for, a garbage ssp from a desynced regs read.
+        if self.frameptroff is not None:
+            if self.peek32(self.WACKBASE + self.frameptroff) == base:
+                return base
+            raise ValueError(f"Refusing to touch the context frame: base {hex(base)} from ssp {hex(ssp)} disagrees with RomWack's own pointer.")
+        for off in self.FRAMEPTROFFSETS:
+            if self.peek32(self.WACKBASE + off) == base:
+                self.frameptroff = off
+                return base
+        #An unmapped ROM revision, so fall back to a plain sanity check over the full 32-bit space.
+        if not 0x400 <= base < 0x100000000:
             raise ValueError(f"Refusing to touch the context frame: base {hex(base)} from ssp {hex(ssp)} is implausible.")
         return base
     def _setcurrent(self, addr):
