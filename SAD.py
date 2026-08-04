@@ -3,6 +3,8 @@ import time
 import struct
 import traceback
 class SAD(AmigaDebugger):
+    #Four more than the base: exec v39+'s Debug() consumes a longword of user stack, see call().
+    CALLFRAMESIZE = 20
     sadcmdbook = [("ALLOCATE_MEMORY", 0x0A),
                 ("CALL_ADDRESS", 0x07),
                 ("FREE_MEMORY", 0x0B),
@@ -62,6 +64,7 @@ class SAD(AmigaDebugger):
         self.sadcmd = {name: struct.pack(">B", value - (1 if (self.sadbug and value) else 0)) for (name, value) in self.sadcmdbook}
         self.execbase = self.peek32(0x4)
         self.execdebug = self.execbase - 114
+        self.checkcallframe()
         self._ctxframe = self._get_context_frame()
         return
     def _sync(self):
@@ -245,9 +248,12 @@ class SAD(AmigaDebugger):
     def call(self, addr):
         if self.debug:
             print(f"SAD Calling {hex(addr)}.")
-        sp = self.getreg("sp") - 8
+        #v39+'s Debug() takes the longword above the caller's stack as the PC its RTE will use, so without a spare one it eats the real return address and USP climbs 4 bytes a call.
+        #Feed it the PC the frame already had and the call is transparent.
+        resumepc = self.getreg("pc")
+        sp = self.getreg("sp") - self.CALLFRAMESIZE
         self.setreg("sp", sp)
-        self.poke32(sp, self.execdebug)
+        self._writemem(sp, self._callframe(sp) + struct.pack(">I", resumepc))
         self.go(addr)
         return
     def _get_context_frame(self):

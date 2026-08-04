@@ -34,6 +34,7 @@ class RomWack(AmigaDebugger):
         self.sync()
         self.execbase = self.peek32(0x4)
         self.execdebug = self.execbase - 114
+        self.checkcallframe()
         return
     def _ready(self):
         #RawPutChar keeps only XOFF and DEL of what it polls while printing, so a command issued before the re-entry banner is out gets swallowed. sync() is the only proof the line editor is listening.
@@ -281,9 +282,9 @@ class RomWack(AmigaDebugger):
     def __call(self, addr):
         if self.debug:
             print(f"RomWack calling {hex(addr)}.")
-        sp = self.getreg("sp") - 4
+        sp = self.getreg("sp") - self.CALLFRAMESIZE
         self.setreg("sp", sp)
-        self.poke32(sp, self.execdebug)
+        self._writemem(sp, self._callframe(sp))
         self.go(addr)
         return
     def call(self, addr):

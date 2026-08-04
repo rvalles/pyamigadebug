@@ -1,9 +1,16 @@
 import struct
 class AmigaDebugger(object):
     BREAKOPCODE = 0x4E4F
+    #Fake return address plus the 12-byte stub it points at, see _callframe().
+    CALLFRAMESIZE = 16
     #True when the debugger itself restores the opcode and backs the PC up before we see the stop.
     autoclears = False
     maxbreaks = None
+    #Set by checkcallframe() when Debug() could not be verified: attaching still works, calling does not.
+    callframeerror = None
+    DEBUGANCHOR = b'\x2f\x0d\x4b\xfa' #move.l a5,-(sp) / lea d(pc),a5
+    DEBUGJMP = 0x4EEEFFE2 #jmp -30(a6), the form that leaves Supervisor's own return in place
+    DEBUGJSR = 0x4EAEFFE2 #jsr -30(a6), the form whose landing consumes a user-stack longword
     def __init__(self):
         self.readmem = self._fallbackreadmem
         self.writemem = self._fallbackwritemem
@@ -47,12 +54,46 @@ class AmigaDebugger(object):
         return False
     def regwidth(self, reg):
         return 2 if reg.lower() == "sr" else 4
+    def _callframe(self, sp):
+        #Debug() reaches supervisor mode through Supervisor(), which needs a6 = ExecBase, so the callee's rts lands on a stub that reloads it rather than requiring a callee to preserve it.
+        #Living on the user stack means nothing has to be allocated, and it drops its own bytes before jumping, so the stack ends where it started.
+        return struct.pack(">IIII", sp + 4, 0x2C780004, 0x4FEF000C, 0x4EEEFF8E) #movea.l $4,a6 / lea 12(sp),sp / jmp -114(a6)
+    def checkcallframe(self):
+        #A crashed machine is exactly when a debugger is most wanted, and peeks still work when Debug() does not, so record the verdict and let callargs() refuse rather than blocking the attach.
+        try:
+            self._checkcallframe()
+            self.callframeerror = None
+        except RuntimeError as e:
+            self.callframeerror = str(e)
+            print(f"WARNING: {e}")
+            print("WARNING: attaching read-only; calls are refused until this is resolved.")
+        return
+    def _checkcallframe(self):
+        #CALLFRAMESIZE depends on what the running Debug() does to the user stack: v39 and v40 reach Supervisor() with a jsr whose landing eats the longword it pushed, every other version jmps and eats nothing.
+        #Read it off the running machine rather than trusting the version pairing, since an unrecognised Debug() would corrupt USP four bytes per call and guru with the PC wandering to zero.
+        if (lvo := self.peek16(self.execbase - 114)) != 0x4EF9:
+            raise RuntimeError(f"Debug() LVO is {lvo:04x}, not a jmp abs.l; cannot verify the call frame.")
+        debug = self.peek32(self.execbase - 112)
+        code = self.readmem(debug, 10)
+        if code[0:4] != self.DEBUGANCHOR:
+            raise RuntimeError(f"Debug() at {debug:08x} opens with {code[0:4].hex()}, not the expected {self.DEBUGANCHOR.hex()}.")
+        branch = struct.unpack(">I", code[6:10])[0]
+        land = debug + 4 + struct.unpack(">H", code[4:6])[0]
+        if branch == self.DEBUGJSR:
+            wanted, shape = 20, self.readmem(land, 10)[8:10] == b'\x58\x8d' #addq.l #4,a5
+        elif branch == self.DEBUGJMP:
+            wanted, shape = 16, self.readmem(land, 2) == b'\x4e\x6d' #move.l usp,a5
+        else:
+            raise RuntimeError(f"Debug() at {debug:08x} reaches Supervisor() with {branch:08x}, neither jmp nor jsr -30(a6).")
+        if not shape:
+            raise RuntimeError(f"Debug()'s landing at {land:08x} does not match its {'jsr' if wanted == 20 else 'jmp'} entry; refusing to call.")
+        if self.CALLFRAMESIZE != wanted:
+            raise RuntimeError(f"Debug() at {debug:08x} wants CALLFRAMESIZE {wanted}, {type(self).__name__} uses {self.CALLFRAMESIZE}.")
+        return
     def callargs(self, **kwargs):
+        if self.callframeerror:
+            raise RuntimeError(f"Refusing to call: {self.callframeerror}")
         addr = kwargs["addr"]
-        #The callee's rts falls into Debug(), which needs a6 still holding ExecBase. The plain
-        #ExecBase-114 execdebug does not reload it, so a non-exec base reaches Debug() as garbage.
-        if "a6" in kwargs and kwargs["a6"] != self.execbase and self.execdebug == (self.execbase - 114):
-            raise ValueError(f"Refusing to call with a6={hex(kwargs['a6'])}: returning into Debug() needs a6=ExecBase ({hex(self.execbase)}). Build an AmigaSnippets first, which installs asm/debug.o as execdebug and reloads a6.")
         if "result" in kwargs:
             resultreg = kwargs["result"]
         else:
