@@ -54,6 +54,7 @@ class SAD(AmigaDebugger):
         self.baudrate = 9600
         self.serial.baudrate = self.baudrate
         #self.serial.stopbits = 1
+        self.needsync = False
         self._sync()
         self.sadbug = self.checksadbug()
         if self.sadbug and self.debug:
@@ -88,6 +89,7 @@ class SAD(AmigaDebugger):
                 break
             continue
         self.serial.timeout=None
+        self.needsync = False
         return
     def sync(self):
         self._sync()
@@ -104,6 +106,10 @@ class SAD(AmigaDebugger):
         self._sync()
         return bugged
     def _flush(self):
+        #Only resume() leaves a sync owing, and draining will not do since the banner may not have arrived yet, leaving the next command to read it as its own reply -- observed as $5341443F in the context frame's register fields.
+        #Every command path reaches _flush() first, so this is the one place to honour it.
+        if self.needsync:
+            self._sync()
         while self.serial.in_waiting:
             while self.serial.in_waiting:
                 self.serial.read(1)
@@ -221,6 +227,8 @@ class SAD(AmigaDebugger):
         self._flush()
         self.serial.write(b'\xAF' + self.sadcmd['RETURN_TO_SYSTEM'] + b'\0\0\0\0')
         ack = self.serial.read(2)
+        #No _sync() here unlike every other command: the machine is running, and its banner only arrives if something re-enters the debugger. Owe it instead.
+        self.needsync = True
         return
     def reboot(self):
         self._flush()

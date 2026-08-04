@@ -30,9 +30,15 @@ class RomWack(AmigaDebugger):
         self.serper = 372 #romwack rawioinit() puts 372 in SERPER
         self.baudrate = 9600
         self.serial.baudrate = self.baudrate
+        self.needsync = False
         self.sync()
         self.execbase = self.peek32(0x4)
         self.execdebug = self.execbase - 114
+        return
+    def _ready(self):
+        #RawPutChar keeps only XOFF and DEL of what it polls while printing, so a command issued before the re-entry banner is out gets swallowed. sync() is the only proof the line editor is listening.
+        if self.needsync:
+            self.sync()
         return
     def sync(self):
         while self.serial.in_waiting:
@@ -57,6 +63,7 @@ class RomWack(AmigaDebugger):
             pass
         while self.serial.read(1) != b'\n':
             pass
+        self.needsync = False
         return
     def _matchregs(self, regexp, what):
         line = self.serial.readline().decode(errors="replace")
@@ -78,6 +85,7 @@ class RomWack(AmigaDebugger):
         self.serial.readline()
         return machinestate
     def peek16(self, addr):
+        self._ready()
         self.serial.write(b':2\r')
         self.serial.readline()
         self.serial.readline()
@@ -86,6 +94,7 @@ class RomWack(AmigaDebugger):
         value = int(self.serial.readline().split(b' ')[1], 16)
         return value
     def poke16(self, addr, value):
+        self._ready()
         self.serial.write(b':0\r')
         self.serial.readline()
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
@@ -98,6 +107,7 @@ class RomWack(AmigaDebugger):
         self.serial.readline()
         return
     def peek32(self, addr):
+        self._ready()
         self.serial.write(b':4\r')
         self.serial.readline()
         self.serial.readline()
@@ -106,6 +116,7 @@ class RomWack(AmigaDebugger):
         value = int(b"".join(self.serial.readline().split(b' ')[1:3]), 16)
         return value
     def poke32(self, addr, value):
+        self._ready()
         self.serial.write(b':0\r')
         self.serial.readline()
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
@@ -131,6 +142,7 @@ class RomWack(AmigaDebugger):
             value = self.peek16(addr) >> 8
         return value
     def poke8(self, addr, value):
+        self._ready()
         self.serial.write(b':4\r')
         self.serial.readline()
         self.serial.readline()
@@ -154,6 +166,7 @@ class RomWack(AmigaDebugger):
         self.serial.readline()
         return
     def _readmem(self, addr, size):
+        self._ready()
         words = 0
         start = addr & ~1
         end = addr + size
@@ -189,6 +202,7 @@ class RomWack(AmigaDebugger):
             buf = buf[:-1]
         return buf
     def _writemem(self, addr, buf):
+        self._ready()
         size = len(buf)
         endaddr = addr + size
         if self.debug:
@@ -220,6 +234,7 @@ class RomWack(AmigaDebugger):
             self.poke8(addr, buf[-1])
         return
     def getreg(self, reg):
+        self._ready()
         #The ! command only accepts D, A and U, so PC and SR have to come out of regs.
         if reg.lower() in ("pc", "sr"):
             return self.getmachinestate()[reg.lower()]
@@ -235,6 +250,7 @@ class RomWack(AmigaDebugger):
         value = int(buf.split(b' ')[1].decode("ascii"), 16)
         return value
     def setreg(self, reg, value):
+        self._ready()
         if reg.lower() == "pc":
             self.poke32(self._framebase(), value)
             return
@@ -251,8 +267,7 @@ class RomWack(AmigaDebugger):
         self.serial.readline()
         return
     def go(self, addr):
-        while self.serial.in_waiting:
-            print(self.serial.read(1), end='')
+        self._ready()
         self.serial.write(b':0\r')
         self.serial.readline()
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
@@ -260,6 +275,8 @@ class RomWack(AmigaDebugger):
         self.serial.write(b'go\r')
         while self.serial.read(1) != b'o':
             pass
+        #Whatever runs now re-enters through Debug() and prints an unread banner and register dump, and anything sent before that is out gets eaten, so owe a sync.
+        self.needsync = True
         return
     def __call(self, addr):
         if self.debug:
@@ -282,10 +299,14 @@ class RomWack(AmigaDebugger):
         print(f'Call end: {end}s\ndiff {end-start}s')
         return
     def resume(self):
+        self._ready()
         self.serial.write(b'resume\r')
         self.serial.read(6)
+        #A resume that lands back in the debugger, on a nested entry or a breakpoint, leaves the same unread banner behind as a call does.
+        self.needsync = True
         return
     def reboot(self):
+        self._ready()
         self.serial.write(b'ig\r')
         self.serial.read(2)
         return
@@ -299,6 +320,7 @@ class RomWack(AmigaDebugger):
             raise ValueError(f"Refusing to touch the context frame: base {hex(base)} from ssp {hex(ssp)} is implausible.")
         return base
     def _setcurrent(self, addr):
+        self._ready()
         self.serial.write(b':0\r')
         self.serial.readline()
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
@@ -323,6 +345,7 @@ class RomWack(AmigaDebugger):
             self.poke16(addr, saved)
         return
     def _stepraw(self, timeout=None):
+        self._ready()
         self.serial.write(b'\t')
         self.serial.flush()
         self._waitstop(timeout)
