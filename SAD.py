@@ -1,4 +1,4 @@
-from AmigaDebugger import AmigaDebugger
+from AmigaDebugger import AmigaDebugger, DebuggerLinkError
 import time
 import struct
 import traceback
@@ -24,6 +24,7 @@ class SAD(AmigaDebugger):
                 ("WRITE_WORD", 0x02),
                 ("INVALID", 0x77)
                 ]
+    BANNERS = {0xBF: "NMI", 0x3F: "Debug()", 0x21: "Crash"}
     SAD_VBR = 0
     SAD_USP = 12
     SAD_D0 = 16
@@ -57,180 +58,143 @@ class SAD(AmigaDebugger):
         self.serial.baudrate = self.baudrate
         #self.serial.stopbits = 1
         self.needsync = False
+        #Drain to empty before provoking: a re-attach starts with banners already queued, and locking onto a stale one leaves the provoking command's reply unread.
         self._sync()
+        self._drain()
         self.sadbug = self.checksadbug()
         if self.sadbug and self.debug:
             print("Bugged SAD. Enabling workarounds.")
         self.sadcmd = {name: struct.pack(">B", value - (1 if (self.sadbug and value) else 0)) for (name, value) in self.sadcmdbook}
+        #Handlers report themselves one higher than their table index and the V39 shift is applied to the byte sent, so the reply carries the V40 number either way.
+        self.sadreply = {name: struct.pack(">B", value) for (name, value) in self.sadcmdbook}
         self.execbase = self.peek32(0x4)
         self.execdebug = self.execbase - 114
         self.checkcallframe()
         self._ctxframe = self._get_context_frame()
         return
-    def _sync(self):
-        self.serial.timeout=0.1
-        while True:
-            if self.syncabort:
-                if self.syncabort.is_set():
-                    exit(1)
-            if (c := self.serial.read(1)) != b'S':
-                #print(c)
-                continue
-            if self.serial.read(1) != b'A':
-                continue
-            if self.serial.read(1) != b'D':
-                continue
-            c = self.serial.read(1)
-            if c == b'\xBF':
-                self.entry = "NMI"
-                break
-            elif c == b'\x3F':
-                self.entry = "Debug()"
-                break
-            elif c == b'\x21':
-                self.entry = "Crash"
-                break
-            continue
-        self.serial.timeout=None
+    def _sync(self, timeout=None):
+        #Scanning rather than framed, so only for joining mid-flight: attach, a re-entry owed by resume(), and _waitstop(). Everything else uses _banner().
+        deadline = None if timeout is None else time.monotonic() + timeout
+        old = self._bounded(0.1)
+        seen = b''
+        try:
+            while not (len(seen) == 4 and seen[0:3] == b'SAD' and seen[3] in self.BANNERS):
+                if self.syncabort:
+                    if self.syncabort.is_set():
+                        exit(1)
+                if deadline is not None and time.monotonic() > deadline:
+                    raise TimeoutError("Timed out waiting for SAD to stop.")
+                if c := self.serial.read(1):
+                    seen = (seen + c)[-4:]
+        finally:
+            self.serial.timeout = old
+        self.entry = self.BANNERS[seen[3]]
         self.needsync = False
         return
     def sync(self):
         self._sync()
         return
+    def _banner(self, what):
+        got = self._read(4, f"{what} banner")
+        if got[0:3] != b'SAD' or got[3] not in self.BANNERS:
+            raise DebuggerLinkError(f"SAD: {what} should be followed by a banner, got {got.hex()}")
+        self.entry = self.BANNERS[got[3]]
+        return
     def checksadbug(self):
+        #Command $05 is READ_WORD on V40, acknowledging $0005; V39 walks one entry further onto READ_LONG, which acknowledges $0006 and sends four data bytes not two.
         self.serial.write(b"\xAF\x05\x00\xFC\x00\x00")
         self.serial.flush()
-        bugged = False
-        response = self.serial.read(2)
+        ack = self._read(2, "sadbug probe acknowledge")
         if self.debug:
-            print(f"SAD test response: {response}")
-        if response == b"\x00\x06":
-            bugged = True
-        self._sync()
+            print(f"SAD test response: {ack.hex()}")
+        if ack == b"\x00\x05":
+            (bugged, datalen) = (False, 2)
+        elif ack == b"\x00\x06":
+            (bugged, datalen) = (True, 4)
+        else:
+            raise DebuggerLinkError(f"SAD: sadbug probe acknowledged {ack.hex()}, neither 0005 nor 0006.")
+        self._expect(b'\x1f' + ack[1:], "sadbug probe status")
+        self._read(datalen, "sadbug probe data")
+        self._banner("sadbug probe")
         return bugged
     def _flush(self):
         #Only resume() leaves a sync owing, and draining will not do since the banner may not have arrived yet, leaving the next command to read it as its own reply -- observed as $5341443F in the context frame's register fields.
         #Every command path reaches _flush() first, so this is the one place to honour it.
         if self.needsync:
             self._sync()
-        while self.serial.in_waiting:
-            while self.serial.in_waiting:
-                self.serial.read(1)
-            time.sleep(0.002)
+        #A parked SAD re-prompts about every six seconds, so spare banners here are expected; anything else is a desync now that every command eats its own reply.
+        #Gated on in_waiting so an active session never pays the settle.
+        residue = self._drain(0.01) if self.serial.in_waiting else b''
+        for i in range(0, len(residue), 4):
+            chunk = residue[i:i + 4]
+            if len(chunk) != 4 or chunk[0:3] != b'SAD' or chunk[3] not in self.BANNERS:
+                raise DebuggerLinkError(f"SAD: {len(residue)} bytes before a command are not idle banners: {residue.hex()}")
         return
-    def peek32(self, addr):
+    def _cmd(self, name, payload=b'', datalen=0, postack=None):
         self._flush()
-        self.serial.write(b'\xAF' + self.sadcmd['READ_LONG'])
-        self.serial.write(struct.pack(">I", addr))
+        reply = self.sadreply[name]
+        self.serial.write(b'\xAF' + self.sadcmd[name] + payload)
         self.serial.flush()
-        ack = self.serial.read(2)
-        res1 = self.serial.read(2)
-        value = struct.unpack(">I", self.serial.read(4))[0]
-        self._sync()
-        return value
+        #An unknown or mangled command gets neither pair, only a banner, so a corrupted command byte is caught here instead of reading what follows as its data.
+        self._expect(b'\x00' + reply, f"{name} acknowledge")
+        if postack is not None:
+            self.serial.write(postack)
+            self.serial.flush()
+        self._expect(b'\x1f' + reply, f"{name} status")
+        data = self._read(datalen, f"{name} data") if datalen else b''
+        self._banner(name)
+        return data
+    def peek32(self, addr):
+        return struct.unpack(">I", self._cmd('READ_LONG', struct.pack(">I", addr), 4))[0]
     def peek16(self, addr):
         if self.sadbug:
-            valuebytes = self._readmem(addr, 2)
-            value = struct.unpack(">H", valuebytes)[0]
-            return value
-        self._flush()
-        self.serial.write(b'\xAF' + self.sadcmd['READ_WORD'])
-        self.serial.write(struct.pack(">I", addr))
-        self.serial.flush()
-        ack = self.serial.read(2)
-        res1 = self.serial.read(2)
-        value = struct.unpack(">H", self.serial.read(2))[0]
-        self._sync()
-        return value
+            return struct.unpack(">H", self._readmem(addr, 2))[0]
+        return struct.unpack(">H", self._cmd('READ_WORD', struct.pack(">I", addr), 2))[0]
     def peek8(self, addr):
-        self._flush()
-        self.serial.write(b'\xAF' + self.sadcmd['READ_BYTE'])
-        self.serial.write(struct.pack(">I", addr))
-        self.serial.flush()
-        ack = self.serial.read(2)
-        res1 = self.serial.read(2)
-        value = struct.unpack(">B", self.serial.read(1))[0]
-        self._sync()
-        return value
+        return struct.unpack(">B", self._cmd('READ_BYTE', struct.pack(">I", addr), 1))[0]
     def poke32(self, addr, value):
-        self._flush()
-        self.serial.write(b'\xAF' + self.sadcmd['WRITE_LONG'])
-        self.serial.write(struct.pack(">I", addr))
-        if value < 0:
-            self.serial.write(struct.pack(">i", value))
-        else:
-            self.serial.write(struct.pack(">I", value))
-        self.serial.flush()
-        ack = self.serial.read(2)
-        res1 = self.serial.read(2)
-        self._sync()
+        self._cmd('WRITE_LONG', struct.pack(">I", addr) + struct.pack(">i" if value < 0 else ">I", value))
         return
     def poke16(self, addr, value):
-        self._flush()
-        self.serial.write(b'\xAF' + self.sadcmd['WRITE_WORD'])
-        self.serial.write(struct.pack(">I", addr))
-        self.serial.write(struct.pack(">H", value))
-        self.serial.flush()
-        ack = self.serial.read(2)
-        res1 = self.serial.read(2)
-        self._sync()
+        self._cmd('WRITE_WORD', struct.pack(">IH", addr, value))
         return
     def poke8(self, addr, value):
         if self.sadbug:
-            valuebytes = struct.pack(">B", value)
-            self._writemem(addr, valuebytes)
+            self._writemem(addr, struct.pack(">B", value))
             return
-        self._flush()
-        self.serial.write(b'\xAF' + self.sadcmd['WRITE_BYTE'])
-        self.serial.write(struct.pack(">I", addr))
-        self.serial.write(struct.pack(">B", value))
-        self.serial.flush()
-        ack = self.serial.read(2)
-        res1 = self.serial.read(2)
-        self._sync()
+        self._cmd('WRITE_BYTE', struct.pack(">IB", addr, value))
         return
     def _readmem(self, addr, size):
-        self._flush()
-        self.serial.write(b'\xAF' + self.sadcmd['READ_ARRAY'])
-        self.serial.write(struct.pack(">I", addr))
-        self.serial.write(struct.pack(">I", size))
-        self.serial.flush()
-        ack = self.serial.read(2)
-        res1 = self.serial.read(2)
-        buf = self.serial.read(size)
-        self._sync()
-        return buf
+        return self._cmd('READ_ARRAY', struct.pack(">II", addr, size), size)
     def _writemem(self, addr, buf):
-        self._flush()
-        self.serial.write(b'\xAF' + self.sadcmd['WRITE_ARRAY'])
-        self.serial.write(struct.pack(">I", addr))
-        self.serial.write(struct.pack(">I", len(buf)))
-        self.serial.flush()
-        ack = self.serial.read(2)
-        self.serial.write(buf)
-        self.serial.flush()
-        res1 = self.serial.read(2)
-        self._sync()
+        #The only command whose argument arrives after the acknowledge rather than before it.
+        self._cmd('WRITE_ARRAY', struct.pack(">II", addr, len(buf)), postack=buf)
         return buf
     def nop(self):
         self._flush()
-        self.serial.write(b'\xAF' + self.sadcmd['NOP'])
-        self.serial.flush()
+        #V39 discards a command byte of zero before it walks the table, so there is nothing to read back there.
+        if self.sadbug:
+            self.serial.write(b'\xAF' + self.sadcmd['NOP'])
+            self.serial.flush()
+            return
+        self._cmd('NOP')
         return
     def _jsr(self, addr):
         self._flush()
         if self.debug:
             print(f"Calling {hex(addr)}.")
-        self.serial.write(b'\xAF' + self.sadcmd['CALL_ADDRESS'])
-        self.serial.write(struct.pack(">I", addr))
+        self.serial.write(b'\xAF' + self.sadcmd['CALL_ADDRESS'] + struct.pack(">I", addr))
         self.serial.flush()
-        ack = self.serial.read(2)
+        #Acknowledge only: the handler jsrs from inside itself, so no status and no banner until it returns.
+        self._expect(b'\x00' + self.sadreply['CALL_ADDRESS'], "CALL_ADDRESS acknowledge")
+        self.needsync = True
         return
     def resume(self):
         self._flush()
         self.serial.write(b'\xAF' + self.sadcmd['RETURN_TO_SYSTEM'] + b'\0\0\0\0')
-        ack = self.serial.read(2)
-        #No _sync() here unlike every other command: the machine is running, and its banner only arrives if something re-enters the debugger. Owe it instead.
+        self.serial.flush()
+        self._expect(b'\x00' + self.sadreply['RETURN_TO_SYSTEM'], "RETURN_TO_SYSTEM acknowledge")
+        #No banner here unlike every other command: the machine is running, and one only arrives if something re-enters the debugger. Owe it instead.
         self.needsync = True
         return
     def reboot(self):
@@ -257,15 +221,9 @@ class SAD(AmigaDebugger):
         self.go(addr)
         return
     def _get_context_frame(self):
-        self._flush()
-        self.serial.write(b'\xAF' + self.sadcmd['GET_CONTEXT_FRAME'])
-        self.serial.flush()
-        ack = self.serial.read(2)
-        res1 = self.serial.read(2)
-        addr = struct.unpack(">I", self.serial.read(4))[0]
+        addr = struct.unpack(">I", self._cmd('GET_CONTEXT_FRAME', datalen=4))[0]
         if self.debug:
             print(f"Context frame at {hex(addr)}")
-        self._sync()
         return addr
     def _getregaddr(self, reg):
         ctx = self._ctxframe
@@ -321,24 +279,10 @@ class SAD(AmigaDebugger):
         #opens with move.l D0,D2 and so destroys it before the handler sends D2: what comes back is
         #the command number. Read the vector ourselves and ignore the reply's longword.
         oldvec = self.peek32(self._vbr() + self.VEC_TRACE)
-        self._flush()
-        self.serial.write(b'\xAF' + self.sadcmd['TURN_ON_SINGLE'])
-        self.serial.flush()
-        ack = self.serial.read(2)
-        res1 = self.serial.read(2)
-        clobbered = self.serial.read(4)
-        self._sync()
+        self._cmd('TURN_ON_SINGLE', datalen=4)
         return oldvec
     def _turnoffsingle(self, oldvec):
-        self._flush()
-        self.serial.write(b'\xAF' + self.sadcmd['TURN_OFF_SINGLE'])
-        self.serial.write(struct.pack(">I", oldvec))
-        self.serial.flush()
-        ack = self.serial.read(2)
-        res1 = self.serial.read(2)
-        value = struct.unpack(">I", self.serial.read(4))[0]
-        self._sync()
-        return value
+        return struct.unpack(">I", self._cmd('TURN_OFF_SINGLE', struct.pack(">I", oldvec), 4))[0]
     def _stubaddr(self):
         #SAD has no breakpoint command, so we borrow the entry stub it installs on the trace vector.
         vbr = self._vbr()
@@ -376,8 +320,8 @@ class SAD(AmigaDebugger):
         self._turnoffsingle(oldvec)
         return
     def _waitstop(self, timeout=None):
-        #timeout is ignored: _sync() blocks until the banner arrives, bounded only by syncabort.
-        self._sync()
+        #Waiting for the machine to re-enter, not for a reply, so iotimeout has no business here.
+        self._sync(timeout)
         #Every re-entry builds a fresh frame on the supervisor stack, so the cached address is stale.
         self._ctxframe = self._get_context_frame()
         return

@@ -1,5 +1,10 @@
 import struct
+class DebuggerLinkError(RuntimeError):
+    #The link stalled mid-reply, or a reply did not match framing that was known in advance.
+    pass
 class AmigaDebugger(object):
+    #A halted debugger answers in milliseconds or never, and this bounds the gap between bytes rather than the whole read, so no size-aware budget is needed.
+    iotimeout = 5.0
     BREAKOPCODE = 0x4E4F
     #Fake return address plus the 12-byte stub it points at, see _callframe().
     CALLFRAMESIZE = 16
@@ -17,6 +22,53 @@ class AmigaDebugger(object):
         self.readstr = self._fallbackreadstr
         self.breakpoints = {}
         return
+    def _bounded(self, timeout=None):
+        #Save and restore rather than leave a resting timeout: AmigaSnippets and FloppyXferIO share the port and read whole buffers expecting a blocking read.
+        old = self.serial.timeout
+        self.serial.timeout = self.iotimeout if timeout is None else timeout
+        return old
+    def _read(self, n, what, timeout=None):
+        old = self._bounded(timeout)
+        buf = b''
+        try:
+            while len(buf) < n:
+                chunk = self.serial.read(n - len(buf))
+                if not chunk:
+                    raise DebuggerLinkError(f"{self.debugger}: link stalled {len(buf)} of {n} bytes into {what}: {buf!r}")
+                buf += chunk
+        finally:
+            self.serial.timeout = old
+        return buf
+    def _readuntil(self, marker, what, timeout=None):
+        old = self._bounded(timeout)
+        buf = b''
+        try:
+            while not buf.endswith(marker):
+                c = self.serial.read(1)
+                if not c:
+                    raise DebuggerLinkError(f"{self.debugger}: link stalled waiting for {marker!r} in {what}, got {buf!r}")
+                buf += c
+        finally:
+            self.serial.timeout = old
+        return buf
+    def _readline(self, what, timeout=None):
+        return self._readuntil(b'\n', what, timeout)
+    def _expect(self, want, what):
+        got = self._read(len(want), what)
+        if got != want:
+            raise DebuggerLinkError(f"{self.debugger}: {what} should be {want.hex()}, got {got.hex()}")
+        return got
+    def _drain(self, settle=0.05):
+        #Timing, not framing: only ever runs ahead of a marker that proves where the stream is.
+        #The settle must outlast one character time so a reply caught mid-flight drains whole.
+        old = self._bounded(settle)
+        buf = b''
+        try:
+            while chunk := self.serial.read(256):
+                buf += chunk
+        finally:
+            self.serial.timeout = old
+        return buf
     def _fallbackreadmem(self, addr, size):
         print(f"AmigaDebugger Fallback readmem {addr} {size}")
         if not size:

@@ -1,5 +1,5 @@
 #import sys
-from AmigaDebugger import AmigaDebugger
+from AmigaDebugger import AmigaDebugger, DebuggerLinkError
 import re
 import time
 import struct
@@ -11,6 +11,8 @@ class RomWack(AmigaDebugger):
     #The private area holds the context frame pointer at +$84 on 34.5 and +$86 on 37.175. Probe both and let the match identify the ROM, which needs no version table.
     WACKBASE = 0x200
     FRAMEPTROFFSETS = (0x84, 0x86)
+    #How long sync() waits for one ping to come back before sending another, not a deadline: see _ping().
+    pingtimeout = 0.2
     def __init__(self, **kwargs):
         super().__init__()
         if not "serial" in kwargs:
@@ -45,33 +47,32 @@ class RomWack(AmigaDebugger):
         if self.needsync:
             self.sync()
         return
-    def sync(self):
-        while self.serial.in_waiting:
-            self.serial.read(1)
+    def _ping(self, what):
+        #'_' is echoed only by the line editor, never by RawPutChar's output loop, and ^X then clears it, answering exactly one CR LF at the main prompt at any frame size.
+        #Sent as one unit the reply is a marker only our own exchange can have produced, and swallowing either half just costs another round.
+        #A bare '_' ping is not a synchronisation point on its own: a retried one leaves a second echo in flight, and the next ping matches that instead.
         while True:
-            if self.serial.in_waiting:
-                if self.serial.read(1) == b'_':
-                    break
-                else:
-                    continue
-            time.sleep(0.01)
-            self.serial.write(b'_')
+            self.serial.write(b'_\x18')
             self.serial.flush()
-            if self.syncabort:
-                if self.syncabort.is_set():
-                    exit(1)
-        while self.serial.in_waiting:
-            self.serial.read(1)
-        self.serial.write(b'\r')
-        self.serial.flush()
-        while self.serial.read(1) != b'\n':
-            pass
-        while self.serial.read(1) != b'\n':
-            pass
+            try:
+                return self._readuntil(b'\r\r\n', what, self.pingtimeout)[:-3]
+            except DebuggerLinkError:
+                #No answer means the machine is running, not that the link is bad, so this is a poll interval and not a deadline.
+                if self.syncabort:
+                    if self.syncabort.is_set():
+                        exit(1)
+    def sync(self):
+        self._drain(0.02)
+        #^X also cancels a value prompt or alter mode at the cost of a second CR LF, so the first exchange only gets us back to the main prompt, where the second one's reply length is known exactly.
+        #The drain must wait for silence rather than sample in_waiting: those leftover bytes have not started arriving when the first exchange returns.
+        self._ping("sync escape")
+        self._drain(0.02)
+        if (echoed := self._ping("sync terminator")).strip(b'_'):
+            raise DebuggerLinkError(f"RomWack: sync read {echoed!r} before its terminator, not just its own pings.")
         self.needsync = False
         return
     def _matchregs(self, regexp, what):
-        line = self.serial.readline().decode(errors="replace")
+        line = self._readline(f"regs {what}").decode(errors="replace")
         match = regexp.match(line)
         if not match:
             raise RuntimeError(f"Unparseable regs {what} line: {line!r}")
@@ -82,63 +83,59 @@ class RomWack(AmigaDebugger):
         #and register dump behind it.
         self.sync()
         self.serial.write(b'regs\r')
-        self.serial.readline()
+        self._readline("regs echo")
         match = self._matchregs(self.regsre1, "header")
         (machinestate["pc"], machinestate["sr"], machinestate["usp"], machinestate["ssp"], machinestate["xcpt"], machinestate["task"]) = [int(x, 16) for x in match.group(1, 2, 3, 4, 6, 7)]
         machinestate["d"] = [int(x, 16) for x in self._matchregs(self.regsre2, "DR").group(1).split(' ')[1:]]
         machinestate["a"] = [int(x, 16) for x in self._matchregs(self.regsre3, "AR").group(1).split(' ')[1:]]
-        self.serial.readline()
+        self._readline("regs SF")
         return machinestate
     def peek16(self, addr):
         self._ready()
         self.serial.write(b':2\r')
-        self.serial.readline()
-        self.serial.readline()
+        self._readline("peek16 framesize echo")
+        self._readline("peek16 framesize dump")
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self.serial.readline()
-        value = int(self.serial.readline().split(b' ')[1], 16)
+        self._readline("peek16 address echo")
+        value = int(self._readline("peek16 dump").split(b' ')[1], 16)
         return value
     def poke16(self, addr, value):
         self._ready()
         self.serial.write(b':0\r')
-        self.serial.readline()
+        self._readline("poke16 framesize echo")
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self.serial.readline()
+        self._readline("poke16 address echo")
         self.serial.write(b'=')
         self.serial.flush()
-        while self.serial.read(1) != b'=':
-            pass
+        self._readuntil(b'=', "poke16 value prompt")
         self.serial.write(f'{value:0>4x}\r'.encode("ascii"))
-        self.serial.readline()
+        self._readline("poke16 value echo")
         return
     def peek32(self, addr):
         self._ready()
         self.serial.write(b':4\r')
-        self.serial.readline()
-        self.serial.readline()
+        self._readline("peek32 framesize echo")
+        self._readline("peek32 framesize dump")
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self.serial.readline()
-        value = int(b"".join(self.serial.readline().split(b' ')[1:3]), 16)
+        self._readline("peek32 address echo")
+        value = int(b"".join(self._readline("peek32 dump").split(b' ')[1:3]), 16)
         return value
     def poke32(self, addr, value):
         self._ready()
         self.serial.write(b':0\r')
-        self.serial.readline()
+        self._readline("poke32 framesize echo")
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self.serial.readline()
+        self._readline("poke32 address echo")
         self.serial.write(b'alter\r')
-        while (ch := self.serial.read(1)) != b'=':
-            pass
+        self._readuntil(b'=', "poke32 alter prompt")
         word = value >> 16
         self.serial.write(f'{word:0>4x}\r'.encode("ascii"))
-        while self.serial.read(1) != b'=':
-            pass
+        self._readuntil(b'=', "poke32 high word prompt")
         word = value & 0xFFFF
         self.serial.write(f'{word:0>4x}\r'.encode("ascii"))
-        while self.serial.read(1) != b'=':
-            pass
+        self._readuntil(b'=', "poke32 low word prompt")
         self.serial.write(b'\r')
-        self.serial.readline()
+        self._readline("poke32 alter exit")
         return
     def peek8(self, addr):
         if addr & 1:
@@ -149,26 +146,24 @@ class RomWack(AmigaDebugger):
     def poke8(self, addr, value):
         self._ready()
         self.serial.write(b':4\r')
-        self.serial.readline()
-        self.serial.readline()
+        self._readline("poke8 framesize echo")
+        self._readline("poke8 framesize dump")
         if addr & 1:
             self.serial.write(f'{hex(addr&0xFFFFFFFE)[2:]}\r'.encode("ascii"))
-            self.serial.readline()
         else:
             self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-            self.serial.readline()
-        old = self.serial.readline().split(b' ')[1]
+        self._readline("poke8 address echo")
+        old = self._readline("poke8 dump").split(b' ')[1]
         if addr & 1:
             new = old[:2] + "{0:0>2x}".format(value).encode("ascii")
         else:
             new = "{0:0>2x}".format(value).encode("ascii") + old[2:]
         self.serial.write(b'=')
         self.serial.flush()
-        while self.serial.read(1) != b'=':
-            pass
+        self._readuntil(b'=', "poke8 value prompt")
         self.serial.write(new + b'\r')
-        self.serial.readline()
-        self.serial.readline()
+        self._readline("poke8 value echo")
+        self._readline("poke8 dump after")
         return
     def _readmem(self, addr, size):
         self._ready()
@@ -182,25 +177,25 @@ class RomWack(AmigaDebugger):
         else:
             workaround = 0
         self.serial.write(b':0\r')
-        self.serial.readline()
+        self._readline("readmem framesize echo")
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self.serial.readline()
+        self._readline("readmem address echo")
         buf = b''
         self.serial.write(f':{hex(size+workaround)[2:]}\r'.encode("ascii"))
-        self.serial.readline()
+        self._readline("readmem framesize echo")
         for i in range(0, totalwords // 8):
-            words = self.serial.readline().split(b' ')[1:]
+            words = self._readline(f"readmem dump line {i}").split(b' ')[1:]
             for j in range(0, 8):
                 value = int(words[j], 16)
                 buf += struct.pack(">H", value)
         remainingwords = totalwords % 8
         if remainingwords:
-            words = self.serial.readline().split(b' ')[1:]
+            words = self._readline("readmem dump tail").split(b' ')[1:]
             for j in range(0, remainingwords):
                 value = int(words[j], 16)
                 buf += struct.pack(">H", value)
         self.serial.write(b':0\r')
-        self.serial.readline()
+        self._readline("readmem framesize reset echo")
         if start != addr:
             buf = buf[1:]
         if len(buf) == (size + 1):
@@ -217,22 +212,20 @@ class RomWack(AmigaDebugger):
             buf = buf[1:]
             addr += 1
         self.serial.write(b':0\r')
-        self.serial.readline()
+        self._readline("writemem framesize echo")
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self.serial.readline()
+        self._readline("writemem address echo")
         self.serial.write(b'alter\r')
-        self.serial.readline()
+        self._readline("writemem alter echo")
         for word in [buf[i:i + 2] for i in range(0, len(buf) - 1, 2)]:
             word = struct.unpack(">H", word)[0]
-            while self.serial.read(1) != b'=':
-                pass
+            self._readuntil(b'=', f"writemem word prompt at {hex(addr)}")
             self.serial.write(f'{word:0>4x}\r'.encode("ascii"))
             addr += 2
-            self.serial.readline()
-        while self.serial.read(1) != b'=':
-            pass
+            self._readline(f"writemem word echo at {hex(addr)}")
+        self._readuntil(b'=', "writemem final prompt")
         self.serial.write(b'\r')
-        self.serial.readline()
+        self._readline("writemem alter exit")
         if addr != endaddr:
             if self.debug:
                 print(f'romwack writemem even end poke8: {hex(addr)} {hex(endaddr)} {hex(buf[-1])}')
@@ -247,11 +240,9 @@ class RomWack(AmigaDebugger):
             reg = "u"
         self.serial.write(f'!{reg}'.encode("ascii"))
         self.serial.flush()
-        buf = b""
-        while (c := self.serial.read(1)) != b'=':
-            buf += c
+        buf = self._readuntil(b'=', f"getreg {reg} prompt")[:-1]
         self.serial.write(b'\r')
-        self.serial.readline()
+        self._readline(f"getreg {reg} echo")
         value = int(buf.split(b' ')[1].decode("ascii"), 16)
         return value
     def setreg(self, reg, value):
@@ -266,20 +257,18 @@ class RomWack(AmigaDebugger):
             reg = "u"
         self.serial.write(f'!{reg}'.encode("ascii"))
         self.serial.flush()
-        while self.serial.read(1) != b'=':
-            pass
+        self._readuntil(b'=', f"setreg {reg} prompt")
         self.serial.write(f'{value:0>8x}\r'.encode("ascii"))
-        self.serial.readline()
+        self._readline(f"setreg {reg} echo")
         return
     def go(self, addr):
         self._ready()
         self.serial.write(b':0\r')
-        self.serial.readline()
+        self._readline("go framesize echo")
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self.serial.readline()
+        self._readline("go address echo")
         self.serial.write(b'go\r')
-        while self.serial.read(1) != b'o':
-            pass
+        self._readuntil(b'o', "go echo")
         #Whatever runs now re-enters through Debug() and prints an unread banner and register dump, and anything sent before that is out gets eaten, so owe a sync.
         self.needsync = True
         return
@@ -306,14 +295,14 @@ class RomWack(AmigaDebugger):
     def resume(self):
         self._ready()
         self.serial.write(b'resume\r')
-        self.serial.read(6)
+        self._read(6, "resume echo")
         #A resume that lands back in the debugger, on a nested entry or a breakpoint, leaves the same unread banner behind as a call does.
         self.needsync = True
         return
     def reboot(self):
         self._ready()
         self.serial.write(b'ig\r')
-        self.serial.read(2)
+        self._read(2, "reboot echo")
         return
     def _framebase(self):
         #regs' SSP is the context frame's +$0A, which points at the exception frame's SR word, so the
@@ -340,9 +329,9 @@ class RomWack(AmigaDebugger):
     def _setcurrent(self, addr):
         self._ready()
         self.serial.write(b':0\r')
-        self.serial.readline()
+        self._readline("setcurrent framesize echo")
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self.serial.readline()
+        self._readline("setcurrent address echo")
         return
     def _armbreak(self, addr):
         saved = self.peek16(addr)
@@ -369,15 +358,17 @@ class RomWack(AmigaDebugger):
         self._waitstop(timeout)
         return
     def _waitstop(self, timeout=None):
+        #Waiting for the machine to re-enter, not for a reply, so a timeout of None genuinely means as long as the called code runs.
+        old = self.serial.timeout
         self.serial.timeout = timeout
-        seen = b''
-        while not seen.endswith(b'rom-wack'):
-            c = self.serial.read(1)
-            if not c:
-                self.serial.timeout = None
-                raise TimeoutError("Timed out waiting for RomWack to stop.")
-            seen = (seen + c)[-8:]
-        self.serial.timeout = None
+        try:
+            seen = b''
+            while not seen.endswith(b'rom-wack'):
+                if not (c := self.serial.read(1)):
+                    raise TimeoutError("Timed out waiting for RomWack to stop.")
+                seen = (seen + c)[-8:]
+        finally:
+            self.serial.timeout = old
         #The banner is followed by an unsolicited register dump; sync eats it.
         self.sync()
         return
