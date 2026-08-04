@@ -1,12 +1,12 @@
-;Reports whether the level-7 (NMI) vector currently points at an installed NMI
-;entry: a setnmi-built stub on ROM-Wack kickstarts, or SAD's own NMI entry in ROM
-;on v39+ ones. Returns 0 when one of them is in place, -1 otherwise.
+;Reports whether the level-7 (NMI) vector points at an installed NMI entry: a setnmi-built stub on ROM-Wack kickstarts, or SAD's own entry in ROM on v39+ ones.
+;Returns 0 when one of them is in place, -1 otherwise.
 MAGIC equ $4E4D4921 ;NMI!
+OFF_MAGIC equ 38 ;stub layout, built by setnmi.S and bootblock_optdebug.S -- keep in step with theirs
 start:
     move.l $7c,d0
     beq.b .notset
     movea.l d0,a1
-    cmp.l #MAGIC,12(a1)
+    cmp.l #MAGIC,OFF_MAGIC(a1)
     beq.b .set
     cmp.l #$2f3c5341,(a1)
     bne.b .notset

@@ -70,7 +70,7 @@ start:
     cmp.w #$44bf,4(a1)
     beq.b .alreadyset
 .notsadvec
-    cmp.l #MAGIC,12(a1) ;identify our own stub by its bytes, since AllocMem can put it in 32-bit fast RAM
+    cmp.l #MAGIC,OFF_MAGIC(a1) ;identify our own stub by its bytes, since AllocMem can put it in 32-bit fast RAM
     beq.b .alreadyset
     move.l LN_NAME(a6),d1 ;exec's own name string is inside the running kickstart, wherever that was mapped
     eor.l d3,d1
@@ -119,7 +119,7 @@ start:
     bra normalboot
 .nmifound
     movea.l a0,a3
-    move.l #20,d0
+    move.l #STUBSIZE,d0
     move.l #MEMF_PUBLIC,d1
     jsr _LVOAllocMem(a6)
     tst.l d0
@@ -128,12 +128,17 @@ start:
     bra normalboot
 .nmiinstall
     movea.l d0,a1
-    move.w #$2f3c,(a1)+
-    move.l #$1f,(a1)+
-    move.w #$4ef9,(a1)+
-    move.l a3,(a1)+
-    move.l #MAGIC,(a1)+
-    move.l d3,(a1)+
+    lea.l stub(pc),a0
+    move.l #STUBSIZE-1,d2
+.nmicopy
+    move.b (a0)+,(a1)+
+    dbra d2,.nmicopy
+    movea.l d0,a1
+    move.l d0,d2
+    add.l #OFF_COUNT,d2
+    move.l d2,OFF_COUNTOP(a1)
+    move.l a3,OFF_ENTRYOP(a1)
+    move.l d3,OFF_ORIG(a1)
     move.l d0,$7c.w
     move.w #$00FF,COLOR00 ;cyan: fresh ROM-Wack NMI stub installed
 normalboot
@@ -199,3 +204,34 @@ dodebug:
     dc.b "*** Bundled with amigaXfer.",10
     dc.b "(C) 2026 Roc Valles Domenech",10
     dc.b "https://www.rvalles.net",0
+    even
+;The template copied into the allocated stub, identical to setnmi.S's. Three longwords are patched afterwards; the rest is position independent.
+;A saved mask of 7 means the edge arrived while the previous NMI was still being handled, since the CPU raises the mask to 7 when it takes one. Neither debugger lowers it all session, so this catches release bounce too.
+;btst and an absolute counter rather than a masked compare and PC-relative: the stub must reach the debugger with every register as the interrupted code left it.
+stub:
+    btst #0,(sp)
+    beq.b stubenter
+    btst #1,(sp)
+    beq.b stubenter
+    btst #2,(sp)
+    beq.b stubenter
+stubcountop:
+    addq.l #1,$deadbeef
+    rte
+stubenter:
+    move.l #$1f,-(sp)
+stubentryop:
+    jmp $deadbeef
+stubmagic:
+    dc.l MAGIC
+stuborig:
+    dc.l 0
+stubcount:
+    dc.l 0
+stubend:
+STUBSIZE equ stubend-stub
+OFF_COUNTOP equ stubcountop-stub+2
+OFF_ENTRYOP equ stubentryop-stub+2
+OFF_MAGIC equ stubmagic-stub
+OFF_ORIG equ stuborig-stub
+OFF_COUNT equ stubcount-stub

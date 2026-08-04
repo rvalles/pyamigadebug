@@ -1,17 +1,9 @@
-;Points the level-7 (NMI) autovector at whatever this kickstart's serial debugger
-;uses as its NMI entry. Two families exist and the version number cannot tell them
-;apart -- Hyperion 3.2.x is v45/47 and has ROM-Wack, while 3.0/3.1 are v39/40 and
-;have SAD -- so each is found by searching for its entry instruction instead.
-;ROM-Wack: the shared exception entry begins move.l #$F1E2D3C4,-(sp) and expects
-;the vector number to have been pushed already, so a 20-byte stub is allocated to
-;push $1F and jump there. Recognised afterwards by MAGIC just past its code.
-;SAD: the ROM already holds a complete NMI entry beginning move.l #$534144BF,-(sp)
-;(the two bytes before it are the do-nothing RTE that is the default), so the
-;vector points straight at that and nothing is allocated.
-;Always match the whole 6-byte instruction, never the bare $F1E2D3C4 constant: it
-;also occurs in v39+ ROMs inside an unrelated exec routine, and in ROM-Wack ROMs
-;it occurs again as the operand of the cmpi.l two instructions later, so a 4-byte
-;match lands mid-instruction or on the wrong one.
+;Points the level-7 (NMI) autovector at whatever this kickstart's serial debugger uses as its NMI entry.
+;Two families exist and the version number cannot tell them apart -- Hyperion 3.2.x is v45/47 and has ROM-Wack, 3.0/3.1 are v39/40 and have SAD -- so each is found by its entry instruction.
+;ROM-Wack: the shared exception entry begins move.l #$F1E2D3C4,-(sp) and expects the vector number pushed already, so a stub is allocated to push $1F and jump there, recognised afterwards by MAGIC just past its code.
+;The stub also debounces: ROM-Wack cannot survive being re-entered while it prints, and a mechanical button bounces. See the stub for the test.
+;SAD: the ROM already holds a complete NMI entry beginning move.l #$534144BF,-(sp), the two bytes before it being the do-nothing RTE that is the default, so the vector points straight at that and nothing is allocated.
+;Always match the whole 6-byte instruction, never the bare $F1E2D3C4 constant: it also occurs in v39+ ROMs inside an unrelated exec routine, and again as the cmpi.l operand two instructions later, so a 4-byte match lands mid-instruction or on the wrong one.
 _LVOFindResident equ -96
 _LVOAllocMem equ -198
 rt_EndSkip equ 6
@@ -22,7 +14,7 @@ start:
     move.l $7c,d3
     beq.b .notset
     movea.l d3,a1
-    cmp.l #MAGIC,12(a1)
+    cmp.l #MAGIC,OFF_MAGIC(a1)
     beq.b .alreadyset
     cmp.l #$2f3c5341,(a1)
     bne.b .notset
@@ -61,18 +53,23 @@ start:
     rts
 .foundwack
     movea.l a0,a3
-    move.l #20,d0
+    move.l #STUBSIZE,d0
     move.l #MEMF_PUBLIC,d1
     jsr _LVOAllocMem(a6)
     tst.l d0
     beq.b .fail
     movea.l d0,a1
-    move.w #$2f3c,(a1)+
-    move.l #$1f,(a1)+
-    move.w #$4ef9,(a1)+
-    move.l a3,(a1)+
-    move.l #MAGIC,(a1)+
-    move.l d3,(a1)+
+    lea.l stub(pc),a0
+    move.l #STUBSIZE-1,d2
+.copy
+    move.b (a0)+,(a1)+
+    dbra d2,.copy
+    movea.l d0,a1
+    move.l d0,d2
+    add.l #OFF_COUNT,d2
+    move.l d2,OFF_COUNTOP(a1)
+    move.l a3,OFF_ENTRYOP(a1)
+    move.l d3,OFF_ORIG(a1)
     move.l d0,$7c.w
     moveq.l #0,d0
     rts
@@ -84,3 +81,34 @@ start:
     rts
 execname:
     dc.b "exec.library",0
+    even
+;The template copied into the allocated stub. Three longwords are patched afterwards; the rest is position independent.
+;A saved mask of 7 means the edge arrived while the previous NMI was still being handled, since the CPU raises the mask to 7 when it takes one. Neither debugger lowers it all session, so this catches release bounce too.
+;btst and an absolute counter rather than a masked compare and PC-relative: the stub must reach the debugger with every register as the interrupted code left it.
+stub:
+    btst #0,(sp)
+    beq.b stubenter
+    btst #1,(sp)
+    beq.b stubenter
+    btst #2,(sp)
+    beq.b stubenter
+stubcountop:
+    addq.l #1,$deadbeef
+    rte
+stubenter:
+    move.l #$1f,-(sp)
+stubentryop:
+    jmp $deadbeef
+stubmagic:
+    dc.l MAGIC
+stuborig:
+    dc.l 0
+stubcount:
+    dc.l 0
+stubend:
+STUBSIZE equ stubend-stub
+OFF_COUNTOP equ stubcountop-stub+2
+OFF_ENTRYOP equ stubentryop-stub+2
+OFF_MAGIC equ stubmagic-stub
+OFF_ORIG equ stuborig-stub
+OFF_COUNT equ stubcount-stub

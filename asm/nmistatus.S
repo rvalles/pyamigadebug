@@ -4,6 +4,11 @@ _LVOCloseLibrary equ -414
 _LVOOutput equ -60
 _LVOWrite equ -48
 MAGIC equ $4E4D4921 ;NMI!
+;Stub layout, built by setnmi.S and bootblock_optdebug.S -- keep in step with theirs.
+OFF_ENTRY equ 34
+OFF_MAGIC equ 38
+OFF_ORIG equ 42
+OFF_COUNT equ 46
 KICKMASK equ $FFF80000 ;kickstart images are 512K and 512K-aligned, in ROM or soft-kicked into RAM
 LN_NAME equ 10
 start:
@@ -39,7 +44,7 @@ start:
     bsr writestr
     bra .done
 .notsad
-    cmp.l #MAGIC,12(a1) ;identify the stub by its own bytes, since it can be allocated anywhere including 32-bit fast RAM
+    cmp.l #MAGIC,OFF_MAGIC(a1) ;identify the stub by its own bytes, since it can be allocated anywhere including 32-bit fast RAM
     bne .notstub
     movea.l a1,a3 ;stub address, kept here since a1 is scratch across writestr's Write() call
     lea.l setmsg(pc),a2
@@ -48,12 +53,17 @@ start:
     lea.l targetmsg(pc),a2
     move.l #targetmsglen,d3
     bsr writestr
-    move.l 8(a3),d0
+    move.l OFF_ENTRY(a3),d0
     bsr printhex
     lea.l origmsg(pc),a2
     move.l #origmsglen,d3
     bsr writestr
-    move.l 16(a3),d0
+    move.l OFF_ORIG(a3),d0
+    bsr printhex
+    lea.l countmsg(pc),a2
+    move.l #countmsglen,d3
+    bsr writestr
+    move.l OFF_COUNT(a3),d0
     bsr printhex
     bra .done
 .notstub
@@ -128,6 +138,9 @@ targetmsglen equ *-targetmsg
 origmsg:
     dc.b "  saved orig:  "
 origmsglen equ *-origmsg
+countmsg:
+    dc.b "  bounces:     "
+countmsglen equ *-countmsg
     even
 hexbuf:
     ds.b 9

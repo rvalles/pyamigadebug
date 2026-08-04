@@ -1,20 +1,19 @@
-;Restores the level-7 (NMI) autovector to whatever it was before setnmi ran, for
-;either of the two things setnmi can install.
-;ROM-Wack kickstarts: the vector points at a setnmi-built stub, identified by the
-;MAGIC signature just past its code. The original vector was saved inside it, so
-;put that back and free the stub.
-;SAD kickstarts: the vector points straight at SAD's own NMI entry in ROM and
-;nothing was allocated. The default is the do-nothing RTE two bytes earlier, so
-;check that is really what sits there and point the vector back at it.
+;Restores the level-7 (NMI) autovector to whatever it was before setnmi ran, for either of the two things setnmi can install.
+;ROM-Wack kickstarts: the vector points at a setnmi-built stub, identified by the MAGIC just past its code, and the original vector was saved inside it, so put that back and free the stub.
+;SAD kickstarts: the vector points straight at SAD's own NMI entry in ROM and nothing was allocated, the default being the do-nothing RTE two bytes earlier, so check that is really what sits there and point the vector back at it.
 ;Anything else is left untouched.
 _LVOFreeMem equ -210
 MAGIC equ $4E4D4921 ;NMI!
+;Stub layout, built by setnmi.S and bootblock_optdebug.S -- keep in step with theirs.
+STUBSIZE equ 50
+OFF_MAGIC equ 38
+OFF_ORIG equ 42
 start:
     movea.l $4,a6
     move.l $7c,d0
     beq.b .notset
     movea.l d0,a1
-    cmp.l #MAGIC,12(a1)
+    cmp.l #MAGIC,OFF_MAGIC(a1)
     beq.b .wackstub
     cmp.l #$2f3c5341,(a1)
     bne.b .notset
@@ -27,9 +26,9 @@ start:
     moveq.l #0,d0
     rts
 .wackstub
-    move.l 16(a1),d1
+    move.l OFF_ORIG(a1),d1
     move.l d1,$7c.w
-    move.l #20,d0
+    move.l #STUBSIZE,d0
     jsr _LVOFreeMem(a6)
     moveq.l #0,d0
     rts
