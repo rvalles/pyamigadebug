@@ -5,6 +5,7 @@ import threading
 from DosLibrary import DosLibrary
 from DosUtils import DosUtils
 from FloppyXferIO import FloppyXferIO
+from AmigaDebugger import DebuggerLinkError
 class FloppyFrame(wx.Frame):
     tracksize = 512 * 11
     def __init__(self):
@@ -152,6 +153,7 @@ class FloppyFrame(wx.Frame):
             self.m_adfsourcemsg.Show()
             self.m_verify.Show()
             self.m_verify.Enable(True)
+            self.m_verify.EnableItem(0, True)
             self.m_verify.EnableItem(2, True)
             self.m_verify.SetSelection(2)
         elif mode == 1:
@@ -161,6 +163,8 @@ class FloppyFrame(wx.Frame):
             self.m_adftargetmsg.Show()
             self.m_verify.Show()
             self.m_verify.Enable(True)
+            #Reading always verifies, so "None" is not offered: producing a bad dump quietly is not something this should be able to do.
+            self.m_verify.EnableItem(0, False)
             self.m_verify.EnableItem(2, False)
             self.m_verify.SetSelection(1)
             self.Layout() #FIXME: Workaround for terrible behaviour
@@ -184,6 +188,7 @@ class FloppyFrame(wx.Frame):
         mode = self.m_mode.GetSelection()
         self.m_verify.Enable(enable)
         if enable and mode == 1:
+            self.m_verify.EnableItem(0, False)
             self.m_verify.EnableItem(2, False)
         self.m_drive.Enable(enable)
         if enable:
@@ -365,7 +370,7 @@ class FloppyFrame(wx.Frame):
             wx.CallAfter(self.Adf2Disk, drive, adf, verify)
         elif mode == 1: #Disk2Adf
             adf = self.m_adftarget.GetPath()
-            wx.CallAfter(self.Disk2Adf, drive, adf, verify)
+            wx.CallAfter(self.Disk2Adf, drive, adf)
         elif mode == 2: #Compare
             adf = self.m_adfsource.GetPath()
             wx.CallAfter(self.CompareDiskAdf, drive, adf)
@@ -401,7 +406,23 @@ class FloppyFrame(wx.Frame):
         print(f'Adf2Disk verify:{verify}, drive#{drive}, file:{adf} start.')
         threading.Thread(target=self.Adf2DiskWorker, args=(drive, diskdump, verify)).start()
     #Verify 0:None/1:CRCxfer/2:CRCread/3:BothPointless.
+    def XferFailed(self, e):
+        #Every fxio call can raise now that the link is bounded, and a worker thread dying on one would leave the GUI mid-run with no way back.
+        print(f"\nTRANSFER FAILED: {e}")
+        wx.CallAfter(self.UpdateStatus, "XferError.")
+        try:
+            self.fxio.motoroff()
+        except (BufferError, DebuggerLinkError):
+            pass
+        wx.CallAfter(self.Stop)
+        return
     def Adf2DiskWorker(self, drive, diskdump, verify):
+        try:
+            self._adf2disk(drive, diskdump, verify)
+        except (BufferError, DebuggerLinkError) as e:
+            self.XferFailed(e)
+        return
+    def _adf2disk(self, drive, diskdump, verify):
         wx.CallAfter(self.UpdateProgressRange, 159)
         self.fxio.setioreq(self.getioreq(drive))
         for track in range(0, 160):
@@ -414,17 +435,11 @@ class FloppyFrame(wx.Frame):
             endpos = startpos + self.tracksize
             trackdump = diskdump[startpos:endpos]
             self.fxio.settrack(track)
-            self.fxio.sendbuffer(trackdump)
             if verify % 2:
                 wx.CallAfter(self.UpdateStatus, "CRC")
-                amigacrc = self.fxio.callusr()
-                wx.CallAfter(self.UpdateCrc, amigacrc)
-                if amigacrc != self.snip.keysum(trackdump):
-                    wx.CallAfter(self.UpdateStatus, "XFerCRCErr.")
-                    print("\nXFER CRC ERROR.")
-                    self.fxio.motoroff()
-                    wx.CallAfter(self.Stop)
-                    return
+            self.fxio.sendbuffer(trackdump, verify=verify % 2)
+            if verify % 2:
+                wx.CallAfter(self.UpdateCrc, self.fxio.lastcrc)
             if self.abort.is_set():
                 wx.CallAfter(self.UpdateStatus, "UserStop.")
                 print("\nUser stopped.")
@@ -505,6 +520,12 @@ class FloppyFrame(wx.Frame):
         print(f'CompareDiskAdf drive#{drive}, file:{adf} start.')
         threading.Thread(target=self.CompareDiskAdfWorker, args=(drive, diskdump)).start()
     def CompareDiskAdfWorker(self, drive, diskdump):
+        try:
+            self._comparediskadf(drive, diskdump)
+        except (BufferError, DebuggerLinkError) as e:
+            self.XferFailed(e)
+        return
+    def _comparediskadf(self, drive, diskdump):
         wx.CallAfter(self.UpdateProgressRange, 159)
         self.fxio.setioreq(self.getioreq(drive))
         for track in range(0, 160):
@@ -553,7 +574,7 @@ class FloppyFrame(wx.Frame):
         wx.CallAfter(self.UpdateStatus, "Match.")
         wx.CallAfter(self.Stop)
         return
-    def Disk2Adf(self, drive, adf, verify):
+    def Disk2Adf(self, drive, adf):
         if not adf:
             wx.CallAfter(self.UpdateStatus, "File?")
             print("No target file selected.")
@@ -585,10 +606,16 @@ class FloppyFrame(wx.Frame):
                 print("Target directory does not exist.")
                 wx.CallAfter(self.Stop)
                 return
-        print(f'Disk2Adf verify:{verify}, drive#{drive}, file:{adf} start.')
-        threading.Thread(target=self.Disk2AdfWorker, args=(drive, adf, verify)).start()
+        print(f'Disk2Adf drive#{drive}, file:{adf} start.')
+        threading.Thread(target=self.Disk2AdfWorker, args=(drive, adf)).start()
         return
-    def Disk2AdfWorker(self, drive, adf, verify):
+    def Disk2AdfWorker(self, drive, adf):
+        try:
+            self._disk2adf(drive, adf)
+        except (BufferError, DebuggerLinkError) as e:
+            self.XferFailed(e)
+        return
+    def _disk2adf(self, drive, adf):
         wx.CallAfter(self.UpdateProgressRange, 159)
         diskdump = bytearray()
         self.fxio.setioreq(self.getioreq(drive))
@@ -632,16 +659,7 @@ class FloppyFrame(wx.Frame):
                 return
             wx.CallAfter(self.UpdateTrack, cyl, side, "Xfer")
             trackdump = self.fxio.recvbuffer()
-            if verify:
-                wx.CallAfter(self.UpdateStatus, "CRC")
-                amigacrc = self.fxio.callusr()
-                wx.CallAfter(self.UpdateCrc, amigacrc)
-                if amigacrc != self.snip.keysum(trackdump):
-                    wx.CallAfter(self.UpdateStatus, "XFerCRCErr.")
-                    print("\nXFER CRC ERROR.")
-                    self.fxio.motoroff()
-                    wx.CallAfter(self.Stop)
-                    return
+            wx.CallAfter(self.UpdateCrc, self.fxio.lastcrc)
             diskdump += trackdump
         wx.CallAfter(self.UpdateTrack, 0, 0, "Seek")
         self.fxio.settrack(0)

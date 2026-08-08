@@ -70,11 +70,8 @@ class FloppyXferUtils(object):
             if ioerr:
                 print(f"DISK IO ERROR. {hex(ioerr)}")
                 raise BufferError()
-            trackdump = self.fxio.recvbuffer()
-            if self.fxio.callusr() != self.snip.keysum(trackdump):
-                print(f"XFER CHECKSUM ERROR.")
-                raise BufferError()
-            diskdump += trackdump
+            #recvbuffer verifies and retries itself, so a check here would only cost a second Amiga-side CRC pass.
+            diskdump += self.fxio.recvbuffer()
         print("Done    ")
         self.fxio.motoroff()
         return bytes(diskdump)
@@ -89,11 +86,7 @@ class FloppyXferUtils(object):
             endpos = startpos+self.tracksize
             trackdump = diskdump[startpos:endpos]
             self.fxio.settrack(track)
-            self.fxio.sendbuffer(trackdump)
-            if verify%2:
-                if self.fxio.callusr() != self.snip.keysum(trackdump):
-                    print("VERIFY CRC ERROR.")
-                    raise BufferError()
+            self.fxio.sendbuffer(trackdump, verify=verify % 2)
             ioerr = self.fxio.trackformat()
             if ioerr:
                 print(f"WRITE IO ERROR. {hex(ioerr)}")
