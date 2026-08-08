@@ -4,7 +4,6 @@ import wx
 import threading
 import struct
 from TrackdiskDevice import TrackdiskDevice
-from FloppyUtils import FloppyUtils
 class BootblockFrame(wx.Frame):
     tracksize = 512 * 11
     def __init__(self):
