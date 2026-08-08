@@ -1,5 +1,6 @@
 import shelve
 import pathlib
+from AmigaDebugger import DebuggerLinkError
 from Crc import Crc
 class AmigaSnippets(object):
     def __init__(self, **kwargs):
@@ -17,6 +18,8 @@ class AmigaSnippets(object):
         self.serial = False
         if "serial" in kwargs:
             self.serial = kwargs["serial"]
+        #Matches FloppyFrame.disk2adfmaxretries: a bad dongle usually gets the same transfer through on the next attempt.
+        self.retries = kwargs["retries"] if "retries" in kwargs else 5
         if self.dbpath:
             self.snips = shelve.open(self.dbpath)
         else:
@@ -148,20 +151,30 @@ class AmigaSnippets(object):
             else:
                 print(f'snip getaddrstr() @ {hex(addr)} len {len(strdata)}.')
         return addr
+    def _endsnippet(self):
+        #memsend and memrecv both end waiting for one more character, so F finishes either, and the port must be back at the debugger's rate or the session is unreachable.
+        self.serial.baudrate = self.amiga.baudrate
+        self.serial.write(b"F")
+        self.serial.flush()
+        self.amiga.sync()
+        return
     def _readmem(self, addr, size):
         ser = self.serial
         if self.debug:
             print(f"snip readmem: addr: {hex(addr)} size: {hex(size)}")
         serper = self.readmemserper | (self.amiga.serper << 16)
         self.amiga.callargs(addr=self.memsend, a0=addr, d0=size, d1=serper)
-        ser.baudrate = self.readmembaudrate
-        ser.write(b"S")
-        ser.flush()
-        data = ser.read(size)
-        ser.baudrate = self.amiga.baudrate
-        ser.write(b"F")
-        ser.flush()
-        self.amiga.sync()
+        resting = ser.timeout
+        try:
+            ser.baudrate = self.readmembaudrate
+            #Bound the read before the transfer starts: memsend blasts with no flow control, so a reconfigure once it is under way drops bytes off the end.
+            self.amiga._settimeout(self.amiga.iotimeout)
+            ser.write(b"S")
+            ser.flush()
+            data = self.amiga._read(size, "data", who="memsend")
+        finally:
+            self.amiga._settimeout(resting)
+            self._endsnippet()
         return data
     def readmem(self, addr, size):
         if size == 0:
@@ -170,32 +183,50 @@ class AmigaSnippets(object):
             return self.amiga._readmem(addr, size)
         return self._readmem(addr, size)
     def verifiedreadmem(self, addr, size):
-        data = self.amiga.readmem(addr, size)
-        if self.amigakeysum(addr, size) != self.keysum(data):
-            raise BufferError("CRC doesn't match after transfer.")
-        return data
+        #A mismatch or a stall is worth another go rather than an immediate failure, which is the whole point over bad wiring.
+        for attempt in range(self.retries):
+            try:
+                data = self.amiga.readmem(addr, size)
+                if self.amigakeysum(addr, size) == self.keysum(data):
+                    return data
+                problem = "CRC mismatch"
+            except DebuggerLinkError as e:
+                problem = str(e)
+            print(f"verifiedreadmem {hex(addr)}+{hex(size)}: {problem} (attempt {attempt + 1} of {self.retries})")
+        raise BufferError(f"CRC doesn't match after transfer, {self.retries} attempts reading {hex(size)} at {hex(addr)}.")
     def _writemem(self, addr, data):
         ser = self.serial
         if self.debug:
             print(f"snip writemem: addr: {hex(addr)} size: {hex(len(data))}")
         serper = self.writememserper | (self.amiga.serper << 16)
         self.amiga.callargs(addr=self.memrecv, a0=addr, d0=len(data), d1=serper)
-        #ser.stopbits = 1
-        ser.baudrate = self.writemembaudrate
-        ser.write(b"S")
-        ser.flush()
-        while ser.read(1) != b'S':
-            print("W", end='')
-            pass
-        ser.write(data)
-        ser.flush()
-        while ser.read(1) != b'A':
-            print("W", end='')
-            pass
-        ser.baudrate = self.amiga.baudrate
-        ser.write(b"F")
-        ser.flush()
-        self.amiga.sync()
+        resting = ser.timeout
+        try:
+            ser.baudrate = self.writemembaudrate
+            self.amiga._settimeout(self.amiga.iotimeout)
+            #memrecv answers S once ready to store, so a lost prompt only means it is still waiting and pinging again costs nothing.
+            for attempt in range(self.retries):
+                ser.write(b"S")
+                ser.flush()
+                try:
+                    self.amiga._readuntil(b'S', "ready", who="memrecv")
+                    break
+                except DebuggerLinkError:
+                    continue
+            else:
+                raise DebuggerLinkError(f"memrecv never answered S in {self.retries} tries.")
+            ser.write(data)
+            ser.flush()
+            try:
+                self.amiga._readuntil(b'A', "acknowledge", who="memrecv")
+            except DebuggerLinkError:
+                #Still counting down in its store loop, so feed it: it stops storing at zero, so this cannot overrun, and what lands goes in the buffer we are about to rewrite.
+                ser.write(bytes(len(data)))
+                ser.flush()
+                self.amiga._readuntil(b'A', "acknowledge after refilling", who="memrecv")
+        finally:
+            self.amiga._settimeout(resting)
+            self._endsnippet()
         return
     def writemem(self, addr, data):
         size = len(data)
@@ -205,10 +236,16 @@ class AmigaSnippets(object):
             return self.amiga._writemem(addr, data)
         return self._writemem(addr, data)
     def verifiedwritemem(self, addr, data):
-        self.amiga.writemem(addr, data)
-        if self.amigakeysum(addr, len(data)) != self.keysum(data):
-            raise BufferError("CRC doesn't match after transfer.")
-        return
+        for attempt in range(self.retries):
+            try:
+                self.amiga.writemem(addr, data)
+                if self.amigakeysum(addr, len(data)) == self.keysum(data):
+                    return
+                problem = "CRC mismatch"
+            except DebuggerLinkError as e:
+                problem = str(e)
+            print(f"verifiedwritemem {hex(addr)}+{hex(len(data))}: {problem} (attempt {attempt + 1} of {self.retries})")
+        raise BufferError(f"CRC doesn't match after transfer, {self.retries} attempts writing {hex(len(data))} at {hex(addr)}.")
     def freeall(self):
         self.amiga.execdebug = self.amiga.peek32(0x4) - 114
         for (addr, size) in self.snips.values():
