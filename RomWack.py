@@ -1,13 +1,17 @@
 #import sys
 from AmigaDebugger import AmigaDebugger, DebuggerLinkError
 import re
-import time
 import struct
 class RomWack(AmigaDebugger):
     #ROM-Wack restores the opcode, backs the PC over the trap and frees the slot before the prompt.
     autoclears = True
-    #The ROM has 16 slots; one is kept back for task #23's return pad.
-    maxbreaks = 15
+    maxbreaks = 16
+    CALLPADCAUSE = 0x2F
+    #Context frame offsets: PC and SR are the copies the exit path feeds its RTE, +$16 is the movem area it reloads D0-D7/A0-A6 from.
+    FRAME_PC = 0x00
+    FRAME_SR = 0x04
+    FRAME_USP = 0x06
+    FRAME_REGS = 0x16
     #The private area holds the context frame pointer at +$84 on 34.5 and +$86 on 37.175. Probe both and let the match identify the ROM, which needs no version table.
     WACKBASE = 0x200
     FRAMEPTROFFSETS = (0x84, 0x86)
@@ -37,10 +41,11 @@ class RomWack(AmigaDebugger):
         self.serial.baudrate = self.baudrate
         self.needsync = False
         self.frameptroff = None
+        self._ssp = None
         self.sync()
         self.execbase = self.peek32(0x4)
         self.execdebug = self.execbase - 114
-        self.checkcallframe()
+        self._snapshot()
         return
     def _ready(self):
         #RawPutChar keeps only XOFF and DEL of what it polls while printing, so a command issued before the re-entry banner is out gets swallowed. sync() is the only proof the line editor is listening.
@@ -89,6 +94,7 @@ class RomWack(AmigaDebugger):
         machinestate["d"] = [int(x, 16) for x in self._matchregs(self.regsre2, "DR").group(1).split(' ')[1:]]
         machinestate["a"] = [int(x, 16) for x in self._matchregs(self.regsre3, "AR").group(1).split(' ')[1:]]
         self._readline("regs SF")
+        self._ssp = machinestate["ssp"]
         return machinestate
     def peek16(self, addr):
         self._ready()
@@ -269,35 +275,24 @@ class RomWack(AmigaDebugger):
         self._readline("go address echo")
         self.serial.write(b'go\r')
         self._readuntil(b'o', "go echo")
-        #Whatever runs now re-enters through Debug() and prints an unread banner and register dump, and anything sent before that is out gets eaten, so owe a sync.
+        #Whatever runs now re-enters printing an unread banner and register dump, and anything sent before that is out gets eaten, so owe a sync.
         self.needsync = True
+        self._ssp = None
         return
-    def __call(self, addr):
-        if self.debug:
-            print(f"RomWack calling {hex(addr)}.")
-        sp = self.getreg("sp") - self.CALLFRAMESIZE
-        self.setreg("sp", sp)
-        self._writemem(sp, self._callframe(sp))
-        self.go(addr)
-        return
-    def call(self, addr):
-        self.__call(addr)
-        return
-    def calltime(self, addr):
-        self.__call(addr)
-        start = time.monotonic()
-        print(f'Call start: {start}s')
-        while not self.serial.in_waiting:
-            pass
-        end = time.monotonic()
-        print(f'Call end: {end}s\ndiff {end-start}s')
-        return
-    def resume(self):
+    def _resume(self):
         self._ready()
         self.serial.write(b'resume\r')
         self._read(6, "resume echo")
         #A resume that lands back in the debugger, on a nested entry or a breakpoint, leaves the same unread banner behind as a call does.
         self.needsync = True
+        self._ssp = None
+        return
+    def _writecontext(self, ctx):
+        base = self._framebase()
+        self._writemem(base + self.FRAME_REGS, struct.pack(">15I", *ctx["d"], *ctx["a"]))
+        self.poke32(base + self.FRAME_USP, ctx["usp"])
+        self.poke32(base + self.FRAME_PC, ctx["pc"])
+        self.poke16(base + self.FRAME_SR, ctx["sr"])
         return
     def reboot(self):
         self._ready()
@@ -308,7 +303,8 @@ class RomWack(AmigaDebugger):
         #regs' SSP is the context frame's +$0A, which points at the exception frame's SR word, so the
         #frame starts $56 earlier. The exit path copies frame+$00 and frame+$04 into the RTE slots,
         #which makes them the only writable PC and SR.
-        ssp = self.getmachinestate()["ssp"]
+        #The frame only moves when the machine re-enters, so reuse the ssp a stop has already read rather than paying a register dump per poke.
+        ssp = self._ssp if self._ssp is not None else self.getmachinestate()["ssp"]
         base = ssp - 0x56
         if base & 1:
             raise ValueError(f"Refusing to touch the context frame: base {hex(base)} from ssp {hex(ssp)} is odd.")
@@ -355,7 +351,13 @@ class RomWack(AmigaDebugger):
         self._ready()
         self.serial.write(b'\t')
         self.serial.flush()
+        self._ssp = None
         self._waitstop(timeout)
+        return
+    def _waitcall(self):
+        #A call is over once the line editor answers, which sync() establishes by pinging.
+        #Scanning for the entry banner instead hangs whenever a stalled snippet's recovery has already consumed it.
+        self.sync()
         return
     def _waitstop(self, timeout=None):
         #Waiting for the machine to re-enter, not for a reply, so a timeout of None genuinely means as long as the called code runs.

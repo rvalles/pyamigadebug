@@ -45,7 +45,7 @@ class FloppyXferIO(object):
         self.lastcrc = None
         ser = self.serial
         serper = self.snip.serper | (self.amiga.serper << 16)
-        self.amiga.callargs(addr=self.floppyxfer, d0=serper)
+        self.amiga.callargs(addr=self.floppyxfer, d0=serper, wait=False)
         ser.baudrate = self.snip.baudrate
         #Bound the session up front rather than per call, since cmdsendbuffer starts blasting the instant its command byte lands.
         self.resting = ser.timeout
@@ -82,7 +82,7 @@ class FloppyXferIO(object):
             self.serial.baudrate = self.amiga.baudrate
             self.serial.write(b"F")
             self.serial.flush()
-            self.amiga.sync()
+            self.amiga.endcall()
         return
     def nop(self):
         self.serial.write(struct.pack(">B", self.FX_NOP))

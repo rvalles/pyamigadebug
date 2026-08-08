@@ -1,10 +1,9 @@
 from AmigaDebugger import AmigaDebugger, DebuggerLinkError
 import time
 import struct
-import traceback
 class SAD(AmigaDebugger):
-    #Four more than the base: exec v39+'s Debug() consumes a longword of user stack, see call().
-    CALLFRAMESIZE = 20
+    #Every entry stub reports $3F, our borrowed TRAP #15 included.
+    CALLPADCAUSE = 0x3F
     sadcmdbook = [("ALLOCATE_MEMORY", 0x0A),
                 ("CALL_ADDRESS", 0x07),
                 ("FREE_MEMORY", 0x0B),
@@ -53,6 +52,7 @@ class SAD(AmigaDebugger):
         self.writemem = self._writemem
         self.entry = None
         self._oldtrap15 = None
+        self._sadstub = None
         self.serper = 372
         self.baudrate = 9600
         self.serial.baudrate = self.baudrate
@@ -69,8 +69,8 @@ class SAD(AmigaDebugger):
         self.sadreply = {name: struct.pack(">B", value) for (name, value) in self.sadcmdbook}
         self.execbase = self.peek32(0x4)
         self.execdebug = self.execbase - 114
-        self.checkcallframe()
         self._ctxframe = self._get_context_frame()
+        self._snapshot()
         return
     def _sync(self, timeout=None):
         #Scanning rather than framed, so only for joining mid-flight: attach, a re-entry owed by resume(), and _waitstop(). Everything else uses _banner().
@@ -179,17 +179,7 @@ class SAD(AmigaDebugger):
             return
         self._cmd('NOP')
         return
-    def _jsr(self, addr):
-        self._flush()
-        if self.debug:
-            print(f"Calling {hex(addr)}.")
-        self.serial.write(b'\xAF' + self.sadcmd['CALL_ADDRESS'] + struct.pack(">I", addr))
-        self.serial.flush()
-        #Acknowledge only: the handler jsrs from inside itself, so no status and no banner until it returns.
-        self._expect(b'\x00' + self.sadreply['CALL_ADDRESS'], "CALL_ADDRESS acknowledge")
-        self.needsync = True
-        return
-    def resume(self):
+    def _resume(self):
         self._flush()
         self.serial.write(b'\xAF' + self.sadcmd['RETURN_TO_SYSTEM'] + b'\0\0\0\0')
         self.serial.flush()
@@ -207,18 +197,14 @@ class SAD(AmigaDebugger):
     def go(self, addr):
         ctx = self._ctxframe
         self.poke32(ctx + self.SAD_PC, addr)
-        self.resume()
+        self._resume()
         return
-    def call(self, addr):
-        if self.debug:
-            print(f"SAD Calling {hex(addr)}.")
-        #v39+'s Debug() takes the longword above the caller's stack as the PC its RTE will use, so without a spare one it eats the real return address and USP climbs 4 bytes a call.
-        #Feed it the PC the frame already had and the call is transparent.
-        resumepc = self.getreg("pc")
-        sp = self.getreg("sp") - self.CALLFRAMESIZE
-        self.setreg("sp", sp)
-        self._writemem(sp, self._callframe(sp) + struct.pack(">I", resumepc))
-        self.go(addr)
+    def _writecontext(self, ctx):
+        frame = self._ctxframe
+        #USP, D0-D7 and A0-A6 are contiguous and stop exactly at the magic longword, which is also the command loop's keep-running flag.
+        self._writemem(frame + self.SAD_USP, struct.pack(">16I", ctx["usp"], *ctx["d"], *ctx["a"]))
+        self.poke16(frame + self.SAD_SR, ctx["sr"])
+        self.poke32(frame + self.SAD_PC, ctx["pc"])
         return
     def _get_context_frame(self):
         addr = struct.unpack(">I", self._cmd('GET_CONTEXT_FRAME', datalen=4))[0]
@@ -285,17 +271,36 @@ class SAD(AmigaDebugger):
         return struct.unpack(">I", self._cmd('TURN_OFF_SINGLE', struct.pack(">I", oldvec), 4))[0]
     def _stubaddr(self):
         #SAD has no breakpoint command, so we borrow the entry stub it installs on the trace vector.
-        vbr = self._vbr()
-        oldvec = self._turnonsingle()
-        stub = self.peek32(vbr + self.VEC_TRACE)
-        self._turnoffsingle(oldvec)
-        return stub
-    def _armbreak(self, addr):
-        if self._oldtrap15 is None:
+        if self._sadstub is None:
             vbr = self._vbr()
-            self._oldtrap15 = self.peek32(vbr + self.VEC_TRAP15)
-            #Every TRAP #15 in the machine enters SAD while this is hooked, not just ours.
-            self.poke32(vbr + self.VEC_TRAP15, self._stubaddr())
+            oldvec = self._turnonsingle()
+            self._sadstub = self.peek32(vbr + self.VEC_TRACE)
+            self._turnoffsingle(oldvec)
+        return self._sadstub
+    def _trap15hook(self):
+        if self._oldtrap15 is not None:
+            return
+        vbr = self._vbr()
+        self._oldtrap15 = self.peek32(vbr + self.VEC_TRAP15)
+        #Every TRAP #15 in the machine enters SAD while this is hooked, not just ours.
+        self.poke32(vbr + self.VEC_TRAP15, self._stubaddr())
+        return
+    def _trap15unhook(self):
+        if self._oldtrap15 is None:
+            return
+        self.poke32(self._vbr() + self.VEC_TRAP15, self._oldtrap15)
+        self._oldtrap15 = None
+        return
+    def _callsetup(self):
+        self._trap15hook()
+        return
+    def _callteardown(self):
+        #Breakpoints and an in-flight call's return pad are both TRAP #15, so the vector only goes back when neither wants it.
+        if not self.breakpoints:
+            self._trap15unhook()
+        return
+    def _armbreak(self, addr):
+        self._trap15hook()
         saved = self.peek16(addr)
         self.poke16(addr, self.BREAKOPCODE)
         if self.peek16(addr) != self.BREAKOPCODE:
@@ -308,16 +313,17 @@ class SAD(AmigaDebugger):
         self.poke16(addr, saved)
         return
     def _breakteardown(self):
-        if self._oldtrap15 is None:
-            return
-        self.poke32(self._vbr() + self.VEC_TRAP15, self._oldtrap15)
-        self._oldtrap15 = None
+        if self._callpad is None:
+            self._trap15unhook()
         return
     def _stepraw(self, timeout=None):
         oldvec = self._turnonsingle()
-        self.resume()
+        self._resume()
         self._waitstop(timeout)
         self._turnoffsingle(oldvec)
+        return
+    def _waitcall(self):
+        self._waitstop()
         return
     def _waitstop(self, timeout=None):
         #Waiting for the machine to re-enter, not for a reply, so iotimeout has no business here.

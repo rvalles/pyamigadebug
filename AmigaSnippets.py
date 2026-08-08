@@ -156,14 +156,14 @@ class AmigaSnippets(object):
         self.serial.baudrate = self.amiga.baudrate
         self.serial.write(b"F")
         self.serial.flush()
-        self.amiga.sync()
+        self.amiga.endcall()
         return
     def _readmem(self, addr, size):
         ser = self.serial
         if self.debug:
             print(f"snip readmem: addr: {hex(addr)} size: {hex(size)}")
         serper = self.readmemserper | (self.amiga.serper << 16)
-        self.amiga.callargs(addr=self.memsend, a0=addr, d0=size, d1=serper)
+        self.amiga.callargs(addr=self.memsend, a0=addr, d0=size, d1=serper, wait=False)
         resting = ser.timeout
         try:
             ser.baudrate = self.readmembaudrate
@@ -199,7 +199,7 @@ class AmigaSnippets(object):
         if self.debug:
             print(f"snip writemem: addr: {hex(addr)} size: {hex(len(data))}")
         serper = self.writememserper | (self.amiga.serper << 16)
-        self.amiga.callargs(addr=self.memrecv, a0=addr, d0=len(data), d1=serper)
+        self.amiga.callargs(addr=self.memrecv, a0=addr, d0=len(data), d1=serper, wait=False)
         resting = ser.timeout
         try:
             ser.baudrate = self.writemembaudrate

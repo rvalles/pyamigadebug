@@ -69,8 +69,7 @@ class AmigaXfer(wx.App):
             self.execlib.Enable()
             if self.amiga.debugger == "SAD":
                 self.execlib.exitdebugloop()
-            self.amiga.setreg("d0", 0)
-            self.amiga.resume()
+            self.amiga.resume(d0=0)
             wx.Exit()
         elif choice == "exitreset":
             print(f"Exit method: {choice}.")

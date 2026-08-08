@@ -393,9 +393,10 @@ class ExecLibrary(Library):
         self.amiga.poke32(debugloopaddr+debugloopsize-8, oldpc)
         self.amiga.poke32(debugloopaddr+debugloopsize-12, oldsp)
         print(f"Saved sp: {hex(oldsp)}, pc: {hex(oldpc)}.")
-        self.amiga.setreg("pc", debugloopaddr)
-        self.amiga.resume()
-        self.amiga.sync()
+        #go(), not resume(): the machine is being redirected into the loop, not handed back to the context resume() restores.
+        #waitstop() rather than sync(), so the loop's own Debug() entry becomes the context calls build their pads on.
+        self.amiga.go(debugloopaddr)
+        self.amiga.waitstop()
         return
     def exitdebugloop(self):
         if self.amiga.debugger != "SAD":
@@ -415,4 +416,6 @@ class ExecLibrary(Library):
         self.FreeMem(debugloopaddr, debugloopsize)
         self.amiga.setreg("pc", oldpc)
         self.amiga.setreg("sp", oldsp)
+        #Re-read what was just written, or resume() would restore the loop's context over it.
+        self.amiga._snapshot()
         return

@@ -1,26 +1,29 @@
 import struct
+import time
 class DebuggerLinkError(RuntimeError):
     #The link stalled mid-reply, or a reply did not match framing that was known in advance.
+    pass
+class DebuggerCallError(RuntimeError):
+    #A call did not come back through its own return pad, so the machine is not where the caller thinks it is.
     pass
 class AmigaDebugger(object):
     #A halted debugger answers in milliseconds or never, and this bounds the gap between bytes rather than the whole read, so no size-aware budget is needed.
     iotimeout = 5.0
     BREAKOPCODE = 0x4E4F
-    #Fake return address plus the 12-byte stub it points at, see _callframe().
-    CALLFRAMESIZE = 16
+    #Return address plus the TRAP #15 pair it points at, see startcall().
+    CALLPADSIZE = 8
+    #Cause the debugger reports when the return pad traps.
+    CALLPADCAUSE = None
     #True when the debugger itself restores the opcode and backs the PC up before we see the stop.
     autoclears = False
     maxbreaks = None
-    #Set by checkcallframe() when Debug() could not be verified: attaching still works, calling does not.
-    callframeerror = None
-    DEBUGANCHOR = b'\x2f\x0d\x4b\xfa' #move.l a5,-(sp) / lea d(pc),a5
-    DEBUGJMP = 0x4EEEFFE2 #jmp -30(a6), the form that leaves Supervisor's own return in place
-    DEBUGJSR = 0x4EAEFFE2 #jsr -30(a6), the form whose landing consumes a user-stack longword
     def __init__(self):
         self.readmem = self._fallbackreadmem
         self.writemem = self._fallbackwritemem
         self.readstr = self._fallbackreadstr
         self.breakpoints = {}
+        self.context = None
+        self._callpad = None
         return
     def _settimeout(self, value):
         #pyserial reconfigures the port on every assignment, and a reconfigure mid-transfer loses bytes: setting an already-current value cost 244 bytes of a 4096-byte read.
@@ -112,45 +115,71 @@ class AmigaDebugger(object):
         return False
     def regwidth(self, reg):
         return 2 if reg.lower() == "sr" else 4
-    def _callframe(self, sp):
-        #Debug() reaches supervisor mode through Supervisor(), which needs a6 = ExecBase, so the callee's rts lands on a stub that reloads it rather than requiring a callee to preserve it.
-        #Living on the user stack means nothing has to be allocated, and it drops its own bytes before jumping, so the stack ends where it started.
-        return struct.pack(">IIII", sp + 4, 0x2C780004, 0x4FEF000C, 0x4EEEFF8E) #movea.l $4,a6 / lea 12(sp),sp / jmp -114(a6)
-    def checkcallframe(self):
-        #A crashed machine is exactly when a debugger is most wanted, and peeks still work when Debug() does not, so record the verdict and let callargs() refuse rather than blocking the attach.
-        try:
-            self._checkcallframe()
-            self.callframeerror = None
-        except RuntimeError as e:
-            self.callframeerror = str(e)
-            print(f"WARNING: {e}")
-            print("WARNING: attaching read-only; calls are refused until this is resolved.")
+    def _snapshot(self, state=None):
+        #The interrupted context, captured at attach and refreshed at every stop that is not a call return.
+        #resume() hands it back, and a call reads both its pad's stack and its restore values from here, so neither costs a round trip.
+        if state is None:
+            state = self.getmachinestate()
+        self.context = {"d": list(state["d"]), "a": list(state["a"]), "usp": state["usp"], "pc": state["pc"], "sr": state["sr"]}
         return
-    def _checkcallframe(self):
-        #CALLFRAMESIZE depends on what the running Debug() does to the user stack: v39 and v40 reach Supervisor() with a jsr whose landing eats the longword it pushed, every other version jmps and eats nothing.
-        #Read it off the running machine rather than trusting the version pairing, since an unrecognised Debug() would corrupt USP four bytes per call and guru with the PC wandering to zero.
-        if (lvo := self.peek16(self.execbase - 114)) != 0x4EF9:
-            raise RuntimeError(f"Debug() LVO is {lvo:04x}, not a jmp abs.l; cannot verify the call frame.")
-        debug = self.peek32(self.execbase - 112)
-        code = self.readmem(debug, 10)
-        if code[0:4] != self.DEBUGANCHOR:
-            raise RuntimeError(f"Debug() at {debug:08x} opens with {code[0:4].hex()}, not the expected {self.DEBUGANCHOR.hex()}.")
-        branch = struct.unpack(">I", code[6:10])[0]
-        land = debug + 4 + struct.unpack(">H", code[4:6])[0]
-        if branch == self.DEBUGJSR:
-            wanted, shape = 20, self.readmem(land, 10)[8:10] == b'\x58\x8d' #addq.l #4,a5
-        elif branch == self.DEBUGJMP:
-            wanted, shape = 16, self.readmem(land, 2) == b'\x4e\x6d' #move.l usp,a5
-        else:
-            raise RuntimeError(f"Debug() at {debug:08x} reaches Supervisor() with {branch:08x}, neither jmp nor jsr -30(a6).")
-        if not shape:
-            raise RuntimeError(f"Debug()'s landing at {land:08x} does not match its {'jsr' if wanted == 20 else 'jmp'} entry; refusing to call.")
-        if self.CALLFRAMESIZE != wanted:
-            raise RuntimeError(f"Debug() at {debug:08x} wants CALLFRAMESIZE {wanted}, {type(self).__name__} uses {self.CALLFRAMESIZE}.")
+    def restorecontext(self):
+        if self.context:
+            self._writecontext(self.context)
+        return
+    #RomWack owns the TRAP #15 vector already; SAD's has to be borrowed for the duration.
+    def _callsetup(self):
+        return
+    def _callteardown(self):
+        return
+    def startcall(self, addr):
+        #The pad is the callee's return address: its rts traps into the same entry a bus error uses, so no nested Debug() and no second session.
+        #Entered with sp below the pad, the callee pushes underneath it and cannot reach it.
+        if self.context is None:
+            self._snapshot()
+        sp = self.context["usp"] - self.CALLPADSIZE
+        if sp & 1:
+            raise DebuggerCallError(f"Refusing to call: stack pointer {hex(self.context['usp'])} is odd.")
+        self._callpad = sp + 4
+        self._callsetup()
+        self._writemem(sp, struct.pack(">IHH", self._callpad, self.BREAKOPCODE, self.BREAKOPCODE))
+        self.setreg("sp", sp)
+        #User mode on a stack we control is what makes this work from a supervisor entry; the mask stays the one the machine was frozen at.
+        self.setreg("sr", self.context["sr"] & 0x0700)
+        self.go(addr)
+        return
+    def endcall(self):
+        if self._callpad is None:
+            raise DebuggerCallError(f"{self.debugger}: endcall() with no call in flight.")
+        self._waitcall()
+        state = self.getmachinestate()
+        hit = state["pc"] if self.autoclears else state["pc"] - 2
+        if state["xcpt"] != self.CALLPADCAUSE or hit != self._callpad:
+            #A callee that crashed or a breakpoint that fired is the only evidence of itself, so do not restore over it.
+            raise DebuggerCallError(f"{self.debugger}: call did not return through its pad at {hex(self._callpad)}: xcpt {hex(state['xcpt'])}, pc {hex(state['pc'])}.")
+        self._callpad = None
+        self._callteardown()
+        self.setreg("pc", self.context["pc"])
+        self.setreg("sr", self.context["sr"])
+        self.setreg("sp", self.context["usp"])
+        return
+    def call(self, addr):
+        self.startcall(addr)
+        self.endcall()
+        return
+    def calltime(self, addr):
+        self.startcall(addr)
+        start = time.monotonic()
+        self.endcall()
+        print(f'Call took {time.monotonic()-start}s')
+        return
+    def resume(self, **regs):
+        #Overrides go on top of the restore, since the point of one is to differ from the context that was found.
+        self.restorecontext()
+        for (reg, value) in regs.items():
+            self.setreg(reg, value)
+        self._resume()
         return
     def callargs(self, **kwargs):
-        if self.callframeerror:
-            raise RuntimeError(f"Refusing to call: {self.callframeerror}")
         addr = kwargs["addr"]
         if "result" in kwargs:
             resultreg = kwargs["result"]
@@ -164,14 +193,16 @@ class AmigaDebugger(object):
             if not self.isreg(reg):
                 continue
             self.setreg(reg, value)
+        #A snippet that talks to the host over the same wire only returns once the host has finished with it, so waiting here would deadlock.
+        if "wait" in kwargs and not kwargs["wait"]:
+            self.startcall(addr)
+            return
         if timecall:
             self.calltime(addr)
         else:
             self.call(addr)
         if resultreg:
-            self.sync()
-            value = self.getreg(resultreg)
-            return value
+            return self.getreg(resultreg)
         return
     def libcall(self, **kwargs):
         if "a6" in kwargs or "addr" in kwargs:
@@ -246,6 +277,9 @@ class AmigaDebugger(object):
                 reason = "breakpoint"
             else:
                 reason = "debug"
+        #Our own return pad is not a breakpoint anyone set.
+        if self._callpad is not None and (pc if self.autoclears else pc - 2) == self._callpad:
+            return {"pc": self._callpad, "reason": "callreturn", "cause": cause, "sticky": None, "state": state}
         sticky = None
         if reason == "breakpoint":
             bpaddr = pc if self.autoclears else pc - 2
@@ -262,6 +296,10 @@ class AmigaDebugger(object):
                     del self.breakpoints[pc]
                     if not self.breakpoints:
                         self._breakteardown()
+        state["pc"] = pc
+        #A stop inside a call we started is not a new interrupted context: the one to restore is still the one the call was made from.
+        if self._callpad is None:
+            self._snapshot(state)
         return {"pc": pc, "reason": reason, "cause": cause, "sticky": sticky, "state": state}
     def _rearmpending(self):
         pc = self.getreg("pc")
@@ -282,7 +320,7 @@ class AmigaDebugger(object):
         return [self.step(timeout) for i in range(count)]
     def cont(self, timeout=None):
         self._rearmpending()
-        self.resume()
+        self._resume()
         self._waitstop(timeout)
         return self._stopped()
     def waitstop(self, timeout=None):
