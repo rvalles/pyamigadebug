@@ -206,14 +206,13 @@ cmdrecvbuffer:
     bne .loop
 .done
     bra mainloop
-trackclear:
+cmdtrackread:
+;The clear is inlined, not a shared subroutine: calling it as one kills the machine at the first CMD_READ, measured 2026-08-08 on a 68010 under 37.175, and nothing explains why yet. See task #48 before folding these two copies back together.
+    move.l a4,a1 ;ioreq
     move.w #CMD_CLEAR,io_Command(a1)
     move.b #0,io_Flags(a1)
     jsr _LVODoIO(a6)
-    rts
-cmdtrackread:
-    move.l a4,a1 ;ioreq
-    jsr trackclear
+    move.l a4,a1 ;a1 is scratch across a library call
     move.w #CMD_READ,io_Command(a1)
     move.b #0,io_Flags(a1)
     move.l a3,io_Data(a1)
@@ -223,8 +222,12 @@ cmdtrackread:
     move.l d0,io_Offset(a1)
     bra doio
 cmdtrackformat:
+;Inlined for the same reason as cmdtrackread.
     move.l a4,a1 ;ioreq
-    jsr trackclear
+    move.w #CMD_CLEAR,io_Command(a1)
+    move.b #0,io_Flags(a1)
+    jsr _LVODoIO(a6)
+    move.l a4,a1 ;a1 is scratch across a library call
     move.w #TD_FORMAT,io_Command(a1)
     move.b #0,io_Flags(a1)
     move.l a3,io_Data(a1)
