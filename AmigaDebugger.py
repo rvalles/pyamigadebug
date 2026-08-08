@@ -22,34 +22,40 @@ class AmigaDebugger(object):
         self.readstr = self._fallbackreadstr
         self.breakpoints = {}
         return
+    def _settimeout(self, value):
+        #pyserial reconfigures the port on every assignment, and a reconfigure mid-transfer loses bytes: setting an already-current value cost 244 bytes of a 4096-byte read.
+        if self.serial.timeout != value:
+            self.serial.timeout = value
+        return
     def _bounded(self, timeout=None):
         #Save and restore rather than leave a resting timeout: AmigaSnippets and FloppyXferIO share the port and read whole buffers expecting a blocking read.
         old = self.serial.timeout
-        self.serial.timeout = self.iotimeout if timeout is None else timeout
+        self._settimeout(self.iotimeout if timeout is None else timeout)
         return old
-    def _read(self, n, what, timeout=None):
+    def _read(self, n, what, timeout=None, who=None):
         old = self._bounded(timeout)
         buf = b''
         try:
             while len(buf) < n:
                 chunk = self.serial.read(n - len(buf))
                 if not chunk:
-                    raise DebuggerLinkError(f"{self.debugger}: link stalled {len(buf)} of {n} bytes into {what}: {buf!r}")
+                    raise DebuggerLinkError(f"{who or self.debugger}: link stalled {len(buf)} of {n} bytes into {what}, ending {buf[-16:]!r}")
                 buf += chunk
         finally:
-            self.serial.timeout = old
+            self._settimeout(old)
         return buf
-    def _readuntil(self, marker, what, timeout=None):
+    def _readuntil(self, marker, what, timeout=None, who=None):
+        #who names whatever is actually talking, since a running snippet leaves the debugger out of the picture entirely.
         old = self._bounded(timeout)
         buf = b''
         try:
             while not buf.endswith(marker):
                 c = self.serial.read(1)
                 if not c:
-                    raise DebuggerLinkError(f"{self.debugger}: link stalled waiting for {marker!r} in {what}, got {buf!r}")
+                    raise DebuggerLinkError(f"{who or self.debugger}: link stalled waiting for {marker!r} in {what} after {len(buf)} bytes, ending {buf[-16:]!r}")
                 buf += c
         finally:
-            self.serial.timeout = old
+            self._settimeout(old)
         return buf
     def _readline(self, what, timeout=None):
         return self._readuntil(b'\n', what, timeout)
@@ -67,7 +73,7 @@ class AmigaDebugger(object):
             while chunk := self.serial.read(256):
                 buf += chunk
         finally:
-            self.serial.timeout = old
+            self._settimeout(old)
         return buf
     def _fallbackreadmem(self, addr, size):
         print(f"AmigaDebugger Fallback readmem {addr} {size}")
@@ -231,9 +237,8 @@ class AmigaDebugger(object):
         state = self.getmachinestate()
         pc = state["pc"]
         (reason, cause) = self._stopcause(state)
-        #SAD reports the same reason byte for a Debug() call, a trace and our own TRAP #15, and the
-        #wire carries nothing else to tell them apart. Stopping exactly two bytes past one of our
-        #breakpoints for any other reason will therefore be misread as that breakpoint firing.
+        #SAD reports one reason byte for a Debug() call, a trace and our own TRAP #15 alike, and the wire carries nothing else to separate them.
+        #So stopping two bytes past one of our breakpoints for any other reason is misread as that breakpoint firing.
         if reason == "ambiguous":
             if expectstep:
                 reason = "step"
