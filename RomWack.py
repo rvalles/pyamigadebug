@@ -53,14 +53,15 @@ class RomWack(AmigaDebugger):
             self.sync()
         return
     def _ping(self, what):
-        #'_' is echoed only by the line editor, never by RawPutChar's output loop, and ^X then clears it, answering exactly one CR LF at the main prompt at any frame size.
+        #'_' is echoed only by the line editor, never by RawPutChar's output loop, and ^X then clears it, answering one line terminator at the main prompt at any frame size.
         #Sent as one unit the reply is a marker only our own exchange can have produced, and swallowing either half just costs another round.
         #A bare '_' ping is not a synchronisation point on its own: a retried one leaves a second echo in flight, and the next ping matches that instead.
+        #Match the LF alone and let the caller check what precedes it, since 37.175 terminates a line with CR CR LF and Hyperion 47.111 with CR LF.
         while True:
             self.serial.write(b'_\x18')
             self.serial.flush()
             try:
-                return self._readuntil(b'\r\r\n', what, self.pingtimeout)[:-3]
+                return self._readuntil(b'\n', what, self.pingtimeout)[:-1]
             except DebuggerLinkError:
                 #No answer means the machine is running, not that the link is bad, so this is a poll interval and not a deadline.
                 if self.syncabort:
@@ -72,7 +73,9 @@ class RomWack(AmigaDebugger):
         #The drain must wait for silence rather than sample in_waiting: those leftover bytes have not started arriving when the first exchange returns.
         self._ping("sync escape")
         self._drain(0.02)
-        if (echoed := self._ping("sync terminator")).strip(b'_'):
+        #Both ROMs end a line with one or more CRs then the LF, never a bare LF, so requiring a CR is what catches a spurious one: matching the LF alone would take the injected LF as the terminator.
+        echoed = self._ping("sync terminator")
+        if (typed := echoed.rstrip(b'\r')) == echoed or typed.strip(b'_'):
             raise DebuggerLinkError(f"RomWack: sync read {echoed!r} before its terminator, not just its own pings.")
         self.needsync = False
         return
