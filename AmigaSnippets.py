@@ -248,6 +248,9 @@ class AmigaSnippets(object):
         raise BufferError(f"CRC doesn't match after transfer, {self.retries} attempts writing {hex(len(data))} at {hex(addr)}.")
     def freeall(self):
         self.amiga.execdebug = self.amiga.peek32(0x4) - 114
+        #Unbind before freeing, or the FreeMem calls themselves route through memsend and memrecv while those are being released.
+        self.amiga.readmem = self.amiga._readmem
+        self.amiga.writemem = self.amiga._writemem
         for (addr, size) in self.snips.values():
             self.execlib.FreeMem(addr, size)
         self.snips.clear()
