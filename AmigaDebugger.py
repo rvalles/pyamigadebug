@@ -16,6 +16,10 @@ class AmigaDebugger(object):
     CALLPADCAUSE = None
     #Top of a stack the debugger owns, or None to build the pad on the interrupted task's.
     callstack = None
+    #Finishing a call is worth insisting on, see endcall().
+    callretries = 3
+    #Set at attach when a previous session left the machine parked on a pad it never finished with.
+    strandedpad = False
     #True when the debugger itself restores the opcode and backs the PC up before we see the stop.
     autoclears = False
     maxbreaks = None
@@ -124,6 +128,17 @@ class AmigaDebugger(object):
             state = self.getmachinestate()
         self.context = {"d": list(state["d"]), "a": list(state["a"]), "usp": state["usp"], "pc": state["pc"], "sr": state["sr"]}
         return
+    def _checkstrandedpad(self):
+        #An abandoned pad is three coincidences at once: the pc sitting exactly on the stack pointer, our TRAP #15 pair at that address, and the return longword still below it pointing back at itself.
+        pad = self.context["usp"]
+        if self.context["pc"] != pad or pad & 1 or pad < 8:
+            return
+        if self.peek32(pad) != (self.BREAKOPCODE << 16 | self.BREAKOPCODE) or self.peek32(pad - 4) != pad:
+            return
+        self.strandedpad = True
+        print(f"WARNING: {self.debugger}: parked on an abandoned call pad at {hex(pad)}.")
+        print("WARNING: a previous session left a call unfinished, so the interrupted context is lost and resume() is refused.")
+        return
     def restorecontext(self):
         if self.context:
             self._writecontext(self.context)
@@ -154,27 +169,46 @@ class AmigaDebugger(object):
         if sp & 1:
             raise DebuggerCallError(f"Refusing to call: stack top {hex(top)} is odd.")
         self._callpad = sp + 4
-        self._callsetup()
-        self._writemem(sp, struct.pack(">IHH", self._callpad, self.BREAKOPCODE, self.BREAKOPCODE))
-        self.setreg("sp", sp)
-        #User mode on a stack we control is what makes this work from a supervisor entry; the mask stays the one the machine was frozen at.
-        self.setreg("sr", self.context["sr"] & 0x0700)
-        self.go(addr)
+        try:
+            self._callsetup()
+            self._writemem(sp, struct.pack(">IHH", self._callpad, self.BREAKOPCODE, self.BREAKOPCODE))
+            self.setreg("sp", sp)
+            #User mode on a stack we control is what makes this work from a supervisor entry; the mask stays the one the machine was frozen at.
+            self.setreg("sr", self.context["sr"] & 0x0700)
+            self.go(addr)
+        except Exception:
+            #Failing before go() means nothing was resumed, so there is no call in flight for endcall() to finish.
+            self._callpad = None
+            raise
+        return
+    def _insist(self, what, fn):
+        #Whether the call reached its pad, and putting the context back, are about the machine rather than the link.
+        #Giving up on a garbled read here strands it on the pad with the context unrestored, and no later session can recover that, so a bad exchange is worth another look.
+        problem = None
+        for attempt in range(self.callretries):
+            try:
+                return fn()
+            except DebuggerLinkError as e:
+                problem = e
+                self.sync()
+        raise DebuggerCallError(f"{self.debugger}: could not {what} in {self.callretries} tries: {problem}")
+    def _restoreresume(self):
+        self.setreg("pc", self.context["pc"])
+        self.setreg("sr", self.context["sr"])
+        self.setreg("sp", self.context["usp"])
         return
     def endcall(self):
         if self._callpad is None:
             raise DebuggerCallError(f"{self.debugger}: endcall() with no call in flight.")
         self._waitcall()
-        state = self.getmachinestate()
+        state = self._insist("read the machine after a call", self.getmachinestate)
         hit = state["pc"] if self.autoclears else state["pc"] - 2
         if state["xcpt"] != self.CALLPADCAUSE or hit != self._callpad:
             #A callee that crashed or a breakpoint that fired is the only evidence of itself, so do not restore over it.
             raise DebuggerCallError(f"{self.debugger}: call did not return through its pad at {hex(self._callpad)}: xcpt {hex(state['xcpt'])}, pc {hex(state['pc'])}.")
         self._callpad = None
         self._callteardown()
-        self.setreg("pc", self.context["pc"])
-        self.setreg("sr", self.context["sr"])
-        self.setreg("sp", self.context["usp"])
+        self._insist("restore the context after a call", self._restoreresume)
         return
     def call(self, addr):
         self.startcall(addr)
@@ -187,6 +221,8 @@ class AmigaDebugger(object):
         print(f'Call took {time.monotonic()-start}s')
         return
     def resume(self, **regs):
+        if self.strandedpad:
+            raise DebuggerCallError(f"{self.debugger}: refusing to resume onto the abandoned call pad at {hex(self.context['pc'])}. A previous session left a call unfinished, so the interrupted context is gone and this would only re-execute the pad. Reboot, or clear strandedpad to insist.")
         #Overrides go on top of the restore, since the point of one is to differ from the context that was found.
         self.restorecontext()
         for (reg, value) in regs.items():

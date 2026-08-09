@@ -51,6 +51,7 @@ class RomWack(AmigaDebugger):
         self.execbase = self.peek32(0x4)
         self.execdebug = self.execbase - 114
         self._snapshot()
+        self._checkstrandedpad()
         return
     def _ready(self):
         #RawPutChar keeps only XOFF and DEL of what it polls while printing, so a command issued before the re-entry banner is out gets swallowed. sync() is the only proof the line editor is listening.
@@ -88,7 +89,7 @@ class RomWack(AmigaDebugger):
         line = self._readline(f"regs {what}").decode(errors="replace")
         match = regexp.match(line)
         if not match:
-            raise RuntimeError(f"Unparseable regs {what} line: {line!r}")
+            raise DebuggerLinkError(f"Unparseable regs {what} line: {line!r}")
         return match
     def getmachinestate(self):
         machinestate = {}

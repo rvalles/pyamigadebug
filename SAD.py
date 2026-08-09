@@ -73,6 +73,7 @@ class SAD(AmigaDebugger):
         self.execdebug = self.execbase - 114
         self._ctxframe = self._get_context_frame()
         self._snapshot()
+        self._checkstrandedpad()
         return
     def _sync(self, timeout=None):
         #Scanning rather than framed, so only for joining mid-flight: attach, a re-entry owed by resume(), and _waitstop(). Everything else uses _banner().
