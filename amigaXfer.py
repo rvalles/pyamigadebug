@@ -30,7 +30,7 @@ class AmigaXfer(wx.App):
         info.SetCopyright("(C) 2021, 2022 Roc Vallès i Domènech")
         wx.adv.AboutBox(info)
         return
-    def SetupDialogDone(self, ser, amiga, execlib, snip, resetfirst, crashentry, regs):
+    def SetupDialogDone(self, ser, amiga, execlib, snip, resetfirst, crashentry):
         self.setupframe.Hide()
         self.ser = ser
         self.amiga = amiga
@@ -38,7 +38,6 @@ class AmigaXfer(wx.App):
         self.snip = snip
         self.resetfirst = resetfirst
         self.crashentry = crashentry
-        self.savedregs = regs
         wx.CallAfter(self.menutool)
         return
     def FloppyToolDone(self):
@@ -63,8 +62,6 @@ class AmigaXfer(wx.App):
             print(f"Exit method: {choice}.")
             print("Freeing snippets.")
             self.snip.freeall()
-            print("Restoring non-scratch registers.")
-            self.amiga.setregs(self.savedregs)
             print("Enable.")
             self.execlib.sessionenable()
             if self.amiga.debugger == "SAD":
@@ -85,9 +82,6 @@ class AmigaXfer(wx.App):
             print(f"Exit method: {choice}.")
             print("Freeing snippets.")
             self.snip.freeall()
-            print("Restoring non-scratch registers.")
-            self.amiga.setregs(self.savedregs)
-            self.amiga.setreg("d0", 0)
             print("Enable.")
             self.execlib.sessionenable()
             if self.amiga.debugger == "SAD":

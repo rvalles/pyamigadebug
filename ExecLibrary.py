@@ -136,6 +136,7 @@ class ExecLibrary(Library):
         self.version = fullversion >> 16
         self.revision = fullversion & 0xFF
         self.sessiondisabled = False
+        self._loopentry = None
         return
     def libcall(self, **kwargs):
         kwargs["base"] = self.base
@@ -406,7 +407,9 @@ class ExecLibrary(Library):
         self.amiga.poke32(debugloopaddr+debugloopsize-12, oldsp)
         print(f"Saved sp: {hex(oldsp)}, pc: {hex(oldpc)}.")
         #go(), not resume(): the machine is being redirected into the loop, not handed back to the context resume() restores.
-        #waitstop() rather than sync(), so the loop's own Debug() entry becomes the context calls build their pads on.
+        #waitstop() rather than sync(), so the snapshot becomes the loop's own Debug() entry. That is right while parked: the loop IS the resume point, which is what makes a SAD timeout re-enter instead of running away, and it is what exitdebugloop finds the loop by.
+        #The registers to hand back at the end are a separate thing, and the only copy of them, so keep it. _snapshot() rebuilds the dict rather than mutating it, so holding the old one is enough.
+        self._loopentry = self.amiga.context
         self.amiga.go(debugloopaddr)
         self.amiga.waitstop()
         return
@@ -428,6 +431,8 @@ class ExecLibrary(Library):
         self.FreeMem(debugloopaddr, debugloopsize)
         self.amiga.setreg("pc", oldpc)
         self.amiga.setreg("sp", oldsp)
-        #Re-read what was just written, or resume() would restore the loop's context over it.
-        self.amiga._snapshot()
+        #Back to the context the loop was entered from, registers included: everything called while parked left its own behind, and oldpc/oldsp are that context's anyway.
+        if self._loopentry is not None:
+            self.amiga.context = self._loopentry
+            self._loopentry = None
         return

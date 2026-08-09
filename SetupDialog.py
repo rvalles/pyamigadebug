@@ -238,10 +238,6 @@ class SetupDialog(wx.Frame):
         execlib.sessiondisable() #romwack/sad unreliable at wire speed if interrupts on, on 000/010 7MHz.
         atexit.register(execlib.sessionenable)
         print("Disable.")
-        savedregs = []
-        if not resetfirst:
-            print("Saving non-scratch registers.")
-            savedregs = amiga.getregs(["a2", "a3", "a4", "a5", "a6", "a7", "d2", "d3", "d4", "d5", "d6", "d7"])
         if amiga.debugger == "SAD":
             execlib.enterdebugloop()
         clkpal = execlib.is_pal()
@@ -281,7 +277,7 @@ class SetupDialog(wx.Frame):
         else:
             print("Bootstrapped snippets.")
         self.snip = snip
-        wx.CallAfter(self.endcallback, self.ser, self.debugger, self.execlib, self.snip, resetfirst, crashentry, savedregs)
+        wx.CallAfter(self.endcallback, self.ser, self.debugger, self.execlib, self.snip, resetfirst, crashentry)
         return
     def ResetFirstWorker(self, baudrate, debugger, paranoid, debug, dangerfast, resetfirst, crashentry):
         ser = self.ser
