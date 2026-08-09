@@ -20,6 +20,8 @@ class RomWack(AmigaDebugger):
     #The private area holds the context frame pointer at +$84 on 34.5 and +$86 on 37.175. Probe both and let the match identify the ROM, which needs no version table.
     WACKBASE = 0x200
     FRAMEPTROFFSETS = (0x84, 0x86)
+    #The character whose break-in leaves the stale D0 that _resumefixups() has to clear.
+    DELCHAR = 0x7F
     #How long sync() waits for one ping to come back before sending another, not a deadline: see _ping().
     pingtimeout = 0.2
     def __init__(self, **kwargs):
@@ -296,6 +298,13 @@ class RomWack(AmigaDebugger):
         #A resume that lands back in the debugger, on a nested entry or a breakpoint, leaves the same unread banner behind as a call does.
         self.needsync = True
         self._ssp = None
+        return
+    def _resumefixups(self):
+        #RawPutChar's DEL break-in calls Debug() and then re-tests a stale D0 still holding $7F without ever reading the port, so a plain resume re-enters forever, a frame deeper each time.
+        #Keyed on the entry rather than done unconditionally: at a Debug() entry D0 is scratch by the ABI, while an NMI or a crash reports another cause and its D0 is as live as any other register.
+        if self.context["xcpt"] == 0 and self.context["d"][0] == self.DELCHAR:
+            print(f"NOTE: RomWack: entry D0 is {hex(self.DELCHAR)}, the DEL break-in's stale character; clearing it so the resume does not re-enter immediately.")
+            self.context["d"][0] = 0
         return
     def _findcallstack(self):
         #The level-7 vector is read absolute, as every one of the NMI tools already does. The magic makes that self-validating: a moved VBR fails the check rather than being mistaken for a stub.

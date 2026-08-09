@@ -130,7 +130,7 @@ class AmigaDebugger(object):
         #resume() hands it back, and a call reads both its pad's stack and its restore values from here, so neither costs a round trip.
         if state is None:
             state = self.getmachinestate()
-        self.context = {"d": list(state["d"]), "a": list(state["a"]), "usp": state["usp"], "pc": state["pc"], "sr": state["sr"]}
+        self.context = {"d": list(state["d"]), "a": list(state["a"]), "usp": state["usp"], "pc": state["pc"], "sr": state["sr"], "xcpt": state["xcpt"]}
         return
     def _readnestcounts(self):
         return tuple(self.speek8(self.execbase + off) for off in (self.IDNESTCNT, self.TDNESTCNT))
@@ -150,6 +150,9 @@ class AmigaDebugger(object):
         self.strandedpad = True
         print(f"WARNING: {self.debugger}: parked on an abandoned call pad at {hex(pad)}.")
         print("WARNING: a previous session left a call unfinished, so the interrupted context is lost and resume() is refused.")
+        return
+    def _resumefixups(self):
+        #Anything the context needs bending before it goes back, which only ROM-Wack has.
         return
     def restorecontext(self):
         if self.context:
@@ -237,6 +240,7 @@ class AmigaDebugger(object):
             #Not fatal on the spot, which is why it goes unnoticed: the machine runs on and misbehaves later, and ROM-Wack restoring INTENA at every exit hides the hardware half entirely.
             print(f"WARNING: {self.debugger}: IDNestCnt {self.nestcounts[0]} -> {now[0]}, TDNestCnt {self.nestcounts[1]} -> {now[1]} since attach.")
             print("WARNING: a Disable() or Forbid() went unmatched, so the interrupted code resumes at the wrong nesting.")
+        self._resumefixups()
         if self.strandedpad:
             raise DebuggerCallError(f"{self.debugger}: refusing to resume onto the abandoned call pad at {hex(self.context['pc'])}. A previous session left a call unfinished, so the interrupted context is gone and this would only re-execute the pad. Reboot, or clear strandedpad to insist.")
         #Overrides go on top of the restore, since the point of one is to differ from the context that was found.
