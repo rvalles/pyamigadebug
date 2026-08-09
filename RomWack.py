@@ -12,6 +12,11 @@ class RomWack(AmigaDebugger):
     FRAME_SR = 0x04
     FRAME_USP = 0x06
     FRAME_REGS = 0x16
+    #The debounce stub setnmi.S and bootblock_optdebug.S install, and the call stack allocated beside it.
+    NMIMAGIC = 0x4E4D4921
+    NMI_OFF_MAGIC = 38
+    NMI_OFF_STACK = 50
+    NMI_OFF_STACKSIZE = 54
     #The private area holds the context frame pointer at +$84 on 34.5 and +$86 on 37.175. Probe both and let the match identify the ROM, which needs no version table.
     WACKBASE = 0x200
     FRAMEPTROFFSETS = (0x84, 0x86)
@@ -290,6 +295,17 @@ class RomWack(AmigaDebugger):
         self.needsync = True
         self._ssp = None
         return
+    def _findcallstack(self):
+        #The level-7 vector is read absolute, as every one of the NMI tools already does. The magic makes that self-validating: a moved VBR fails the check rather than being mistaken for a stub.
+        stub = self.peek32(0x7C)
+        if not stub or stub & 1 or self.peek32(stub + self.NMI_OFF_MAGIC) != self.NMIMAGIC:
+            return None
+        addr = self.peek32(stub + self.NMI_OFF_STACK)
+        size = self.peek32(stub + self.NMI_OFF_STACKSIZE)
+        if not addr or not size:
+            return None
+        self.callstack = addr + size
+        return self.callstack
     def _writecontext(self, ctx):
         base = self._framebase()
         self._writemem(base + self.FRAME_REGS, struct.pack(">15I", *ctx["d"], *ctx["a"]))

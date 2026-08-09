@@ -34,6 +34,7 @@ class SAD(AmigaDebugger):
     SAD_FRAMESIZE = 86
     VEC_TRACE = 0x24
     VEC_TRAP15 = 0xBC
+    MEMF_PUBLIC = 1
     def __init__(self, **kwargs):
         super().__init__()
         self.debugger = "SAD"
@@ -53,6 +54,7 @@ class SAD(AmigaDebugger):
         self.entry = None
         self._oldtrap15 = None
         self._sadstub = None
+        self._callstackbase = None
         self.serper = 372
         self.baudrate = 9600
         self.serial.baudrate = self.baudrate
@@ -205,6 +207,23 @@ class SAD(AmigaDebugger):
         self._writemem(frame + self.SAD_USP, struct.pack(">16I", ctx["usp"], *ctx["d"], *ctx["a"]))
         self.poke16(frame + self.SAD_SR, ctx["sr"])
         self.poke32(frame + self.SAD_PC, ctx["pc"])
+        return
+    def allocatecallstack(self, size=1024):
+        #ALLOCATE_MEMORY is AllocVec inside SAD's own handler, so a supervisor entry needs no bootstrap call and no stack to make one on.
+        if self.callstack is not None:
+            raise RuntimeError("SAD: a call stack is already open.")
+        addr = struct.unpack(">I", self._cmd('ALLOCATE_MEMORY', struct.pack(">II", size, self.MEMF_PUBLIC), 4))[0]
+        if not addr:
+            raise RuntimeError(f"SAD: ALLOCATE_MEMORY({size}) returned null.")
+        self._callstackbase = addr
+        self.callstack = addr + size
+        return self.callstack
+    def releasecallstack(self):
+        if self.callstack is None:
+            return
+        self._cmd('FREE_MEMORY', struct.pack(">I", self._callstackbase))
+        self.callstack = None
+        self._callstackbase = None
         return
     def _get_context_frame(self):
         addr = struct.unpack(">I", self._cmd('GET_CONTEXT_FRAME', datalen=4))[0]

@@ -5,9 +5,11 @@
 _LVOFreeMem equ -210
 MAGIC equ $4E4D4921 ;NMI!
 ;Stub layout, built by setnmi.S and bootblock_optdebug.S -- keep in step with theirs.
-STUBSIZE equ 50
+STUBSIZE equ 58
 OFF_MAGIC equ 38
 OFF_ORIG equ 42
+OFF_STACK equ 50
+OFF_STACKSIZE equ 54
 start:
     movea.l $4,a6
     move.l $7c,d0
@@ -28,6 +30,16 @@ start:
 .wackstub
     move.l OFF_ORIG(a1),d1
     move.l d1,$7c.w
+    movea.l a1,a2 ;FreeMem takes a1, so keep the stub somewhere it survives
+    move.l OFF_STACK(a1),d2
+    move.l OFF_STACKSIZE(a1),d3
+    tst.l d2
+    beq.b .nostack
+    movea.l d2,a1
+    move.l d3,d0
+    jsr _LVOFreeMem(a6)
+.nostack
+    movea.l a2,a1
     move.l #STUBSIZE,d0
     jsr _LVOFreeMem(a6)
     moveq.l #0,d0

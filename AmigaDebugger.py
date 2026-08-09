@@ -14,6 +14,8 @@ class AmigaDebugger(object):
     CALLPADSIZE = 8
     #Cause the debugger reports when the return pad traps.
     CALLPADCAUSE = None
+    #Top of a stack the debugger owns, or None to build the pad on the interrupted task's.
+    callstack = None
     #True when the debugger itself restores the opcode and backs the PC up before we see the stop.
     autoclears = False
     maxbreaks = None
@@ -126,6 +128,9 @@ class AmigaDebugger(object):
         if self.context:
             self._writecontext(self.context)
         return
+    def _findcallstack(self):
+        #A stack the debugger can adopt without allocating one. Only ROM-Wack has such a thing.
+        return None
     #RomWack owns the TRAP #15 vector already; SAD's has to be borrowed for the duration.
     def _callsetup(self):
         return
@@ -136,9 +141,18 @@ class AmigaDebugger(object):
         #Entered with sp below the pad, the callee pushes underneath it and cannot reach it.
         if self.context is None:
             self._snapshot()
-        sp = self.context["usp"] - self.CALLPADSIZE
+        if self.callstack is not None:
+            top = self.callstack
+        elif not self.context["sr"] & 0x2000:
+            top = self.context["usp"]
+        elif self._findcallstack() is not None:
+            top = self.callstack
+        else:
+            #A supervisor entry's USP is not a high-water mark: the 66 bytes below it are the interrupted task's saved context, and a pad there destroys the machine on resume.
+            raise DebuggerCallError(f"{self.debugger}: refusing to call from a supervisor entry with no call stack of our own; the memory below usp {hex(self.context['usp'])} is the interrupted task's saved context. Install one with setnmi, or allocate one where the debugger can.")
+        sp = top - self.CALLPADSIZE
         if sp & 1:
-            raise DebuggerCallError(f"Refusing to call: stack pointer {hex(self.context['usp'])} is odd.")
+            raise DebuggerCallError(f"Refusing to call: stack top {hex(top)} is odd.")
         self._callpad = sp + 4
         self._callsetup()
         self._writemem(sp, struct.pack(">IHH", self._callpad, self.BREAKOPCODE, self.BREAKOPCODE))

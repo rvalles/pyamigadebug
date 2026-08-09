@@ -1,4 +1,4 @@
-;Prints the level-7 (NMI) vector, and if it's a setnmi stub, the stub's jump target and saved original vector, all in hex.
+;Prints the level-7 (NMI) vector, and if it's a setnmi stub, the stub's jump target, saved original vector, bounce count and the call stack allocated beside it, all in hex.
 _LVOOpenLibrary equ -552
 _LVOCloseLibrary equ -414
 _LVOOutput equ -60
@@ -9,6 +9,8 @@ OFF_ENTRY equ 34
 OFF_MAGIC equ 38
 OFF_ORIG equ 42
 OFF_COUNT equ 46
+OFF_STACK equ 50
+OFF_STACKSIZE equ 54
 KICKMASK equ $FFF80000 ;kickstart images are 512K and 512K-aligned, in ROM or soft-kicked into RAM
 LN_NAME equ 10
 start:
@@ -64,6 +66,16 @@ start:
     move.l #countmsglen,d3
     bsr writestr
     move.l OFF_COUNT(a3),d0
+    bsr printhex
+    lea.l stackmsg(pc),a2
+    move.l #stackmsglen,d3
+    bsr writestr
+    move.l OFF_STACK(a3),d0
+    bsr printhex
+    lea.l stacksizemsg(pc),a2
+    move.l #stacksizemsglen,d3
+    bsr writestr
+    move.l OFF_STACKSIZE(a3),d0
     bsr printhex
     bra .done
 .notstub
@@ -141,6 +153,12 @@ origmsglen equ *-origmsg
 countmsg:
     dc.b "  bounces:     "
 countmsglen equ *-countmsg
+stackmsg:
+    dc.b "  call stack:  "
+stackmsglen equ *-stackmsg
+stacksizemsg:
+    dc.b "  stack size:  "
+stacksizemsglen equ *-stacksizemsg
     even
 hexbuf:
     ds.b 9

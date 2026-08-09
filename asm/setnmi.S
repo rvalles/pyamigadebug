@@ -8,6 +8,10 @@ _LVOFindResident equ -96
 _LVOAllocMem equ -198
 rt_EndSkip equ 6
 MEMF_PUBLIC equ 1
+;A call stack for the host to run library calls on from an NMI entry, where the interrupted task's
+;own stack cannot be borrowed: the 66 bytes below its USP are its just-saved context. Measured
+;high-water for a session of exec calls is under 100 bytes, so this is ten times over.
+CALLSTACKSIZE equ 1024
 MAGIC equ $4E4D4921 ;NMI!
 start:
     movea.l $4,a6
@@ -65,12 +69,22 @@ start:
     move.b (a0)+,(a1)+
     dbra d2,.copy
     movea.l d0,a1
+    move.l d0,d4
     move.l d0,d2
     add.l #OFF_COUNT,d2
     move.l d2,OFF_COUNTOP(a1)
     move.l a3,OFF_ENTRYOP(a1)
     move.l d3,OFF_ORIG(a1)
-    move.l d0,$7c.w
+    move.l #CALLSTACKSIZE,d0
+    move.l #MEMF_PUBLIC,d1
+    jsr _LVOAllocMem(a6)
+    movea.l d4,a1
+    tst.l d0
+    beq.b .nostack ;the stub is worth installing without one; the host refuses to call instead
+    move.l d0,OFF_STACK(a1)
+    move.l #CALLSTACKSIZE,OFF_STACKSIZE(a1)
+.nostack
+    move.l d4,$7c.w
     moveq.l #0,d0
     rts
 .fail
@@ -105,6 +119,10 @@ stuborig:
     dc.l 0
 stubcount:
     dc.l 0
+stubstack:
+    dc.l 0
+stubstacksize:
+    dc.l 0
 stubend:
 STUBSIZE equ stubend-stub
 OFF_COUNTOP equ stubcountop-stub+2
@@ -112,3 +130,5 @@ OFF_ENTRYOP equ stubentryop-stub+2
 OFF_MAGIC equ stubmagic-stub
 OFF_ORIG equ stuborig-stub
 OFF_COUNT equ stubcount-stub
+OFF_STACK equ stubstack-stub
+OFF_STACKSIZE equ stubstacksize-stub
