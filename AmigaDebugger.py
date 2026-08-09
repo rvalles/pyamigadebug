@@ -20,6 +20,10 @@ class AmigaDebugger(object):
     callretries = 3
     #Set at attach when a previous session left the machine parked on a pad it never finished with.
     strandedpad = False
+    #exec's Disable() is move.w #$4000,$dff09a / addq.b #1,294(a6), which is where these live.
+    IDNESTCNT = 294
+    TDNESTCNT = 295
+    nestcounts = None
     #True when the debugger itself restores the opcode and backs the PC up before we see the stop.
     autoclears = False
     maxbreaks = None
@@ -128,6 +132,14 @@ class AmigaDebugger(object):
             state = self.getmachinestate()
         self.context = {"d": list(state["d"]), "a": list(state["a"]), "usp": state["usp"], "pc": state["pc"], "sr": state["sr"]}
         return
+    def _readnestcounts(self):
+        return tuple(self.speek8(self.execbase + off) for off in (self.IDNESTCNT, self.TDNESTCNT))
+    def _checknestcounts(self):
+        #Compared against attach rather than against -1: an NMI can perfectly well catch code that is already inside a Disable() or Forbid(), and that nesting is the interrupted code's to keep.
+        self.nestcounts = self._readnestcounts()
+        if self.nestcounts != (-1, -1):
+            print(f"NOTE: {self.debugger}: attached with IDNestCnt {self.nestcounts[0]}, TDNestCnt {self.nestcounts[1]}; the interrupted code was inside a Disable() or Forbid().")
+        return
     def _checkstrandedpad(self):
         #An abandoned pad is three coincidences at once: the pc sitting exactly on the stack pointer, our TRAP #15 pair at that address, and the return longword still below it pointing back at itself.
         pad = self.context["usp"]
@@ -221,6 +233,10 @@ class AmigaDebugger(object):
         print(f'Call took {time.monotonic()-start}s')
         return
     def resume(self, **regs):
+        if self.nestcounts is not None and (now := self._readnestcounts()) != self.nestcounts:
+            #Not fatal on the spot, which is why it goes unnoticed: the machine runs on and misbehaves later, and ROM-Wack restoring INTENA at every exit hides the hardware half entirely.
+            print(f"WARNING: {self.debugger}: IDNestCnt {self.nestcounts[0]} -> {now[0]}, TDNestCnt {self.nestcounts[1]} -> {now[1]} since attach.")
+            print("WARNING: a Disable() or Forbid() went unmatched, so the interrupted code resumes at the wrong nesting.")
         if self.strandedpad:
             raise DebuggerCallError(f"{self.debugger}: refusing to resume onto the abandoned call pad at {hex(self.context['pc'])}. A previous session left a call unfinished, so the interrupted context is gone and this would only re-execute the pad. Reboot, or clear strandedpad to insist.")
         #Overrides go on top of the restore, since the point of one is to differ from the context that was found.

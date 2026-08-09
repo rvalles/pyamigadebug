@@ -51,6 +51,7 @@ class RomWack(AmigaDebugger):
         self.execbase = self.peek32(0x4)
         self.execdebug = self.execbase - 114
         self._snapshot()
+        self._checknestcounts()
         self._checkstrandedpad()
         return
     def _ready(self):
