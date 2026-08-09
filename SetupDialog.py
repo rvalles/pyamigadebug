@@ -1,3 +1,4 @@
+import atexit
 import os
 import time
 import threading
@@ -234,7 +235,8 @@ class SetupDialog(wx.Frame):
         execlib = ExecLibrary(amiga)
         self.execlib = execlib
         print(f'Exec v{execlib.version}.{execlib.revision}. Base at {hex(execlib.base)}.')
-        execlib.Disable() #romwack/sad unreliable at wire speed if interrupts on, on 000/010 7MHz.
+        execlib.sessiondisable() #romwack/sad unreliable at wire speed if interrupts on, on 000/010 7MHz.
+        atexit.register(execlib.sessionenable)
         print("Disable.")
         savedregs = []
         if not resetfirst:

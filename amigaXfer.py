@@ -66,7 +66,7 @@ class AmigaXfer(wx.App):
             print("Restoring non-scratch registers.")
             self.amiga.setregs(self.savedregs)
             print("Enable.")
-            self.execlib.Enable()
+            self.execlib.sessionenable()
             if self.amiga.debugger == "SAD":
                 self.execlib.exitdebugloop()
             self.amiga.resume()
@@ -89,7 +89,7 @@ class AmigaXfer(wx.App):
             self.amiga.setregs(self.savedregs)
             self.amiga.setreg("d0", 0)
             print("Enable.")
-            self.execlib.Enable()
+            self.execlib.sessionenable()
             if self.amiga.debugger == "SAD":
                 self.execlib.exitdebugloop()
             wx.Exit()

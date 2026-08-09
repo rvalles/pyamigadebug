@@ -135,6 +135,7 @@ class ExecLibrary(Library):
         fullversion = self.amiga.peek32(self.base + self.lib_Version)
         self.version = fullversion >> 16
         self.revision = fullversion & 0xFF
+        self.sessiondisabled = False
         return
     def libcall(self, **kwargs):
         kwargs["base"] = self.base
@@ -152,6 +153,17 @@ class ExecLibrary(Library):
     def AvailMem(self, flags):
         result = self.libcall(lvo=self.LVOAvailMem, d1=flags, result="d0")
         return result
+    def sessiondisable(self):
+        #A whole GUI session runs disabled for wire reliability, so the release has to be idempotent: an atexit covers the paths that never reach a menu, and the menu paths must not enable twice.
+        self.Disable()
+        self.sessiondisabled = True
+        return
+    def sessionenable(self):
+        if not self.sessiondisabled:
+            return
+        self.sessiondisabled = False
+        self.Enable()
+        return
     def Disable(self):
         self.libcall(lvo=self.LVODisable)
         self.amiga.sync()
