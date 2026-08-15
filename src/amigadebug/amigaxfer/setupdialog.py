@@ -68,12 +68,6 @@ class SetupDialog(wx.Frame):
         self.m_debugger.SetSelection(0)
         bSizer1.Add(self.m_debugger, 0, wx.ALL | wx.EXPAND, 5)
         wSizer1 = wx.WrapSizer(wx.HORIZONTAL, wx.WRAPSIZER_DEFAULT_FLAGS)
-        self.m_dangerfast = wx.CheckBox(self, wx.ID_ANY, u"DangerFast", wx.DefaultPosition, wx.DefaultSize, 0)
-        self.m_dangerfast.Hide()
-        self.m_dangerfast.SetForegroundColour(wx.Colour(255, 0, 0))
-        self.m_dangerfast.SetToolTip(u"Dev's hardcoded speeds")
-        self.m_dangerfast.Bind(wx.EVT_CHECKBOX, self.onCheckBox)
-        wSizer1.Add(self.m_dangerfast, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_crashentry = wx.CheckBox(self, wx.ID_ANY, u"CrashEntry", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_crashentry.SetToolTip(u"Refer to bootstrap doc")
         self.m_crashentry.Bind(wx.EVT_CHECKBOX, self.onCheckBox)
@@ -109,18 +103,9 @@ class SetupDialog(wx.Frame):
         self.Fit()
         self.Centre(wx.BOTH)
         self.Bind(wx.EVT_CLOSE, self.onClose)
-        #FIXME: Secret tickboxes.
-        self.Bind(wx.EVT_KEY_DOWN, self.onKeyPress)
         return
     def onCheckBox(self, event):
         self.Enablement(True)
-        return
-    def onKeyPress(self, event):
-        keycode = event.GetKeyCode()
-        if keycode == wx.WXK_SHIFT:
-            self.m_dangerfast.Show()
-            self.Layout()
-        event.Skip()
         return
     def onClose(self, event):
         if event.CanVeto():
@@ -144,12 +129,10 @@ class SetupDialog(wx.Frame):
         return
     def Enablement(self, enable):
         crashentry = self.m_crashentry.GetValue()
-        dangerfast = self.m_dangerfast.GetValue()
         self.m_debugger.Enable(enable)
         self.m_paranoid.Enable(enable)
         self.m_debug.Enable(enable)
         self.m_crashentry.Enable(enable)
-        self.m_dangerfast.Enable(enable)
         self.m_logwindow.Enable(enable)
         self.m_connect.Enable(enable)
         self.m_about.Enable(enable)
@@ -159,7 +142,7 @@ class SetupDialog(wx.Frame):
             self.m_resetfirst.Enable(False)
         else:
             self.m_resetfirst.Enable(enable)
-        if (not crashentry) and (not dangerfast):
+        if not crashentry:
             self.m_baudrate.Enable(enable)
             self.m_baudratemsg.Enable(enable)
         else:
@@ -174,7 +157,6 @@ class SetupDialog(wx.Frame):
         debugger = self.m_debugger.GetSelection()
         paranoid = self.m_paranoid.GetValue()
         debug = self.m_debug.GetValue()
-        dangerfast = self.m_dangerfast.GetValue()
         logwindow = self.m_logwindow.GetValue()
         crashentry = self.m_crashentry.GetValue()
         resetfirst = self.m_resetfirst.GetValue()
@@ -190,7 +172,7 @@ class SetupDialog(wx.Frame):
                 print(f"Object file {asmfile} is missing.")
         if missing:
             wx.MessageBox("Some m68k object files are missing.\n\nBuild missing objects or copy them from matching Windows binary release archive.\n\namigaXfer might work partially or not at all until resolved.", "ERROR", wx.OK|wx.ICON_ERROR)
-        print(f'port {serialdev}, baud {baudrate}, debugger {debugger}, paranoid {paranoid}, debug {debug}, dangerfast {dangerfast}, resetfirst {resetfirst}, crashentry {crashentry}')
+        print(f'port {serialdev}, baud {baudrate}, debugger {debugger}, paranoid {paranoid}, debug {debug}, resetfirst {resetfirst}, crashentry {crashentry}')
         if crashentry:
             print("*** Crash entry mode: Refer to bootstrapping documentation.")
             print("Overriding settings for safety. Serial will run at 9600.")
@@ -213,11 +195,11 @@ class SetupDialog(wx.Frame):
         print("Serial device opened.")
         self.ser = ser
         if resetfirst:
-            threading.Thread(target=self.ResetFirstWorker, args=(baudrate, debugger, paranoid, debug, dangerfast, resetfirst, crashentry)).start()
+            threading.Thread(target=self.ResetFirstWorker, args=(baudrate, debugger, paranoid, debug, resetfirst, crashentry)).start()
         else:
-            threading.Thread(target=self.DebuggerConnectWorker, args=(baudrate, debugger, paranoid, debug, dangerfast, resetfirst, crashentry)).start()
+            threading.Thread(target=self.DebuggerConnectWorker, args=(baudrate, debugger, paranoid, debug, resetfirst, crashentry)).start()
         return
-    def DebuggerConnectWorker(self, baudrate, debugger, paranoid, debug, dangerfast, resetfirst, crashentry):
+    def DebuggerConnectWorker(self, baudrate, debugger, paranoid, debug, resetfirst, crashentry):
         if resetfirst:
             print('Syncing with debugger.')
         else:
@@ -248,13 +230,6 @@ class SetupDialog(wx.Frame):
         writememserper=serper
         readmembaudrate=baudrate
         writemembaudrate=baudrate
-        if dangerfast:
-            serper=6
-            baudrate=506699
-            readmemserper=3
-            readmembaudrate=886723
-            writememserper=5
-            writemembaudrate=591149
         print(f'clkpal: {clkpal}, SERPER: {serper}, baud: {baudrate}')
         print(f'AmigaSnippets initialization start.')
         snip = AmigaSnippets(
@@ -278,7 +253,7 @@ class SetupDialog(wx.Frame):
         self.snip = snip
         wx.CallAfter(self.endcallback, self.ser, self.debugger, self.execlib, self.snip, resetfirst, crashentry)
         return
-    def ResetFirstWorker(self, baudrate, debugger, paranoid, debug, dangerfast, resetfirst, crashentry):
+    def ResetFirstWorker(self, baudrate, debugger, paranoid, debug, resetfirst, crashentry):
         ser = self.ser
         if crashentry:
             print("Waiting for Amiga to enter unrecoverable alert routine (the blink + reboot + guru sort).")
@@ -339,5 +314,5 @@ class SetupDialog(wx.Frame):
         else:
             print("If all went well, in place of strap, Amiga will call Debug() during resident initialization.")
         amiga.resume()
-        self.DebuggerConnectWorker(baudrate, debugger, paranoid, debug, dangerfast, resetfirst, crashentry)
+        self.DebuggerConnectWorker(baudrate, debugger, paranoid, debug, resetfirst, crashentry)
         return
