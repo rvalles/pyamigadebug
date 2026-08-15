@@ -15,6 +15,7 @@ from .floppyxferutils import FloppyXferUtils
 from .trackdiskdevice import TrackdiskDevice
 from .scsidevice import SCSIDevice
 from .nbdserver import NBDServer
+from .session import Session
 __all__ = [
     "AmigaDebugger",
     "AmigaSnippets",
@@ -34,5 +35,6 @@ __all__ = [
     "RomWack",
     "SAD",
     "SCSIDevice",
+    "Session",
     "TrackdiskDevice",
 ]
