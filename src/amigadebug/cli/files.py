@@ -14,6 +14,9 @@ def register(subparsers):
     put.set_defaults(run=runput)
     return parser
 def _opendos(session):
+    #dos.library works through the current process: Open() reaches for pr_MsgPort and friends, so calling it with a plain task, or with none at all, takes an address error and gurus the machine. The GUI greys its DOS tool out on the same test.
+    if not session.execlib.is_process():
+        raise SystemExit("the interrupted code is not a Process, so dos.library cannot be called; break in from running program code rather than exec's idle loop")
     dosname = session.snip.getaddrstr("dos.library")
     dosbase = session.execlib.OldOpenLibrary(dosname)
     if not dosbase:
