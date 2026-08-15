@@ -110,9 +110,8 @@ class FloppyUtils(object):
             raise Exception("Couldn't stop motor. Why?!")
         self.execlib.FreeMem(bufaddr, 1024)
         return
-    def readrawtrack(self, floppy, track, flags):
-        #A track is 11968 (1088*11) + a 696 gap.
-        size = 0x3200 #size of "PAULA track", or how much paula usually reads, as per ADF FAQ)
+    def readrawtrack(self, floppy, track, flags, size=0x3200):
+        #A track is 11968 (1088*11) + a 696 gap. size defaults to 0x3200, one revolution per the ADF FAQ -- pass larger (up to TD_RAWREAD's ~32K limit) for multiple revolutions in one DMA transfer.
         bufaddr = self.execlib.AllocMem(size, self.execlib.MEMF_CHIP|self.execlib.MEMF_PUBLIC|self.execlib.MEMF_CLEAR) #on rawops, buf needs be chip.
         #print(f"buffer addr: {hex(bufaddr)}")
         ioerr = floppy.rawread(bufaddr, size, track, flags)
