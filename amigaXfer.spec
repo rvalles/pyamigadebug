@@ -1,19 +1,18 @@
 # -*- mode: python ; coding: utf-8 -*-
 import glob
-dirs = [('docs', 'docs')]
-with open("nativeobjs.list", "r") as fh:
-    asmfiles = fh.read().splitlines()
-asmglobs = ['asm/bootblock*.desc', 'asm/bootblock*.dd']
-files=[]
-for path in asmglobs:
-    files.extend([(asmfile, "asm/") for asmfile in glob.glob(path)])
-files.extend([(asmfile, "asm/") for asmfile in asmfiles])
-files.extend(dirs)
-files.extend([("nativeobjs.list", "./")])
-print(files)
+import os
+#The m68k objects are package data now, found through importlib.resources, so they have to land under amigadebug/asm/ in the bundle rather than beside the executable.
+ASMSRC = os.path.join('src', 'amigadebug', 'asm')
+ASMDST = os.path.join('amigadebug', 'asm')
+asmfiles = open(os.path.join(ASMSRC, 'nativeobjs.list')).read().split()
+files = [(os.path.join(ASMSRC, name), ASMDST) for name in asmfiles]
+for pattern in ('bootblock*.desc', 'bootblock*.dd'):
+    files.extend([(path, ASMDST) for path in glob.glob(os.path.join(ASMSRC, pattern))])
+files.append((os.path.join(ASMSRC, 'nativeobjs.list'), ASMDST))
+files.append(('docs', 'docs'))
 block_cipher = None
-a = Analysis(['amigaXfer.py'],
-             pathex=['C:\\Users\\user\\Desktop\\git\\pyamigadebug'],
+a = Analysis([os.path.join('src', 'amigadebug', 'amigaxfer', '__main__.py')],
+             pathex=['src'],
              binaries=[],
              datas=files,
              hiddenimports=[],

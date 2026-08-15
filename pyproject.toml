@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amigadebug"
+version = "1.1.3.dev0"
+description = "Control an Amiga remotely through its kickstart ROM debugger, over a serial port."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Roc Vallès i Domènech", email = "vallesroc@gmail.com"}]
+requires-python = ">=3.9"
+dependencies = ["pyserial"]
+
+[project.optional-dependencies]
+gui = ["wxPython"]
+
+[project.urls]
+Homepage = "https://github.com/rvalles/pyamigadebug"
+
+[project.gui-scripts]
+amigaxfer = "amigadebug.amigaxfer.app:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+amigadebug = [
+    "asm/*.o",
+    "asm/*.dd",
+    "asm/*.desc",
+    "asm/nativeobjs.list",
+    "asm/checknmi",
+    "asm/debug",
+    "asm/hardreset",
+    "asm/nmistatus",
+    "asm/setberr",
+    "asm/setnmi",
+    "asm/softreset",
+    "asm/unsetnmi",
+]
