@@ -16,6 +16,8 @@ class AmigaDebugger(object):
     CALLPADCAUSE = None
     #Top of a stack the debugger owns, or None to build the pad on the interrupted task's.
     callstack = None
+    #Interrupt mask to run calls at, or None to inherit the entry's.
+    callipl = None
     #Finishing a call is worth insisting on, see endcall().
     callretries = 3
     #Set at attach when a previous session left the machine parked on a pad it never finished with.
@@ -188,8 +190,8 @@ class AmigaDebugger(object):
             self._callsetup()
             self._writemem(sp, struct.pack(">IHH", self._callpad, self.BREAKOPCODE, self.BREAKOPCODE))
             self.setreg("sp", sp)
-            #User mode on a stack we control is what makes this work from a supervisor entry; the mask stays the one the machine was frozen at.
-            self.setreg("sr", self.context["sr"] & 0x0700)
+            #User mode on a stack we control is what makes this work from a supervisor entry; the mask is the one the machine was frozen at unless the caller says otherwise.
+            self.setreg("sr", ((self.callipl & 7) << 8) if self.callipl is not None else (self.context["sr"] & 0x0700))
             self.go(addr)
         except Exception:
             #Failing before go() means nothing was resumed, so there is no call in flight for endcall() to finish.
