@@ -1,0 +1,64 @@
+import os
+from ..doslibrary import DosLibrary
+from ..dosutils import DosUtils
+from ._common import opensession
+def register(subparsers):
+    parser = subparsers.add_parser("file", help="Move files to and from the Amiga's filesystem.")
+    sub = parser.add_subparsers(dest="filecommand", required=True)
+    get = sub.add_parser("get", help="Download a file from the Amiga.")
+    get.add_argument("source", help="Amiga-side path, e.g. RAM:foo or DH0:s/startup-sequence.")
+    get.add_argument("destination", help="Local path to write to.")
+    get.set_defaults(run=runget)
+    put = sub.add_parser("put", help="Upload one or more local files to the Amiga.")
+    put.add_argument("paths", nargs="+", help="One or more local files, followed by the Amiga-side destination (e.g. RAM: or RAM:blah/foo). With multiple sources the destination must be a volume or directory, ending in ':' or '/', imitating cp.")
+    put.set_defaults(run=runput)
+    return parser
+def _opendos(session):
+    dosname = session.snip.getaddrstr("dos.library")
+    dosbase = session.execlib.OldOpenLibrary(dosname)
+    if not dosbase:
+        raise SystemExit("dos.library not available.")
+    doslib = DosLibrary(debugger=session.amiga, base=dosbase)
+    return (DosUtils(debugger=session.amiga, execlib=session.execlib, doslib=doslib, snippets=session.snip), dosbase)
+def runget(args):
+    session = opensession(args)
+    try:
+        (dosutil, dosbase) = _opendos(session)
+        try:
+            print(f"Downloading {args.source} -> {args.destination}")
+            data = dosutil.readfile(args.source)
+        finally:
+            session.execlib.CloseLibrary(dosbase)
+    finally:
+        session.close()
+    with open(args.destination, "wb") as fh:
+        fh.write(data)
+    print(f"Done. {len(data)} bytes written. Amiga left halted, not resumed.")
+    return 0
+def runput(args):
+    if len(args.paths) < 2:
+        raise SystemExit("at least one source file and a destination are required")
+    sources = args.paths[:-1]
+    destination = args.paths[-1]
+    if ":" not in destination:
+        raise SystemExit(f"destination must be a full Amiga path (e.g. RAM: or RAM:blah/): {destination}")
+    destisdir = destination.endswith(":") or destination.endswith("/")
+    if len(sources) > 1 and not destisdir:
+        raise SystemExit(f"destination must be a volume or directory (ending in ':' or '/') when uploading multiple files: {destination}")
+    payloads = []
+    for source in sources:
+        with open(source, "rb") as fh:
+            payloads.append((source, destination + os.path.basename(source) if destisdir else destination, fh.read()))
+    session = opensession(args)
+    try:
+        (dosutil, dosbase) = _opendos(session)
+        try:
+            for (source, dest, data) in payloads:
+                print(f"Uploading {source} ({len(data)} bytes) -> {dest}")
+                dosutil.writefile(dest, data)
+        finally:
+            session.execlib.CloseLibrary(dosbase)
+    finally:
+        session.close()
+    print("Done. Amiga left halted, not resumed.")
+    return 0

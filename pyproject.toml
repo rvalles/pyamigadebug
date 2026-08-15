@@ -19,6 +19,9 @@ gui = ["wxPython"]
 [project.urls]
 Homepage = "https://github.com/rvalles/pyamigadebug"
 
+[project.scripts]
+amigadebug = "amigadebug.cli:main"
+
 [project.gui-scripts]
 amigaxfer = "amigadebug.amigaxfer.app:main"
 

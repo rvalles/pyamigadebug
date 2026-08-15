@@ -6,6 +6,33 @@ The APIs are not yet stable.
 
 I include an end-user ready GUI tool based on this, amigaXfer, as a preview.
 
+## amigadebug, the python package
+
+Everything lives in the `amigadebug` package under `src/`. Install it, or run
+from a source tree with `PYTHONPATH=src`.
+
+    from amigadebug import RomWack, ExecLibrary, Session
+
+`Session` opens the serial port, syncs with the debugger, and brings up
+exec.library and the snippet transport, which is the preamble every script
+would otherwise repeat.
+
+A command line tool covers the basic operations:
+
+    python -m amigadebug info
+    python -m amigadebug resume
+    python -m amigadebug reboot
+    python -m amigadebug floppy read disk.adf
+    python -m amigadebug floppy write disk.adf
+    python -m amigadebug file get RAM:foo ./foo
+    python -m amigadebug file put ./foo RAM:
+
+The GUI is `python -m amigadebug.amigaxfer`, and needs wxPython, which the
+`gui` extra pulls in.
+
+The m68k objects the Amiga side runs are built with `make` in
+`src/amigadebug/asm/`, and are loaded from there as package data.
+
 # amigaXfer
 
 This is a tool for data transfer between an Amiga and another computer using
@@ -24,7 +51,7 @@ are available.
 https://rvalles.net/bootstrapping-an-amiga-without-a-bootable-amiga-floppy.html
 
 amigaXfer runs on multiple platforms. Windows binaries are provided in release
-binary builds. Python 3.8+, PySerial and wxPython are required if running from
+binary builds. Python 3.9+, PySerial and wxPython are required if running from
 sources.
 
 It is able to e.g. read/write/compare floppies, install bootblocks, send/receive
