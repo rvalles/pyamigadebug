@@ -1,7 +1,8 @@
 import shelve
 import pathlib
-from AmigaDebugger import DebuggerLinkError
-from Crc import Crc
+from .debugger import DebuggerLinkError
+from .crc import Crc
+from .resources import asmdata
 class AmigaSnippets(object):
     def __init__(self, **kwargs):
         if not "allocmem" in kwargs or not "debugger" in kwargs:
@@ -75,10 +76,10 @@ class AmigaSnippets(object):
             else:
                 self.readmem_threshold = 128
                 self.writemem_threshold = 128
-            self.memrecv = self.getaddrfile("asm/memrecv.o")
+            self.memrecv = self.getaddrasm("memrecv.o")
             self.amiga.writemem = self.writemem
-            self.memsend = self.getaddrfile("asm/memsend.o")
-            #self.memsend = self.getaddrfile("asm/memsend_bne.o")
+            self.memsend = self.getaddrasm("memsend.o")
+            #self.memsend = self.getaddrasm("memsend_bne.o")
             self.amiga.readmem = self.readmem
         needcrc = False
         if "verifyupload" in kwargs:
@@ -88,13 +89,12 @@ class AmigaSnippets(object):
             if kwargs["verifyuse"]:
                 needcrc = True
         if needcrc:
-            amigacrc = "asm/crc32.o"
-            self.amigacrc = self.getaddrfile(amigacrc)
+            self.amigacrc = self.getaddrasm("crc32.o")
         if "verifyupload" in kwargs:
             self.verifyupload = kwargs["verifyupload"]
         if "verifyuse" in kwargs:
             self.verifyuse = kwargs["verifyuse"]
-        self.amiga.execdebug = self.getaddrfile("asm/debug.o")
+        self.amiga.execdebug = self.getaddrasm("debug.o")
         print(f"snip execdebug @ {hex(self.amiga.execdebug)}")
         return
     def keysum(self, data):
@@ -134,6 +134,11 @@ class AmigaSnippets(object):
         self.amiga.writemem(addr, data)
         if self.execlib.version >= 37:
             self.execlib.ClearCacheU()
+        return addr
+    def getaddrasm(self, name):
+        addr = self.getaddr(asmdata(name))
+        if self.debug:
+            print(f'snip getaddrasm() @ {hex(addr)} name: {name}')
         return addr
     def getaddrfile(self, path):
         with open(pathlib.Path(path), "rb") as f:

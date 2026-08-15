@@ -1,4 +1,4 @@
-from AmigaDebugger import AmigaDebugger, DebuggerLinkError
+from .debugger import AmigaDebugger, DebuggerLinkError
 import time
 import struct
 class SAD(AmigaDebugger):

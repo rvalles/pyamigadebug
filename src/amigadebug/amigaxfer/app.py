@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
 import wx
 import wx.adv
-from SetupDialog import SetupDialog
-from MenuFrame import MenuFrame
-from FloppyFrame import FloppyFrame
-from BootblockFrame import BootblockFrame
-from DosFrame import DosFrame
-from RomFrame import RomFrame
+from importlib.metadata import PackageNotFoundError, version
+from .setupdialog import SetupDialog
+from .menuframe import MenuFrame
+from .floppyframe import FloppyFrame
+from .bootblockframe import BootblockFrame
+from .dosframe import DosFrame
+from .romframe import RomFrame
+def _version():
+    #Running from a source tree or a cx_Freeze build there is no installed distribution to ask.
+    try:
+        return version("amigadebug")
+    except PackageNotFoundError:
+        return "unknown"
 class AmigaXfer(wx.App):
     def __init__(self):
         super().__init__(redirect=False)
@@ -17,7 +24,7 @@ class AmigaXfer(wx.App):
         return
     def OnInit(self):
         self.debugger = None
-        self.version = "1.1.3-dev"
+        self.version = _version()
         self.toolmenu = MenuFrame(self.MenuDone, self.version)
         self.setupframe = SetupDialog(self.SetupDialogDone, self.version)
         self.setupframe.Show()

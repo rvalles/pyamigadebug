@@ -1,5 +1,6 @@
 import struct
-from Library import Library
+from .library import Library
+from .resources import asmdata
 class ExecLibrary(Library):
     LVOInitCode = -72
     LVOFindResident = -96
@@ -62,6 +63,14 @@ class ExecLibrary(Library):
     IDNestCnt = 294
     TDNestCnt = 295
     AttnFlags = 296
+    AFF_68010 = 1 << 0
+    AFF_68020 = 1 << 1
+    AFF_68030 = 1 << 2
+    AFF_68040 = 1 << 3
+    AFF_68881 = 1 << 4
+    AFF_68882 = 1 << 5
+    AFF_FPU40 = 1 << 6
+    AFF_68060 = 1 << 7
     AttnResched = 298
     ResModules = 300
     TaskTrapCode = 304
@@ -377,8 +386,23 @@ class ExecLibrary(Library):
             curmod = self.amiga.peek32(resmodules)
         curmod = self.amiga.poke32(resmodules-4, 0)
         return
+    def cputype(self):
+        attnflags = self.amiga.peek16(self.base + self.AttnFlags)
+        for (bit, name) in ((self.AFF_68060, "68060"), (self.AFF_68040, "68040"), (self.AFF_68030, "68030"), (self.AFF_68020, "68020"), (self.AFF_68010, "68010")):
+            if attnflags & bit:
+                return name
+        return "68000"
+    def fputype(self):
+        attnflags = self.amiga.peek16(self.base + self.AttnFlags)
+        for (bit, name) in ((self.AFF_68882, "68882"), (self.AFF_68881, "68881"), (self.AFF_FPU40, "integrated (040/060)")):
+            if attnflags & bit:
+                return name
+        return None
     def is_process(self):
         curtask = self.amiga.peek32(self.base + self.CurTask)
+        if not curtask:
+            #An NMI taken in exec's idle loop lands with no current task at all, and reading ln_Type off address zero would answer from the vector table.
+            return False
         tasktype = self.amiga.peek8(curtask + self.ln_Type)
         return tasktype == self.NT_PROCESS
     def is_pal(self):
@@ -395,8 +419,7 @@ class ExecLibrary(Library):
         if self.amiga.debugger != "SAD":
             print("debugloop: Debugger isn't SAD.")
             return
-        with open("asm/debugloop.o", "rb") as fh:
-            loopcode = fh.read()
+        loopcode = asmdata("debugloop.o")
         debugloopsize = len(loopcode)
         debugloopaddr = self.AllocMem(debugloopsize, self.MEMF_LOCAL)
         self.amiga.writemem(debugloopaddr, loopcode)
@@ -417,8 +440,7 @@ class ExecLibrary(Library):
         if self.amiga.debugger != "SAD":
             print("debugloop: Debugger isn't SAD.")
             return
-        with open("asm/debugloop.o", "rb") as fh:
-            debugloopsize = len(fh.read())
+        debugloopsize = len(asmdata("debugloop.o"))
         debugloopaddr = self.amiga.getreg("pc")-8
         print(f"debugloop leave addr: {hex(debugloopaddr)}")
         sig = self.amiga.peek32(debugloopaddr+debugloopsize-4)

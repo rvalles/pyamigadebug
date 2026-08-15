@@ -1,4 +1,4 @@
-from ExecLibrary import ExecLibrary
+from .execlibrary import ExecLibrary
 class RomUtils(object):
     ROMSIG512K = 0x11144ef9
     ROMSIG256K = 0x11114ef9

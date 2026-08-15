@@ -1,4 +1,4 @@
-from Library import Library
+from .library import Library
 class DosLibrary(Library):
     LVOOpen = -30
     LVOClose = -36

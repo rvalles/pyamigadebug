@@ -2,10 +2,10 @@ import wx
 import os
 import time
 import threading
-from DosLibrary import DosLibrary
-from DosUtils import DosUtils
-from FloppyXferIO import FloppyXferIO
-from AmigaDebugger import DebuggerLinkError
+from ..doslibrary import DosLibrary
+from ..dosutils import DosUtils
+from ..floppyxferio import FloppyXferIO
+from ..debugger import DebuggerLinkError
 class FloppyFrame(wx.Frame):
     tracksize = 512 * 11
     def __init__(self):

@@ -1,4 +1,4 @@
-from FloppyXferIO import FloppyXferIO
+from .floppyxferio import FloppyXferIO
 class FloppyXferUtils(object):
     tracksize = 512*11
     def __init__(self, snip):

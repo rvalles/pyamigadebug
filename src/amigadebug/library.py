@@ -1,4 +1,4 @@
-from Node import Node
+from .node import Node
 class Library(Node):
     lib_Flags = 14
     lib_pad = 15

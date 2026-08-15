@@ -1,9 +1,9 @@
 import os
-import glob
 import wx
 import threading
 import struct
-from TrackdiskDevice import TrackdiskDevice
+from ..trackdiskdevice import TrackdiskDevice
+from ..resources import asmdata, asmnames, asmtext
 class BootblockFrame(wx.Frame):
     tracksize = 512 * 11
     def __init__(self):
@@ -16,11 +16,9 @@ class BootblockFrame(wx.Frame):
         self.busy = False
         self.installcolor = None
         self.drives = 4 #maximum we test for
-        self.bbpath = "asm/"
-        self.bbdesc = glob.glob(f"{self.bbpath}/*desc")
-        self.bbdesc.sort()
-        self.bbname = [os.path.splitext(os.path.split(bb)[1])[0] for bb in self.bbdesc]
-        self.bbimg = [os.path.join(dir, os.path.splitext(file)[0]+".dd") for bb in self.bbdesc for dir, file in [os.path.split(bb)]]
+        self.bbdesc = asmnames(".desc")
+        self.bbname = [os.path.splitext(bb)[0] for bb in self.bbdesc]
+        self.bbimg = [name+".dd" for name in self.bbname]
         super().__init__(None, id=wx.ID_ANY, title=u"amigaXfer Bootblock Tool", pos=wx.DefaultPosition, size=wx.Size(550, 300), style=wx.DEFAULT_FRAME_STYLE | wx.TAB_TRAVERSAL)
         self.SetSizeHints(wx.DefaultSize, wx.DefaultSize)
         self.SetBackgroundColour(wx.SystemSettings.GetColour(wx.SYS_COLOUR_3DLIGHT))
@@ -108,9 +106,7 @@ class BootblockFrame(wx.Frame):
         return
     def UpdateDescription(self):
         choice = self.m_bootblock.GetSelection()
-        with open(self.bbdesc[choice]) as fh:
-            text = fh.read()
-        self.m_description.ChangeValue(text)
+        self.m_description.ChangeValue(asmtext(self.bbdesc[choice]))
         return
     def onInstallPressed(self, event):
         self.Enablement(False)
@@ -124,8 +120,7 @@ class BootblockFrame(wx.Frame):
         print(f'Writing bootblock {self.bbname[bbsel]} to drive DF{drive}. Format: {doformat}.')
         blockdump = bytes()
         try:
-            with open(bootblock, "rb") as fh:
-                blockdump = fh.read()
+            blockdump = asmdata(bootblock)
         except:
             print(f"Couldn't read bootblock file {bootblock}.")
         if blockdump:

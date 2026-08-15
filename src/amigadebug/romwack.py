@@ -1,5 +1,5 @@
 #import sys
-from AmigaDebugger import AmigaDebugger, DebuggerLinkError
+from .debugger import AmigaDebugger, DebuggerLinkError
 import re
 import struct
 class RomWack(AmigaDebugger):

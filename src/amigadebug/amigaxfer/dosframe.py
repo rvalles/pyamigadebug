@@ -3,8 +3,8 @@ import os
 import re
 import time
 import threading
-from DosLibrary import DosLibrary
-from DosUtils import DosUtils
+from ..doslibrary import DosLibrary
+from ..dosutils import DosUtils
 class DosFrame(wx.Frame):
     def __init__(self):
         self.endcallback = None

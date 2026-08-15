@@ -1,0 +1,6 @@
+debug.o
+debugloop.o
+crc32.o
+memsend.o
+memrecv.o
+floppyxfer.o

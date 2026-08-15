@@ -5,10 +5,11 @@ import threading
 import serial
 import serial.tools.list_ports
 import wx
-from RomWack import RomWack
-from SAD import SAD
-from ExecLibrary import ExecLibrary
-from AmigaSnippets import AmigaSnippets
+from ..romwack import RomWack
+from ..sad import SAD
+from ..execlibrary import ExecLibrary
+from ..snippets import AmigaSnippets
+from ..resources import asmpresent, asmtext
 class SetupDialog(wx.Frame):
     #(CLK/BAUDRATE)-1 = SERPER
     #CLK/(SERPER+1) = BAUDRATE
@@ -182,11 +183,9 @@ class SetupDialog(wx.Frame):
         if logwindow:
             wx.GetApp().RedirectStdio()
         print(f'AmigaXfer version {self.version}.')
-        with open("nativeobjs.list", "r") as fh:
-            asmfiles = fh.read().splitlines()
         missing = False
-        for asmfile in asmfiles:
-            if not os.path.isfile(asmfile):
+        for asmfile in asmtext("nativeobjs.list").split():
+            if not asmpresent(asmfile):
                 missing = True
                 print(f"Object file {asmfile} is missing.")
         if missing:

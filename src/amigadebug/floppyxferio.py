@@ -1,5 +1,5 @@
 import struct
-from AmigaDebugger import DebuggerLinkError
+from .debugger import DebuggerLinkError
 class FloppyXferIO(object):
     FX_NOP = 0x00
     FX_EXIT = 0xff
@@ -36,7 +36,7 @@ class FloppyXferIO(object):
     IOTIMEOUT = 30.0
     def __init__(self, snip):
         self.snip = snip
-        self.floppyxfer = self.snip.getaddrfile("asm/floppyxfer.o")
+        self.floppyxfer = self.snip.getaddrasm("floppyxfer.o")
         if not self.floppyxfer:
             raise BufferError()
         self.serial = self.snip.serial

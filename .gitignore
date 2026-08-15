@@ -1,6 +1,6 @@
 __pycache__
 build/
-asm/debug
+src/amigadebug/asm/debug
 *.adf
 *.rom
 *.dump
@@ -14,4 +14,3 @@ amigasnips.db
 TODO
 scripts/
 scratch/
-main.py

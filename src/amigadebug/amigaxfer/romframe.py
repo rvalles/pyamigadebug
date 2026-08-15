@@ -2,7 +2,7 @@ import wx
 import os
 import time
 import threading
-from RomUtils import RomUtils
+from ..romutils import RomUtils
 class RomFrame(wx.Frame):
     def __init__(self):
         self.endcallback = None
