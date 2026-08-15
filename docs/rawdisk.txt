@@ -1,0 +1,26 @@
+Raw floppy track recovery (helpers/rawdisk.py, helpers/adfcheck.py)
+=======================================================================
+
+Reference
+- Laurent Clevy's ADF FAQ (local copy scratch/adf_info.txt), quoting the RKRM directly on the raw track format and recovery algorithm.
+- Tested on real hardware running Kickstart 37.175 (exec 37.132).
+
+Raw track format
+- A raw TD_RAWREAD capture runs slightly past one full revolution by design, so that whichever sector was mid-transmission when the read started gets fully captured on the wrap.
+- Sectors aren't necessarily captured starting at sector 0, and physical write order isn't sequential by sector number -- each sector's own header carries the info needed to reassemble the track: signature, track, sector number, and SG (sectors remaining, including this one, before the next gap).
+- The once-per-track gap between the last and first written sector has no embedded sync mark by design, so it can't be found by searching for one -- it's crossed using the SG countdown instead.
+
+Parsing
+- find_sync_bit() does a bit-level search for the sync mark, since raw captures aren't guaranteed byte-aligned and the bit-phase can shift again after crossing the gap.
+- decode_sector_at_sync() decodes every field of a sector without making an accept/reject decision -- it returns None only on truncation, never on a checksum mismatch, so metadata stays available even when data doesn't validate.
+- decode_wrapped_sector() reconstructs the one sector that straddles the buffer's wrap point by stitching its truncated trailing capture with the leading fragment discarded by the first sync search (the two overlap). Since the two fragments are captured about one revolution apart in real time, and disk rotation isn't perfectly bit-periodic over that interval, the splice point is found by searching a small window of offsets and taking the first one that validates, rather than assuming a fixed one.
+- parse_track_buffer() walks a raw buffer via the SG countdown: after a header validates, the next SG-1 sectors are known gap-free and are found by a fixed stride, no further searching needed, until the walk falls back to a literal sync search once to cross the real gap. Every decoded sector is also checked against the track it was supposed to come from and against the expected SG sequence, since an unsettled seek can capture a fully self-consistent, checksum-valid sector that actually belongs to an adjacent track.
+
+Recovery
+- The MFM checksum covers a limited number of effective bits, so a marginal/noisy read can pass it with genuinely wrong content. A sector is only trusted once the same decoded bytes have been seen on two independent, checksum-passing reads; a single pass is held pending confirmation, and two passing reads that disagree with each other is logged rather than silently overwritten.
+- recover_track() repeats raw reads of a track (each lands at a different rotational phase) and merges results across attempts using the above policy until every sector is confirmed or a retry limit is reached, returning whatever was assembled either way.
+- A single raw read can also request more than one revolution's worth of data (up to trackdisk.device's own read-size limit); the same confirmation policy applies to independent samples found within one buffer, not just across separate reads.
+
+OFS validation (helpers/adfcheck.py)
+- Independent of the above: validates a decoded ADF using AmigaDOS's own filesystem checksums (root block, directories, files, and OFS data block chains), which is a check on the decoded bytes themselves rather than the raw MFM encoding. Currently supports OFS only.
+- OFS data blocks carry a 24-byte header (including their own checksum) ahead of 488 bytes of payload, unlike FFS which uses the full 512-byte block for data with no per-block header or checksum at all.
