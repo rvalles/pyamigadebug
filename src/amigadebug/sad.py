@@ -1,4 +1,4 @@
-from .debugger import AmigaDebugger, DebuggerLinkError
+from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
 import time
 import struct
 class SAD(AmigaDebugger):
@@ -210,10 +210,16 @@ class SAD(AmigaDebugger):
         self.poke16(frame + self.SAD_SR, ctx["sr"])
         self.poke32(frame + self.SAD_PC, ctx["pc"])
         return
+    def _makecallstack(self):
+        return self.allocatecallstack()
     def allocatecallstack(self, size=1024):
         #ALLOCATE_MEMORY is AllocVec inside SAD's own handler, so a supervisor entry needs no bootstrap call and no stack to make one on.
         if self.callstack is not None:
             raise RuntimeError("SAD: a call stack is already open.")
+        #AllocMem guards the free lists with an inline Forbid, addq.b #1,TDNestCnt(a6), taken before the first list dereference and released by Permit after the edit; the autodocs say outright that it may not be called from interrupts. So TDNestCnt at rest is proof no one is mid-edit, and an NMI that caught a Forbid could well have caught that one.
+        tdnest = self._readnestcounts()[1]
+        if tdnest != -1:
+            raise DebuggerCallError(f"SAD: refusing to allocate a call stack with TDNestCnt {tdnest}: the interrupted code holds a Forbid, which may be AllocMem's own, and allocating there would edit a half-updated free list. Re-enter somewhere else, or enter through Debug() where a stack comes free.")
         addr = struct.unpack(">I", self._cmd('ALLOCATE_MEMORY', struct.pack(">II", size, self.MEMF_PUBLIC), 4))[0]
         if not addr:
             raise RuntimeError(f"SAD: ALLOCATE_MEMORY({size}) returned null.")
@@ -221,7 +227,8 @@ class SAD(AmigaDebugger):
         self.callstack = addr + size
         return self.callstack
     def releasecallstack(self):
-        if self.callstack is None:
+        #Keyed on the base rather than on callstack, which a caller may have pointed at a stack of their own that is not ours to free.
+        if self._callstackbase is None:
             return
         self._cmd('FREE_MEMORY', struct.pack(">I", self._callstackbase))
         self.callstack = None

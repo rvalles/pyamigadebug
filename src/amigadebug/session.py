@@ -103,6 +103,8 @@ class Session(object):
             if self.amiga.debugger == "SAD":
                 #Restores the entry context wholesale, so it must come after the partial register restore above rather than before it.
                 self.execlib.exitdebugloop()
+        #After the last call, since a call is what needs it, and before any resume, since the debugger stops answering once the machine runs.
+        self.amiga.releasecallstack()
         if resume:
             self.amiga.resume()
         self.serial.close()

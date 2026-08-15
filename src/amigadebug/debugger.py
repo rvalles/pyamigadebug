@@ -163,6 +163,12 @@ class AmigaDebugger(object):
     def _findcallstack(self):
         #A stack the debugger can adopt without allocating one. Only ROM-Wack has such a thing.
         return None
+    def _makecallstack(self):
+        #A stack the debugger can allocate for itself, without needing a call to do it. Only SAD has such a command.
+        return None
+    def releasecallstack(self):
+        #Only what _makecallstack() allocated has to be given back; an adopted stack belongs to whoever installed it.
+        return
     #RomWack owns the TRAP #15 vector already; SAD's has to be borrowed for the duration.
     def _callsetup(self):
         return
@@ -179,9 +185,11 @@ class AmigaDebugger(object):
             top = self.context["usp"]
         elif self._findcallstack() is not None:
             top = self.callstack
+        elif self._makecallstack() is not None:
+            top = self.callstack
         else:
             #A supervisor entry's USP is not a high-water mark: the 66 bytes below it are the interrupted task's saved context, and a pad there destroys the machine on resume.
-            raise DebuggerCallError(f"{self.debugger}: refusing to call from a supervisor entry with no call stack of our own; the memory below usp {hex(self.context['usp'])} is the interrupted task's saved context. Install one with setnmi, or allocate one where the debugger can.")
+            raise DebuggerCallError(f"{self.debugger}: refusing to call from a supervisor entry with no call stack of our own; the memory below usp {hex(self.context['usp'])} is the interrupted task's saved context. Install one with setnmi, or use a debugger that can allocate one.")
         sp = top - self.CALLPADSIZE
         if sp & 1:
             raise DebuggerCallError(f"Refusing to call: stack top {hex(top)} is odd.")
