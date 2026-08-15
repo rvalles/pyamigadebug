@@ -400,9 +400,6 @@ class ExecLibrary(Library):
         return None
     def is_process(self):
         curtask = self.amiga.peek32(self.base + self.CurTask)
-        if not curtask:
-            #An NMI taken in exec's idle loop lands with no current task at all, and reading ln_Type off address zero would answer from the vector table.
-            return False
         tasktype = self.amiga.peek8(curtask + self.ln_Type)
         return tasktype == self.NT_PROCESS
     def is_pal(self):
