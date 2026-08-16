@@ -47,7 +47,7 @@ start:
     dbra d1,.checksum
     not.w d0
     move.w d0,(a0)
-    lea.l .reusablerts,a0
+    lea.l .reusablerts(pc),a0
 .finish
     move.l (sp)+,a1 ;compatibility with early ks. They need a1=ioreq.
     clr.l d0 ;return good

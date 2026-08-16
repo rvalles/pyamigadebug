@@ -17,7 +17,7 @@ start:
     clr.l io_Length(a1)
     jsr _LVODoIO(a6) ;turn boot drive motor off
     move.l a3,a1 ;restore ioreq for older kickstarts
-    lea.l .reusablerts,a0
+    lea.l .reusablerts(pc),a0
     clr.l d0 ;return good
 .reusablerts
     rts
