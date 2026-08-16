@@ -54,7 +54,6 @@ class SAD(AmigaDebugger):
         self.entry = None
         self._oldtrap15 = None
         self._sadstub = None
-        self._callstackbase = None
         self.serper = 372
         self.baudrate = 9600
         self.serial.baudrate = self.baudrate
@@ -222,16 +221,16 @@ class SAD(AmigaDebugger):
         addr = struct.unpack(">I", self._cmd('ALLOCATE_MEMORY', struct.pack(">II", size, self.MEMF_PUBLIC), 4))[0]
         if not addr:
             raise RuntimeError(f"SAD: ALLOCATE_MEMORY({size}) returned null.")
-        self._callstackbase = addr
+        self.callstackbase = addr
         self.callstack = addr + size
         return self.callstack
     def releasecallstack(self):
         #Keyed on the base rather than on callstack, which a caller may have pointed at a stack of their own that is not ours to free.
-        if self._callstackbase is None:
+        if self.callstackbase is None:
             return
-        self._cmd('FREE_MEMORY', struct.pack(">I", self._callstackbase))
+        self._cmd('FREE_MEMORY', struct.pack(">I", self.callstackbase))
         self.callstack = None
-        self._callstackbase = None
+        self.callstackbase = None
         return
     def _get_context_frame(self):
         addr = struct.unpack(">I", self._cmd('GET_CONTEXT_FRAME', datalen=4))[0]

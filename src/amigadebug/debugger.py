@@ -16,6 +16,11 @@ class AmigaDebugger(object):
     CALLPADCAUSE = None
     #Top of a stack the debugger owns, or None to build the pad on the interrupted task's.
     callstack = None
+    #Bottom of that stack, so a captured context can be recognised by where its stack pointer lands.
+    callstackbase = None
+    #ExecBase ThisTask, and the TCB fields exec saves a switched-out context into.
+    CURTASK = 276
+    TC_SPREG = 54
     #The mask a synchronous call runs at. Nothing it needs can arrive as an interrupt, since the caller is waiting for the pad, and letting the scheduler in is what takes the hijacked context away mid-call.
     #3 is the least that does it, the scheduler running off VBlank at level 3. Masking higher would also block the disk and serial levels for no gain.
     SYNCIPL = 3
@@ -160,6 +165,23 @@ class AmigaDebugger(object):
         print(f"WARNING: {self.debugger}: parked on an abandoned call pad at {hex(pad)}.")
         print("WARNING: a previous session left a call unfinished, so the interrupted context is lost and resume() is refused.")
         return
+    def _capturedtask(self):
+        #exec saves the running task's context into its own TCB on every switch, and our calls run as whatever task ThisTask names. A call that blocks therefore leaves that task's saved stack pointer inside OUR call stack, and dispatching it later runs a frame that finished long ago.
+        #Only checkable against a stack we own: on a stack borrowed from the interrupted task, a captured context is where it always was.
+        owned = self._ownedstackrange()
+        if owned is None:
+            return None
+        task = self.peek32(self.execbase + self.CURTASK)
+        if not task:
+            return None
+        spreg = self.peek32(task + self.TC_SPREG)
+        if not owned[0] <= spreg < owned[1]:
+            return None
+        return (task, spreg)
+    def _ownedstackrange(self):
+        if self.callstackbase is None or self.callstack is None:
+            return None
+        return (self.callstackbase, self.callstack)
     def _resumefixups(self):
         #Anything the context needs bending before it goes back, which only ROM-Wack has.
         return
@@ -267,6 +289,8 @@ class AmigaDebugger(object):
             print(f"WARNING: {self.debugger}: IDNestCnt {self.nestcounts[0]} -> {now[0]}, TDNestCnt {self.nestcounts[1]} -> {now[1]} since attach.")
             print("WARNING: a Disable() or Forbid() went unmatched, so the interrupted code resumes at the wrong nesting.")
         self._resumefixups()
+        if captured := self._capturedtask():
+            raise DebuggerCallError(f"{self.debugger}: refusing to resume: exec captured one of our calls into task {hex(captured[0])}, whose saved stack pointer {hex(captured[1])} now points into the call stack at {hex(self._ownedstackrange()[0])}..{hex(self._ownedstackrange()[1])}. That task no longer has a context to return to, and dispatching it is what gurus the machine seconds after a resume. Reboot the Amiga.")
         if self.strandedpad:
             raise DebuggerCallError(f"{self.debugger}: refusing to resume onto the abandoned call pad at {hex(self.context['pc'])}. A previous session left a call unfinished, so the interrupted context is gone and this would only re-execute the pad. Reboot, or clear strandedpad to insist.")
         #Overrides go on top of the restore, since the point of one is to differ from the context that was found.

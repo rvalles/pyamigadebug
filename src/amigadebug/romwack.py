@@ -317,8 +317,21 @@ class RomWack(AmigaDebugger):
         size = self.peek32(stub + self.NMI_OFF_STACKSIZE)
         if not addr or not size:
             return None
+        self.callstackbase = addr
         self.callstack = addr + size
         return self.callstack
+    def _ownedstackrange(self):
+        #Also when this session made no call of its own: the stub's stack is where an earlier session's calls ran, and a resume is usually a separate invocation from the work.
+        if (owned := super()._ownedstackrange()) is not None:
+            return owned
+        stub = self.peek32(0x7C)
+        if not stub or stub & 1 or self.peek32(stub + self.NMI_OFF_MAGIC) != self.NMIMAGIC:
+            return None
+        addr = self.peek32(stub + self.NMI_OFF_STACK)
+        size = self.peek32(stub + self.NMI_OFF_STACKSIZE)
+        if not addr or not size:
+            return None
+        return (addr, addr + size)
     def _writecontext(self, ctx):
         base = self._framebase()
         self._writemem(base + self.FRAME_REGS, struct.pack(">15I", *ctx["d"], *ctx["a"]))
