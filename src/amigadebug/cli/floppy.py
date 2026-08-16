@@ -1,3 +1,4 @@
+import struct
 from ..floppyutils import FloppyUtils
 from ..floppyxferutils import FloppyXferUtils
 from ..trackdiskdevice import TrackdiskDevice
@@ -16,6 +17,17 @@ def register(subparsers):
     write.add_argument("--unit", type=int, default=0, help="trackdisk.device unit number. Defaults to 0.")
     write.add_argument("--verify", type=int, choices=(0, 1, 2, 3), default=2, help="0 none, 1 CRC the transfer, 2 CRC the readback, 3 both. Defaults to 2.")
     write.set_defaults(run=runwrite)
+    bootblock = sub.add_parser("bootblock", help="Read or write the floppy's 1024-byte bootblock.")
+    bootblocksub = bootblock.add_subparsers(dest="bootblockcommand", required=True)
+    bootblockread = bootblocksub.add_parser("read", help="Save the floppy's current bootblock to a file.")
+    bootblockread.add_argument("destination", help="Local path to write the bootblock to.")
+    bootblockread.add_argument("--unit", type=int, default=0, help="trackdisk.device unit number. Defaults to 0.")
+    bootblockread.set_defaults(run=runbootblockread)
+    bootblockwrite = bootblocksub.add_parser("write", help="Write a prepared bootblock image, keeping the disk's filesystem flags and root block.")
+    bootblockwrite.add_argument("image", help="Prepared bootblock (.dd), at most 1024 bytes.")
+    bootblockwrite.add_argument("--unit", type=int, default=0, help="trackdisk.device unit number. Defaults to 0.")
+    bootblockwrite.add_argument("--backup", help="Save the floppy's current bootblock here before writing.")
+    bootblockwrite.set_defaults(run=runbootblockwrite)
     return parser
 def _openfloppy(session, unit):
     execlib = session.execlib
@@ -39,6 +51,62 @@ def _selectunit(xfer, unit):
         raise SystemExit(f"unit {unit} not present; {xfer.drives} drive(s) found")
     xfer.fxio.setioreq(xfer.getioreq(unit))
     return
+def _readbootblock(session, floppy):
+    execlib = session.execlib
+    bufaddr = execlib.AllocMem(1024, execlib.MEMF_CHIP)
+    try:
+        if ioerr := floppy.read(bufaddr, 1024, 0):
+            raise SystemExit(f"Could not read the current bootblock: ioerr {ioerr:#x}. Is a formatted disk in the drive?")
+        return session.amiga.readmem(bufaddr, 1024)
+    finally:
+        execlib.FreeMem(bufaddr, 1024)
+def runbootblockread(args):
+    session = opensession(args)
+    try:
+        (floppy, ioaddr, msgport) = _openfloppy(session, args.unit)
+        try:
+            current = _readbootblock(session, floppy)
+            floppy.motoroff()
+        finally:
+            _closefloppy(session, ioaddr, msgport)
+    finally:
+        session.close()
+    with open(args.destination, "wb") as fh:
+        fh.write(current)
+    print(f"Wrote {len(current)} bytes to {args.destination} (first 12 bytes {current[:12].hex()}).")
+    print("Amiga left halted, not resumed.")
+    return 0
+def runbootblockwrite(args):
+    with open(args.image, "rb") as fh:
+        image = fh.read()
+    if len(image) > 1024:
+        raise SystemExit(f"{args.image} is {len(image)} bytes; a bootblock is at most 1024.")
+    session = opensession(args)
+    try:
+        (floppy, ioaddr, msgport) = _openfloppy(session, args.unit)
+        try:
+            floppyutil = FloppyUtils(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+            current = _readbootblock(session, floppy)
+            if args.backup:
+                with open(args.backup, "wb") as fh:
+                    fh.write(current)
+                print(f"Saved the current bootblock to {args.backup} (first 12 bytes {current[:12].hex()}).")
+            #Takes the disk's own fs flags and root block and recomputes the checksum, so only the code changes.
+            floppyutil.writebootblock(floppy, image)
+            written = _readbootblock(session, floppy)
+            #writebootblock pads the image and rewrites its flags, root block and checksum, so rebuild that here rather than comparing against the file.
+            expected = bytearray(image) + bytes(1024 - len(image))
+            expected[3] = current[3]
+            expected[4:8] = bytes(4)
+            expected[8:12] = current[8:12]
+            expected[4:8] = struct.pack(">I", floppyutil.bootblocksum(expected))
+        finally:
+            _closefloppy(session, ioaddr, msgport)
+    finally:
+        session.close()
+    print(f"Wrote {args.image} to unit {args.unit}. Read-back {'matches' if written == bytes(expected) else 'DIFFERS FROM'} what was written.")
+    print("Amiga left halted, not resumed.")
+    return 0
 def runread(args):
     session = opensession(args)
     try:
