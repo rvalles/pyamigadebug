@@ -12,6 +12,7 @@ from .romutils import RomUtils
 from .floppyutils import FloppyUtils
 from .floppyxferio import FloppyXferIO
 from .floppyxferutils import FloppyXferUtils
+from .gdbserver import GDBServer
 from .trackdiskdevice import TrackdiskDevice
 from .scsidevice import SCSIDevice
 from .nbdserver import NBDServer
@@ -28,6 +29,7 @@ __all__ = [
     "FloppyUtils",
     "FloppyXferIO",
     "FloppyXferUtils",
+    "GDBServer",
     "Library",
     "NBDServer",
     "Node",

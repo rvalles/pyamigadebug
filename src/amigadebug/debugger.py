@@ -36,6 +36,10 @@ class AmigaDebugger(object):
         self.breakpoints = {}
         self.context = None
         self._callpad = None
+        #A wait for the machine to stop is resumable: a caller polling something else comes back after a TimeoutError, and both the partial banner match and the port's own timeout have to survive until the banner is whole.
+        self._stopscan = b''
+        self._stopscanwait = False
+        self._stopscanold = None
         return
     def _settimeout(self, value):
         #pyserial reconfigures the port on every assignment, and a reconfigure mid-transfer loses bytes: setting an already-current value cost 244 bytes of a 4096-byte read.
@@ -344,6 +348,18 @@ class AmigaDebugger(object):
         return {addr: sticky for (addr, (saved, sticky)) in self.breakpoints.items()}
     def _breakteardown(self):
         return
+    def _beginstopscan(self, timeout):
+        if not self._stopscanwait:
+            self._stopscanold = self.serial.timeout
+            self._stopscanwait = True
+        self._settimeout(timeout)
+        return
+    def _endstopscan(self):
+        self._stopscan = b''
+        if self._stopscanwait:
+            self._settimeout(self._stopscanold)
+            self._stopscanwait = False
+        return
     def _stopped(self, expectstep=False):
         state = self.getmachinestate()
         pc = state["pc"]
@@ -398,11 +414,13 @@ class AmigaDebugger(object):
         return self._stopped(expectstep=True)
     def stepn(self, count, timeout=None):
         return [self.step(timeout) for i in range(count)]
-    def cont(self, timeout=None):
+    def startcont(self):
         self._rearmpending()
         self._resume()
-        self._waitstop(timeout)
-        return self._stopped()
+        return
+    def cont(self, timeout=None):
+        self.startcont()
+        return self.waitstop(timeout)
     def waitstop(self, timeout=None):
         self._waitstop(timeout)
         return self._stopped()

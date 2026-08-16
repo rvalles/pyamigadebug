@@ -290,6 +290,7 @@ class RomWack(AmigaDebugger):
         #Whatever runs now re-enters printing an unread banner and register dump, and anything sent before that is out gets eaten, so owe a sync.
         self.needsync = True
         self._ssp = None
+        self._endstopscan()
         return
     def _resume(self):
         self._ready()
@@ -298,6 +299,7 @@ class RomWack(AmigaDebugger):
         #A resume that lands back in the debugger, on a nested entry or a breakpoint, leaves the same unread banner behind as a call does.
         self.needsync = True
         self._ssp = None
+        self._endstopscan()
         return
     def _resumefixups(self):
         #RawPutChar's DEL break-in calls Debug() and then re-tests a stale D0 still holding $7F without ever reading the port, so a plain resume re-enters forever, a frame deeper each time.
@@ -391,16 +393,13 @@ class RomWack(AmigaDebugger):
         return
     def _waitstop(self, timeout=None):
         #Waiting for the machine to re-enter, not for a reply, so a timeout of None genuinely means as long as the called code runs.
-        old = self.serial.timeout
-        self.serial.timeout = timeout
-        try:
-            seen = b''
-            while not seen.endswith(b'rom-wack'):
-                if not (c := self.serial.read(1)):
-                    raise TimeoutError("Timed out waiting for RomWack to stop.")
-                seen = (seen + c)[-8:]
-        finally:
-            self.serial.timeout = old
+        #Nothing is put back until the banner is whole: pyserial reconfigures the port on every timeout assignment, and a polled caller toggling it between slices would eventually drop a byte of the banner it is waiting for.
+        self._beginstopscan(timeout)
+        while not self._stopscan.endswith(b'rom-wack'):
+            if not (c := self.serial.read(1)):
+                raise TimeoutError("Timed out waiting for RomWack to stop.")
+            self._stopscan = (self._stopscan + c)[-8:]
+        self._endstopscan()
         #The banner is followed by an unsolicited register dump; sync eats it.
         self.sync()
         return

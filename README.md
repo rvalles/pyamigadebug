@@ -26,6 +26,13 @@ A command line tool covers the basic operations:
     python -m amigadebug floppy write disk.adf
     python -m amigadebug file get RAM:foo ./foo
     python -m amigadebug file put ./foo RAM:
+    python -m amigadebug gdbserver
+
+`gdbserver` serves the halted machine to gdb over the remote serial protocol,
+giving registers, memory, breakpoints and single stepping on real hardware:
+
+    python -m amigadebug gdbserver
+    gdb -ex 'set endian big' -ex 'target remote 127.0.0.1:2159'
 
 The GUI is `python -m amigadebug.amigaxfer`, and needs wxPython, which the
 `gui` extra pulls in.

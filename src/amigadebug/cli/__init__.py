@@ -1,7 +1,7 @@
 import argparse
 import os
 from ..session import SERPERS
-from . import files, floppy, info, power
+from . import files, floppy, gdb, info, power
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="amigadebug", description="Drive an Amiga through its kickstart ROM debugger over a serial port. The Amiga must already be halted in the debugger.")
     parser.add_argument("-s", "--serial", default=os.environ.get("AMIGADEBUG_SERIAL", "/dev/ttyUSB0"), help="Serial device. Defaults to $AMIGADEBUG_SERIAL, then /dev/ttyUSB0.")
@@ -10,7 +10,7 @@ def main(argv=None):
     parser.add_argument("--serper", type=int, choices=SERPERS, default=29, metavar="N", help="Serial rate for bulk snippet transfers, as a PAL serper value; the matching baud travels with it, and an NTSC machine gets its own pair. Default 29 (115200). The debugger link itself stays at its own rate.")
     parser.add_argument("--debug", action="store_true", help="Verbose debugger protocol output.")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for module in (info, power, floppy, files):
+    for module in (info, power, floppy, files, gdb):
         module.register(subparsers)
     args = parser.parse_args(argv)
     return args.run(args)

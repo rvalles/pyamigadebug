@@ -78,21 +78,19 @@ class SAD(AmigaDebugger):
         return
     def _sync(self, timeout=None):
         #Scanning rather than framed, so only for joining mid-flight: attach, a re-entry owed by resume(), and _waitstop(). Everything else uses _banner().
+        #Nothing is put back until the banner is whole: a polled caller comes back after a TimeoutError, and pyserial reconfiguring the port between slices would eventually drop a byte of what it is waiting for.
         deadline = None if timeout is None else time.monotonic() + timeout
-        old = self._bounded(0.1)
-        seen = b''
-        try:
-            while not (len(seen) == 4 and seen[0:3] == b'SAD' and seen[3] in self.BANNERS):
-                if self.syncabort:
-                    if self.syncabort.is_set():
-                        exit(1)
-                if deadline is not None and time.monotonic() > deadline:
-                    raise TimeoutError("Timed out waiting for SAD to stop.")
-                if c := self.serial.read(1):
-                    seen = (seen + c)[-4:]
-        finally:
-            self.serial.timeout = old
-        self.entry = self.BANNERS[seen[3]]
+        self._beginstopscan(0.1)
+        while not (len(self._stopscan) == 4 and self._stopscan[0:3] == b'SAD' and self._stopscan[3] in self.BANNERS):
+            if self.syncabort:
+                if self.syncabort.is_set():
+                    exit(1)
+            if deadline is not None and time.monotonic() > deadline:
+                raise TimeoutError("Timed out waiting for SAD to stop.")
+            if c := self.serial.read(1):
+                self._stopscan = (self._stopscan + c)[-4:]
+        self.entry = self.BANNERS[self._stopscan[3]]
+        self._endstopscan()
         self.needsync = False
         return
     def sync(self):
@@ -190,6 +188,7 @@ class SAD(AmigaDebugger):
         self._expect(b'\x00' + self.sadreply['RETURN_TO_SYSTEM'], "RETURN_TO_SYSTEM acknowledge")
         #No banner here unlike every other command: the machine is running, and one only arrives if something re-enters the debugger. Owe it instead.
         self.needsync = True
+        self._endstopscan()
         return
     def reboot(self):
         self._flush()
