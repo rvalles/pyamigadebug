@@ -9,6 +9,7 @@ picsources = debug.S orange.S debugloop.S crc16.S crc16_xmodem.S crc32_nolut.S c
 piccheck:
 	@echo "* checking every -Fbin source is position independent..."
 	@python3 $(checkpic) --as $(as) --flags "$(asflags)" $(picsources)
+	@python3 $(checkpic) --as $(as) --flags "$(asflags) -Dcrc32c" crc32.S crc32_nolut.S
 all: piccheck debug.o debug softreset hardreset setnmi unsetnmi checknmi nmistatus setberr orange.o debugloop.o crc16.o crc16_xmodem.o crc32_nolut.o crc32c_nolut.o crc32.o crc32c.o memrecv.o memsend.o memsend_bne.o bootblock_dos.dd bootblock_debug.dd bootblock_optdebug.dd bootblock_strapexit.dd bootblock_warmdos.dd bootblock_noboot.dd floppyxfer.o
 debug.o: debug.S
 	@echo "* assembling debug (snippet to re-enter the debugger after a call)..."
