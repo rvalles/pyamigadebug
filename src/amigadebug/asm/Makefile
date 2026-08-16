@@ -2,8 +2,14 @@ as = vasmm68k_mot
 asflags = -Fbin -phxass #-quiet
 hunkflags = -Fhunkexe -kick1hunks -phxass
 prepbb = ../../../helpers/bootblock_prepare.py
-.PHONY: all
-all: debug.o debug softreset hardreset setnmi unsetnmi checknmi nmistatus setberr orange.o debugloop.o crc16.o crc16_xmodem.o crc32_nolut.o crc32c_nolut.o crc32.o crc32c.o memrecv.o memsend.o memsend_bne.o bootblock_dos.dd bootblock_debug.dd bootblock_optdebug.dd bootblock_strapexit.dd bootblock_warmdos.dd bootblock_noboot.dd floppyxfer.o
+checkpic = ../../../helpers/checkpic.py
+#All the -Fbin; they get copied/run at arbitrary addr w/o relocation. The hunk tools are relocated by the loader.
+picsources = debug.S orange.S debugloop.S crc16.S crc16_xmodem.S crc32_nolut.S crc32.S memrecv.S memsend.S memsend_bne.S floppyxfer.S bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S
+.PHONY: all piccheck
+piccheck:
+	@echo "* checking every -Fbin source is position independent..."
+	@python3 $(checkpic) --as $(as) --flags "$(asflags)" $(picsources)
+all: piccheck debug.o debug softreset hardreset setnmi unsetnmi checknmi nmistatus setberr orange.o debugloop.o crc16.o crc16_xmodem.o crc32_nolut.o crc32c_nolut.o crc32.o crc32c.o memrecv.o memsend.o memsend_bne.o bootblock_dos.dd bootblock_debug.dd bootblock_optdebug.dd bootblock_strapexit.dd bootblock_warmdos.dd bootblock_noboot.dd floppyxfer.o
 debug.o: debug.S
 	@echo "* assembling debug (snippet to re-enter the debugger after a call)..."
 	$(as) $(asflags) $< -o $@
