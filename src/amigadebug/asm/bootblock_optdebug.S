@@ -12,8 +12,6 @@ _LVOAllocMem equ -198
 _LVOOldOpenLibrary equ -408
 _LVOCloseLibrary equ -414
 _LVODoIO equ -456
-_LVOLoadView equ -222
-_LVOWaitTOF equ -270
 rt_Init equ 22
 rt_EndSkip equ 6
 io_Command equ $1c
@@ -38,19 +36,7 @@ header:
 start:
     move.w #$0FD8,COLOR00 ;color to orange. It should never be seen.
     move.l a1,-(sp) ;ioreq backup, as there it should survive calls.
-    lea.l graphicsname,a1
-    jsr _LVOOldOpenLibrary(a6)
-    tst.l d0
-    beq.b .nographicslib
-    movea.l d0,a6
-    movea.l #0,a1
-    jsr _LVOLoadView(a6) ;as kick wb floppy prompt leaves a view set.
-    jsr _LVOWaitTOF(a6) ;twice: LoadView only queues it, and gfx double-buffers copper lists, so
-    jsr _LVOWaitTOF(a6) ;the old list would keep repainting COLOR00 over ours for two more frames.
-    movea.l a6,a1
-    movea.l $4,a6
-    jsr _LVOCloseLibrary(a6)
-.nographicslib
+;No graphics.library and no LoadView: the DMACON clear below is what actually holds the colour, and opening graphics to null the view changes nothing on 2.04 and leaves 3.x black. Measured 2026-08-17, after the absolute lea that had silently skipped this whole block for years was fixed.
     jsr _LVODisable(a6) ;else the vblank handler switches the copper straight back on
     move.w #$0180,DMACON ;a null view still runs gfx's copinit, which rewrites COLOR00 every frame
     btst #6,CIAAPRA
@@ -188,8 +174,6 @@ expansionname:
     dc.b "expansion.library",0
 dosname:
     dc.b "dos.library",0
-graphicsname:
-    dc.b "graphics.library",0
 execname:
     dc.b "exec.library",0
     even
