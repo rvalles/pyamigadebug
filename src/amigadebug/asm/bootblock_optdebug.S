@@ -35,7 +35,8 @@ header:
 ;clobbering non-scratch regs is verified to be bad.
 start:
     move.w #$0FD8,COLOR00 ;color to orange. It should never be seen.
-    move.l a1,-(sp) ;ioreq backup, as there it should survive calls.
+    movem.l d2-d7/a2-a6,-(sp) ;strap calls us as a subroutine: these are ours to give back, and 0.7 hangs when d3 is not.
+    move.l a1,-(sp) ;ioreq backup, as there it should survive calls. After the movem, so dodebug can peek it at (sp).
 ;No graphics.library and no LoadView: the DMACON clear below is what actually holds the colour, and opening graphics to null the view changes nothing on 2.04 and leaves 3.x black. Measured 2026-08-17, after the absolute lea that had silently skipped this whole block for years was fixed.
     jsr _LVODisable(a6) ;else the vblank handler switches the copper straight back on
     move.w #$0180,DMACON ;a null view still runs gfx's copinit, which rewrites COLOR00 every frame
@@ -169,6 +170,7 @@ normalboot
     move.w #$0F0F,COLOR00 ;color for this odd situation
     sub.l #1,d0 ;return bad
     move.l (sp)+,a1 ;restore ioreq, stack must balance before returning to strap
+    movem.l (sp)+,d2-d7/a2-a6
     rts
 expansionname:
     dc.b "expansion.library",0
@@ -182,6 +184,7 @@ good:
     move.l rt_Init(a0),a0
     clr.l d0 ;return good
     move.l (sp)+,a1 ;compatibility with early ks. They need a1=ioreq.
+    movem.l (sp)+,d2-d7/a2-a6 ;touches neither d0 nor a0, so the results set just above survive.
     rts
 dodebug:
     move.l (sp),a1 ;peek ioreq (needed for i/o), leave it on the stack for later
