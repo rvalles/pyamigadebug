@@ -12,16 +12,25 @@ class RomWack(AmigaDebugger):
     FRAME_SR = 0x04
     FRAME_USP = 0x06
     FRAME_REGS = 0x16
+    #Index into that movem area, which is D0-D7 then A0-A6 in order.
+    REGINDEX = {**{f"d{n}": n for n in range(8)}, **{f"a{n}": 8 + n for n in range(7)}}
     #The debounce stub setnmi.S and bootblock_optdebug.S install, and the call stack allocated beside it.
     NMIMAGIC = 0x4E4D4921
     NMI_OFF_MAGIC = 38
     NMI_OFF_STACK = 50
     NMI_OFF_STACKSIZE = 54
-    #The private area holds the context frame pointer at +$84 on 34.5 and +$86 on 37.175. Probe both and let the match identify the ROM, which needs no version table.
+    #The private area holds the context frame pointer at +$7E on 0.7, +$84 on 34.5 and +$86 on 37.175. Probe them all and let the match identify the ROM, which needs no version table.
     WACKBASE = 0x200
-    FRAMEPTROFFSETS = (0x84, 0x86)
+    FRAMEPTROFFSETS = (0x7e, 0x84, 0x86)
     #The character whose break-in leaves the stale D0 that _resumefixups() has to clear.
     DELCHAR = 0x7F
+    #34.5 and later cancel the typed line with ^X, which also backs out of a value prompt or alter mode without answering it.
+    #0.7 has no line-cancel and makes ^X single step, so there a CR has to run the '_' as a command instead.
+    SYNCESCAPES = (b'_\x18', b'_\r')
+    #Attempts per escape before trying the next: a ROM that knows one answers it at once.
+    escaperetries = 4
+    #Same dialect split: 34.5 and later step on TAB, which 0.7 does not know, and 0.7 steps on ^X.
+    STEPCHARS = {b'_\x18': b'\t', b'_\r': b'\x18'}
     #How long sync() waits for one ping to come back before sending another, not a deadline: see _ping().
     pingtimeout = 0.2
     def __init__(self, **kwargs):
@@ -48,6 +57,7 @@ class RomWack(AmigaDebugger):
         self.serial.baudrate = self.baudrate
         self.needsync = False
         self.frameptroff = None
+        self.syncescape = None
         self._ssp = None
         self.sync()
         self.execbase = self.peek32(0x4)
@@ -62,23 +72,35 @@ class RomWack(AmigaDebugger):
             self.sync()
         return
     def _ping(self, what):
-        #'_' is echoed only by the line editor, never by RawPutChar's output loop, and ^X then clears it, answering one line terminator at the main prompt at any frame size.
+        #'_' is echoed only by the line editor, never by RawPutChar's output loop, and the escape that follows it answers one line terminator at the main prompt at any frame size.
         #Sent as one unit the reply is a marker only our own exchange can have produced, and swallowing either half just costs another round.
         #A bare '_' ping is not a synchronisation point on its own: a retried one leaves a second echo in flight, and the next ping matches that instead.
         #Match the LF alone and let the caller check what precedes it, since 37.175 terminates a line with CR CR LF and Hyperion 47.111 with CR LF.
+        #Once an escape has answered, stay on it: sending the ^X one to 0.7 single steps the target.
+        candidates = (self.syncescape,) if self.syncescape else self.SYNCESCAPES
         while True:
-            self.serial.write(b'_\x18')
-            self.serial.flush()
-            try:
-                return self._readuntil(b'\n', what, self.pingtimeout)[:-1]
-            except DebuggerLinkError:
-                #No answer means the machine is running, not that the link is bad, so this is a poll interval and not a deadline.
-                if self.syncabort:
-                    if self.syncabort.is_set():
-                        exit(1)
+            for escape in candidates:
+                for _attempt in range(self.escaperetries):
+                    self.serial.write(escape)
+                    self.serial.flush()
+                    try:
+                        echoed = self._readuntil(b'\n', what, self.pingtimeout)[:-1]
+                    except DebuggerLinkError:
+                        #No answer means the machine is running, not that the link is bad, so this is a poll interval and not a deadline.
+                        continue
+                    self.syncescape = escape
+                    if escape.endswith(b'\r'):
+                        #This escape runs the '_' as a command, so the ROM's complaint trails the terminator.
+                        self._drain(0.05)
+                    return echoed
+            #A whole rotation always completes before giving up, so a short timeout cannot hide the fallback escape.
+            if self.syncabort:
+                if self.syncabort.is_set():
+                    raise DebuggerLinkError(f"RomWack: no reply to any sync escape in {what}. The machine is not at a prompt, or this ROM's line editor answers neither {b' nor '.join(candidates)!r}.")
     def sync(self):
         self._drain(0.02)
         #^X also cancels a value prompt or alter mode at the cost of a second CR LF, so the first exchange only gets us back to the main prompt, where the second one's reply length is known exactly.
+        #0.7's CR escape cannot: catching that ROM mid-prompt answers the prompt instead of escaping it.
         #The drain must wait for silence rather than sample in_waiting: those leftover bytes have not started arriving when the first exchange returns.
         self._ping("sync escape")
         self._drain(0.02)
@@ -250,34 +272,32 @@ class RomWack(AmigaDebugger):
             self.poke8(addr, buf[-1])
         return
     def getreg(self, reg):
+        #Read the frame setreg writes, so both work on 0.7 too.
         self._ready()
-        #The ! command only accepts D, A and U, so PC and SR have to come out of regs.
-        if reg.lower() in ("pc", "sr"):
-            return self.getmachinestate()[reg.lower()]
-        if reg.lower() == "a7" or reg.lower() == "sp":
-            reg = "u"
-        self.serial.write(f'!{reg}'.encode("ascii"))
-        self.serial.flush()
-        buf = self._readuntil(b'=', f"getreg {reg} prompt")[:-1]
-        self.serial.write(b'\r')
-        self._readline(f"getreg {reg} echo")
-        value = int(buf.split(b' ')[1].decode("ascii"), 16)
-        return value
+        reg = reg.lower()
+        if reg in ("pc", "sr"):
+            return self.getmachinestate()[reg]
+        if reg in ("a7", "sp", "usp"):
+            return self.peek32(self._framebase() + self.FRAME_USP)
+        if (index := self.REGINDEX.get(reg)) is None:
+            raise ValueError(f"Unknown register {reg!r}.")
+        return self.peek32(self._framebase() + self.FRAME_REGS + index * 4)
     def setreg(self, reg, value):
+        #Write the context frame the exit path restores from, as _writecontext does: the "!<reg>" prompt this used only exists from 34.5 on.
         self._ready()
-        if reg.lower() == "pc":
-            self.poke32(self._framebase(), value)
+        reg = reg.lower()
+        if reg == "pc":
+            self.poke32(self._framebase() + self.FRAME_PC, value)
             return
-        if reg.lower() == "sr":
-            self.poke16(self._framebase() + 4, value)
+        if reg == "sr":
+            self.poke16(self._framebase() + self.FRAME_SR, value)
             return
-        if reg.lower() == "a7" or reg.lower() == "sp":
-            reg = "u"
-        self.serial.write(f'!{reg}'.encode("ascii"))
-        self.serial.flush()
-        self._readuntil(b'=', f"setreg {reg} prompt")
-        self.serial.write(f'{value:0>8x}\r'.encode("ascii"))
-        self._readline(f"setreg {reg} echo")
+        if reg in ("a7", "sp", "usp"):
+            self.poke32(self._framebase() + self.FRAME_USP, value)
+            return
+        if (index := self.REGINDEX.get(reg)) is None:
+            raise ValueError(f"Unknown register {reg!r}.")
+        self.poke32(self._framebase() + self.FRAME_REGS + index * 4, value)
         return
     def go(self, addr):
         self._ready()
@@ -394,7 +414,7 @@ class RomWack(AmigaDebugger):
         return
     def _stepraw(self, timeout=None):
         self._ready()
-        self.serial.write(b'\t')
+        self.serial.write(self.STEPCHARS.get(self.syncescape, b'\t'))
         self.serial.flush()
         self._ssp = None
         self._waitstop(timeout)
