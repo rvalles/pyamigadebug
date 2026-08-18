@@ -12,11 +12,11 @@ header:
 ;a6 execbase
 ;clobbering non-scratch regs is verified to be bad.
 start:
-    move.l a1,a3 ;preserve ioreq for older kickstarts
+    move.l a1,-(sp) ;ioreq backup. Not a3: 0.7's strap holds the bootblock buffer there and FreeMem()s it when we return.
     move.w #TD_MOTOR,io_Command(a1)
     clr.l io_Length(a1)
     jsr _LVODoIO(a6) ;turn boot drive motor off
-    move.l a3,a1 ;restore ioreq for older kickstarts
+    move.l (sp)+,a1
     lea.l .reusablerts(pc),a0
     clr.l d0 ;return good
 .reusablerts

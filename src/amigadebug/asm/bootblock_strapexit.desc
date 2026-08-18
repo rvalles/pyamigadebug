@@ -9,3 +9,10 @@ Typically, this will result in InitCode() finishing. After that:
 This is implemented in a very ugly manner (strap will jump to the already freed bootblock).
 
 This bootblock is mostly a curiosity. It isn't very useful outside of 1.x kickstarts.
+
+The register holding the bootblock buffer across the call differs per kickstart: a3 on 0.7, a4 on
+1.2 and 1.3, scratch a0 on 2.04 and 3.0. On 0.7 strap FreeMem()s that buffer through a3 after we
+return, so a bootblock which clobbers a3 makes strap free its own stack.
+
+Confirmed on 0.7 hardware 2026-08-18: the machine lands in ROM-Wack with d0-d7 and a0-a5 all zero
+and a6 holding ExecBase, which is exec's own register-clearing Debug() loop, and no exception.
