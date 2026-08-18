@@ -174,6 +174,10 @@ class ExecLibrary(Library):
         self.sessiondisabled = False
         self.Enable()
         return
+    def sessionforget(self):
+        #For the exits that reboot: the Disable() dies with the ExecBase, and Enable() into a resetting machine only stalls the link.
+        self.sessiondisabled = False
+        return
     def Disable(self):
         self.libcall(lvo=self.LVODisable)
         self.amiga.sync()

@@ -77,10 +77,12 @@ class AmigaXfer(wx.App):
             wx.Exit()
         elif choice == "exitreset":
             print(f"Exit method: {choice}.")
+            self.execlib.sessionforget()
             self.amiga.reboot()
             wx.Exit()
         elif choice == "exithardreset":
             print(f"Exit method: {choice}.")
+            self.execlib.sessionforget()
             self.amiga.poke32(self.execlib.base+self.execlib.ColdCapture, 0)
             self.amiga.poke32(self.execlib.base+self.execlib.WarmCapture, 0xFFFFFFFF)
             self.amiga.reboot()
