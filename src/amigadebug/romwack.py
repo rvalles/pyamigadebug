@@ -59,6 +59,8 @@ class RomWack(AmigaDebugger):
         self.frameptroff = None
         self.syncescape = None
         self._ssp = None
+        self._verifiedssp = None
+        self._verifiedbase = None
         self.sync()
         self.execbase = self.peek32(0x4)
         self.execdebug = self.execbase - 114
@@ -271,6 +273,35 @@ class RomWack(AmigaDebugger):
                 print(f'romwack writemem even end poke8: {hex(addr)} {hex(endaddr)} {hex(buf[-1])}')
             self.poke8(addr, buf[-1])
         return
+    def setregs(self, regs):
+        #One writemem over the whole movem area, so a call's arguments cost one round trip instead of a poke and frame lookup each.
+        #Built from the cached context, which restorecontext already treats as authoritative, so unset registers keep their values.
+        pairs = [(reg.lower(), value & 0xFFFFFFFF) for (reg, value) in regs]
+        if not pairs:
+            return
+        movem = [name for (name, value) in pairs if name in self.REGINDEX]
+        if not movem:
+            for (name, value) in pairs:
+                self.setreg(name, value)
+            return
+        self._ready()
+        d = list(self.context["d"])
+        a = list(self.context["a"])
+        for (name, value) in pairs:
+            if name not in self.REGINDEX:
+                continue
+            index = self.REGINDEX[name]
+            if index < 8:
+                d[index] = value
+            else:
+                a[index - 8] = value
+        self._writemem(self._framebase() + self.FRAME_REGS, struct.pack(">15I", *d, *a))
+        self.context["d"] = d
+        self.context["a"] = a
+        for (name, value) in pairs:
+            if name not in self.REGINDEX:
+                self.setreg(name, value)
+        return
     def getreg(self, reg):
         #Read the frame setreg writes, so both work on 0.7 too.
         self._ready()
@@ -286,6 +317,8 @@ class RomWack(AmigaDebugger):
         #Write the context frame the exit path restores from, as _writecontext does: the "!<reg>" prompt this used only exists from 34.5 on.
         self._ready()
         reg = reg.lower()
+        #Python ints are signed and callers pass things like AllocSignal's -1, but the frame holds a bit pattern.
+        value &= 0xFFFF if reg == "sr" else 0xFFFFFFFF
         if reg == "pc":
             self.poke32(self._framebase() + self.FRAME_PC, value)
             return
@@ -373,19 +406,27 @@ class RomWack(AmigaDebugger):
         base = ssp - 0x56
         if base & 1:
             raise ValueError(f"Refusing to touch the context frame: base {hex(base)} from ssp {hex(ssp)} is odd.")
+        #Keyed on the ssp, so it goes stale when a resume clears it or a fresh dump replaces it, with no invalidation sites to keep in step.
+        #A base already checked against this ssp cannot change: the frame does not move while the machine is halted.
+        if self._ssp is not None and self._verifiedssp == self._ssp:
+            return self._verifiedbase
         #Confirm against RomWack's own frame pointer rather than guessing where RAM is: the old range check assumed a 24-bit space and refused any accelerator with its stacks in fast RAM.
         #Still catches what that check was really for, a garbage ssp from a desynced regs read.
         if self.frameptroff is not None:
             if self.peek32(self.WACKBASE + self.frameptroff) == base:
-                return base
+                return self._verifiedframe(base)
             raise ValueError(f"Refusing to touch the context frame: base {hex(base)} from ssp {hex(ssp)} disagrees with RomWack's own pointer.")
         for off in self.FRAMEPTROFFSETS:
             if self.peek32(self.WACKBASE + off) == base:
                 self.frameptroff = off
-                return base
+                return self._verifiedframe(base)
         #An unmapped ROM revision, so fall back to a plain sanity check over the full 32-bit space.
         if not 0x400 <= base < 0x100000000:
             raise ValueError(f"Refusing to touch the context frame: base {hex(base)} from ssp {hex(ssp)} is implausible.")
+        return self._verifiedframe(base)
+    def _verifiedframe(self, base):
+        self._verifiedssp = self._ssp
+        self._verifiedbase = base
         return base
     def _setcurrent(self, addr):
         self._ready()

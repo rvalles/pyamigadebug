@@ -295,8 +295,7 @@ class AmigaDebugger(object):
             raise DebuggerCallError(f"{self.debugger}: refusing to resume onto the abandoned call pad at {hex(self.context['pc'])}. A previous session left a call unfinished, so the interrupted context is gone and this would only re-execute the pad. Reboot, or clear strandedpad to insist.")
         #Overrides go on top of the restore, since the point of one is to differ from the context that was found.
         self.restorecontext()
-        for (reg, value) in regs.items():
-            self.setreg(reg, value)
+        self.setregs(list(regs.items()))
         self._resume()
         return
     def callargs(self, **kwargs):
@@ -309,10 +308,7 @@ class AmigaDebugger(object):
             timecall = kwargs["time"]
         else:
             timecall = False
-        for (reg, value) in kwargs.items():
-            if not self.isreg(reg):
-                continue
-            self.setreg(reg, value)
+        self.setregs([(reg, value) for (reg, value) in kwargs.items() if self.isreg(reg)])
         #A snippet that talks to the host over the same wire only returns once the host has finished with it, so waiting here would deadlock.
         if "wait" in kwargs and not kwargs["wait"]:
             self.startcall(addr, wait=False, ipl=kwargs.get("ipl"))
