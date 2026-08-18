@@ -45,12 +45,6 @@ def _closefloppy(session, ioaddr, msgport):
     session.execlib.deleteiorequest(ioaddr)
     session.execlib.deletemsgport(msgport)
     return
-def _selectunit(xfer, unit):
-    #FloppyXferUtils opens every drive it finds but points floppyxfer at unit 0, so anything else has to be selected after construction.
-    if unit >= xfer.drives:
-        raise SystemExit(f"unit {unit} not present; {xfer.drives} drive(s) found")
-    xfer.fxio.setioreq(xfer.getioreq(unit))
-    return
 def _readbootblock(session, floppy):
     execlib = session.execlib
     bufaddr = execlib.AllocMem(1024, execlib.MEMF_CHIP)
@@ -118,9 +112,8 @@ def runread(args):
             finally:
                 _closefloppy(session, ioaddr, msgport)
         else:
-            xfer = FloppyXferUtils(session.snip)
+            xfer = FloppyXferUtils(session.snip, args.unit)
             try:
-                _selectunit(xfer, args.unit)
                 diskdump = xfer.readfloppy()
             finally:
                 xfer.close()
@@ -137,9 +130,8 @@ def runwrite(args):
         raise SystemExit(f"{args.source} is {len(diskdump)} bytes, not a standard DD ADF ({TRACKSIZE * 160}).")
     session = opensession(args)
     try:
-        xfer = FloppyXferUtils(session.snip)
+        xfer = FloppyXferUtils(session.snip, args.unit)
         try:
-            _selectunit(xfer, args.unit)
             xfer.writefloppy(diskdump, args.verify)
         finally:
             xfer.close()

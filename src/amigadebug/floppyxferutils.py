@@ -1,25 +1,47 @@
+from .doslibrary import DosLibrary
+from .dosutils import DosUtils
 from .floppyxferio import FloppyXferIO
 class FloppyXferUtils(object):
     tracksize = 512*11
-    def __init__(self, snip):
+    def __init__(self, snip, unit=0):
         self.snip = snip
+        self.unit = unit
         self.trackbuffer = self._getbuffer(self.tracksize)
         print(f"Trackbuffer: {hex(self.trackbuffer)}")
-        self.drives = 4 #maximum we test for
-        self.drives = self._initdrives(self.drives)
+        (self.ioreq, self.msgport) = self._getioreq(unit)
+        if not self.ioreq:
+            self.snip.execlib.FreeMem(self.trackbuffer, self.tracksize)
+            raise OSError(f"could not open trackdisk.device unit {unit}")
+        self.dosbase = self._inhibit()
         self.fxio = FloppyXferIO(snip) #from here, floppyxfer is running exclusively.
         self.fxio.setbuffer(self.trackbuffer)
         self.fxio.setlength(self.tracksize)
-        self.fxio.setioreq(self.getioreq(0))
+        self.fxio.setioreq(self.ioreq)
         self.fxio.setusr(self.snip.amigacrc)
         return
+    def _inhibit(self):
+        #Raw track writes bypass DOS, which otherwise keeps stale cached blocks and asks to validate a disk it never saw change.
+        if not self.snip.execlib.is_process():
+            print("DOSInhibit skipped, as current task is not a process.")
+            return None
+        dosbase = self.snip.execlib.OldOpenLibrary(self.snip.getaddrstr("dos.library"))
+        if not dosbase:
+            print("DOSInhibit skipped, as dos.library could not be opened.")
+            return None
+        self.doslib = DosLibrary(debugger=self.snip.amiga, base=dosbase)
+        self.dosutil = DosUtils(debugger=self.snip.amiga, execlib=self.snip.execlib, doslib=self.doslib, snippets=self.snip)
+        if not self.dosutil.inhibit(f"DF{self.unit}:", self.doslib.DOSTRUE):
+            print(f"DOSInhibit of DF{self.unit}: failed.")
+            self.snip.execlib.CloseLibrary(dosbase)
+            return None
+        return dosbase
     def _getbuffer(self, size):
         if self.snip.execlib.version >= 36:
             bufaddr = self.snip.execlib.AllocMem(self.tracksize, self.snip.execlib.MEMF_PUBLIC)
         else:
             bufaddr = self.snip.execlib.AllocMem(self.tracksize, self.snip.execlib.MEMF_CHIP|self.snip.execlib.MEMF_PUBLIC)
         return bufaddr
-    def _getioreq(self, devname, unit):
+    def _getioreq(self, unit):
         msgport = self.snip.execlib.createmsgport()
         print(f"msgport: {hex(msgport)}")
         ioaddr = self.snip.execlib.createiorequest(msgport)
@@ -32,33 +54,18 @@ class FloppyXferUtils(object):
             self.snip.execlib.deletemsgport(msgport)
             return (None, None)
         return (ioaddr, msgport)
-    def _initdrives(self, maxdrives):
-        devname = self.snip.getaddrstr("trackdisk.device")
-        self._ioreq = []
-        founddrives = 0
-        for unit in range(0, maxdrives):
-            (ioreq, msgport) = self._getioreq(devname, unit)
-            if ioreq:
-                self._ioreq.append((ioreq, msgport))
-                founddrives += 1
-            else:
-                break
-        return founddrives
-    def getioreq(self, unit):
-        (ioreq, msgport) = self._ioreq[unit]
-        return ioreq
     def close(self):
         self.fxio.exit()
         self.snip.amiga.sync()
-        for (ioaddr, msgport) in self._ioreq:
-            if not ioaddr:
-                continue
-            self.snip.execlib.CloseDevice(ioaddr)
-            print(f"ioreq: {hex(ioaddr)}")
-            self.snip.execlib.deleteiorequest(ioaddr)
-            print("ioreq deleted")
-            self.snip.execlib.deletemsgport(msgport)
-            print("msgport deleted")
+        self.snip.execlib.CloseDevice(self.ioreq)
+        print(f"ioreq: {hex(self.ioreq)}")
+        self.snip.execlib.deleteiorequest(self.ioreq)
+        print("ioreq deleted")
+        self.snip.execlib.deletemsgport(self.msgport)
+        print("msgport deleted")
+        if self.dosbase:
+            self.dosutil.inhibit(f"DF{self.unit}:", self.doslib.DOSFALSE)
+            self.snip.execlib.CloseLibrary(self.dosbase)
         self.snip.execlib.FreeMem(self.trackbuffer, self.tracksize)
         return
     def readfloppy(self):
