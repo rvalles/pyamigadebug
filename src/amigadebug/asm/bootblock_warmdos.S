@@ -27,6 +27,7 @@ start:
     jsr _LVOFindResident(a6)
     tst.l d0
     bne.b .good ;if d0 != 0 that's good
+    move.l (sp)+,a1 ;ioreq back, and the stack must balance or the rts below returns into it instead of to strap.
     sub.l #1,d0 ;return bad
     rts
 .good

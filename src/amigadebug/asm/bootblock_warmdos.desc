@@ -6,3 +6,9 @@ To achieve this, it exits strap through the same trick as the strapexit bootbloc
 On newer kickstarts, it boots normally.
 
 This bootblock is mostly a curiosity.
+
+Confirmed 2026-08-18 on both ends of the supported range: kickstart 1.3, where zshell reports
+WarmCapture holding dos.library's rt_Init at $FF3E94, and kickstart 0.7 (exec v27.6), which boots
+properly. 0.7's ExecBase differs from later ones in its tail, but the parts this bootblock touches
+are at the standard offsets: WarmCapture at +50 and the checksummed region from SoftVer +34 to
+ChkSum +82.
