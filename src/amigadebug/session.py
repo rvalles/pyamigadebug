@@ -4,42 +4,21 @@ from .romwack import RomWack
 from .sad import SAD
 from .execlibrary import ExecLibrary
 from .snippets import AmigaSnippets
-#(PAL serper, PAL baud, NTSC serper, NTSC baud), fastest last.
-#Up to 115200 the baud is the nominal PC-side rate, not clock/(serper+1): a PC can only produce the standard rates, and the Amiga sitting a few percent off is within tolerance. Past that both ends take the exact truncated quotient.
-SERPERTABLE = [
-    (372, 9600, 372, 9600),
-    (183, 19200, 185, 19200),
-    (91, 38400, 92, 38400),
-    (60, 57600, 61, 57600),
-    (29, 115200, 30, 115200),
-    (13, 253349, 13, 255681),
-    (6, 506699, 6, 511363),
-    (5, 591149, 5, 596590),
-    (4, 709379, 4, 715909),
-    (3, 886723, 3, 894886),
-    (2, 1182298, 2, 1193181),
-    (1, 1773447, 1, 1789772),
-    (0, 3546895, 0, 3579545),
-]
-SERPERS = [row[0] for row in SERPERTABLE]
+from .serialrate import rateforserper, serperforrate, usablerate
 #RomWack answers a ping straight away; SAD only re-sends its banner every few seconds, so a short abort lands between two of them.
 SYNCTIMEOUTS = {"romwack": 6.0, "sad": 30.0}
-def serperrate(serper, pal):
-    #Serper and baud travel together because both ends must agree, and two independent options could disagree.
-    for (palserper, palbaud, ntscserper, ntscbaud) in SERPERTABLE:
-        if palserper == serper:
-            return (palserper, palbaud) if pal else (ntscserper, ntscbaud)
-    raise ValueError(f"no rate for serper {serper}; known: {', '.join(str(s) for s in SERPERS)}")
 class Session(object):
     #Everything a script needs before it can do anything: the serial port, a synced debugger, exec.library, and the snippet transport.
     #Registers are saved because library calls clobber the caller-saved ones, and the machine cannot be resumed until they are put back (task #43).
     SAVEDREGS = ["a2", "a3", "a4", "a5", "a6", "d2", "d3", "d4", "d5", "d6", "d7"]
-    def __init__(self, port="/dev/ttyUSB0", debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, readserper=None, writeserper=None, verifyupload=True, paranoid=False):
+    def __init__(self, port="/dev/ttyUSB0", debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False):
         self.debuggername = debugger
         self.debug = debug
         self.serper = serper
-        self.readserper = serper if readserper is None else readserper
-        self.writeserper = serper if writeserper is None else writeserper
+        #Held unresolved until _startsnippets, since a rate cannot be turned into a serper before the machine's clock is known.
+        self.rate = rate
+        self.readserper = readserper
+        self.writeserper = writeserper
         self.verifyupload = verifyupload
         self.paranoid = paranoid
         self.wantexeclib = execlib or snippets
@@ -72,9 +51,16 @@ class Session(object):
         if self.amiga.debugger == "SAD":
             self.execlib.enterdebugloop()
         pal = self.execlib.is_pal()
-        (serper, baudrate) = serperrate(self.serper, pal)
-        (readserper, readbaudrate) = serperrate(self.readserper, pal)
-        (writeserper, writebaudrate) = serperrate(self.writeserper, pal)
+        serper = self.serper if self.rate is None else serperforrate(self.rate, pal)
+        readserper = serper if self.readserper is None else self.readserper
+        writeserper = serper if self.writeserper is None else self.writeserper
+        #memsend and memrecv can run at different serpers, and a shared one is probed once so its warning is not repeated.
+        rates = {}
+        for each in (serper, readserper, writeserper):
+            if each not in rates:
+                rates[each] = usablerate(self.serial, rateforserper(each, pal))
+        (baudrate, readbaudrate, writebaudrate) = (rates[serper], rates[readserper], rates[writeserper])
+        print(f"{'PAL' if pal else 'NTSC'} clock, serper {serper} -> {baudrate} baud")
         self.snip = AmigaSnippets(
             debugger=self.amiga,
             serial=self.serial,

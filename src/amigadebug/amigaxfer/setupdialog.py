@@ -10,32 +10,12 @@ from ..sad import SAD
 from ..execlibrary import ExecLibrary
 from ..snippets import AmigaSnippets
 from ..resources import asmpresent, asmtext
+from ..serialrate import rateforserper, serperforrate, usablerate
 class SetupDialog(wx.Frame):
-    #(CLK/BAUDRATE)-1 = SERPER
-    #CLK/(SERPER+1) = BAUDRATE
-    #(serper, bps)
-    #3546895 PALCLK Hz
-    baudtablePAL=[
-        (372, 9600), #368, but romwack/sad value to avoid trouble
-        (183, 19200),
-        (91, 38400),
-        (60, 57600),
-        (29, 115200),
-        (13, 253349),
-        (6, 506699),
-        (4, 709379)
-        ]
-    #3579545 NTSCCLK Hz
-    baudtableNTSC=[
-        (372, 9600),
-        (185, 19200),
-        (92, 38400),
-        (61, 57600),
-        (30, 115200),
-        (13, 255681),
-        (6, 511363),
-        (4, 715909)
-        ]
+    #Targets behind the Xfer Baudrate choice, in its order; each serper is derived from the machine's own clock.
+    XFERRATES = [9600, 19200, 38400, 57600, 115200, 512000]
+    #9600 keeps the ROM's own SERPER: RawIOInit forces 372 on every entry.
+    ROMSERPER = 372
     def __init__(self, endcallback, version):
         self.endcallback = endcallback
         self.version = version
@@ -58,7 +38,8 @@ class SetupDialog(wx.Frame):
         self.m_baudratemsg = wx.StaticText(self, wx.ID_ANY, u"Xfer Baudrate", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_baudratemsg.Wrap(-1)
         gbSizer1.Add(self.m_baudratemsg, wx.GBPosition(1, 0), wx.GBSpan(1, 1), wx.ALL | wx.ALIGN_CENTER_VERTICAL | wx.ALIGN_RIGHT, 5)
-        m_baudrateChoices = [u"9600", u"19200", u"38400", u"57600", u"115200", u"256k", u"512k"]
+        #256k is gone: serper 13 lands 9% from anything a standard-rates-only port offers, and nothing between 115200 and 512k does better.
+        m_baudrateChoices = [u"9600", u"19200", u"38400", u"57600", u"115200", u"512k"]
         self.m_baudrate = wx.Choice(self, wx.ID_ANY, wx.DefaultPosition, wx.DefaultSize, m_baudrateChoices, 0)
         self.m_baudrate.SetSelection(4)
         gbSizer1.Add(self.m_baudrate, wx.GBPosition(1, 1), wx.GBSpan(1, 1), wx.ALL, 5)
@@ -153,7 +134,6 @@ class SetupDialog(wx.Frame):
         self.Enablement(False)
         serialdev = self.m_port.GetValue()
         baudrate = self.m_baudrate.GetSelection()
-        ntscbaudrate = self.baudtableNTSC[baudrate][1]
         debugger = self.m_debugger.GetSelection()
         paranoid = self.m_paranoid.GetValue()
         debug = self.m_debug.GetValue()
@@ -187,9 +167,10 @@ class SetupDialog(wx.Frame):
                 return
         else:
             try:
-                ser = serial.Serial(serialdev, ntscbaudrate, timeout=None, exclusive=True)
+                #The link itself runs at the debugger's own rate; the transfer rate is settled later, where an unreachable one falls back instead of failing the connect.
+                ser = serial.Serial(serialdev, 9600, timeout=None, exclusive=True)
             except:
-                print(f"Serial device {serialdev} could not be opened at {ntscbaudrate} baud.")
+                print(f"Serial device {serialdev} could not be opened.")
                 wx.CallAfter(self.DebuggerConnectFail)
                 return
         print("Serial device opened.")
@@ -222,10 +203,9 @@ class SetupDialog(wx.Frame):
         if amiga.debugger == "SAD":
             execlib.enterdebugloop()
         clkpal = execlib.is_pal()
-        if clkpal:
-            (serper, baudrate) = self.baudtablePAL[baudrate]
-        else:
-            (serper, baudrate) = self.baudtableNTSC[baudrate]
+        target = self.XFERRATES[baudrate]
+        serper = self.ROMSERPER if target == 9600 else serperforrate(target, clkpal)
+        baudrate = usablerate(self.ser, rateforserper(serper, clkpal))
         readmemserper=serper
         writememserper=serper
         readmembaudrate=baudrate
