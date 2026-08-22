@@ -30,11 +30,15 @@ class Session(object):
         self.savedregs = None
         self.execlib = None
         self.snip = None
+        self.calltask = None
+        self.victimtask = None
+        self.victimsigwait = None
         #serial_for_url so a device path and an rfc2217:// or socket:// URL are both accepted; exclusive is ignored by the URL backends rather than rejected.
         self.serial = serial.serial_for_url(port, baudrate=9600, timeout=None, exclusive=True)
         self.amiga = self._sync(synctimeout)
         if self.wantexeclib:
             self.execlib = ExecLibrary(self.amiga)
+            self._startcalltask()
         if self.wantsnippets:
             self._startsnippets()
         return
@@ -49,6 +53,17 @@ class Session(object):
             return cls(serial=self.serial, Debug=self.debug, syncabort=abort)
         finally:
             timer.cancel()
+    def _startcalltask(self):
+        #Before any call long enough to be preempted: by the time a capture is visible it has already cost the interrupted task its context.
+        #Skipped where calls borrow the interrupted task's own stack, since there a capture is indistinguishable from that task's own context.
+        if self.amiga.ownedcallstack() is None:
+            return
+        #None where the debugger reports a stack it has not adopted, which ROM-Wack does from a user-mode entry once an NMI stub exists to read one out of. Calls there run on the interrupted task's stack anyway.
+        if (tcb := self.amiga.reservecallstack(self.execlib.CALLTASKSIZE)) is None:
+            return
+        #Re-read after the reservation, so the TCB describes the stack that is left rather than the one it was carved from.
+        (self.calltask, self.victimtask, self.victimsigwait) = self.execlib.createcalltask(tcb, *self.amiga.ownedcallstack())
+        return
     def _startsnippets(self):
         #romwack/sad are unreliable at wire speed with interrupts on, on a 7MHz 000/010.
         self.execlib.sessiondisable()
@@ -94,6 +109,10 @@ class Session(object):
             if self.amiga.debugger == "SAD":
                 #Restores the entry context wholesale, so it must come after the partial register restore above rather than before it.
                 self.execlib.exitdebugloop()
+        #Always, even when the machine is left halted: ThisTask must name the interrupted task again before anything dispatches it.
+        if self.calltask:
+            self.execlib.releasecalltask(self.calltask, self.victimtask, self.victimsigwait)
+            (self.calltask, self.victimtask, self.victimsigwait) = (None, None, None)
         #After the last call, since a call is what needs it, and before any resume, since the debugger stops answering once the machine runs.
         self.amiga.releasecallstack()
         if resume:

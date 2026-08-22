@@ -204,6 +204,20 @@ class AmigaDebugger(object):
         if self.callstackbase is None or self.callstack is None:
             return None
         return (self.callstackbase, self.callstack)
+    def ownedcallstack(self):
+        #The range a call task's TCB should describe, or None where calls borrow the interrupted task's stack instead.
+        #Resolved in startcall's own order, since resolving it earlier would change which stack a user-mode entry calls on.
+        if self.callstack is None and self.context is not None and self.context["sr"] & 0x2000:
+            self._findcallstack()
+        return self._ownedstackrange()
+    def reservecallstack(self, size):
+        #Taken from the bottom, since the stack grows down from the top: the reservation is only in the way once a call nests deeper than what is left.
+        #Raising the base also takes it out of _ownedstackrange(), so the capture guard does not read our own TCB as a captured context.
+        if self.callstackbase is None or self.callstack is None:
+            return None
+        addr = self.callstackbase
+        self.callstackbase += (size + 1) & ~1
+        return addr
     def _resumefixups(self):
         #Anything the context needs bending before it goes back, which only ROM-Wack has.
         return

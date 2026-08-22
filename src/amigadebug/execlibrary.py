@@ -121,6 +121,21 @@ class ExecLibrary(Library):
     MEMF_REVERSE = 1 << 18 #v36+ from top of pool.
     MEMF_TOTAL = 1 << 19
     MEMF_NO_EXPUNGE = 1 << 31
+    #task
+    tc_State = 15
+    tc_IDNestCnt = 16
+    tc_TDNestCnt = 17
+    tc_SigAlloc = 18
+    tc_SigWait = 22
+    tc_SPReg = 54
+    tc_SPLower = 58
+    tc_SPUpper = 62
+    tc_MemEntry = 74
+    tc_sizeof = 92
+    TS_RUN = 2
+    TS_WAIT = 4
+    CALLTASKNAME = b"pyamigadebug call\x00"
+    CALLTASKSIZE = tc_sizeof + len(CALLTASKNAME)
     #msgport
     mp_Node = 0
     mp_Flags = 14
@@ -268,6 +283,43 @@ class ExecLibrary(Library):
         return
     def availdump(self):
         print(f'Memory Total: {hex(self.AvailMem(0))} Chip: {hex(self.AvailMem(self.MEMF_CHIP))} Largest: {hex(self.AvailMem(self.MEMF_LARGEST))} LargestChip: {hex(self.AvailMem(self.MEMF_LARGEST|self.MEMF_CHIP))}')
+        return
+    def createcalltask(self, tcb, stacklower, stackupper):
+        #Exec saves the running context into ThisTask's TCB on every switch, so a call long enough to be preempted leaves the interrupted task pointing into our call stack. A TCB of our own takes that save instead.
+        #Never AddTask()ed: a task parked on a wait list cannot also be the running one, and a call that blocks would have Wait() enqueue it twice.
+        #Written into caller-reserved memory rather than AllocMem()ed, since the one call that would take is itself preemptable, and a capture there dooms the interrupted task before there is anywhere else for the save to land.
+        victim = self.amiga.peek32(self.base + self.CurTask)
+        if stacklower <= (spreg := self.amiga.peek32(victim + self.tc_SPReg)) < stackupper:
+            print(f"WARNING: the interrupted task at {hex(victim)} was already captured at {hex(spreg)} before this session, which a call task cannot undo.")
+        image = bytearray(self.CALLTASKSIZE)
+        image[self.tc_sizeof:] = self.CALLTASKNAME
+        image[self.ln_Type] = self.NT_TASK
+        #The interrupted task's own priority, so a call that blocks is rescheduled exactly as the code it displaced would have been.
+        image[self.ln_Pri] = self.amiga.peek8(victim + self.ln_Pri)
+        image[self.tc_State] = self.TS_RUN
+        #exec swaps the global nest counts through the TCB on every switch, and a cleared pair would dispatch us as if Disable()d.
+        (image[self.tc_IDNestCnt], image[self.tc_TDNestCnt]) = (0xFF, 0xFF)
+        struct.pack_into(">I", image, self.ln_Name, tcb + self.tc_sizeof)
+        #Whatever the interrupted task holds, so a port created during the session cannot be handed a signal bit that is already in use.
+        struct.pack_into(">I", image, self.tc_SigAlloc, self.amiga.peek32(victim + self.tc_SigAlloc))
+        struct.pack_into(">I", image, self.tc_SPLower, stacklower)
+        struct.pack_into(">I", image, self.tc_SPUpper, stackupper)
+        #An all-zero tc_MemEntry is not an empty List, and RemTask would walk it.
+        struct.pack_into(">I", image, self.tc_MemEntry + self.lh_Head, tcb + self.tc_MemEntry + self.lh_Tail)
+        struct.pack_into(">I", image, self.tc_MemEntry + self.lh_TailPred, tcb + self.tc_MemEntry + self.lh_Head)
+        self.amiga.writemem(tcb, bytes(image))
+        #Naming ourselves leaves exec free to dispatch the interrupted task, which an NMI stopped inside Wait() often enough, from a frame it never saved.
+        #Clearing its wait mask defers that: signals pile up in tc_SigRecvd, and the mask goes back before the resumed context finishes the Wait() it was stopped in.
+        sigwait = self.amiga.peek32(victim + self.tc_SigWait)
+        self.amiga.poke32(victim + self.tc_SigWait, 0)
+        self.amiga.poke32(self.base + self.CurTask, tcb)
+        return (tcb, victim, sigwait)
+    def releasecalltask(self, tcb, victim, sigwait):
+        if (state := self.amiga.peek8(tcb + self.tc_State)) != self.TS_RUN:
+            #Nothing to free, since the TCB lives in the call stack, but exec still holding it means the machine is not ours to hand back.
+            print(f"WARNING: exec still holds the call task at {hex(tcb)} in state {state}.")
+        self.amiga.poke32(victim + self.tc_SigWait, sigwait)
+        self.amiga.poke32(self.base + self.CurTask, victim)
         return
     def createmsgport(self):
         if self.version >= 36:
