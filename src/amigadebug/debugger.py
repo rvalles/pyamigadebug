@@ -33,6 +33,8 @@ class AmigaDebugger(object):
     callretries = 3
     #Set at attach when a previous session left the machine parked on a pad it never finished with.
     strandedpad = False
+    #A transfer that could not finish leaves a snippet running, so the machine is not at a prompt and listens at the transfer rate, not the debugger's.
+    strandedsnippet = False
     #exec's Disable() is move.w #$4000,$dff09a / addq.b #1,294(a6), which is where these live.
     IDNESTCNT = 294
     TDNESTCNT = 295
@@ -235,6 +237,8 @@ class AmigaDebugger(object):
     def startcall(self, addr, wait=True, ipl=None):
         #The pad is the callee's return address: its rts traps into the same entry a bus error uses, so no nested Debug() and no second session.
         #Entered with sp below the pad, the callee pushes underneath it and cannot reach it.
+        if self.strandedsnippet:
+            raise DebuggerCallError(f"{self.debugger}: refusing to start a call while a snippet is still running from a transfer that could not finish. Writing registers into a machine that is not at a prompt is what executes garbage. Reboot the Amiga.")
         if self.context is None:
             self._snapshot()
         if self.callstack is not None:

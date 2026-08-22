@@ -221,15 +221,22 @@ class AmigaSnippets(object):
             else:
                 raise DebuggerLinkError(f"memrecv never answered S in {self.retries} tries.")
             self.amiga._writeall(data)
-            try:
-                self.amiga._readuntil(b'A', "acknowledge", who="memrecv")
-            except DebuggerLinkError:
-                #Still counting down in its store loop, so feed it: it stops storing at zero, so this cannot overrun, and what lands goes in the buffer we are about to rewrite.
-                self.amiga._writeall(bytes(len(data)))
-                self.amiga._readuntil(b'A', "acknowledge after refilling", who="memrecv")
+            #memrecv answers A once its count reaches zero and only then restores SERPER, so a lost byte leaves it mid-loop with the Amiga still at the transfer rate.
+            #Feeding it another whole length gets it out: it stops storing at zero, so an overfeed cannot run past the buffer we are about to rewrite.
+            for attempt in range(self.retries):
+                try:
+                    self.amiga._readuntil(b'A', "acknowledge", who="memrecv")
+                    break
+                except DebuggerLinkError:
+                    self.amiga._writeall(bytes(len(data)))
+            else:
+                self.amiga.strandedsnippet = True
+                raise DebuggerLinkError(f"memrecv did not acknowledge {hex(len(data))} bytes at {hex(addr)} after {self.retries} refills. The machine is stuck inside the snippet and needs a reboot.")
         finally:
             self.amiga._settimeout(resting)
-            self._endsnippet()
+            #Leaving the port at the transfer rate is deliberate once stuck: that is what the Amiga still listens at, and endcall() would raise over the real error.
+            if not self.amiga.strandedsnippet:
+                self._endsnippet()
         return
     def writemem(self, addr, data):
         size = len(data)
