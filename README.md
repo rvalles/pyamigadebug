@@ -22,11 +22,26 @@ A command line tool covers the basic operations:
     python -m amigadebug info
     python -m amigadebug resume
     python -m amigadebug reboot
+    python -m amigadebug nmi install
+    python -m amigadebug traps hook
     python -m amigadebug floppy read disk.adf
     python -m amigadebug floppy write disk.adf
     python -m amigadebug file get RAM:foo ./foo
     python -m amigadebug file put ./foo RAM:
     python -m amigadebug gdbserver
+
+`nmi` and `traps` install the entry points the debugger is reached through, so
+getting one in place no longer needs a tool sitting on an Amiga-side disk.
+`nmi install` points the level-7 vector at this kickstart's debugger, which is
+what lets a rig interrupt a running machine; `traps hook` points the CPU's fault
+vectors at it, so a crash parks with its own frame instead of reaching Alert,
+which resets the stack pointer and loses it. Both locate the entry by searching
+the running kickstart for it, so they work on ROM-Wack and SAD alike, and both
+refuse a vector that something else is already using:
+
+    python -m amigadebug nmi status
+    python -m amigadebug traps status
+    python -m amigadebug traps unhook
 
 `gdbserver` serves the halted machine to gdb over the remote serial protocol,
 giving registers, memory, breakpoints and single stepping on real hardware:
