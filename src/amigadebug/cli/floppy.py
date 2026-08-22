@@ -1,5 +1,5 @@
 import struct
-from ..floppyutils import FloppyUtils
+from ..floppyutils import FloppyUtils, RAWTRACKBYTES, SECTORSPERTRACK, validatedata
 from ..floppyxferutils import FloppyXferUtils
 from ..trackdiskdevice import TrackdiskDevice
 from ._common import opensession
@@ -17,6 +17,11 @@ def register(subparsers):
     write.add_argument("--unit", type=int, default=0, help="trackdisk.device unit number. Defaults to 0.")
     write.add_argument("--verify", type=int, choices=(0, 1, 2, 3), default=2, help="0 none, 1 CRC the transfer, 2 CRC the readback, 3 both. Defaults to 2.")
     write.set_defaults(run=runwrite)
+    rescue = sub.add_parser("rescue", help="Recover the floppy from raw MFM track by track and save it as an ADF, for disks a normal read cannot get through.")
+    rescue.add_argument("destination", help="Local path to write the ADF to.")
+    rescue.add_argument("--unit", type=int, default=0, help="trackdisk.device unit number. Defaults to 0.")
+    rescue.add_argument("--max-attempts", type=int, default=20, help="Raw reads of a track before giving up on it. Defaults to 20.")
+    rescue.set_defaults(run=runrescue)
     bootblock = sub.add_parser("bootblock", help="Read or write the floppy's 1024-byte bootblock.")
     bootblocksub = bootblock.add_subparsers(dest="bootblockcommand", required=True)
     bootblockread = bootblocksub.add_parser("read", help="Save the floppy's current bootblock to a file.")
@@ -99,6 +104,48 @@ def runbootblockwrite(args):
     finally:
         session.close()
     print(f"Wrote {args.image} to unit {args.unit}. Read-back {'matches' if written == bytes(expected) else 'DIFFERS FROM'} what was written.")
+    print("Amiga left halted, not resumed.")
+    return 0
+def _rescuetracks(floppyutil, floppy, maxattempts):
+    diskdump = bytearray()
+    badtracks = []
+    #One buffer for the whole disk: allocating per read costs two library calls, each about as dear as the transfer.
+    bufaddr = floppyutil.rawbuffer()
+    try:
+        for track in range(160):
+            (sectors, attempts, anomalies) = floppyutil.recovertrack(floppy, track, maxattempts=maxattempts, bufaddr=bufaddr)
+            recovered = {number for (number, sector) in sectors.items() if validatedata(sector)}
+            print(f"track {track:3d}: {len(recovered)}/{SECTORSPERTRACK} good sectors, {attempts} attempt(s)")
+            if len(recovered) < SECTORSPERTRACK:
+                print(f"  INCOMPLETE, missing or bad: {sorted(set(range(SECTORSPERTRACK)) - recovered)}")
+                badtracks.append(track)
+            for anomaly in anomalies:
+                print(f"  {anomaly}")
+            for number in range(SECTORSPERTRACK):
+                #A sector that never decoded at all is zero filled, so the image keeps the layout every other block's position depends on.
+                diskdump += sectors[number]["data"] if number in sectors else bytes(512)
+    finally:
+        floppyutil.execlib.FreeMem(bufaddr, RAWTRACKBYTES)
+    return (bytes(diskdump), badtracks)
+def runrescue(args):
+    session = opensession(args)
+    try:
+        (floppy, ioaddr, msgport) = _openfloppy(session, args.unit)
+        try:
+            floppyutil = FloppyUtils(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+            (diskdump, badtracks) = _rescuetracks(floppyutil, floppy, args.max_attempts)
+            floppy.motoroff()
+        finally:
+            _closefloppy(session, ioaddr, msgport)
+    finally:
+        session.close()
+    with open(args.destination, "wb") as fh:
+        fh.write(diskdump)
+    print(f"Wrote {len(diskdump)} bytes to {args.destination}.")
+    if badtracks:
+        print(f"{len(badtracks)} track(s) INCOMPLETE: {badtracks}")
+    else:
+        print("All 160 tracks fully recovered.")
     print("Amiga left halted, not resumed.")
     return 0
 def runread(args):

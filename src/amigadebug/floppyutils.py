@@ -1,4 +1,215 @@
 import struct
+SYNCBITS = 32
+SYNCPATTERN = 0x44894489
+SECTORSTRIDEBITS = 8704 #sync-to-sync stride, 1088 bytes
+SECTORRAWBYTES = 1080 #payload following the sync mark, up to the next sector's preamble
+SECTORSPERTRACK = 11
+SECTORSIGNATURE = 0xFF
+WRAPDRIFTSEARCHBITS = 32 #see decodewrappedsector
+RAWTRACKBYTES = 0x3200 #one revolution per the ADF FAQ
+def decodeamigamfm(odd, even):
+    mask = 0x55555555
+    if len(odd) != len(even):
+        raise ValueError()
+    if len(odd)%4:
+        raise ValueError()
+    data = bytearray()
+    for i in range(0, len(odd), 4):
+        oddlong = struct.unpack(">I", odd[i:i+4])[0]
+        evenlong = struct.unpack(">I", even[i:i+4])[0]
+        datalong = (evenlong&mask)|((oddlong&mask)<<1)
+        data += struct.pack(">I", datalong)
+    return bytes(data)
+def _mfmchecksum(chunks):
+    csum = 0
+    for chunk in chunks:
+        for i in range(0, len(chunk), 4):
+            csum ^= struct.unpack(">I", chunk[i:i+4])[0]
+    return csum & 0x55555555
+def findsyncbit(buffer, startbit=0):
+    #Bit-level search: raw captures aren't byte-aligned, and bit-phase can shift again after crossing the inter-sector gap.
+    totalbits = len(buffer)*8
+    if startbit < 0 or startbit + SYNCBITS > totalbits:
+        return None
+    bufint = int.from_bytes(buffer, "big")
+    for bit in range(startbit, totalbits-SYNCBITS+1):
+        shift = totalbits-bit-SYNCBITS
+        if (bufint>>shift)&0xFFFFFFFF == SYNCPATTERN:
+            return bit
+    return None
+def _decodesectorfields(raw):
+    info = decodeamigamfm(raw[0x00:0x04], raw[0x04:0x08])
+    label = decodeamigamfm(raw[0x08:0x18], raw[0x18:0x28])
+    headerchecksum = decodeamigamfm(raw[0x28:0x2c], raw[0x2c:0x30])
+    datachecksum = decodeamigamfm(raw[0x30:0x34], raw[0x34:0x38])
+    data = decodeamigamfm(raw[0x38:0x238], raw[0x238:0x438])
+    return {
+        "raw": raw,
+        "signature": info[0],
+        "track": info[1],
+        "sector": info[2],
+        "sectorsremaining": info[3],
+        "label": label,
+        "headerchecksum": struct.unpack(">I", headerchecksum)[0],
+        "datachecksum": struct.unpack(">I", datachecksum)[0],
+        "data": data,
+    }
+def decodesectoratsync(buffer, syncbitoffset):
+    #Decodes every field at this sync mark; returns None only on truncation, never on checksum mismatch -- validateheader()/validatedata() judge the result separately.
+    totalbits = len(buffer)*8
+    datastart = syncbitoffset+SYNCBITS
+    nbits = SECTORRAWBYTES*8
+    if datastart+nbits > totalbits:
+        return None
+    bufint = int.from_bytes(buffer, "big")
+    shift = totalbits-datastart-nbits
+    raw = ((bufint>>shift)&((1<<nbits)-1)).to_bytes(SECTORRAWBYTES, "big")
+    return _decodesectorfields(raw)
+def _driftsearchorder(maxdriftbits):
+    #0, +1, -1, +2, -2, ... -- try no drift first, then expand outward since smaller drift is more physically plausible.
+    yield 0
+    for d in range(1, maxdriftbits+1):
+        yield d
+        yield -d
+def decodewrappedsector(buffer, syncbitoffset, wrapbits, maxdriftbits=WRAPDRIFTSEARCHBITS):
+    #A raw read runs slightly past one revolution, so whichever sector was mid-transmission when capture started gets its head re-captured at the buffer's tail (real sync, not enough bits left for the full payload) while its tail was already captured as the leading fragment (bits before the first sync); the two overlap, so stitching them reconstructs the sector.
+    #The two fragments are ~1 revolution apart in time and real rotation isn't perfectly bit-periodic (motor jitter), so a fixed splice point can be off by a few bits -- search a small window of splice offsets and accept the first one that validates (resolving a decode-time ambiguity, not a data-quality judgment, so this doesn't conflict with decodesectoratsync's no-accept/reject contract); falls back to the undrifted, unvalidated guess if nothing in the window validates.
+    totalbits = len(buffer)*8
+    datastart = syncbitoffset+SYNCBITS
+    nbits = SECTORRAWBYTES*8
+    trailinglen = totalbits-datastart
+    if trailinglen <= 0 or trailinglen >= nbits:
+        return None #not actually truncated, or the sync mark itself doesn't fit
+    needmore = nbits-trailinglen
+    bufint = int.from_bytes(buffer, "big")
+    trailingval = bufint & ((1<<trailinglen)-1)
+    fallbackraw = None
+    for drift in _driftsearchorder(maxdriftbits):
+        start = wrapbits-needmore-drift
+        end = wrapbits-drift
+        if start < 0 or end > wrapbits:
+            continue
+        leadingval = (bufint>>(totalbits-end)) & ((1<<needmore)-1)
+        raw = ((trailingval<<needmore)|leadingval).to_bytes(SECTORRAWBYTES, "big")
+        if fallbackraw is None:
+            fallbackraw = raw #first candidate tried (drift=0 if it fits at all)
+        headerchunks = [raw[0x00:0x04], raw[0x04:0x08], raw[0x08:0x18], raw[0x18:0x28], raw[0x28:0x2c], raw[0x2c:0x30]]
+        datachunks = [raw[0x30:0x34], raw[0x34:0x38], raw[0x38:0x238], raw[0x238:0x438]]
+        if _mfmchecksum(headerchunks) == 0 and _mfmchecksum(datachunks) == 0:
+            return _decodesectorfields(raw)
+    if fallbackraw is None:
+        return None #leading fragment too short to complete the stitch at any drift
+    return _decodesectorfields(fallbackraw)
+def validateheader(sector):
+    #Recomputes the header checksum from sector['raw']; doesn't look at sector['data'].
+    raw = sector["raw"]
+    chunks = [raw[0x00:0x04], raw[0x04:0x08], raw[0x08:0x18], raw[0x18:0x28], raw[0x28:0x2c], raw[0x2c:0x30]]
+    return _mfmchecksum(chunks) == 0
+def validatedata(sector):
+    #Recomputes the data checksum from sector['raw'].
+    raw = sector["raw"]
+    chunks = [raw[0x30:0x34], raw[0x34:0x38], raw[0x38:0x238], raw[0x238:0x438]]
+    return _mfmchecksum(chunks) == 0
+def _sectorlooksplausible(sector, track):
+    #Sanity checks independent of checksum validity: an unsettled seek can capture data that genuinely belongs to an adjacent track and still passes its own checksums -- this catches that before it's ever trusted.
+    return (sector["signature"] == SECTORSIGNATURE
+            and sector["track"] == track
+            and 0 <= sector["sector"] < SECTORSPERTRACK)
+def classifysector(sector, track):
+    #Returns human-readable issues found with this candidate (empty if trustworthy); checks are independent and non-exclusive, e.g. a checksum-passing sector can still have the wrong track (confirmed on real hardware, not hypothetical).
+    issues = []
+    hdrok = validateheader(sector)
+    if not hdrok:
+        issues.append("bad header checksum")
+    suffix = " despite good header checksum" if hdrok else ""
+    if sector["signature"] != SECTORSIGNATURE:
+        issues.append(f"bad signature ({sector['signature']:#04x}, expected {SECTORSIGNATURE:#04x}){suffix}")
+    if sector["track"] != track:
+        issues.append(f"wrong track (decoded {sector['track']}, expected {track}){suffix}")
+    if not (0 <= sector["sector"] < SECTORSPERTRACK):
+        issues.append(f"sector number out of range ({sector['sector']}){suffix}")
+    if not validatedata(sector):
+        issues.append("bad data checksum")
+    if any(sector["label"]) and hdrok:
+        issues.append(f"non-zero label ({sector['label'].hex()}) despite good header checksum -- unusual but not necessarily wrong")
+    return issues
+def _mergeonesector(results, good, pending, anomalies, sector, track, debug=False):
+    #Folds one freshly-decoded candidate into the running state. An implausible or header-invalid candidate is never trusted (its own sector-number key could be garbage); a slot already in `good` is never revisited.
+    #The XOR checksum is weak enough that a marginal read can pass validatedata() with genuinely wrong content (confirmed on real hardware: the same sector, reread, can produce different checksum-passing-but-different data each time), so a slot is only promoted to `good` once the SAME bytes have been seen on two separate passing reads; until then the latest candidate sits in `pending` for comparison next time, and two passing reads that disagree is logged as a real case, not silently overwritten.
+    #A header-plausible but data-invalid read is kept as a last-resort fallback (metadata, or something to show if maxattempts runs out) but never counted as good and never overwrites an already-good slot.
+    #`anomalies` collects one string per noteworthy event (rejections, disagreements, bad-checksum fallbacks) always, regardless of `debug`; `debug` only adds the routine per-candidate trace.
+    secnum = sector["sector"]
+    issues = classifysector(sector, track)
+    implausible = not _sectorlooksplausible(sector, track)
+    badheader = "bad header checksum" in issues
+    if implausible or badheader:
+        msg = f"sector {secnum}: REJECTED ({'; '.join(issues) or 'implausible'})"
+        anomalies.append(msg)
+        if debug:
+            print(f"  {msg}")
+        return
+    if secnum in good:
+        return
+    baddata = "bad data checksum" in issues
+    if not baddata:
+        data = sector["data"]
+        if secnum in pending:
+            if pending[secnum] == data:
+                results[secnum] = sector
+                good.add(secnum)
+                del pending[secnum]
+                if debug:
+                    print(f"  sector {secnum}: CONFIRMED (2 matching reads)")
+            else:
+                msg = f"sector {secnum}: checksum ok but DISAGREES with a previous checksum-ok read -- marginal sector"
+                anomalies.append(msg)
+                if debug:
+                    print(f"  {msg}, holding for another match")
+                pending[secnum] = data
+                results[secnum] = sector
+        else:
+            pending[secnum] = data
+            results[secnum] = sector
+            if debug:
+                print(f"  sector {secnum}: checksum ok, first candidate, awaiting confirmation")
+    else:
+        if secnum not in results:
+            results[secnum] = sector
+        msg = f"sector {secnum}: {'; '.join(issues)} (kept as fallback metadata only)"
+        anomalies.append(msg)
+        if debug:
+            print(f"  {msg}")
+def parsetrackbuffer(buffer, track, results=None, good=None, pending=None, anomalies=None, debug=False):
+    #Walks one raw-read buffer using the SG (sectors remaining) countdown from each header, per RKRM: after a validated header, the next SG-1 sectors are gap-free and found by fixed stride alone; falls back to findsyncbit() only at the real inter-sector gap. The one sector straddling the buffer's wrap point is completed via decodewrappedsector() using the leading fragment discarded by the first findsyncbit() call.
+    #`track` is checked against each decode via _sectorlooksplausible() before it's trusted to drive/continue the walk (an unsettled seek can capture an adjacent track's data, checksums and all).
+    #Accepts the running confirmation state (same shapes recovertrack() threads across reads) and feeds every decoded sector through _mergeonesector() as found, so a buffer spanning multiple revolutions (an "overdumped" track, read with a larger io_Length) benefits from the same two-matching-reads policy using independent samples within one capture, not just across separate readrawtrack() calls. Fresh empty state is used if none is supplied. Returns (results, good, pending, anomalies).
+    if results is None: results = {}
+    if good is None: good = set()
+    if pending is None: pending = {}
+    if anomalies is None: anomalies = []
+    wrapbits = findsyncbit(buffer, 0)
+    bit = wrapbits
+    while bit is not None:
+        if len(good) >= SECTORSPERTRACK:
+            break #already fully confirmed, no need to keep walking a bigger buffer
+        sector = decodesectoratsync(buffer, bit) or decodewrappedsector(buffer, bit, wrapbits)
+        if sector is None or not _sectorlooksplausible(sector, track):
+            break
+        _mergeonesector(results, good, pending, anomalies, sector, track, debug=debug)
+        if not validateheader(sector):
+            break
+        sg = sector["sectorsremaining"]
+        expectedsg = sg-1
+        for _ in range(sg-1):
+            bit += SECTORSTRIDEBITS
+            sector = decodesectoratsync(buffer, bit) or decodewrappedsector(buffer, bit, wrapbits)
+            #SG only resets to a fresh count right after the real gap, and decrements by exactly 1 per sector within a run -- a mismatch here means the stride walk has drifted off real sector boundaries, so it's treated the same as an implausible/failed decode.
+            if sector is None or not _sectorlooksplausible(sector, track) or sector["sectorsremaining"] != expectedsg:
+                break
+            _mergeonesector(results, good, pending, anomalies, sector, track, debug=debug)
+            expectedsg -= 1
+        bit = findsyncbit(buffer, bit+SECTORSTRIDEBITS)
+    return results, good, pending, anomalies
 class FloppyUtils(object):
     def __init__(self, **kwargs):
         self.amiga = kwargs["debugger"]
@@ -110,17 +321,22 @@ class FloppyUtils(object):
             raise Exception("Couldn't stop motor. Why?!")
         self.execlib.FreeMem(bufaddr, 1024)
         return
-    def readrawtrack(self, floppy, track, flags, size=0x3200):
-        #A track is 11968 (1088*11) + a 696 gap. size defaults to 0x3200, one revolution per the ADF FAQ -- pass larger (up to TD_RAWREAD's ~32K limit) for multiple revolutions in one DMA transfer.
-        bufaddr = self.execlib.AllocMem(size, self.execlib.MEMF_CHIP|self.execlib.MEMF_PUBLIC|self.execlib.MEMF_CLEAR) #on rawops, buf needs be chip.
-        #print(f"buffer addr: {hex(bufaddr)}")
-        ioerr = floppy.rawread(bufaddr, size, track, flags)
-        #print(f"rawread ioerr: {ioerr}")
-        #ioerr = floppy.motoroff()
-        #print(f"motor off ioerr: {ioerr}")
-        trackdump = self.snip.verifiedreadmem(bufaddr, size)
-        self.execlib.FreeMem(bufaddr, size)
-        return trackdump
+    def rawbuffer(self, size=RAWTRACKBYTES):
+        #On rawops the buffer has to be chip.
+        return self.execlib.AllocMem(size, self.execlib.MEMF_CHIP|self.execlib.MEMF_PUBLIC|self.execlib.MEMF_CLEAR)
+    def readrawtrack(self, floppy, track, flags, size=RAWTRACKBYTES, bufaddr=None):
+        #A track is 11968 (1088*11) + a 696 gap. Pass a larger size, up to TD_RAWREAD's ~32K limit, for multiple revolutions in one DMA transfer.
+        #bufaddr lets a caller doing repeated reads own the buffer: AllocMem and FreeMem are a library call each, and one costs about as much as the transfer itself.
+        #Reuse needs no MEMF_CLEAR: TD_RAWREAD DMAs the full io_Length, so nothing of the previous read survives to be decoded as an independent sample.
+        owned = bufaddr is None
+        if owned:
+            bufaddr = self.rawbuffer(size)
+        try:
+            ioerr = floppy.rawread(bufaddr, size, track, flags)
+            return self.snip.verifiedreadmem(bufaddr, size)
+        finally:
+            if owned:
+                self.execlib.FreeMem(bufaddr, size)
     def writerawtrack(self, floppy, trackdata, track, flags):
         size = len(trackdata)
         bufaddr = self.execlib.AllocMem(size, self.execlib.MEMF_CHIP|self.execlib.MEMF_PUBLIC|self.execlib.MEMF_CLEAR)
@@ -129,22 +345,27 @@ class FloppyUtils(object):
         print(f"rawwrite ioerr: {ioerr}")
         self.execlib.FreeMem(bufaddr, size)
         return
-    def decodeamigamfm(self, odd, even):
-        mask = 0x55555555
-        if len(odd) != len(even):
-            raise ValueError()
-        if len(odd)%4:
-            raise ValueError()
-        data = bytearray()
-        for i in range(0, len(odd), 4):
-            oddlong = struct.unpack(">I", odd[i:i+4])[0]
-            evenlong = struct.unpack(">I", even[i:i+4])[0]
-            datalong = (evenlong&mask)|((oddlong&mask)<<1);
-            data += struct.pack(">I", datalong)
-        return bytes(data)
-    def splitamigatrack(self, trackdata):
-        found = trackdata.split(b"\xAA\xAA\x44\x89\x44\x89")
-        print(f"sectors found: {len(found)}")
-        for sector in found:
-            yield bytes(b"\xAA\xAA\xAA\xAA" + b"\x44\x89\x44\x89" + sector[:-2])
-        return None
+    def recovertrack(self, floppy, track, maxattempts=20, debug=False, rawsize=None, bufaddr=None):
+        #Repeated readrawtrack() calls land at different rotational phases, so merging across attempts can complete a track no single read gets clean. Stops early once every sector is CONFIRMED; otherwise returns whatever was assembled after maxattempts, for the caller to inspect via validateheader()/validatedata().
+        #`rawsize`, if given, requests a larger, multi-revolution capture -- see parsetrackbuffer's docstring.
+        #Returns (results, attemptsused, anomalies); anomalies is always populated regardless of `debug`, which only adds the routine per-candidate trace.
+        results = {}
+        good = set()
+        pending = {}
+        anomalies = []
+        size = RAWTRACKBYTES if rawsize is None else rawsize
+        owned = bufaddr is None
+        if owned:
+            bufaddr = self.rawbuffer(size)
+        try:
+            for attempt in range(1, maxattempts+1):
+                if debug:
+                    print(f"track {track}, attempt {attempt}:")
+                buffer = self.readrawtrack(floppy, track, floppy.IOTDB_WORDSYNC, size=size, bufaddr=bufaddr)
+                results, good, pending, anomalies = parsetrackbuffer(buffer, track, results, good, pending, anomalies, debug=debug)
+                if len(good) >= SECTORSPERTRACK:
+                    return results, attempt, anomalies
+            return results, maxattempts, anomalies
+        finally:
+            if owned:
+                self.execlib.FreeMem(bufaddr, size)
