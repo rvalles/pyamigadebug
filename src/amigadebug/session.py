@@ -100,15 +100,16 @@ class Session(object):
         #Freeing is worth the time only when the machine keeps running afterwards; a session that leaves it halted can reuse the snippets next time.
         if free is None:
             free = resume
-        if self.snip:
-            if free:
-                self.snip.freeall()
-            if self.savedregs:
-                self.amiga.setregs(self.savedregs)
+        if self.snip and free:
+            self.snip.freeall()
+        if self.savedregs:
+            self.amiga.setregs(self.savedregs)
+        if self.execlib:
+            #Never conditional on the snippets, since execlib tracks the Disable itself and is a no-op when there was none: one left standing stops the machine running even when it is told to, so DOS never finishes and a floppy write leaves the motor spinning.
             self.execlib.sessionenable()
-            if self.amiga.debugger == "SAD":
-                #Restores the entry context wholesale, so it must come after the partial register restore above rather than before it.
-                self.execlib.exitdebugloop()
+        if self.snip and self.amiga.debugger == "SAD":
+            #Restores the entry context wholesale, so it must come after the partial register restore above rather than before it.
+            self.execlib.exitdebugloop()
         #Always, even when the machine is left halted: ThisTask must name the interrupted task again before anything dispatches it.
         if self.calltask:
             self.execlib.releasecalltask(self.calltask, self.victimtask, self.victimsigwait)
