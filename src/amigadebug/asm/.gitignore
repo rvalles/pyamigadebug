@@ -1,0 +1,9 @@
+#Everything here is built by the Makefile except the sources, and the build products are extensionless, so no wildcard can tell them apart.
+#Deny by default and re-include the source kinds instead: a new tool's binary is then invisible to git add unless someone forces it.
+*
+!.gitignore
+!Makefile
+!*.S
+!*.x68
+!*.desc
+!nativeobjs.list
