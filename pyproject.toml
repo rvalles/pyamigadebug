@@ -39,6 +39,7 @@ amigadebug = [
     "asm/hardreset",
     "asm/nmistatus",
     "asm/settrap",
+    "asm/trapstatus",
     "asm/setnmi",
     "asm/softreset",
     "asm/unsetnmi",

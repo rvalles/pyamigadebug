@@ -10,7 +10,7 @@ piccheck:
 	@echo "* checking every -Fbin source is position independent..."
 	@python3 $(checkpic) --as $(as) --flags "$(asflags)" $(picsources)
 	@python3 $(checkpic) --as $(as) --flags "$(asflags) -Dcrc32c" crc32.S crc32_nolut.S
-all: piccheck debug.o debug softreset hardreset setnmi unsetnmi checknmi nmistatus settrap orange.o debugloop.o crc16.o crc16_xmodem.o crc32_nolut.o crc32c_nolut.o crc32.o crc32c.o memrecv.o memsend.o memsend_bne.o bootblock_dos.dd bootblock_debug.dd bootblock_optdebug.dd bootblock_strapexit.dd bootblock_warmdos.dd bootblock_noboot.dd floppyxfer.o flashid.o flashprog.o flasherase.o
+all: piccheck debug.o debug softreset hardreset setnmi unsetnmi checknmi nmistatus settrap trapstatus orange.o debugloop.o crc16.o crc16_xmodem.o crc32_nolut.o crc32c_nolut.o crc32.o crc32c.o memrecv.o memsend.o memsend_bne.o bootblock_dos.dd bootblock_debug.dd bootblock_optdebug.dd bootblock_strapexit.dd bootblock_warmdos.dd bootblock_noboot.dd floppyxfer.o flashid.o flashprog.o flasherase.o
 debug.o: debug.S
 	@echo "* assembling debug (snippet to re-enter the debugger after a call)..."
 	$(as) $(asflags) $< -o $@
@@ -28,6 +28,9 @@ setnmi: setnmi.S
 	$(as) $(hunkflags) $< -o $@
 settrap: settrap.S
 	@echo "* assembling settrap (cli/wb tool to point the fault vectors at the debugger, so a crash keeps its frame)..."
+	$(as) $(hunkflags) $< -o $@
+trapstatus: trapstatus.S
+	@echo "* assembling trapstatus (cli tool to print each fault vector and whether it is a settrap stub)..."
 	$(as) $(hunkflags) $< -o $@
 unsetnmi: unsetnmi.S
 	@echo "* assembling unsetnmi (cli/wb tool to undo setnmi, freeing a RomWack stub or pointing back at SADs RTE)..."
@@ -118,4 +121,4 @@ flashprog.o: flashprog.S
 	$(as) $(asflags) $< -o $@
 clean:
 	@echo "* Removing build artifacts..."
-	rm -f debug softreset hardreset setnmi unsetnmi checknmi nmistatus settrap *.o *.dd
+	rm -f debug softreset hardreset setnmi unsetnmi checknmi nmistatus settrap trapstatus *.o *.dd
