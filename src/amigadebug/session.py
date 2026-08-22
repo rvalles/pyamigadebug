@@ -26,7 +26,8 @@ class Session(object):
         self.savedregs = None
         self.execlib = None
         self.snip = None
-        self.serial = serial.Serial(port, 9600, timeout=None, exclusive=True)
+        #serial_for_url so a device path and an rfc2217:// or socket:// URL are both accepted; exclusive is ignored by the URL backends rather than rejected.
+        self.serial = serial.serial_for_url(port, baudrate=9600, timeout=None, exclusive=True)
         self.amiga = self._sync(synctimeout)
         if self.wantexeclib:
             self.execlib = ExecLibrary(self.amiga)

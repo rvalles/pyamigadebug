@@ -160,7 +160,7 @@ class SetupDialog(wx.Frame):
             #debug = True
             paranoid = False
             try:
-                ser = serial.Serial(serialdev, 9600, timeout=None, exclusive=True)
+                ser = serial.serial_for_url(serialdev, baudrate=9600, timeout=None, exclusive=True)
             except:
                 print("Serial device could not be opened.")
                 wx.CallAfter(self.DebuggerConnectFail)
@@ -168,7 +168,7 @@ class SetupDialog(wx.Frame):
         else:
             try:
                 #The link itself runs at the debugger's own rate; the transfer rate is settled later, where an unreachable one falls back instead of failing the connect.
-                ser = serial.Serial(serialdev, 9600, timeout=None, exclusive=True)
+                ser = serial.serial_for_url(serialdev, baudrate=9600, timeout=None, exclusive=True)
             except:
                 print(f"Serial device {serialdev} could not be opened.")
                 wx.CallAfter(self.DebuggerConnectFail)
