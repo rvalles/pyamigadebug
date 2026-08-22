@@ -1,6 +1,17 @@
+import math
+import random
 import struct
+import time
 from .library import Library
 from .resources import asmdata
+from .serialrate import NTSCCLOCK, PALCLOCK
+#VPOSR bit 0 is V8, set only on lines 256 and up: 56 of PAL's 312 lines against 6 of NTSC's 262.
+VPOSR = 0xdff004
+PALV8 = 56 / 312
+NTSCV8 = 6 / 262
+#A scanline is 227 colour clocks on both standards, so the horizontal rate follows the crystal.
+COLOURCLOCKSPERLINE = 227
+(CIABTODHI, CIABTODMID, CIABTODLOW) = (0xbfda00, 0xbfd900, 0xbfd800)
 class ExecLibrary(Library):
     LVOInitCode = -72
     LVOFindResident = -96
@@ -409,15 +420,58 @@ class ExecLibrary(Library):
             return False
         tasktype = self.amiga.peek8(curtask + self.ln_Type)
         return tasktype == self.NT_PROCESS
+    def beamis50hz(self, odds=99, maxsamples=150):
+        #Answers the display mode, not the crystal: a PAL machine toggled to 60Hz looks like NTSC here.
+        #V8 alone: ROM-Wack prints between the two words of a long, so a line number spans two moments.
+        #Sequential, so an obvious machine stops early instead of paying the worst case.
+        setweight = math.log(PALV8 / NTSCV8)
+        clearweight = math.log((1 - PALV8) / (1 - NTSCV8))
+        bound = math.log(odds)
+        weight = 0.0
+        for taken in range(1, maxsamples + 1):
+            weight += setweight if (self.amiga.peek16(VPOSR) & 1) else clearweight
+            if abs(weight) >= bound:
+                return (weight > 0, taken)
+            #Jittered, so the sampling period cannot lock to one phase of the frame.
+            time.sleep(random.uniform(0, 0.012))
+        return (None, maxsamples)
+    def _readtodb(self):
+        #The high byte latches all three and the low byte releases it, so this is one instant.
+        hi = self.amiga.peek8(CIABTODHI)
+        mid = self.amiga.peek8(CIABTODMID)
+        low = self.amiga.peek8(CIABTODLOW)
+        return (hi << 16) | (mid << 8) | low
+    def hsyncispal(self, seconds=15.0):
+        #CIA-B's TOD counts horizontal syncs, so its rate is the crystal over 227: 15625Hz PAL, 15769Hz NTSC.
+        #Bounded by when the host thinks each read landed, so the interval must dwarf half a round trip.
+        before = time.time()
+        first = self._readtodb()
+        start = (before + time.time()) / 2
+        time.sleep(seconds)
+        before = time.time()
+        second = self._readtodb()
+        rate = ((second - first) & 0xffffff) / (((before + time.time()) / 2) - start)
+        pal = abs(rate - PALCLOCK / COLOURCLOCKSPERLINE) < abs(rate - NTSCCLOCK / COLOURCLOCKSPERLINE)
+        return (pal, rate)
     def is_pal(self):
-        if self.version < 36:
-            vblankfreq = self.amiga.peek8(self.base+self.VBlankFrequency)
-            print(f"VBlankFreq: {vblankfreq}")
-            pal = vblankfreq == 50
-        else:
-            eclockfreq = self.amiga.peek32(self.base+self.ex_EClockFrequency) 
+        if self.version >= 36:
+            eclockfreq = self.amiga.peek32(self.base+self.ex_EClockFrequency)
             print(f"EClockFreq: {eclockfreq}")
-            pal = eclockfreq < 712644
+            return eclockfreq < 712644
+        vblankfreq = self.amiga.peek8(self.base+self.VBlankFrequency)
+        print(f"VBlankFreq: {vblankfreq}")
+        if vblankfreq in (50, 60):
+            return vblankfreq == 50
+        #Neither frequency means there is no field, so answering NTSC would be a guess dressed as fact.
+        (fiftyhz, taken) = self.beamis50hz()
+        if fiftyhz:
+            #More than 256 lines needs the slower crystal, so this settles it.
+            print(f"exec has no video standard; {taken} beam samples show a 50Hz frame, so a PAL colour clock.")
+            return True
+        #60Hz is either a real NTSC machine or a PAL one toggled to it, and only the line rate separates them.
+        why = "the beam was inconclusive" if fiftyhz is None else f"{taken} beam samples show a 60Hz frame"
+        (pal, rate) = self.hsyncispal()
+        print(f"exec has no video standard; {why}, and hsync at {rate:.0f}Hz means a {'PAL' if pal else 'NTSC'} colour clock.")
         return pal
     def enterdebugloop(self):
         if self.amiga.debugger != "SAD":
