@@ -220,14 +220,12 @@ class AmigaSnippets(object):
                     continue
             else:
                 raise DebuggerLinkError(f"memrecv never answered S in {self.retries} tries.")
-            ser.write(data)
-            ser.flush()
+            self.amiga._writeall(data)
             try:
                 self.amiga._readuntil(b'A', "acknowledge", who="memrecv")
             except DebuggerLinkError:
                 #Still counting down in its store loop, so feed it: it stops storing at zero, so this cannot overrun, and what lands goes in the buffer we are about to rewrite.
-                ser.write(bytes(len(data)))
-                ser.flush()
+                self.amiga._writeall(bytes(len(data)))
                 self.amiga._readuntil(b'A', "acknowledge after refilling", who="memrecv")
         finally:
             self.amiga._settimeout(resting)

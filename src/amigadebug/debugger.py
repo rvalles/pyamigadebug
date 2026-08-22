@@ -8,6 +8,8 @@ class DebuggerCallError(RuntimeError):
     #A call did not come back through its own return pad, so the machine is not where the caller thinks it is.
     pass
 class AmigaDebugger(object):
+    WRITECHUNK = 2048 #2.1s of wire at 9600, inside any socket send timeout, and free on a local port
+    BITSPERBYTE = 10 #8N1: a start bit and a stop bit around the byte
     #A halted debugger answers in milliseconds or never, and this bounds the gap between bytes rather than the whole read, so no size-aware budget is needed.
     iotimeout = 5.0
     BREAKOPCODE = 0x4E4F
@@ -49,6 +51,18 @@ class AmigaDebugger(object):
         self._stopscan = b''
         self._stopscanwait = False
         self._stopscanold = None
+        return
+    def _writeall(self, data):
+        #Chunked because a socket puts a timeout on sendall, which one large write outlasts while the Amiga drains at line rate.
+        #Paced on a socket: a serial-over-network proxy has no flow control to the serial side, so anything faster than the line rate fills a buffer until it drops bytes.
+        #Not on a native port, whose write() already blocks until the driver takes the data: sleeping the wire time again pays it twice, measured at 31%.
+        pace = not isinstance(self.serial, serial.Serial)
+        for start in range(0, len(data), self.WRITECHUNK):
+            chunk = data[start:start + self.WRITECHUNK]
+            self.serial.write(chunk)
+            if pace:
+                time.sleep(len(chunk) * self.BITSPERBYTE / self.serial.baudrate)
+        self.serial.flush()
         return
     def _settimeout(self, value):
         #pyserial reconfigures the port on every assignment, and a reconfigure mid-transfer loses bytes: setting an already-current value cost 244 bytes of a 4096-byte read.
