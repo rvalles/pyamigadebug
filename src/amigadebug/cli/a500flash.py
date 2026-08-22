@@ -7,8 +7,6 @@ BANKSIZE = A500Flash.BANKWORDS * 2
 CACR_EI = 0x0001
 CACR_ED = 0x0100
 READCACR = struct.pack(">IH", 0x4E7A0002, 0x4E73) #movec cacr,d0 / rte, run through Supervisor()
-#An NMI interrupts arbitrary code, where d0/d1/a0/a1 are as live as anything else; the caller-saved set alone gurued with $80000003.
-SAVEDREGS = [f"d{n}" for n in range(8)] + [f"a{n}" for n in range(8)]
 def hexint(text):
     return int(text, 0)
 def register(subparsers):
@@ -95,9 +93,8 @@ def _checkcaches(session, args):
         print("      device. Pass --chip to put the code and buffer in chip RAM.")
     return True
 def _openflash(args):
-    #Registers are captured before the snippets upload, so the wider set is asked for at construction, not restored afterwards.
     memflags = ExecLibrary.MEMF_CHIP if args.chip else 0
-    session = opensession(args, memflags=memflags, savedregs=SAVEDREGS)
+    session = opensession(args, memflags=memflags)
     try:
         cached = _checkcaches(session, args)
         if args.chip:
