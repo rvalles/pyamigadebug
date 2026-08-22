@@ -283,21 +283,13 @@ class RomWack(AmigaDebugger):
     def setregs(self, regs):
         #Only the movem slots asked for, adjacent ones coalesced into one write.
         #The cost here is bytes of hex text on the 9600 command channel, not round trips: measured 2026-08-19, writing the whole 15-register image costs 800ms whether one register was set or fifteen, where three separate slots cost 300ms.
-        #Built from the cached context, which restorecontext already treats as authoritative, so unset registers keep their values.
+        #A run only ever spans slots being set, so every value written comes from the request itself. Sourcing them from the interrupted context instead, and writing the result back over it, is what used to destroy the context resume() restores from: a call's argument registers are not part of it.
         pairs = [(reg.lower(), value & 0xFFFFFFFF) for (reg, value) in regs]
         if not pairs:
             return
         movem = {self.REGINDEX[name]: value for (name, value) in pairs if name in self.REGINDEX}
         if movem:
             self._ready()
-            d = list(self.context["d"])
-            a = list(self.context["a"])
-            for (index, value) in movem.items():
-                if index < 8:
-                    d[index] = value
-                else:
-                    a[index - 8] = value
-            image = d + a
             runs = []
             for index in sorted(movem):
                 if runs and index == runs[-1][-1] + 1:
@@ -306,9 +298,7 @@ class RomWack(AmigaDebugger):
                     runs.append([index])
             base = self._framebase() + self.FRAME_REGS
             for run in runs:
-                self._writemem(base + run[0] * 4, struct.pack(f">{len(run)}I", *(image[index] for index in run)))
-            self.context["d"] = d
-            self.context["a"] = a
+                self._writemem(base + run[0] * 4, struct.pack(f">{len(run)}I", *(movem[index] for index in run)))
         for (name, value) in pairs:
             if name not in self.REGINDEX:
                 self.setreg(name, value)
