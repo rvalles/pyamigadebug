@@ -99,7 +99,14 @@ class RomWack(AmigaDebugger):
             if self.syncabort:
                 if self.syncabort.is_set():
                     raise DebuggerLinkError(f"RomWack: no reply to any sync escape in {what}. The machine is not at a prompt, or this ROM's line editor answers neither {b' nor '.join(candidates)!r}.")
-    def sync(self):
+    def sync(self, tries=4):
+        #Residue outlives a drain when a transport batches: silence is not proof the ROM has stopped talking.
+        #The check stays strict; repeating the exchange lets a merely late stream settle instead of failing the session.
+        for attempt in range(tries):
+            if self._synconce():
+                return
+        raise DebuggerLinkError(f"RomWack: sync could not get a clean pair of pings in {tries} tries. The machine may not be at a prompt.")
+    def _synconce(self):
         self._drain(0.02)
         #^X also cancels a value prompt or alter mode at the cost of a second CR LF, so the first exchange only gets us back to the main prompt, where the second one's reply length is known exactly.
         #0.7's CR escape cannot: catching that ROM mid-prompt answers the prompt instead of escaping it.
@@ -109,9 +116,9 @@ class RomWack(AmigaDebugger):
         #Both ROMs end a line with one or more CRs then the LF, never a bare LF, so requiring a CR is what catches a spurious one: matching the LF alone would take the injected LF as the terminator.
         echoed = self._ping("sync terminator")
         if (typed := echoed.rstrip(b'\r')) == echoed or typed.strip(b'_'):
-            raise DebuggerLinkError(f"RomWack: sync read {echoed!r} before its terminator, not just its own pings.")
+            return False
         self.needsync = False
-        return
+        return True
     def _matchregs(self, regexp, what):
         line = self._readline(f"regs {what}").decode(errors="replace")
         match = regexp.match(line)
