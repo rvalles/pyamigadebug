@@ -1,5 +1,6 @@
 import struct
 import time
+import serial.rfc2217
 class DebuggerLinkError(RuntimeError):
     #The link stalled mid-reply, or a reply did not match framing that was known in advance.
     pass
@@ -51,7 +52,12 @@ class AmigaDebugger(object):
         return
     def _settimeout(self, value):
         #pyserial reconfigures the port on every assignment, and a reconfigure mid-transfer loses bytes: setting an already-current value cost 244 bytes of a 4096-byte read.
-        if self.serial.timeout != value:
+        if self.serial.timeout == value:
+            return
+        if isinstance(self.serial, serial.rfc2217.Serial):
+            #That reconfigure renegotiates baud, bits, parity and stop bits with the server: 100ms against a 0.1ms round trip, for a purely local read deadline.
+            self.serial._timeout = value
+        else:
             self.serial.timeout = value
         return
     def _bounded(self, timeout=None):
