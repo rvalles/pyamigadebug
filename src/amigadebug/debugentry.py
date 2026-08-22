@@ -103,3 +103,92 @@ def removenmi(session):
         execlib.FreeMem(stack, size)
         return (state, 0)
     return (state, stack if stack and size else 0)
+TRAPMAGIC = 0x54524150
+TRAPSTUBSIZE = 20
+(TRAP_MAGIC, TRAP_ORIG) = (12, 16)
+#Every fault vector exec leaves on its generic ladder, minus the reserved ones that cannot fire and the TRAPs that belong to application software.
+TRAPGROUP = (2, 3, 4, 5, 6, 7, 10, 11, 14, 15, 24)
+VECTORNAMES = {0: "reset SSP", 1: "reset PC", 2: "bus error", 3: "address error", 4: "illegal instruction",
+               5: "divide by zero", 6: "CHK", 7: "TRAPV", 8: "privilege violation", 9: "trace",
+               10: "line A", 11: "line F", 13: "coprocessor protocol", 14: "format error",
+               15: "uninitialised interrupt", 24: "spurious interrupt", 25: "level 1 autovector",
+               26: "level 2 autovector", 27: "level 3 autovector", 28: "level 4 autovector",
+               29: "level 5 autovector", 30: "level 6 autovector", 31: "level 7 autovector"}
+for _trap in range(16):
+    VECTORNAMES[32 + _trap] = f"TRAP #{_trap}"
+def vectorname(vector):
+    return VECTORNAMES.get(vector, "reserved")
+def readvectors(amiga):
+    return list(struct.unpack(">64I", amiga.readmem(0, 256)))
+def defaulttable(amiga, execlib, table):
+    #Every stub of ours records what it replaced, so the ladder can be measured against the table as exec left it however many vectors are already hooked. Anchoring on a live vector 4 breaks the moment vector 4 is the one hooked.
+    region = kickregion(amiga, execlib)
+    restored = list(table)
+    for vector in range(64):
+        target = table[vector]
+        #Only somewhere outside the kickstart can be a stub of ours, which keeps this to a peek per hooked vector rather than per vector.
+        if target and not target & 1 and target & KICKMASK != region and amiga.peek32(target + TRAP_MAGIC) == TRAPMAGIC:
+            restored[vector] = amiga.peek32(target + TRAP_ORIG)
+    return restored
+#Each range is anchored on a vector this tool never hooks, so hooking one member cannot move the anchor and make the rest read as foreign. 16 is reserved on every 68000 family part, 32 is TRAP #0.
+LADDERS = ((4, 24, 16), (32, 47, 32), (48, 63, 48))
+def onladder(table, vector):
+    #exec builds a two-byte stub per vector it does not use, so a vector still on that ladder is untouched and safe to take over.
+    for (first, last, anchor) in LADDERS:
+        #2.04 leaves Line A pointing one byte into its own slot, so tolerate the odd address rather than reading it as foreign.
+        if first <= vector <= last:
+            return abs(table[vector] - (table[anchor] + 2 * (vector - anchor))) <= 1
+    #2 and 3 share a handler off the ladder, so structure cannot vouch for them and hookable() reads what they point at instead. 25 to 31 are the live interrupt autovectors and are never ours to take.
+    return False
+def hookable(amiga, table, region, vector):
+    if vector in (2, 3):
+        return classify(amiga, table[vector], TRAPMAGIC, TRAP_MAGIC, region) in ("default", "ours")
+    return onladder(table, vector)
+def trapstub(vector, entry, original):
+    #The cause has to be pushed here: a plain 68000 puts no vector number in its exception frame, so a vector pointing straight at the shared entry reports whatever happened to be on the stack.
+    return struct.pack(">HIHIII", 0x2F3C, vector, 0x4EF9, entry, TRAPMAGIC, original)
+def trapgroup(execlib):
+    #Line F is the FPU's escape rather than a fault where one is fitted.
+    return tuple(vector for vector in TRAPGROUP if not (vector == 11 and execlib.fputype()))
+def hooktraps(session, vectors, force):
+    (amiga, execlib) = (session.amiga, session.execlib)
+    (kind, entry) = findentry(session, SADCRASH)
+    region = kickregion(amiga, execlib)
+    table = readvectors(amiga)
+    defaults = defaulttable(amiga, execlib, table)
+    hooked = []
+    for vector in vectors:
+        if classify(amiga, table[vector], TRAPMAGIC, TRAP_MAGIC, region) == "ours":
+            continue
+        if not hookable(amiga, defaults, region, vector) and not force:
+            raise SystemExit(f"vector {vector} ({vectorname(vector)}) holds {defaults[vector]:#x}, which is not on exec's generic ladder, so something is using it. Pass --force to take it anyway.")
+        if kind == "sad":
+            #SAD's crash entry pushes its own cause, so nothing is allocated and the causes cannot be told apart afterwards.
+            amiga.poke32(vector * 4, entry)
+            hooked.append((vector, entry))
+            continue
+        stub = execlib.AllocMem(TRAPSTUBSIZE, execlib.MEMF_PUBLIC)
+        image = trapstub(vector, entry, table[vector])
+        amiga.writemem(stub, image)
+        if amiga.readmem(stub, TRAPSTUBSIZE) != image:
+            raise SystemExit(f"the stub for vector {vector} at {stub:#x} did not land intact; not installing it")
+        amiga.poke32(vector * 4, stub)
+        hooked.append((vector, stub))
+    return (kind, hooked)
+def unhooktraps(session, vectors):
+    (amiga, execlib) = (session.amiga, session.execlib)
+    region = kickregion(amiga, execlib)
+    table = readvectors(amiga)
+    freed = []
+    for vector in vectors:
+        state = classify(amiga, table[vector], TRAPMAGIC, TRAP_MAGIC, region)
+        if state == "sadcrash":
+            raise SystemExit(f"vector {vector} points at SAD's crash entry, which allocated nothing and recorded nothing to put back; reboot to restore the defaults")
+        if state != "ours":
+            continue
+        stub = table[vector]
+        #Restored before the free, so the vector never points at memory that is back on the free list.
+        amiga.poke32(vector * 4, amiga.peek32(stub + TRAP_ORIG))
+        execlib.FreeMem(stub, TRAPSTUBSIZE)
+        freed.append(vector)
+    return freed
