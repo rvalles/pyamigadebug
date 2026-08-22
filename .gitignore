@@ -3,7 +3,15 @@ build/
 dist/
 *.egg-info/
 .venv/
+src/amigadebug/asm/checknmi
 src/amigadebug/asm/debug
+src/amigadebug/asm/hardreset
+src/amigadebug/asm/nmistatus
+src/amigadebug/asm/setnmi
+src/amigadebug/asm/settrap
+src/amigadebug/asm/softreset
+src/amigadebug/asm/trapstatus
+src/amigadebug/asm/unsetnmi
 *.adf
 *.rom
 *.dump
