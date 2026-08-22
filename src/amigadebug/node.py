@@ -48,7 +48,7 @@ class Node(object):
         for ln in self.nodes(lh):
             yield (ln, self.amiga.readmem(ln, 14))
     def nodeheader(self, ln):
-        (lnsucc, lnpred, lntype, lnpri, lnname) = struct.unpack(">IIBBI", ln)
+        (lnsucc, lnpred, lntype, lnpri, lnname) = struct.unpack(">IIBbI", ln)
         return (lnsucc, lnpred, lntype, lnpri, lnname)
     def nodeheaderwithname(self, ln):
         (lnsucc, lnpred, lntype, lnpri, lnnameptr) = self.nodeheader(ln)
