@@ -11,7 +11,7 @@ class Session(object):
     #Everything a script needs before it can do anything: the serial port, a synced debugger, exec.library, and the snippet transport.
     #Registers are saved because library calls clobber the caller-saved ones, and the machine cannot be resumed until they are put back (task #43).
     SAVEDREGS = ["a2", "a3", "a4", "a5", "a6", "d2", "d3", "d4", "d5", "d6", "d7"]
-    def __init__(self, port="/dev/ttyUSB0", debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False):
+    def __init__(self, port="/dev/ttyUSB0", debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, savedregs=None):
         self.debuggername = debugger
         self.debug = debug
         self.serper = serper
@@ -21,6 +21,10 @@ class Session(object):
         self.writeserper = writeserper
         self.verifyupload = verifyupload
         self.paranoid = paranoid
+        #Where the snippets and their buffers land. The flasher needs MEMF_CHIP so the programming loop's own fetches contend with DMA.
+        self.memflags = memflags
+        #Caller-saved is not always enough: code interrupted by an NMI has d0/d1/a0/a1 as live as anything else.
+        self.savedregnames = self.SAVEDREGS if savedregs is None else savedregs
         self.wantexeclib = execlib or snippets
         self.wantsnippets = snippets
         self.savedregs = None
@@ -48,7 +52,7 @@ class Session(object):
     def _startsnippets(self):
         #romwack/sad are unreliable at wire speed with interrupts on, on a 7MHz 000/010.
         self.execlib.sessiondisable()
-        self.savedregs = self.amiga.getregs(self.SAVEDREGS)
+        self.savedregs = self.amiga.getregs(self.savedregnames)
         if self.amiga.debugger == "SAD":
             self.execlib.enterdebugloop()
         pal = self.execlib.is_pal()
@@ -66,7 +70,7 @@ class Session(object):
             debugger=self.amiga,
             serial=self.serial,
             execlib=self.execlib,
-            allocmem=self.execlib.AllocMem,
+            allocmem=(lambda size, flags: self.execlib.AllocMem(size, flags | self.memflags)) if self.memflags else self.execlib.AllocMem,
             verifyupload=self.verifyupload,
             verifyuse=self.paranoid,
             debug=self.debug,

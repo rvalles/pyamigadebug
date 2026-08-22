@@ -16,8 +16,10 @@ from .gdbserver import GDBServer
 from .trackdiskdevice import TrackdiskDevice
 from .scsidevice import SCSIDevice
 from .nbdserver import NBDServer
+from .a500flash import A500Flash
 from .session import Session
 __all__ = [
+    "A500Flash",
     "AmigaDebugger",
     "AmigaSnippets",
     "Crc",
