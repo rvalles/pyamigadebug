@@ -24,6 +24,7 @@ A command line tool covers the basic operations:
     python -m amigadebug reboot
     python -m amigadebug nmi install
     python -m amigadebug traps hook
+    python -m amigadebug crashstrap
     python -m amigadebug floppy read disk.adf
     python -m amigadebug floppy write disk.adf
     python -m amigadebug file get RAM:foo ./foo
@@ -42,6 +43,18 @@ refuse a vector that something else is already using:
     python -m amigadebug nmi status
     python -m amigadebug traps status
     python -m amigadebug traps unhook
+
+`crashstrap` is the last resort, for an Amiga with no bootable disk at all: it
+takes the machine over through a deliberate bus error. Leave the drive without a
+bootable disk, touch BERR to GND for an instant, and the contact's own bounce
+faults exec's alert handler and reboots the machine; the command breaks in over
+serial while that happens, plants `CoolCapture` so the next boot calls the
+debugger, reboots, takes `strap` out of the resident walk so it runs to its end,
+and hands back a clean session. Pass `--berry84-url`, or set `$BERRY84_URL`, and
+the 84berry rig makes the contact instead of a human. From that session a debug
+bootblock can go onto a blank disk, after which none of this is needed again:
+
+    python -m amigadebug floppy bootblock write --format src/amigadebug/asm/bootblock_debug.dd
 
 `gdbserver` serves the halted machine to gdb over the remote serial protocol,
 giving registers, memory, breakpoints and single stepping on real hardware:
