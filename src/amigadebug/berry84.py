@@ -9,6 +9,10 @@ class Berry84Error(Exception):
 class Berry84:
     #REST client for the 84berry rig (~/projects/84berry): an ATtiny84A on the A500's side expansion connector asserting RESET/NMI/BERR/HALT/INT6 and sensing RESET/HALT/BERR/INT6/FC2.
     #The service also speaks MCP over the same implementation, but that surface is for agents; this is the one Python can use, and it needs nothing outside the standard library.
+    #The lines the MCU can drive, from the rig's own Line enum. reset_halt is a combined atomic pulse, not two.
+    LINES = ("nmi", "berr", "reset", "halt", "int6", "reset_halt")
+    #What the physical button's config stores, one letter per action.
+    ACTIONS = {"N": "nmi", "B": "berr", "R": "reset", "H": "halt", "I": "int6", "X": "reset_halt", "-": "none"}
     def __init__(self, url=None, timeout=10.0):
         if url is None:
             url = os.environ.get("BERRY84_URL")
@@ -39,6 +43,26 @@ class Berry84:
         query = {name: value for (name, value) in (("since", since), ("limit", limit)) if value is not None}
         path = "events?" + urllib.parse.urlencode(query) if query else "events"
         return self._request("GET", path)
+    def getconfig(self):
+        return self._request("GET", "config")
+    def setconfig(self, shortaction, shortus, longaction, longus, longpressms):
+        #Writes the MCU's EEPROM, so it outlives a power cycle of the rig. All five fields go every time; the service takes no partial body.
+        return self._request("PUT", "config", {"short_action": shortaction, "short_us": shortus, "long_action": longaction, "long_us": longus, "longpress_ms": longpressms})
+    def resetconfig(self):
+        return self._request("DELETE", "config")
+    def stream(self):
+        #Server-sent events, so this yields until the caller stops reading rather than returning. No timeout: the feed is silent between presses, and a quiet rig is not a stalled one.
+        request = urllib.request.Request(f"{self.url}/events/stream")
+        try:
+            response = urllib.request.urlopen(request)
+        except urllib.error.HTTPError as error:
+            raise Berry84Error(f"GET events/stream: HTTP {error.code}") from None
+        except OSError as error:
+            raise Berry84Error(f"GET events/stream: {error}") from None
+        with response:
+            for line in response:
+                if line.startswith(b"data:"):
+                    yield json.loads(line[5:])
     def pulse(self, line, us=None):
         #Keep reset pulses at or below 2000000: measured 2026-08-18, 2034 ms can already switch A500Flash1M between modes, and 2035-2044 switches it while halting the CPU.
         return self._request("POST", f"pulse/{line}", {} if us is None else {"us": us})
