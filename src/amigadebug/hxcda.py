@@ -1,0 +1,144 @@
+import struct
+from .crc import Crc
+from .floppyutils import findsyncbit
+from .trackdiskdevice import TrackdiskDevice
+#Every floppy control line is on the CIAs and every one is active low. CIA-A PRA's inputs only mean anything for the drive currently selected.
+(CIABPRB, CIAAPRA) = (0xBFD100, 0xBFE001)
+(STEP, DIR, SEL0) = (0x01, 0x02, 0x08)
+TRK0 = 0x10
+#Where FlashFloppy answers on an MFM machine. 254 is the FM one, and both are past any real drive.
+DACYL = 255
+#Far enough past a real drive's 80 cylinders to be unambiguous, close enough that a real head only grinds the difference.
+PROBECYL = 90
+#The HxC selector gives up recalibrating here too; a drive that never asserts TRK0 is not going to.
+STEPLIMIT = 1024
+DASIG = b"HxCFEDA"
+#One revolution of raw MFM, the same capture size floppyutils uses.
+RAWTRACKBYTES = 0x3200
+SECTORSIZE = 512
+ccitt = Crc(model="CRC-16/IBM-3740")
+def _prb(amiga, value):
+    amiga.poke8(CIABPRB, value)
+def _idle(unit):
+    #Selected, motor off, DIR outward, STEP high. Stepping works with the motor off, measured 2026-08-23.
+    return 0xFF & ~(SEL0 << unit)
+def deselect(amiga):
+    _prb(amiga, 0xFF)
+def attrk0(amiga, unit):
+    _prb(amiga, _idle(unit))
+    low = not (amiga.peek8(CIAAPRA) & TRK0)
+    deselect(amiga)
+    return low
+def _step(amiga, unit, count, inward):
+    base = _idle(unit) & ~DIR if inward else _idle(unit)
+    _prb(amiga, base)
+    for _ in range(count):
+        _prb(amiga, base & ~STEP)
+        _prb(amiga, base)
+    deselect(amiga)
+def recalibrate(amiga, unit):
+    #There is no absolute position sense, so stepping out until TRK0 is the only way to know where the head is.
+    base = _idle(unit)
+    _prb(amiga, base)
+    for steps in range(STEPLIMIT):
+        if not (amiga.peek8(CIAAPRA) & TRK0):
+            deselect(amiga)
+            return steps
+        _prb(amiga, base & ~STEP)
+        _prb(amiga, base)
+    deselect(amiga)
+    raise RuntimeError(f"drive {unit} never asserted TRK0 in {STEPLIMIT} steps; is it connected and selectable?")
+def stepto(amiga, unit, cyl):
+    recalibrate(amiga, unit)
+    _step(amiga, unit, cyl, inward=True)
+def probedrive(amiga, unit):
+    #A real drive's head stops at its innermost cylinder and loses the rest of the steps, so it comes home in fewer than it went out. An emulator counts pulses and has no stop, so the two match exactly.
+    recalibrate(amiga, unit)
+    _step(amiga, unit, PROBECYL, inward=True)
+    base = _idle(unit)
+    _prb(amiga, base)
+    back = 0
+    while back <= PROBECYL and (amiga.peek8(CIAAPRA) & TRK0):
+        _prb(amiga, base & ~STEP)
+        _prb(amiga, base)
+        back += 1
+    deselect(amiga)
+    return (back == PROBECYL, back)
+def mfmtobin(word):
+    #MFM interleaves a clock bit before each data bit, so the data is every other bit; this is the usual compaction of them.
+    value = word & 0x5555
+    value = (value | (value >> 1)) & 0x3333
+    value = (value | (value >> 2)) & 0x0F0F
+    return (value | (value >> 4)) & 0x00FF
+def _word(track, bit):
+    return int.from_bytes(track[bit // 8:bit // 8 + 3], "big") >> (8 - bit % 8) & 0xFFFF
+def _bytes(track, bit, count):
+    return bytes(mfmtobin(_word(track, bit + 16 * n)) for n in range(count))
+def _sectors(track):
+    #Yields (mark, payload) for every sync run that decodes, leaving the caller to judge the marks. Sync runs are three 0xA1 on this format, but skipping however many there are costs nothing and assumes less.
+    bit = findsyncbit(track, 0)
+    while bit is not None:
+        skipped = bit
+        while skipped + 16 <= len(track) * 8 and mfmtobin(_word(track, skipped)) == 0xA1:
+            skipped += 16
+        marks = (skipped - bit) // 16
+        if marks and skipped + 16 * (4 + SECTORSIZE + 2) <= len(track) * 8:
+            mark = mfmtobin(_word(track, skipped))
+            #The CRC covers the sync bytes and the mark as well, which is why they are rebuilt here rather than skipped.
+            body = bytes([0xA1] * 3) + _bytes(track, skipped, 1 + (SECTORSIZE + 2 if mark == 0xFB else 4 + 2))
+            yield (mark, body)
+        bit = findsyncbit(track, bit + 16)
+def findsector(track, sector):
+    #Returns the 512 data bytes of that sector, or None. The IDAM names the sector and the DAM that follows it carries the data.
+    wanted = None
+    for (mark, body) in _sectors(track):
+        if mark == 0xFE and len(body) >= 10:
+            (cyl, head, sec, size) = body[4:8]
+            if ccitt.crc(body[:8]) == struct.unpack(">H", body[8:10])[0] and cyl == DACYL and sec == sector:
+                wanted = True
+        elif mark == 0xFB and wanted:
+            data = body[4:4 + SECTORSIZE]
+            if ccitt.crc(body[:4 + SECTORSIZE]) == struct.unpack(">H", body[4 + SECTORSIZE:4 + SECTORSIZE + 2])[0]:
+                return data
+            wanted = None
+    return None
+def parsestatus(data):
+    #Field for field the da_status_sector of FlashFloppy's inc/da.h, which is public domain. Little endian, as an ARM wrote it.
+    (sig, fwver) = (data[0:8].split(b"\x00")[0], data[8:20].split(b"\x00")[0])
+    (lbabase,) = struct.unpack_from("<I", data, 20)
+    (cmdcnt, readcnt, writecnt, laststatus, writelocked, keys, sdstatus, sdwp, sdcd, nrsec) = data[24:34]
+    (index,) = struct.unpack_from("<H", data, 34)
+    return {"signature": sig, "firmware": fwver, "lbabase": lbabase, "commands": cmdcnt,
+            "reads": readcnt, "writes": writecnt, "laststatus": laststatus, "writelocked": writelocked,
+            "keys": keys, "sdstatus": sdstatus, "sdwriteprotect": sdwp, "sdpresent": sdcd,
+            "sectors": nrsec, "index": index}
+def readstatus(session, unit):
+    #trackdisk only steps when the asked-for track differs from the one it thinks it is on, so seeding that and then moving the head underneath makes it DMA whatever is really there. Measured 2026-08-23.
+    (amiga, execlib) = (session.amiga, session.execlib)
+    msgport = execlib.createmsgport()
+    ioaddr = execlib.createiorequest(msgport)
+    if (err := execlib.OpenDevice(session.snip.getaddrstr("trackdisk.device"), unit, ioaddr, 0)):
+        execlib.deleteiorequest(ioaddr)
+        execlib.deletemsgport(msgport)
+        raise RuntimeError(f"OpenDevice trackdisk.device unit {unit} failed: {err:#x}")
+    floppy = TrackdiskDevice(debugger=amiga, execlib=execlib, ioreqaddr=ioaddr)
+    buf = execlib.AllocMem(RAWTRACKBYTES, execlib.MEMF_CHIP)
+    try:
+        floppy.clear()
+        floppy.rawread(buf, RAWTRACKBYTES, 0, 0)
+        stepto(amiga, unit, DACYL)
+        floppy.clear()
+        floppy.rawread(buf, RAWTRACKBYTES, 0, 0)
+        track = session.snip.readmem(buf, RAWTRACKBYTES)
+    finally:
+        #Always, including the failure paths: leaving the head where trackdisk does not think it is makes the next ordinary read return the wrong cylinder silently.
+        recalibrate(amiga, unit)
+        floppy.motoroff()
+        execlib.FreeMem(buf, RAWTRACKBYTES)
+        execlib.CloseDevice(ioaddr)
+        execlib.deleteiorequest(ioaddr)
+        execlib.deletemsgport(msgport)
+    if (data := findsector(track, 0)) is None:
+        return None
+    status = parsestatus(data)
+    return status if status["signature"] == DASIG else None

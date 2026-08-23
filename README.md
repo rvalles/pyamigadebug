@@ -26,6 +26,7 @@ A command line tool covers the basic operations:
     python -m amigadebug traps hook
     python -m amigadebug crashstrap
     python -m amigadebug berry status
+    python -m amigadebug hxcda identify
     python -m amigadebug floppy read disk.adf
     python -m amigadebug floppy write disk.adf
     python -m amigadebug file get RAM:foo ./foo
@@ -72,6 +73,23 @@ reset and halt events watched as they happen:
 FC2 duty in `berry status` is the cheapest liveness check there is: roughly
 85-98% while the machine idles normally, 100% in supervisor code or halted, and
 a few percent for a user-mode spin or a dead end.
+
+`hxcda` talks to a Gotek running FlashFloppy through its Direct Access
+track, the in-band command channel it inherits from HxC. That track sits at
+cylinder 255, past the end of any real disk, so before going near it `identify`
+works out whether the drive is emulated at all: it steps 90 cylinders in and
+counts the steps back out to track 0. An emulator counts pulses and returns the
+same number; a real drive's head stops around cylinder 80 and loses the rest.
+`status` then reads the firmware's own status sector. It defaults to unit 1,
+since unit 0 is usually the real internal drive:
+
+    python -m amigadebug hxcda identify --unit 1
+    python -m amigadebug hxcda status --unit 1
+
+Reading it needs no seek of trackdisk's own, which refuses any track past its
+disk: trackdisk only steps when the track asked for differs from the one it
+thinks it is on, so the head is moved over the CIAs and it is then asked for the
+track it already believes it is on.
 
 `gdbserver` serves the halted machine to gdb over the remote serial protocol,
 giving registers, memory, breakpoints and single stepping on real hardware:

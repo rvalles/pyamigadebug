@@ -1,6 +1,6 @@
 import argparse
 import os
-from . import a500flash, berry, clock, crashstrap, files, floppy, gdb, info, nmi, power, rom, traps
+from . import a500flash, berry, clock, crashstrap, files, hxcda, floppy, gdb, info, nmi, power, rom, traps
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="amigadebug", description="Drive an Amiga through its kickstart ROM debugger over a serial port. The Amiga must already be halted in the debugger, which is what crashstrap is for when nothing else can put it there.")
     parser.add_argument("-s", "--serial", default=os.environ.get("AMIGADEBUG_SERIAL", "/dev/ttyUSB0"), help="Serial device. Defaults to $AMIGADEBUG_SERIAL, then /dev/ttyUSB0.")
@@ -11,7 +11,7 @@ def main(argv=None):
     parser.add_argument("--berry84-url", default=os.environ.get("BERRY84_URL"), help="84berry rig to drive the Amiga's bus lines through, e.g. http://localhost:8084/api/. Defaults to $BERRY84_URL.")
     parser.add_argument("--debug", action="store_true", help="Verbose debugger protocol output.")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for module in (info, power, crashstrap, nmi, traps, floppy, files, rom, clock, gdb, a500flash, berry):
+    for module in (info, power, crashstrap, nmi, traps, floppy, hxcda, files, rom, clock, gdb, a500flash, berry):
         module.register(subparsers)
     args = parser.parse_args(argv)
     return args.run(args)
