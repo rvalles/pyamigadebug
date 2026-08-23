@@ -3,6 +3,7 @@ def register(subparsers):
     resume = subparsers.add_parser("resume", help="Let the Amiga run again, peeling any pending debugger entries first.")
     resume.set_defaults(run=runresume)
     reboot = subparsers.add_parser("reboot", help="Reboot the Amiga.")
+    reboot.add_argument("--hard", action="store_true", help="Invalidate ExecBase's checksum first, so the kickstart rebuilds it from scratch instead of reusing it. That is what clears CoolCapture, and with it whatever crashstrap left behind, since no ordinary reboot does.")
     reboot.set_defaults(run=runreboot)
     return None
 def runresume(args):
@@ -24,8 +25,11 @@ def runresume(args):
     print(f"Resumed after peeling {peeled} pending Debug() entr{'y' if peeled == 1 else 'ies'}.")
     return 0
 def runreboot(args):
-    session = opensession(args, execlib=False, snippets=False)
+    session = opensession(args, execlib=args.hard, snippets=False)
+    if args.hard:
+        session.execlib.invalidatesysvars()
     session.amiga.reboot()
-    session.close()
-    print("Reboot command sent.")
+    #Not close(): writing a context back into a machine that is already resetting only stalls the link.
+    session.serial.close()
+    print("ExecBase checksum invalidated and reboot command sent; the kickstart will rebuild ExecBase." if args.hard else "Reboot command sent.")
     return 0

@@ -383,6 +383,12 @@ class ExecLibrary(Library):
         sysvars = self.amiga.readmem(self.base+self.SoftVer, 48)
         self.amiga.poke16(self.base+self.ChkSum, self.execchksum(sysvars))
         return
+    def invalidatesysvars(self):
+        #A boot reuses ExecBase only when the stored checksum still matches what it covers, so leaving one that cannot match is what forces a rebuild from scratch, and with it the loss of CoolCapture and everything else living there.
+        #asm/hardreset.S does the same by writing inside the checksummed region without recomputing, which relies on the values it writes differing from what is already there. Writing a checksum that is wrong by construction does not.
+        sysvars = self.amiga.readmem(self.base + self.SoftVer, 48)
+        self.amiga.poke16(self.base + self.ChkSum, self.execchksum(sysvars) ^ 0xFFFF)
+        return
     def printtasklist(self):
         tasks = []
         curtask = self.amiga.peek32(self.base + self.CurTask)
