@@ -5,10 +5,10 @@ prepbb = ../../../helpers/bootblock_prepare.py
 checkpic = ../../../helpers/checkpic.py
 checkstublayout = ../../../helpers/checkstublayout.py
 #All the -Fbin; they get copied/run at arbitrary addr w/o relocation. The hunk tools are relocated by the loader.
-picsources = debug.S orange.S debugloop.S crc16.S crc16_xmodem.S crc32_nolut.S crc32.S memrecv.S memsend.S memsend_bne.S floppyxfer.S flashid.S flashprog.S flasherase.S bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S
+picsources = debug.S orange.S debugloop.S crc16.S crc16_xmodem.S crc32_nolut.S crc32.S memrecv.S memsend.S memsend_bne.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S
 .PHONY: all piccheck layoutcheck
 #all leads because the first target is what a bare make builds: with piccheck first, make ran the checks and built nothing.
-all: piccheck debug.o debug softreset hardreset setnmi unsetnmi checknmi nmistatus settrap trapstatus orange.o debugloop.o crc16.o crc16_xmodem.o crc32_nolut.o crc32c_nolut.o crc32.o crc32c.o memrecv.o memsend.o memsend_bne.o bootblock_dos.dd bootblock_debug.dd bootblock_optdebug.dd bootblock_strapexit.dd bootblock_warmdos.dd bootblock_noboot.dd floppyxfer.o flashid.o flashprog.o flasherase.o
+all: piccheck debug.o debug softreset hardreset setnmi unsetnmi checknmi nmistatus settrap trapstatus orange.o debugloop.o crc16.o crc16_xmodem.o crc32_nolut.o crc32c_nolut.o crc32.o crc32c.o memrecv.o memsend.o memsend_bne.o bootblock_dos.dd bootblock_debug.dd bootblock_optdebug.dd bootblock_strapexit.dd bootblock_warmdos.dd bootblock_noboot.dd floppyxfer.o flashid.o flashprog.o flasherase.o floppystep.o
 	@$(MAKE) --no-print-directory layoutcheck
 piccheck:
 	@echo "* checking every -Fbin source is position independent..."
@@ -47,6 +47,9 @@ checknmi: checknmi.S stublayout.i
 nmistatus: nmistatus.S stublayout.i
 	@echo "* assembling nmistatus (cli tool to print the level-7 vector and which debugger NMI entry it holds)..."
 	$(as) $(hunkflags) $< -o $@
+floppystep.o: floppystep.S
+	@echo "* assembling floppystep (snippet to step a drive's head, for reaching a Gotek's direct access cylinder)..."
+	$(as) $(asflags) $< -o $@
 orange.o: orange.S
 	@echo "* assembling orange (set COLOR0 infinite loop)..."
 	$(as) $(asflags) $< -o $@
