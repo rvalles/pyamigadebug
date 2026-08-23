@@ -515,21 +515,23 @@ class ExecLibrary(Library):
         if self.version >= 36:
             eclockfreq = self.amiga.peek32(self.base+self.ex_EClockFrequency)
             print(f"EClockFreq: {eclockfreq}")
-            return eclockfreq < 712644
+            #timer.device fills this in during the resident walk, so an entry taken before that reads zero, and zero is below the threshold: answering from it would call every machine PAL. Fall through to the fields and the measurements instead.
+            if eclockfreq:
+                return eclockfreq < 712644
         vblankfreq = self.amiga.peek8(self.base+self.VBlankFrequency)
         print(f"VBlankFreq: {vblankfreq}")
         if vblankfreq in (50, 60):
             return vblankfreq == 50
-        #Neither frequency means there is no field, so answering NTSC would be a guess dressed as fact.
+        #Nothing in exec answers here, either because this kickstart predates the fields or because it has not filled them in yet, and answering NTSC would be a guess dressed as fact.
         (fiftyhz, taken) = self.beamis50hz()
         if fiftyhz:
             #More than 256 lines needs the slower crystal, so this settles it.
-            print(f"exec has no video standard; {taken} beam samples show a 50Hz frame, so a PAL colour clock.")
+            print(f"exec does not answer the video standard here; {taken} beam samples show a 50Hz frame, so a PAL colour clock.")
             return True
         #60Hz is either a real NTSC machine or a PAL one toggled to it, and only the line rate separates them.
         why = "the beam was inconclusive" if fiftyhz is None else f"{taken} beam samples show a 60Hz frame"
         (pal, rate) = self.hsyncispal()
-        print(f"exec has no video standard; {why}, and hsync at {rate:.0f}Hz means a {'PAL' if pal else 'NTSC'} colour clock.")
+        print(f"exec does not answer the video standard here; {why}, and hsync at {rate:.0f}Hz means a {'PAL' if pal else 'NTSC'} colour clock.")
         return pal
     def enterdebugloop(self):
         if self.amiga.debugger != "SAD":
