@@ -14,16 +14,34 @@ DACYL = 255
 PROBECYL = 90
 #Long enough for a drive that was spinning to have stopped, so the ready test below means what it says.
 SPINDOWN = 0.6
+#Long enough for FlashFloppy to have mounted what was asked for and asserted the change: trackdisk re-seeks on one, and a read across that moment succeeds while returning the wrong track.
+SETTLE = 3.0
+#How many times the confirming visit is made before giving up on it.
+SELECTTRIES = 3
 #Raster lines to wait per step inside the snippet, at 63.5us each. 3ms, the rate trackdisk itself steps at, and well clear of the 1ms FlashFloppy takes to latch one.
 STEPLINES = 48
 #The HxC selector gives up recalibrating here too; a drive that never asserts TRK0 is not going to.
 STEPLIMIT = 1024
 DASIG = b"HxCFEDA"
+#Every command the firmware implements, from src/image/da.c. SET_CYL and SET_RPM are listed for completeness; nothing here issues them.
+(CMD_NOP, CMD_SET_LBA, CMD_SET_CYL, CMD_SET_RPM, CMD_SELECT_IMAGE, CMD_SELECT_NAME) = (0, 1, 2, 3, 4, 10)
+#A name may run from the command byte to the end of the sector, and FatFs is built with FF_MAX_LFN 255.
+MAXNAME = 255
+#What the firmware scans a written track for: a sync run, then this mark, then the sector number. Writing the number is what frees the write from having to land on a rotational position.
+NAMEDMARK = 0x01
+#The sector 0 command sector is the only one this writes. Data sectors would reach the mass storage and are deliberately never touched.
+CMDSECTOR = 0
+#The lba_base the firmware reads as "no window", which turns sector 1 into the mounted image's name instead.
+NOWINDOW = 0xFFFFFFFF
 #One revolution of raw MFM, the same capture size floppyutils uses.
 RAWTRACKBYTES = 0x3200
 #What is actually captured: a sector straddling the end of a one-revolution capture is lost, and a window read wants all eight of them at once. TD_RAWREAD allows about 32K.
 CAPTUREBYTES = RAWTRACKBYTES * 2
 SECTORSIZE = 512
+#The raw MFM word every IBM sync run is made of, an encoding violation so it cannot occur in data.
+SYNCWORD = b"\x44\x89"
+#Written either side of the sector: enough for the drive's write channel to settle and for the firmware to have the run of words its scan wants before and after.
+GAPBYTES = 64
 ccitt = Crc(model="CRC-16/IBM-3740")
 def _prb(amiga, value):
     amiga.poke8(CIABPRB, value)
@@ -105,6 +123,26 @@ def mfmtobin(word):
     value = (value | (value >> 1)) & 0x3333
     value = (value | (value >> 2)) & 0x0F0F
     return (value | (value >> 4)) & 0x00FF
+def bintomfm(data, previous=0):
+    #The inverse of mfmtobin over a run of bytes, returning (mfm, lastbit). A clock bit is set only between two zero data bits, so the encoding of a byte depends on the bit before it and the run has to be carried across byte boundaries.
+    out = bytearray()
+    for byte in data:
+        word = 0
+        for shift in range(7, -1, -1):
+            bit = (byte >> shift) & 1
+            word = (word << 2) | ((0 if previous or bit else 1) << 1) | bit
+            previous = bit
+        out += word.to_bytes(2, "big")
+    return (bytes(out), previous)
+def namedsector(sector, data, gap=GAPBYTES):
+    #The write form the firmware parses at src/image/da.c:431: a sync run, mark 0x01, then the sector number, which is what lets a write name its target instead of having to land on it.
+    #The CRC is seeded over the sync bytes and the mark exactly as the firmware seeds it, and covers the data; the firmware checks the whole lot comes out to the residue.
+    body = bytes([0xA1] * 3 + [NAMEDMARK, sector]) + bytes(data)
+    (lead, previous) = bintomfm(bytes([0x4E] * gap))
+    (encoded, previous) = bintomfm(body[3:] + ccitt.crc(body).to_bytes(2, "big"), previous=1)
+    #The sync words are written raw: their missing clock bit is the deliberate encoding violation that makes them findable, so they cannot come out of the encoder.
+    (tail, previous) = bintomfm(bytes([0x4E] * gap), previous=previous)
+    return lead + SYNCWORD * 3 + encoded + tail
 def _word(track, bit):
     return int.from_bytes(track[bit // 8:bit // 8 + 3], "big") >> (8 - bit % 8) & 0xFFFF
 def _bytes(track, bit, count):
@@ -191,6 +229,11 @@ class _Track:
         if (ioerr := self.floppy.rawread(self.buf, self.size, 0, 0)):
             raise RuntimeError(f"TD_RAWREAD of the direct access cylinder failed with io_Error {ioerr}")
         return self.session.snip.readmem(self.buf, self.size)
+    def write(self, data):
+        self.session.snip.verifiedwritemem(self.buf, data)
+        self.floppy.clear()
+        if (ioerr := self.floppy.rawwrite(self.buf, len(data), 0, 0)):
+            raise RuntimeError(f"TD_RAWWRITE to the direct access cylinder failed: io_Error {ioerr}")
     def status(self):
         if (data := findsector(self.read(), 0)) is None:
             return None
@@ -199,3 +242,55 @@ class _Track:
 def readstatus(session, unit):
     with directaccess(session, unit) as track:
         return track.status()
+def commandsector(cmd, params=b""):
+    #The da_cmd_sector of inc/da.h: the signature the firmware compares against its own, the command byte, and its parameters from offset 9.
+    if len(params) > MAXNAME:
+        raise ValueError(f"{len(params)} bytes of parameters, and the firmware reads at most {MAXNAME}")
+    return (DASIG + b"\x00" + bytes([cmd]) + bytes(params)).ljust(SECTORSIZE, b"\x00")
+def sendcommand(track, cmd, params=b""):
+    #Every command bumps cmd_cnt and sets last_cmd_status, so the device itself says whether it took: a command that was never parsed leaves the count alone, which is what tells a bad write from a rejected one.
+    #Both counters are zeroed each time the head arrives on the track, so before and after have to be read within the one visit.
+    if (before := track.status()) is None:
+        raise RuntimeError(f"nothing answering on cylinder {DACYL}, so there is nothing to command")
+    track.write(namedsector(CMDSECTOR, commandsector(cmd, params)))
+    if (after := track.status()) is None:
+        raise RuntimeError("the direct access track stopped answering after the write")
+    if after["commands"] == before["commands"]:
+        raise RuntimeError(f"the device never counted command {cmd}: it saw {after['reads'] - before['reads']} reads but no command, so the sector it was given did not parse")
+    if after["laststatus"]:
+        raise RuntimeError(f"the device rejected command {cmd} with status {after['laststatus']}")
+    return after
+def setwindow(track, lba):
+    #Unlike a selection, this takes effect inside the write handler, so the window moves and is read again without ever leaving the cylinder.
+    #It is not confirmed the way other commands are: the read that follows is the confirmation, since the window is what the sectors it returns come from, and a status read either side would triple the cost of the one command a directory walk sends constantly.
+    track.write(namedsector(CMDSECTOR, commandsector(CMD_SET_LBA, lba.to_bytes(4, "little"))))
+def windowread(track, base):
+    #The status sector rides in the same capture as the data and reports the window it came from, so the command is confirmed by the very read it was issued for.
+    setwindow(track, base)
+    sectors = track.read()
+    if (data := findsector(sectors, 0)) is None:
+        raise RuntimeError(f"no status sector in the capture, so the window at {base:#x} cannot be trusted")
+    if (reported := parsestatus(data)["lbabase"]) != base:
+        raise RuntimeError(f"asked for the window at {base:#x} but the device reports {reported:#x}")
+    return sectors
+def currentname(track):
+    #A window of 0xFFFFFFFF is the firmware's "no window", and it puts the mounted image's name in sector 1.
+    data = findsector(windowread(track, NOWINDOW), 1)
+    return None if data is None else data.split(b"\x00")[0].decode("ascii", "replace")
+def selectimage(session, unit, cmd, params=b""):
+    #Unlike CMD_SET_LBA, a selection is only a dirty flag until FlashFloppy's main loop runs, and that only happens once the floppy layer exits: leaving the cylinder is part of issuing it, not cleanup after it.
+    with directaccess(session, unit) as track:
+        sendcommand(track, cmd, params)
+    #The change can land in the middle of the confirming visit, so it is given time to arrive first, and a visit that catches it anyway is simply made again: the next one re-seeds trackdisk and re-steps the head.
+    for attempt in range(SELECTTRIES):
+        time.sleep(SETTLE)
+        try:
+            with directaccess(session, unit) as track:
+                if (status := track.status()) is None:
+                    raise RuntimeError("nothing answered on the direct access cylinder")
+                #The name, because a selection that matched nothing still leaves a valid index behind and would otherwise look like it took.
+                status["name"] = currentname(track)
+                return status
+        except RuntimeError as error:
+            if attempt == SELECTTRIES - 1:
+                raise RuntimeError(f"the selection was accepted, but the device never settled enough to confirm it: {error}")

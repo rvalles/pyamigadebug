@@ -88,6 +88,16 @@ defaults to unit 1, since unit 0 is usually the real internal drive:
 
     python -m amigadebug hxcda identify --unit 1
     python -m amigadebug hxcda status --unit 1
+    python -m amigadebug hxcda select --name work001.adf
+
+`select` mounts a different image, by name or by slot number, and `nop` sends the
+command that does nothing, which is the smallest check that the write path works
+at all. Prefer the name: the numbers `--index` takes are FlashFloppy's own
+filtered and sorted view of the folder it is showing, which cannot be predicted
+from outside, and a folder name steps into that folder rather than mounting
+anything. A name that matches nothing is reported as a success, so every
+selection is confirmed by asking the device which image it actually mounted
+rather than by trusting the status it returns.
 
 Reading it needs no seek of trackdisk's own, which refuses any track past its
 disk: trackdisk only steps when the track asked for differs from the one it
