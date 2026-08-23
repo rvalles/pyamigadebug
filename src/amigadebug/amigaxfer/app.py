@@ -37,14 +37,14 @@ class AmigaXfer(wx.App):
         info.SetCopyright("(C) 2021, 2022 Roc Vallès i Domènech")
         wx.adv.AboutBox(info)
         return
-    def SetupDialogDone(self, ser, amiga, execlib, snip, resetfirst, crashentry):
+    def SetupDialogDone(self, ser, amiga, execlib, snip, resetfirst, crashstrap):
         self.setupframe.Hide()
         self.ser = ser
         self.amiga = amiga
         self.execlib = execlib
         self.snip = snip
         self.resetfirst = resetfirst
-        self.crashentry = crashentry
+        self.crashstrap = crashstrap
         wx.CallAfter(self.menutool)
         return
     def FloppyToolDone(self):

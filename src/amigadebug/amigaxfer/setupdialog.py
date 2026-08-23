@@ -49,10 +49,10 @@ class SetupDialog(wx.Frame):
         self.m_debugger.SetSelection(0)
         bSizer1.Add(self.m_debugger, 0, wx.ALL | wx.EXPAND, 5)
         wSizer1 = wx.WrapSizer(wx.HORIZONTAL, wx.WRAPSIZER_DEFAULT_FLAGS)
-        self.m_crashentry = wx.CheckBox(self, wx.ID_ANY, u"CrashEntry", wx.DefaultPosition, wx.DefaultSize, 0)
-        self.m_crashentry.SetToolTip(u"Refer to bootstrap doc")
-        self.m_crashentry.Bind(wx.EVT_CHECKBOX, self.onCheckBox)
-        wSizer1.Add(self.m_crashentry, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        self.m_crashstrap = wx.CheckBox(self, wx.ID_ANY, u"CrashStrap", wx.DefaultPosition, wx.DefaultSize, 0)
+        self.m_crashstrap.SetToolTip(u"Refer to bootstrap doc")
+        self.m_crashstrap.Bind(wx.EVT_CHECKBOX, self.onCheckBox)
+        wSizer1.Add(self.m_crashstrap, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_resetfirst = wx.CheckBox(self, wx.ID_ANY, u"ResetFirst", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_resetfirst.SetToolTip(u"Reboots for cleaner env")
         self.m_resetfirst.Bind(wx.EVT_CHECKBOX, self.onCheckBox)
@@ -109,21 +109,21 @@ class SetupDialog(wx.Frame):
         self.Enablement(True)
         return
     def Enablement(self, enable):
-        crashentry = self.m_crashentry.GetValue()
+        crashstrap = self.m_crashstrap.GetValue()
         self.m_debugger.Enable(enable)
         self.m_paranoid.Enable(enable)
         self.m_debug.Enable(enable)
-        self.m_crashentry.Enable(enable)
+        self.m_crashstrap.Enable(enable)
         self.m_logwindow.Enable(enable)
         self.m_connect.Enable(enable)
         self.m_about.Enable(enable)
         self.m_port.Enable(enable)
         self.m_portmsg.Enable(enable)
-        if crashentry:
+        if crashstrap:
             self.m_resetfirst.Enable(False)
         else:
             self.m_resetfirst.Enable(enable)
-        if not crashentry:
+        if not crashstrap:
             self.m_baudrate.Enable(enable)
             self.m_baudratemsg.Enable(enable)
         else:
@@ -138,9 +138,9 @@ class SetupDialog(wx.Frame):
         paranoid = self.m_paranoid.GetValue()
         debug = self.m_debug.GetValue()
         logwindow = self.m_logwindow.GetValue()
-        crashentry = self.m_crashentry.GetValue()
+        crashstrap = self.m_crashstrap.GetValue()
         resetfirst = self.m_resetfirst.GetValue()
-        if crashentry:
+        if crashstrap:
             resetfirst = True
         if logwindow:
             wx.GetApp().RedirectStdio()
@@ -152,9 +152,9 @@ class SetupDialog(wx.Frame):
                 print(f"Object file {asmfile} is missing.")
         if missing:
             wx.MessageBox("Some m68k object files are missing.\n\nBuild missing objects or copy them from matching Windows binary release archive.\n\namigaXfer might work partially or not at all until resolved.", "ERROR", wx.OK|wx.ICON_ERROR)
-        print(f'port {serialdev}, baud {baudrate}, debugger {debugger}, paranoid {paranoid}, debug {debug}, resetfirst {resetfirst}, crashentry {crashentry}')
-        if crashentry:
-            print("*** Crash entry mode: Refer to bootstrapping documentation.")
+        print(f'port {serialdev}, baud {baudrate}, debugger {debugger}, paranoid {paranoid}, debug {debug}, resetfirst {resetfirst}, crashstrap {crashstrap}')
+        if crashstrap:
+            print("*** CrashStrap mode: Refer to bootstrapping documentation.")
             print("Overriding settings for safety. Serial will run at 9600.")
             baudrate = 0
             #debug = True
@@ -176,11 +176,11 @@ class SetupDialog(wx.Frame):
         print("Serial device opened.")
         self.ser = ser
         if resetfirst:
-            threading.Thread(target=self.ResetFirstWorker, args=(baudrate, debugger, paranoid, debug, resetfirst, crashentry)).start()
+            threading.Thread(target=self.ResetFirstWorker, args=(baudrate, debugger, paranoid, debug, resetfirst, crashstrap)).start()
         else:
-            threading.Thread(target=self.DebuggerConnectWorker, args=(baudrate, debugger, paranoid, debug, resetfirst, crashentry)).start()
+            threading.Thread(target=self.DebuggerConnectWorker, args=(baudrate, debugger, paranoid, debug, resetfirst, crashstrap)).start()
         return
-    def DebuggerConnectWorker(self, baudrate, debugger, paranoid, debug, resetfirst, crashentry):
+    def DebuggerConnectWorker(self, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
         if resetfirst:
             print('Syncing with debugger.')
         else:
@@ -231,11 +231,11 @@ class SetupDialog(wx.Frame):
         else:
             print("Bootstrapped snippets.")
         self.snip = snip
-        wx.CallAfter(self.endcallback, self.ser, self.debugger, self.execlib, self.snip, resetfirst, crashentry)
+        wx.CallAfter(self.endcallback, self.ser, self.debugger, self.execlib, self.snip, resetfirst, crashstrap)
         return
-    def ResetFirstWorker(self, baudrate, debugger, paranoid, debug, resetfirst, crashentry):
+    def ResetFirstWorker(self, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
         ser = self.ser
-        if crashentry:
+        if crashstrap:
             print("Waiting for Amiga to enter unrecoverable alert routine (the blink + reboot + guru sort).")
             while not ser.in_waiting:
                 if self.syncabort.is_set():
@@ -294,5 +294,5 @@ class SetupDialog(wx.Frame):
         else:
             print("If all went well, in place of strap, Amiga will call Debug() during resident initialization.")
         amiga.resume()
-        self.DebuggerConnectWorker(baudrate, debugger, paranoid, debug, resetfirst, crashentry)
+        self.DebuggerConnectWorker(baudrate, debugger, paranoid, debug, resetfirst, crashstrap)
         return
