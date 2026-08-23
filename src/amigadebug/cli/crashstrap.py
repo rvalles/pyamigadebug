@@ -1,6 +1,6 @@
 import os
 from ..berry84 import Berry84
-from ..crashstrap import armcoolcapture, crashintodebugger, disablestrap, waitforentry
+from ..crashstrap import alreadyparked, armcoolcapture, crashintodebugger, disablestrap, waitforentry
 from ._common import opensession
 def register(subparsers):
     parser = subparsers.add_parser("crashstrap", help="Bootstrap the debugger onto an Amiga with no bootable disk, through a BERR crash, CoolCapture and a resident walk that runs to its end.")
@@ -17,9 +17,11 @@ def _reportentry(what, session):
     print(f"  pc {state['pc']:#x} sr {state['sr']:#06x} xcpt {state['xcpt']:#x} usp {state['usp']:#x}")
     return
 def run(args):
-    print("The Amiga must be running, and best at the strap prompt with the drive empty: a crash that reboots before the break-in lands just boots whatever is in there, and the window is gone until the next one.")
     print("If this stops part way through, power cycle the Amiga. CoolCapture lives in ExecBase and no warm reboot clears it.")
-    if args.berry84_url:
+    if alreadyparked(args.serial, args.debugger):
+        print("The Amiga is already halted in the debugger, so there is nothing to crash; carrying on from where it is.")
+    elif args.berry84_url:
+        print("The Amiga must be running, and best at the strap prompt with the drive empty: a crash that reboots before the break-in lands just boots whatever is in there, and the window is gone until the next one.")
         berry = Berry84(url=args.berry84_url)
         print(f"Firing BERR bursts from the rig at {berry.url}, at most {args.bursts}.")
         burst = crashintodebugger(args.serial, berry, args.bursts)
@@ -27,6 +29,7 @@ def run(args):
             raise SystemExit(f"{args.bursts} BERR bursts and the Amiga never answered. It is issuing no bus cycles to fault, or it is not reaching the blink.")
         print(f"The Amiga answered after burst {burst}.")
     else:
+        print("The Amiga must be running, and best at the strap prompt with the drive empty: a crash that reboots before the break-in lands just boots whatever is in there, and the window is gone until the next one.")
         print("Touch BERR to GND for an instant now. The contact bounces, and that is what the procedure needs: the second fault lands during alert handling and takes the blink-then-reboot path instead of a guru only a mouse can answer.")
         if not waitforentry(args.serial, args.entry_timeout, poke=True):
             raise SystemExit(f"Nothing from the Amiga in {args.entry_timeout:g} seconds.")

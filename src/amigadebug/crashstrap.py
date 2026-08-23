@@ -1,5 +1,9 @@
+import threading
 import time
 import serial
+from .debugger import DebuggerLinkError
+from .romwack import RomWack
+from .sad import SAD
 #RawPutChar polls for this while it prints, and calls Debug() when it sees one, which is the only way into a machine that is blinking rather than talking.
 DELCHAR = 0x7F
 POKEINTERVAL = 0.3
@@ -12,6 +16,7 @@ def openlink(port):
     return serial.serial_for_url(port, baudrate=9600, timeout=POKEINTERVAL, exclusive=True)
 def waitfordebugger(link, timeout, poke=False):
     #Any byte at all means the ROM is talking, whether that is an entry banner or the echo of the DEL break-in.
+    #Poking is for a machine that is RUNNING and nothing else. Measured on both debuggers: a parked ROM-Wack answers a bare DEL with nothing at all, and poking a parked SAD suppresses the idle banner it would otherwise send every few seconds, since that banner only comes when its serial read times out with nothing pending.
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if link.read(1):
@@ -24,6 +29,23 @@ def waitforentry(port, timeout, poke=False):
     try:
         return waitfordebugger(link, timeout, poke)
     finally:
+        link.close()
+#Long enough for a debugger that is there to answer, short enough that a running machine is barely delayed.
+ATTACHTIMEOUT = 3.0
+def alreadyparked(port, debuggername, timeout=ATTACHTIMEOUT):
+    #Neither listening nor poking finds a debugger that is already parked, so the only thing that does is a real attach.
+    #Also a safety check rather than a convenience: firing BERR at a parked machine faults the debugger's own polling loop.
+    link = serial.serial_for_url(port, baudrate=9600, timeout=None, exclusive=True)
+    abort = threading.Event()
+    timer = threading.Timer(timeout, abort.set)
+    timer.start()
+    try:
+        (SAD if debuggername == "sad" else RomWack)(serial=link, Debug=False, syncabort=abort)
+        return True
+    except (DebuggerLinkError, TimeoutError):
+        return False
+    finally:
+        timer.cancel()
         link.close()
 def berrburst(berry):
     for pulse in range(BURSTPULSES):
