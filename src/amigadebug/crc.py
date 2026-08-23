@@ -33,6 +33,16 @@ class Crc(object):
             self.xorout = 0x0000
             self.check = 0x2189
             self.residue = 0x0000
+        elif model == "CRC-16/IBM-3740":
+            #What IBM MFM sectors carry, over the three A1 sync bytes and the mark that follow them. FlashFloppy computes it as crc16_ccitt(.., 0xffff).
+            self.width = 16
+            self.poly = 0x1021
+            self.init = 0xffff
+            self.refin = False
+            self.refout = False
+            self.xorout = 0x0000
+            self.check = 0x29b1
+            self.residue = 0x0000
         elif model == "CRC-16/XMODEM":
             self.width = 16
             self.poly = 0x1021
