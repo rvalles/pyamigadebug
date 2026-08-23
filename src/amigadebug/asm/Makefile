@@ -7,6 +7,9 @@ checkstublayout = ../../../helpers/checkstublayout.py
 #All the -Fbin; they get copied/run at arbitrary addr w/o relocation. The hunk tools are relocated by the loader.
 picsources = debug.S orange.S debugloop.S crc16.S crc16_xmodem.S crc32_nolut.S crc32.S memrecv.S memsend.S memsend_bne.S floppyxfer.S flashid.S flashprog.S flasherase.S bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S
 .PHONY: all piccheck layoutcheck
+#all leads because the first target is what a bare make builds: with piccheck first, make ran the checks and built nothing.
+all: piccheck debug.o debug softreset hardreset setnmi unsetnmi checknmi nmistatus settrap trapstatus orange.o debugloop.o crc16.o crc16_xmodem.o crc32_nolut.o crc32c_nolut.o crc32.o crc32c.o memrecv.o memsend.o memsend_bne.o bootblock_dos.dd bootblock_debug.dd bootblock_optdebug.dd bootblock_strapexit.dd bootblock_warmdos.dd bootblock_noboot.dd floppyxfer.o flashid.o flashprog.o flasherase.o
+	@$(MAKE) --no-print-directory layoutcheck
 piccheck:
 	@echo "* checking every -Fbin source is position independent..."
 	@python3 $(checkpic) --as $(as) --flags "$(asflags)" $(picsources)
@@ -14,8 +17,6 @@ piccheck:
 layoutcheck: stublayout.i bootblock_optdebug.dd
 	@echo "* checking the stub layouts agree with the host's and with the assembled stub..."
 	@python3 $(checkstublayout) --include stublayout.i --module ../stublayout.py --artifact bootblock_optdebug.dd
-all: piccheck debug.o debug softreset hardreset setnmi unsetnmi checknmi nmistatus settrap trapstatus orange.o debugloop.o crc16.o crc16_xmodem.o crc32_nolut.o crc32c_nolut.o crc32.o crc32c.o memrecv.o memsend.o memsend_bne.o bootblock_dos.dd bootblock_debug.dd bootblock_optdebug.dd bootblock_strapexit.dd bootblock_warmdos.dd bootblock_noboot.dd floppyxfer.o flashid.o flashprog.o flasherase.o
-	@$(MAKE) --no-print-directory layoutcheck
 debug.o: debug.S
 	@echo "* assembling debug (snippet to re-enter the debugger after a call)..."
 	$(as) $(asflags) $< -o $@
