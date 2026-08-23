@@ -25,6 +25,7 @@ A command line tool covers the basic operations:
     python -m amigadebug nmi install
     python -m amigadebug traps hook
     python -m amigadebug crashstrap
+    python -m amigadebug berry status
     python -m amigadebug floppy read disk.adf
     python -m amigadebug floppy write disk.adf
     python -m amigadebug file get RAM:foo ./foo
@@ -55,6 +56,22 @@ the 84berry rig makes the contact instead of a human. From that session a debug
 bootblock can go onto a blank disk, after which none of this is needed again:
 
     python -m amigadebug floppy bootblock write --format src/amigadebug/asm/bootblock_debug.dd
+
+`berry` drives an 84berry rig, an ATtiny84A wired into the A500's side expansion
+connector that can assert and read the bus lines: reset, NMI, BERR, halt, int6,
+and reset+halt together. It is the one group that talks to no Amiga at all, so
+it needs neither a serial port nor a machine sitting in the debugger, only
+`--berry84-url` or `$BERRY84_URL`. With it an NMI or a crash can be provoked
+from the host, the lines read back, the rig's own button reprogrammed, and its
+reset and halt events watched as they happen:
+
+    python -m amigadebug berry pulse nmi
+    python -m amigadebug berry status
+    python -m amigadebug berry events --follow
+
+FC2 duty in `berry status` is the cheapest liveness check there is: roughly
+85-98% while the machine idles normally, 100% in supervisor code or halted, and
+a few percent for a user-mode spin or a dead end.
 
 `gdbserver` serves the halted machine to gdb over the remote serial protocol,
 giving registers, memory, breakpoints and single stepping on real hardware:

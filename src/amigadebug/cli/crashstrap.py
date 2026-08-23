@@ -1,10 +1,8 @@
-import os
 from ..berry84 import Berry84
 from ..crashstrap import alreadyparked, armcoolcapture, crashintodebugger, disablestrap, waitforentry
 from ._common import opensession
 def register(subparsers):
     parser = subparsers.add_parser("crashstrap", help="Bootstrap the debugger onto an Amiga with no bootable disk, through a BERR crash, CoolCapture and a resident walk that runs to its end.")
-    parser.add_argument("--berry84-url", default=os.environ.get("BERRY84_URL"), help="84berry rig to fire the BERR bursts from, e.g. http://localhost:8084/api/. Defaults to $BERRY84_URL; without either, the contact is left to a human.")
     parser.add_argument("--bursts", type=int, default=20, help="BERR bursts to fire before giving up. Defaults to 20.")
     parser.add_argument("--entry-timeout", type=float, default=120.0, help="Seconds to wait for each debugger entry. Defaults to 120.")
     parser.set_defaults(run=run)
