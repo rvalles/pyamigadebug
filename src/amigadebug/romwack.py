@@ -1,5 +1,5 @@
 #import sys
-from .debugger import AmigaDebugger, DebuggerLinkError
+from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
 import re
 import struct
 class RomWack(AmigaDebugger):
@@ -19,6 +19,15 @@ class RomWack(AmigaDebugger):
     NMI_OFF_MAGIC = 38
     NMI_OFF_STACK = 50
     NMI_OFF_STACKSIZE = 54
+    #Bootstrapping a stack means calling exec for it, so the constants that needs live here, as SAD's MEMF_PUBLIC does.
+    MEMF_PUBLIC = 1
+    LVOALLOCMEM = -198
+    LVOFREEMEM = -210
+    CALLSTACKSIZE = 1024
+    #The scratch the bootstrap call itself stands on, taken out of the bottom of exec's own system stack.
+    SCRATCHSIZE = 512
+    SYSSTKUPPER = 54
+    SYSSTKLOWER = 58
     #The private area holds the context frame pointer at +$7E on 0.7, +$84 on 34.5 and +$86 on 37.175. Probe them all and let the match identify the ROM, which needs no version table.
     WACKBASE = 0x200
     FRAMEPTROFFSETS = (0x7e, 0x84, 0x86)
@@ -61,6 +70,7 @@ class RomWack(AmigaDebugger):
         self._ssp = None
         self._verifiedssp = None
         self._verifiedbase = None
+        self._ownstack = None
         self.sync()
         self.execbase = self.peek32(0x4)
         self.execdebug = self.execbase - 114
@@ -386,6 +396,48 @@ class RomWack(AmigaDebugger):
         if not addr or not size:
             return None
         return (addr, addr + size)
+    def _scratchrange(self):
+        #At the very bottom of the system stack, the deepest end, which nothing reaches at an entry: a pad closer to the top is rewritten by ROM-Wack's own pushes between writing it and the go, since its command loop runs on that same stack below the frame it built.
+        #An exception always pushes on the system stack, so a frame outside these bounds means the two fields are not where this ROM keeps them, and there is nowhere the pad is known to be safe.
+        lower = self.peek32(self.execbase + self.SYSSTKLOWER)
+        upper = self.peek32(self.execbase + self.SYSSTKUPPER)
+        frame = self._framebase()
+        if lower & 1 or not lower + self.SCRATCHSIZE < frame <= upper:
+            raise DebuggerCallError(f"RomWack: refusing to bootstrap a call stack: the system stack reads as {hex(lower)}..{hex(upper)}, which does not hold the context frame at {hex(frame)} with {self.SCRATCHSIZE} bytes to spare.")
+        return (lower, lower + self.SCRATCHSIZE)
+    def _makecallstack(self):
+        return self.allocatecallstack()
+    def allocatecallstack(self, size=CALLSTACKSIZE):
+        #ROM-Wack has no ALLOCATE_MEMORY of its own, so a stack can only come from a call, and that call needs somewhere to stand. Masked at 7 nothing can push into the scratch: an interrupt taken during it would go on the system stack, which is exactly what the scratch is carved out of.
+        if self.callstack is not None:
+            raise RuntimeError("RomWack: a call stack is already open.")
+        #AllocMem guards the free lists with an inline Forbid, taken before the first list dereference and released by Permit after the edit, so TDNestCnt at rest is proof nobody is mid-edit.
+        tdnest = self._readnestcounts()[1]
+        if tdnest != -1:
+            raise DebuggerCallError(f"RomWack: refusing to allocate a call stack with TDNestCnt {tdnest}: the interrupted code holds a Forbid, which may be AllocMem's own, and allocating there would edit a half-updated free list. Re-enter through Debug() or a user-mode entry, where a stack comes free.")
+        (self.callstackbase, self.callstack) = self._scratchrange()
+        try:
+            addr = self.libcall(base=self.execbase, lvo=self.LVOALLOCMEM, d0=size, d1=self.MEMF_PUBLIC, result="d0", ipl=7)
+        finally:
+            (self.callstackbase, self.callstack) = (None, None)
+        if not addr:
+            raise RuntimeError(f"RomWack: AllocMem({size}) for a call stack returned null.")
+        self._ownstack = (addr, size)
+        (self.callstackbase, self.callstack) = (addr, addr + size)
+        return self.callstack
+    def releasecallstack(self):
+        #Only what allocatecallstack() took: the NMI stub's stack is adopted, not ours, and reservecallstack() has since moved callstackbase off the allocation.
+        if self._ownstack is None:
+            return
+        (addr, size) = self._ownstack
+        self._ownstack = None
+        #On the scratch again rather than on the block being freed, for the same reason the AllocMem was.
+        (self.callstackbase, self.callstack) = self._scratchrange()
+        try:
+            self.libcall(base=self.execbase, lvo=self.LVOFREEMEM, a1=addr, d0=size, ipl=7)
+        finally:
+            (self.callstackbase, self.callstack) = (None, None)
+        return
     def _writecontext(self, ctx):
         base = self._framebase()
         self._writemem(base + self.FRAME_REGS, struct.pack(">15I", *ctx["d"], *ctx["a"]))
