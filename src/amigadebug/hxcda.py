@@ -1,5 +1,6 @@
 import struct
 import time
+from contextlib import contextmanager
 from .crc import Crc
 from .floppyutils import findsyncbit
 from .trackdiskdevice import TrackdiskDevice
@@ -20,6 +21,8 @@ STEPLIMIT = 1024
 DASIG = b"HxCFEDA"
 #One revolution of raw MFM, the same capture size floppyutils uses.
 RAWTRACKBYTES = 0x3200
+#What is actually captured: a sector straddling the end of a one-revolution capture is lost, and a window read wants all eight of them at once. TD_RAWREAD allows about 32K.
+CAPTUREBYTES = RAWTRACKBYTES * 2
 SECTORSIZE = 512
 ccitt = Crc(model="CRC-16/IBM-3740")
 def _prb(amiga, value):
@@ -144,7 +147,8 @@ def parsestatus(data):
             "reads": readcnt, "writes": writecnt, "laststatus": laststatus, "writelocked": writelocked,
             "keys": keys, "sdstatus": sdstatus, "sdwriteprotect": sdwp, "sdpresent": sdcd,
             "sectors": nrsec, "index": index}
-def readstatus(session, unit):
+@contextmanager
+def directaccess(session, unit, size=CAPTUREBYTES):
     #trackdisk only steps when the asked-for track differs from the one it thinks it is on, so seeding that and then moving the head underneath makes it DMA whatever is really there. Measured 2026-08-23.
     (amiga, execlib) = (session.amiga, session.execlib)
     msgport = execlib.createmsgport()
@@ -154,23 +158,33 @@ def readstatus(session, unit):
         execlib.deletemsgport(msgport)
         raise RuntimeError(f"OpenDevice trackdisk.device unit {unit} failed: {err:#x}")
     floppy = TrackdiskDevice(debugger=amiga, execlib=execlib, ioreqaddr=ioaddr)
-    buf = execlib.AllocMem(RAWTRACKBYTES, execlib.MEMF_CHIP)
+    buf = execlib.AllocMem(size, execlib.MEMF_CHIP)
     try:
         floppy.clear()
-        floppy.rawread(buf, RAWTRACKBYTES, 0, 0)
+        floppy.rawread(buf, size, 0, 0)
         steprange(session, unit, inward=True)
-        floppy.clear()
-        floppy.rawread(buf, RAWTRACKBYTES, 0, 0)
-        track = session.snip.readmem(buf, RAWTRACKBYTES)
+        yield _Track(session, floppy, buf, size)
     finally:
         #Always, including the failure paths: leaving the head where trackdisk does not think it is makes the next ordinary read return the wrong cylinder silently.
         steprange(session, unit, inward=False)
         floppy.motoroff()
-        execlib.FreeMem(buf, RAWTRACKBYTES)
+        execlib.FreeMem(buf, size)
         execlib.CloseDevice(ioaddr)
         execlib.deleteiorequest(ioaddr)
         execlib.deletemsgport(msgport)
-    if (data := findsector(track, 0)) is None:
-        return None
-    status = parsestatus(data)
-    return status if status["signature"] == DASIG else None
+class _Track:
+    #The one buffer and device the direct access track is read and written through, so callers that do several exchanges in one visit do not each carry four things around.
+    def __init__(self, session, floppy, buf, size):
+        (self.session, self.floppy, self.buf, self.size) = (session, floppy, buf, size)
+    def read(self):
+        self.floppy.clear()
+        self.floppy.rawread(self.buf, self.size, 0, 0)
+        return self.session.snip.readmem(self.buf, self.size)
+    def status(self):
+        if (data := findsector(self.read(), 0)) is None:
+            return None
+        status = parsestatus(data)
+        return status if status["signature"] == DASIG else None
+def readstatus(session, unit):
+    with directaccess(session, unit) as track:
+        return track.status()
