@@ -53,6 +53,9 @@ class Session(object):
         #Skipped where calls borrow the interrupted task's own stack, since there a capture is indistinguishable from that task's own context.
         if self.amiga.ownedcallstack() is None:
             return
+        #An entry early in boot has no ThisTask at all, so there is no context for exec to capture and nothing to name ourselves in place of. Reading the TCB fields off address zero would answer from the vector table, and writing them back would edit it.
+        if not self.amiga.peek32(self.execlib.base + self.execlib.CurTask):
+            return
         #None where the debugger reports a stack it has not adopted, which ROM-Wack does from a user-mode entry once an NMI stub exists to read one out of. Calls there run on the interrupted task's stack anyway.
         if (tcb := self.amiga.reservecallstack(self.execlib.CALLTASKSIZE)) is None:
             return
