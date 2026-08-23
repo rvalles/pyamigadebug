@@ -13,6 +13,8 @@ DACYL = 255
 PROBECYL = 90
 #Long enough for a drive that was spinning to have stopped, so the ready test below means what it says.
 SPINDOWN = 0.6
+#Raster lines to wait per step inside the snippet, at 63.5us each. 3ms, the rate trackdisk itself steps at, and well clear of the 1ms FlashFloppy takes to latch one.
+STEPLINES = 48
 #The HxC selector gives up recalibrating here too; a drive that never asserts TRK0 is not going to.
 STEPLIMIT = 1024
 DASIG = b"HxCFEDA"
@@ -60,9 +62,6 @@ def recalibrate(amiga, unit):
         _prb(amiga, base)
     motoroff(amiga, unit)
     raise RuntimeError(f"drive {unit} never asserted TRK0 in {STEPLIMIT} steps; is it connected and selectable?")
-def stepto(amiga, unit, cyl):
-    recalibrate(amiga, unit)
-    _step(amiga, unit, cyl, inward=True)
 def _clearchange(amiga, unit):
     #/CHNG latches on a media change and clears only on a step, so a drive nothing has stepped since power-on always claims one. Stepping away from whichever end the head is on and straight back leaves it where it was.
     inward = attrk0(amiga, unit)
@@ -81,6 +80,9 @@ def probeready(amiga, unit, spindown=SPINDOWN):
 def pranames(pra):
     #Takes the inverted PRA probeready returns, so a named line is one actually asserted.
     return " ".join(name for (name, bit) in (("RDY", RDY), ("CHNG", CHNG), ("TRK0", TRK0), ("WPRO", WPRO)) if pra & bit) or "none"
+def steprange(session, unit, inward):
+    #Every step in one direction across the whole range. FlashFloppy refuses one that would carry the cylinder past max-cyl (255 by default, which is the Direct Access cylinder) or below zero, so this lands on that end whatever cylinder the head was on, and needs neither a recalibrate nor TRK0 polling.
+    session.amiga.callargs(addr=session.snip.getaddrasm("floppystep.o"), d0=unit, d1=DACYL, d2=1 if inward else 0, d3=STEPLINES)
 def probedrive(amiga, unit):
     #A real drive's head stops at its innermost cylinder and loses the rest of the steps, so it comes home in fewer than it went out. An emulator counts pulses and has no stop, so the two match exactly.
     recalibrate(amiga, unit)
@@ -156,13 +158,13 @@ def readstatus(session, unit):
     try:
         floppy.clear()
         floppy.rawread(buf, RAWTRACKBYTES, 0, 0)
-        stepto(amiga, unit, DACYL)
+        steprange(session, unit, inward=True)
         floppy.clear()
         floppy.rawread(buf, RAWTRACKBYTES, 0, 0)
         track = session.snip.readmem(buf, RAWTRACKBYTES)
     finally:
         #Always, including the failure paths: leaving the head where trackdisk does not think it is makes the next ordinary read return the wrong cylinder silently.
-        recalibrate(amiga, unit)
+        steprange(session, unit, inward=False)
         floppy.motoroff()
         execlib.FreeMem(buf, RAWTRACKBYTES)
         execlib.CloseDevice(ioaddr)

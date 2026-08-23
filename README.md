@@ -92,7 +92,10 @@ defaults to unit 1, since unit 0 is usually the real internal drive:
 Reading it needs no seek of trackdisk's own, which refuses any track past its
 disk: trackdisk only steps when the track asked for differs from the one it
 thinks it is on, so the head is moved over the CIAs and it is then asked for the
-track it already believes it is on.
+track it already believes it is on. The move is a snippet that pulses STEP the
+whole range in one direction, since FlashFloppy refuses a step that would carry
+the cylinder past its end: that lands on cylinder 255, and stepping the range
+back out lands on 0 again, so trackdisk's idea of where the head is stays true.
 
 `gdbserver` serves the halted machine to gdb over the remote serial protocol,
 giving registers, memory, breakpoints and single stepping on real hardware:
