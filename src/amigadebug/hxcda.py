@@ -160,8 +160,8 @@ def directaccess(session, unit, size=CAPTUREBYTES):
     floppy = TrackdiskDevice(debugger=amiga, execlib=execlib, ioreqaddr=ioaddr)
     buf = execlib.AllocMem(size, execlib.MEMF_CHIP)
     try:
-        floppy.clear()
-        floppy.rawread(buf, size, 0, 0)
+        #The seed read is what leaves trackdisk believing it is on track 0, so its error matters: unacknowledged, the next read seeks for real and the head ends up nowhere near where the stepping put it.
+        _seed(session, unit, floppy, buf, size)
         steprange(session, unit, inward=True)
         yield _Track(session, floppy, buf, size)
     finally:
@@ -172,13 +172,24 @@ def directaccess(session, unit, size=CAPTUREBYTES):
         execlib.CloseDevice(ioaddr)
         execlib.deleteiorequest(ioaddr)
         execlib.deletemsgport(msgport)
+def _seed(session, unit, floppy, buf, size, tries=3):
+    #A selection changes the disk under trackdisk, and the drive latches that on /CHNG until something steps, so a retry on its own would report the change forever.
+    for attempt in range(tries):
+        floppy.clear()
+        if not (ioerr := floppy.rawread(buf, size, 0, 0)):
+            return
+        if ioerr != TrackdiskDevice.TDERR_DiskChanged:
+            raise RuntimeError(f"TD_RAWREAD of track 0 failed with io_Error {ioerr}, so trackdisk's idea of the head position cannot be trusted")
+        _clearchange(session.amiga, unit)
+    raise RuntimeError(f"trackdisk still reports a disk change after {tries} attempts, so the drive is telling it there is no disk")
 class _Track:
     #The one buffer and device the direct access track is read and written through, so callers that do several exchanges in one visit do not each carry four things around.
     def __init__(self, session, floppy, buf, size):
         (self.session, self.floppy, self.buf, self.size) = (session, floppy, buf, size)
     def read(self):
         self.floppy.clear()
-        self.floppy.rawread(self.buf, self.size, 0, 0)
+        if (ioerr := self.floppy.rawread(self.buf, self.size, 0, 0)):
+            raise RuntimeError(f"TD_RAWREAD of the direct access cylinder failed with io_Error {ioerr}")
         return self.session.snip.readmem(self.buf, self.size)
     def status(self):
         if (data := findsector(self.read(), 0)) is None:
