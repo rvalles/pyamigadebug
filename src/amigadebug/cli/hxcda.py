@@ -1,23 +1,36 @@
-from ..hxcda import DACYL, PROBECYL, probedrive, readstatus
+from ..hxcda import DACYL, PROBECYL, RDY, pranames, probedrive, probeready, readstatus
 from ._common import opensession
 def register(subparsers):
     parser = subparsers.add_parser("hxcda", help="Talk to a Gotek running FlashFloppy through its Direct Access track, the in-band command channel it inherits from HxC.")
     sub = parser.add_subparsers(dest="hxcdacommand", required=True)
-    identify = sub.add_parser("identify", help="Say whether the drive is emulated or real, without going anywhere near the Direct Access track.")
+    identify = sub.add_parser("identify", help="Say whether the drive is emulated or real. Nothing here goes near the Direct Access track.")
     identify.set_defaults(run=runidentify)
     status = sub.add_parser("status", help="Report the Direct Access status sector: firmware, mounted image index, write protect and card state.")
     status.add_argument("--force", action="store_true", help=f"Read cylinder {DACYL} even when the drive looks real. A real drive has nowhere to put its head past about cylinder 80 and grinds against the stop for the rest of the way.")
     status.set_defaults(run=runstatus)
     for leaf in (identify, status):
         leaf.add_argument("--unit", type=int, default=1, help="trackdisk.device unit. Defaults to 1, where an external Gotek sits; 0 is usually the real internal drive.")
+        leaf.add_argument("--slow-probe", action="store_true", help=f"Decide by stepping instead: {PROBECYL} cylinders in, then count the steps back out to track 0. Moves a real drive's head against its stop and takes a few hundred round trips, but depends on nothing but STEP and TRK0.")
     return parser
-def _probe(session, unit):
+def _probe(session, args):
+    #The ready test is the default because it is quick and moves nothing: a real drive needs hundreds of milliseconds to spin up before it reports ready, an emulator has no motor and answers at once.
+    if not args.slow_probe:
+        (emulated, pra) = probeready(session.amiga, args.unit)
+        lines = pranames(pra)
+        if emulated:
+            print(f"unit {args.unit}: emulated. Ready the moment it was selected, with no motor to spin up. Asserted: {lines}.")
+        elif pra & RDY:
+            #A Gotek with nothing mounted answers at once and still reports the change, so say so rather than calling it a real drive outright.
+            print(f"unit {args.unit}: ready at once, but reporting a media change, so this reads as a real drive with a disk just inserted. Asserted: {lines}.")
+        else:
+            print(f"unit {args.unit}: looks like a real drive. Not ready straight after select, so something has to spin up. Asserted: {lines}.")
+        return emulated
     #A real drive's head stops at its innermost cylinder and loses the remaining steps, so it comes home in fewer than it went out. An emulator counts pulses, has no stop, and the two match exactly.
-    (emulated, steps) = probedrive(session.amiga, unit)
+    (emulated, steps) = probedrive(session.amiga, args.unit)
     if emulated:
-        print(f"unit {unit}: emulated. {PROBECYL} steps in, {steps} back out, so nothing stopped the head.")
+        print(f"unit {args.unit}: emulated. {PROBECYL} steps in, {steps} back out, so nothing stopped the head.")
     else:
-        print(f"unit {unit}: looks like a real drive. {PROBECYL} steps in but only {steps} back out, so the head stopped around cylinder {steps}.")
+        print(f"unit {args.unit}: looks like a real drive. {PROBECYL} steps in but only {steps} back out, so the head stopped around cylinder {steps}.")
     return emulated
 def _report(status):
     if status is None:
@@ -35,10 +48,10 @@ def _report(status):
     print(f"lba base:      {status['lbabase']:#x}, {status['sectors']} sectors mapped")
     return 0
 def runidentify(args):
-    #Peeks and step pulses only, and never past PROBECYL, so this is the safe thing to run against a drive whose nature is unknown.
+    #Reads a status line, or with --slow-probe steps no further in than PROBECYL, so this is the safe thing to run against a drive whose nature is unknown.
     session = opensession(args, snippets=False)
     try:
-        emulated = _probe(session, args.unit)
+        emulated = _probe(session, args)
     finally:
         session.close()
     print("Amiga left halted, not resumed.")
@@ -46,8 +59,8 @@ def runidentify(args):
 def runstatus(args):
     session = opensession(args)
     try:
-        if not _probe(session, args.unit) and not args.force:
-            raise SystemExit(f"Refusing to step it to cylinder {DACYL}. Pass --force if you know better.")
+        if not _probe(session, args) and not args.force:
+            raise SystemExit(f"Refusing to step it to cylinder {DACYL}. A Gotek told to emulate a motor spin-up answers the same way, so try --slow-probe before --force.")
         code = _report(readstatus(session, args.unit))
     finally:
         session.close()

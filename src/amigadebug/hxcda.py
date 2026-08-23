@@ -1,15 +1,18 @@
 import struct
+import time
 from .crc import Crc
 from .floppyutils import findsyncbit
 from .trackdiskdevice import TrackdiskDevice
 #Every floppy control line is on the CIAs and every one is active low. CIA-A PRA's inputs only mean anything for the drive currently selected.
 (CIABPRB, CIAAPRA) = (0xBFD100, 0xBFE001)
-(STEP, DIR, SEL0) = (0x01, 0x02, 0x08)
-TRK0 = 0x10
+(STEP, DIR, SEL0, MTR) = (0x01, 0x02, 0x08, 0x80)
+(TRK0, RDY, CHNG, WPRO) = (0x10, 0x20, 0x04, 0x08)
 #Where FlashFloppy answers on an MFM machine. 254 is the FM one, and both are past any real drive.
 DACYL = 255
-#Far enough past a real drive's 80 cylinders to be unambiguous, close enough that a real head only grinds the difference.
+#Far enough past a real drive's 80 cylinders to be unambiguous, close enough that a real head only grinds the difference. Only the slow probe uses it.
 PROBECYL = 90
+#Long enough for a drive that was spinning to have stopped, so the ready test below means what it says.
+SPINDOWN = 0.6
 #The HxC selector gives up recalibrating here too; a drive that never asserts TRK0 is not going to.
 STEPLIMIT = 1024
 DASIG = b"HxCFEDA"
@@ -19,50 +22,77 @@ SECTORSIZE = 512
 ccitt = Crc(model="CRC-16/IBM-3740")
 def _prb(amiga, value):
     amiga.poke8(CIABPRB, value)
-def _idle(unit):
-    #Selected, motor off, DIR outward, STEP high. Stepping works with the motor off, measured 2026-08-23.
-    return 0xFF & ~(SEL0 << unit)
+def _idle(unit, motor):
+    #Selected, DIR outward, STEP high.
+    return 0xFF & ~((SEL0 << unit) | (MTR if motor else 0))
 def deselect(amiga):
     _prb(amiga, 0xFF)
-def attrk0(amiga, unit):
-    _prb(amiga, _idle(unit))
-    low = not (amiga.peek8(CIAAPRA) & TRK0)
+def select(amiga, unit, motor):
+    #A drive latches the motor line on the falling edge of its own select and keeps it after deselect, so the level has to be settled while nothing is selected.
+    _prb(amiga, 0xFF & ~(MTR if motor else 0))
+    _prb(amiga, _idle(unit, motor))
+def motoroff(amiga, unit):
+    select(amiga, unit, motor=False)
     deselect(amiga)
+def attrk0(amiga, unit):
+    #Motor on: an external drive can gate its inputs while it is stopped.
+    select(amiga, unit, motor=True)
+    low = not (amiga.peek8(CIAAPRA) & TRK0)
+    motoroff(amiga, unit)
     return low
 def _step(amiga, unit, count, inward):
-    base = _idle(unit) & ~DIR if inward else _idle(unit)
+    base = _idle(unit, True) & (~DIR if inward else 0xFF)
+    select(amiga, unit, motor=True)
     _prb(amiga, base)
     for _ in range(count):
         _prb(amiga, base & ~STEP)
         _prb(amiga, base)
-    deselect(amiga)
+    motoroff(amiga, unit)
 def recalibrate(amiga, unit):
     #There is no absolute position sense, so stepping out until TRK0 is the only way to know where the head is.
-    base = _idle(unit)
-    _prb(amiga, base)
+    base = _idle(unit, True)
+    select(amiga, unit, motor=True)
     for steps in range(STEPLIMIT):
         if not (amiga.peek8(CIAAPRA) & TRK0):
-            deselect(amiga)
+            motoroff(amiga, unit)
             return steps
         _prb(amiga, base & ~STEP)
         _prb(amiga, base)
-    deselect(amiga)
+    motoroff(amiga, unit)
     raise RuntimeError(f"drive {unit} never asserted TRK0 in {STEPLIMIT} steps; is it connected and selectable?")
 def stepto(amiga, unit, cyl):
     recalibrate(amiga, unit)
     _step(amiga, unit, cyl, inward=True)
+def _clearchange(amiga, unit):
+    #/CHNG latches on a media change and clears only on a step, so a drive nothing has stepped since power-on always claims one. Stepping away from whichever end the head is on and straight back leaves it where it was.
+    inward = attrk0(amiga, unit)
+    _step(amiga, unit, 1, inward=inward)
+    _step(amiga, unit, 1, inward=not inward)
+def probeready(amiga, unit, spindown=SPINDOWN):
+    #The quick test, and the one the HxC selector makes itself: a real drive needs hundreds of milliseconds of spin-up before it reports ready, while an emulator has no motor and answers the moment it is selected. A host round trip is far inside that margin, so this needs no snippet.
+    _clearchange(amiga, unit)
+    #The motor has to have been off long enough to have stopped, or a drive still coasting answers ready and reads as emulated.
+    time.sleep(spindown)
+    select(amiga, unit, motor=True)
+    pra = 0xFF & ~amiga.peek8(CIAAPRA)
+    motoroff(amiga, unit)
+    #CHNG as well, so an empty drive is not taken for one that answered instantly.
+    return (bool(pra & RDY) and not (pra & CHNG), pra)
+def pranames(pra):
+    #Takes the inverted PRA probeready returns, so a named line is one actually asserted.
+    return " ".join(name for (name, bit) in (("RDY", RDY), ("CHNG", CHNG), ("TRK0", TRK0), ("WPRO", WPRO)) if pra & bit) or "none"
 def probedrive(amiga, unit):
     #A real drive's head stops at its innermost cylinder and loses the rest of the steps, so it comes home in fewer than it went out. An emulator counts pulses and has no stop, so the two match exactly.
     recalibrate(amiga, unit)
     _step(amiga, unit, PROBECYL, inward=True)
-    base = _idle(unit)
-    _prb(amiga, base)
+    base = _idle(unit, True)
+    select(amiga, unit, motor=True)
     back = 0
     while back <= PROBECYL and (amiga.peek8(CIAAPRA) & TRK0):
         _prb(amiga, base & ~STEP)
         _prb(amiga, base)
         back += 1
-    deselect(amiga)
+    motoroff(amiga, unit)
     return (back == PROBECYL, back)
 def mfmtobin(word):
     #MFM interleaves a clock bit before each data bit, so the data is every other bit; this is the usual compaction of them.

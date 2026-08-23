@@ -77,11 +77,14 @@ a few percent for a user-mode spin or a dead end.
 `hxcda` talks to a Gotek running FlashFloppy through its Direct Access
 track, the in-band command channel it inherits from HxC. That track sits at
 cylinder 255, past the end of any real disk, so before going near it `identify`
-works out whether the drive is emulated at all: it steps 90 cylinders in and
-counts the steps back out to track 0. An emulator counts pulses and returns the
-same number; a real drive's head stops around cylinder 80 and loses the rest.
-`status` then reads the firmware's own status sector. It defaults to unit 1,
-since unit 0 is usually the real internal drive:
+works out whether the drive is emulated at all: it stops the motor, starts it
+again and reads the ready line straight away. A real drive needs hundreds of
+milliseconds of spin-up before it answers; an emulator has no motor and answers
+at once. `--slow-probe` decides by stepping instead, 90 cylinders in and back
+out again, which needs nothing but STEP and TRK0: an emulator counts pulses and
+returns the same number, while a real drive's head stops around cylinder 80 and
+loses the rest. `status` then reads the firmware's own status sector. It
+defaults to unit 1, since unit 0 is usually the real internal drive:
 
     python -m amigadebug hxcda identify --unit 1
     python -m amigadebug hxcda status --unit 1
