@@ -31,7 +31,9 @@ def register(subparsers):
     bootblockwrite = bootblocksub.add_parser("write", help="Write a prepared bootblock image, keeping the disk's filesystem flags and root block.")
     bootblockwrite.add_argument("image", help="Prepared bootblock (.dd), at most 1024 bytes.")
     bootblockwrite.add_argument("--unit", type=int, default=0, help="trackdisk.device unit number. Defaults to 0.")
-    bootblockwrite.add_argument("--backup", help="Save the floppy's current bootblock here before writing.")
+    bootblockwritemode = bootblockwrite.add_mutually_exclusive_group()
+    bootblockwritemode.add_argument("--backup", help="Save the floppy's current bootblock here before writing.")
+    bootblockwritemode.add_argument("--format", action="store_true", help="Format track 0 first, destroying everything on it, and write the image byte for byte. The only way onto a disk that is not Amiga formatted; there is no current bootblock to read, so none to back up or inherit flags from.")
     bootblockwrite.set_defaults(run=runbootblockwrite)
     return parser
 def _openfloppy(session, unit):
@@ -85,25 +87,29 @@ def runbootblockwrite(args):
         (floppy, ioaddr, msgport) = _openfloppy(session, args.unit)
         try:
             floppyutil = FloppyUtils(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
-            current = _readbootblock(session, floppy)
-            if args.backup:
-                with open(args.backup, "wb") as fh:
-                    fh.write(current)
-                print(f"Saved the current bootblock to {args.backup} (first 12 bytes {current[:12].hex()}).")
-            #Takes the disk's own fs flags and root block and recomputes the checksum, so only the code changes.
-            floppyutil.writebootblock(floppy, image)
-            written = _readbootblock(session, floppy)
-            #writebootblock pads the image and rewrites its flags, root block and checksum, so rebuild that here rather than comparing against the file.
             expected = bytearray(image) + bytes(1024 - len(image))
-            expected[3] = current[3]
-            expected[4:8] = bytes(4)
-            expected[8:12] = current[8:12]
-            expected[4:8] = struct.pack(">I", floppyutil.bootblocksum(expected))
+            if args.format:
+                #Nothing is read from the disk, so the image lands as it is and is what the read-back has to match.
+                floppyutil.writebootblockformat(floppy, image)
+            else:
+                current = _readbootblock(session, floppy)
+                if args.backup:
+                    with open(args.backup, "wb") as fh:
+                        fh.write(current)
+                    print(f"Saved the current bootblock to {args.backup} (first 12 bytes {current[:12].hex()}).")
+                #Takes the disk's own fs flags and root block and recomputes the checksum, so only the code changes.
+                floppyutil.writebootblock(floppy, image)
+                #writebootblock pads the image and rewrites its flags, root block and checksum, so rebuild that here rather than comparing against the file.
+                expected[3] = current[3]
+                expected[4:8] = bytes(4)
+                expected[8:12] = current[8:12]
+                expected[4:8] = struct.pack(">I", floppyutil.bootblocksum(expected))
+            written = _readbootblock(session, floppy)
         finally:
             _closefloppy(session, ioaddr, msgport)
     finally:
         session.close()
-    print(f"Wrote {args.image} to unit {args.unit}. Read-back {'matches' if written == bytes(expected) else 'DIFFERS FROM'} what was written.")
+    print(f"{'Formatted track 0 and wrote' if args.format else 'Wrote'} {args.image} to unit {args.unit}. Read-back {'matches' if written == bytes(expected) else 'DIFFERS FROM'} what was written.")
     print("Amiga left halted, not resumed.")
     return 0
 def _rescuetracks(floppyutil, floppy, maxattempts):

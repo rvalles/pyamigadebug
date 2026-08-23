@@ -295,6 +295,22 @@ class FloppyUtils(object):
         ioerr = floppy.motoroff()
         print(f"motor off ioerr: {ioerr}")
         return
+    def writebootblockformat(self, floppy, bootblock):
+        #TD_FORMAT lays down fresh MFM for the whole of track 0, which is what lets an unformatted disk take a bootblock at all. Nothing is read from the disk first, so nothing is inherited: the image's own fs flags, root block and checksum are what land.
+        if len(bootblock) > 1024:
+            raise NotImplementedError("Passed bootblock is above 1024 bytes. Not supported.")
+        tracksize = 512 * SECTORSPERTRACK
+        bufaddr = self.execlib.AllocMem(tracksize, self.execlib.MEMF_CHIP)
+        #The rest of the track goes down zeroed rather than as whatever the buffer held.
+        self.snip.verifiedwritemem(bufaddr, bytes(bootblock) + bytes(tracksize - len(bootblock)))
+        floppy.clear()
+        if ioerr := floppy.tdformat(bufaddr, tracksize, 0):
+            raise BufferError(f"Couldn't format track 0: ioerr {ioerr:#x}. Is the floppy write-protected, missing, or bad?")
+        if ioerr := floppy.update():
+            raise BufferError(f"Couldn't update after formatting: ioerr {ioerr:#x}.")
+        floppy.motoroff()
+        self.execlib.FreeMem(bufaddr, tracksize)
+        return
     def writebootblock(self, floppy, bootblock):
         if len(bootblock) > 1024:
             raise NotImplementedError("Passed bootblock is above 1024 bytes. Not supported.")
