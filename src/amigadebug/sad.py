@@ -83,7 +83,8 @@ class SAD(AmigaDebugger):
         while not (len(self._stopscan) == 4 and self._stopscan[0:3] == b'SAD' and self._stopscan[3] in self.BANNERS):
             if self.syncabort:
                 if self.syncabort.is_set():
-                    exit(1)
+                    #Not exit(): that is the interactive interpreter's, and it raises SystemExit past every caller to kill the process with no message at all. A caller probing whether SAD is even there has to be able to catch this.
+                    raise DebuggerLinkError("SAD: no entry banner before the sync was aborted. The machine is not parked in the debugger, or it is part way through a command.")
             if deadline is not None and time.monotonic() > deadline:
                 raise TimeoutError("Timed out waiting for SAD to stop.")
             if c := self.serial.read(1):
