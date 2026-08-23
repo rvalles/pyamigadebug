@@ -1,3 +1,4 @@
+    include "stublayout.i"
 ;Points the CPU's fault vectors at the debugger, so a crash parks the machine with its own frame still on the supervisor stack instead of reaching Alert.
 ;The DEL-during-blink route cannot reach such a frame at all: a dead-end alert resets SSP to the top of the system stack before blinking. See task #35.
 ;The group is every fault vector exec leaves on its own generic ladder of two-byte stubs, which is what the host's traps subcommand hooks by default. Vector 24 as well as 2 because of MC68000UM 6.3.4: a BERR asserted during an interrupt acknowledge cycle takes the spurious interrupt vector, not the bus error one, and exec ignores those, which is why most BERRs at an idle prompt appear to do nothing.
@@ -10,7 +11,6 @@ _LVOFindResident equ -96
 _LVOAllocMem equ -198
 rt_EndSkip equ 6
 MEMF_PUBLIC equ 1
-MAGIC equ $54524150 ;TRAP, shared with the host's traps subcommand so either tool recognises and can undo the other's work
 AttnFlags equ 296
 FPUBITS equ $00F0 ;68881, 68882, FPU40, and the 68060's built-in one
 LINEF equ 11 ;the FPU's escape rather than a fault where one is fitted, so it is left alone there
@@ -86,24 +86,24 @@ start:
     btst #0,d3
     bne.b .wackalloc ;odd: not ours, and not safe to dereference either
     movea.l d3,a1
-    cmp.l #MAGIC,OFF_MAGIC(a1)
+    cmp.l #TRAP_MAGIC,TRAP_OFF_MAGIC(a1)
     beq.b .wackskip
 .wackalloc
-    move.l #STUBSIZE,d0
+    move.l #TRAP_STUBSIZE,d0
     move.l #MEMF_PUBLIC,d1
     jsr _LVOAllocMem(a6)
     tst.l d0
     beq.b .fail
     movea.l d0,a1
     lea.l stub(pc),a0
-    move.l #STUBSIZE-1,d1
+    move.l #TRAP_STUBSIZE-1,d1
 .copy
     move.b (a0)+,(a1)+
     dbra d1,.copy
     movea.l d0,a1
-    move.l d2,OFF_CAUSE(a1)
-    move.l a3,OFF_ENTRYOP(a1)
-    move.l d3,OFF_ORIG(a1)
+    move.l d2,TRAP_OFF_CAUSE(a1)
+    move.l a3,TRAP_OFF_ENTRY(a1)
+    move.l d3,TRAP_OFF_ORIG(a1)
     ;The vector last, so a fault part way through cannot land on a half-built stub.
     move.l d0,(a2)
 .wackskip
@@ -127,12 +127,7 @@ stubcauseop:
 stubentryop:
     jmp $deadbeef
 stubmagic:
-    dc.l MAGIC
+    dc.l TRAP_MAGIC
 stuborig:
     dc.l 0
 stubend:
-STUBSIZE equ stubend-stub
-OFF_CAUSE equ stubcauseop-stub+2
-OFF_ENTRYOP equ stubentryop-stub+2
-OFF_MAGIC equ stubmagic-stub
-OFF_ORIG equ stuborig-stub

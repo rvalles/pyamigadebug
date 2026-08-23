@@ -1,3 +1,4 @@
+from .stublayout import CALLSTACKSIZE, KICKMASK, NMIMAGIC, NMISTUBSIZE, NMITEMPLATE, NMI_COUNT, NMI_COUNTOP, NMI_ENTRYOP, NMI_MAGIC, NMI_ORIG, NMI_STACK, NMI_STACKSIZE, TRAPMAGIC, TRAPSTUBSIZE, TRAP_MAGIC, TRAP_ORIG
 import struct
 #Two debugger families exist and the kickstart version cannot tell them apart -- Hyperion 3.2.x is v45/47 with ROM-Wack, 3.0/3.1 are v39/40 with SAD -- so each is found by its entry instruction.
 #Always match the whole six-byte instruction, never the bare $F1E2D3C4 constant: it also occurs in v39+ ROMs inside an unrelated exec routine, and again as the cmpi.l operand two instructions later.
@@ -7,15 +8,6 @@ SADCRASH = bytes.fromhex("2f3c53414421")
 #The distance back from exec's own rt_EndSkip, which tracks the end of the module far more stably than its start; setnmi.S walks the same $1000 words.
 SCANBYTES = 0x2000
 NMIVECTOR = 0x7C
-#A kickstart image is 512K and 512K aligned, in ROM or soft-kicked into RAM.
-KICKMASK = 0xFFF80000
-NMIMAGIC = 0x4E4D4921
-NMISTUBSIZE = 58
-(NMI_COUNTOP, NMI_ENTRYOP, NMI_MAGIC, NMI_ORIG, NMI_COUNT, NMI_STACK, NMI_STACKSIZE) = (20, 34, 38, 42, 46, 50, 54)
-#Byte for byte the template in setnmi.S and bootblock_optdebug.S. Three longwords are patched; the rest is position independent.
-NMITEMPLATE = bytes.fromhex("08170000671408170001670e08170002670852b9deadbeef4e732f3c0000001f4ef9deadbeef4e4d4921" + "00" * 16)
-#Ten times the measured high-water for a session of exec calls, since from an NMI entry the interrupted task's own stack cannot be borrowed.
-CALLSTACKSIZE = 1024
 def kickregion(amiga, execlib):
     #exec's own name string is inside the running kickstart wherever that was mapped, which is the only portable way to recognise a default handler: an address range says nothing once AllocMem hands out 32-bit fast RAM or the kickstart is soft-kicked into RAM.
     return amiga.peek32(execlib.base + execlib.ln_Name) & KICKMASK
@@ -103,9 +95,6 @@ def removenmi(session):
         execlib.FreeMem(stack, size)
         return (state, 0)
     return (state, stack if stack and size else 0)
-TRAPMAGIC = 0x54524150
-TRAPSTUBSIZE = 20
-(TRAP_MAGIC, TRAP_ORIG) = (12, 16)
 #Every fault vector exec leaves on its generic ladder, minus the reserved ones that cannot fire and the TRAPs that belong to application software.
 TRAPGROUP = (2, 3, 4, 5, 6, 7, 10, 11, 14, 15, 24)
 VECTORNAMES = {0: "reset SSP", 1: "reset PC", 2: "bus error", 3: "address error", 4: "illegal instruction",

@@ -1,15 +1,11 @@
+    include "stublayout.i"
 ;Prints each fault vector settrap manages, what it currently holds, and whether that is one of settrap's stubs, SAD's crash entry, or the kickstart's own default.
-;Classification order matches nmistatus.S and matters: MAGIC first, then the kickstart-region test, never an address range. AllocMem hands out 32-bit fast RAM and a soft-kicked kickstart runs from RAM, so where a handler sits says nothing about who owns it.
+;Classification order matches nmistatus.S and matters: TRAP_MAGIC first, then the kickstart-region test, never an address range. AllocMem hands out 32-bit fast RAM and a soft-kicked kickstart runs from RAM, so where a handler sits says nothing about who owns it.
 ;"default (in kickstart)" is deliberately vaguer than the host's traps subcommand, which distinguishes exec's generic ladder from a vector in use. The region test cannot: Supervisor() and the debugger's own trace vector live in the kickstart too.
 _LVOOpenLibrary equ -552
 _LVOCloseLibrary equ -414
 _LVOOutput equ -60
 _LVOWrite equ -48
-MAGIC equ $54524150 ;TRAP, as settrap.S and the host's traps subcommand both write
-OFF_ENTRY equ 8
-OFF_MAGIC equ 12
-OFF_ORIG equ 16
-KICKMASK equ $FFF80000 ;kickstart images are 512K and 512K-aligned, in ROM or soft-kicked into RAM
 LN_NAME equ 10
 start:
     movea.l $4,a6
@@ -41,7 +37,7 @@ start:
     btst #0,d4
     bne.b .region ;odd: not a stub of ours, and not safe to dereference either
     movea.l d4,a1
-    cmp.l #MAGIC,OFF_MAGIC(a1)
+    cmp.l #TRAP_MAGIC,TRAP_OFF_MAGIC(a1)
     beq.b .ours
     cmp.l #$2f3c5341,(a1)
     bne.b .region
@@ -76,7 +72,7 @@ start:
     move.l #oursmsglen,d3
     bsr writestr
     movea.l d4,a1
-    move.l OFF_ORIG(a1),d0
+    move.l TRAP_OFF_ORIG(a1),d0
     bsr printlong
     lea.l newline(pc),a2
     move.l #1,d3

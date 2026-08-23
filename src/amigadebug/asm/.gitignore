@@ -4,6 +4,7 @@
 !.gitignore
 !Makefile
 !*.S
+!*.i
 !*.x68
 !*.desc
 !nativeobjs.list

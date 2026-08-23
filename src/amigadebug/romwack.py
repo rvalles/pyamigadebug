@@ -1,5 +1,6 @@
 #import sys
 from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
+from .stublayout import CALLSTACKSIZE, NMIMAGIC, NMI_MAGIC, NMI_STACK, NMI_STACKSIZE
 import re
 import struct
 class RomWack(AmigaDebugger):
@@ -14,16 +15,10 @@ class RomWack(AmigaDebugger):
     FRAME_REGS = 0x16
     #Index into that movem area, which is D0-D7 then A0-A6 in order.
     REGINDEX = {**{f"d{n}": n for n in range(8)}, **{f"a{n}": 8 + n for n in range(7)}}
-    #The debounce stub setnmi.S and bootblock_optdebug.S install, and the call stack allocated beside it.
-    NMIMAGIC = 0x4E4D4921
-    NMI_OFF_MAGIC = 38
-    NMI_OFF_STACK = 50
-    NMI_OFF_STACKSIZE = 54
     #Bootstrapping a stack means calling exec for it, so the constants that needs live here, as SAD's MEMF_PUBLIC does.
     MEMF_PUBLIC = 1
     LVOALLOCMEM = -198
     LVOFREEMEM = -210
-    CALLSTACKSIZE = 1024
     #The scratch the bootstrap call itself stands on, taken out of the bottom of exec's own system stack.
     SCRATCHSIZE = 512
     SYSSTKUPPER = 54
@@ -375,10 +370,10 @@ class RomWack(AmigaDebugger):
     def _findcallstack(self):
         #The level-7 vector is read absolute, as every one of the NMI tools already does. The magic makes that self-validating: a moved VBR fails the check rather than being mistaken for a stub.
         stub = self.peek32(0x7C)
-        if not stub or stub & 1 or self.peek32(stub + self.NMI_OFF_MAGIC) != self.NMIMAGIC:
+        if not stub or stub & 1 or self.peek32(stub + NMI_MAGIC) != NMIMAGIC:
             return None
-        addr = self.peek32(stub + self.NMI_OFF_STACK)
-        size = self.peek32(stub + self.NMI_OFF_STACKSIZE)
+        addr = self.peek32(stub + NMI_STACK)
+        size = self.peek32(stub + NMI_STACKSIZE)
         if not addr or not size:
             return None
         self.callstackbase = addr
@@ -389,10 +384,10 @@ class RomWack(AmigaDebugger):
         if (owned := super()._ownedstackrange()) is not None:
             return owned
         stub = self.peek32(0x7C)
-        if not stub or stub & 1 or self.peek32(stub + self.NMI_OFF_MAGIC) != self.NMIMAGIC:
+        if not stub or stub & 1 or self.peek32(stub + NMI_MAGIC) != NMIMAGIC:
             return None
-        addr = self.peek32(stub + self.NMI_OFF_STACK)
-        size = self.peek32(stub + self.NMI_OFF_STACKSIZE)
+        addr = self.peek32(stub + NMI_STACK)
+        size = self.peek32(stub + NMI_STACKSIZE)
         if not addr or not size:
             return None
         return (addr, addr + size)
