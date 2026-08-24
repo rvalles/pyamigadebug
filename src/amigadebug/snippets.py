@@ -1,8 +1,16 @@
 import shelve
 import pathlib
+import struct
 from .debugger import DebuggerLinkError
 from .crc import Crc
 from .resources import asmdata
+#A public port is exec's own registry of things meant to outlive whoever made them, and its list dies with a reboot, which is exactly when snippet addresses stop being valid.
+DIRPORTNAME = b"pyamigadebug.snippets\x00"
+#Written into the block before the port is published and checked before one is adopted, so a foreign port under this name, or a block that has since been scribbled on, is refused rather than believed.
+DIRMAGIC = 0x50414453
+#Port struct, then the name it points at, then the directory. Entries are keysum, address, size.
+(DIRNAMEOFF, DIRHEADOFF, DIRENTRYOFF, DIRENTRYSIZE) = (34, 64, 72, 12)
+DIRBLOCKSIZE = 1024
 class AmigaSnippets(object):
     def __init__(self, **kwargs):
         if not "allocmem" in kwargs or not "debugger" in kwargs:
@@ -57,6 +65,17 @@ class AmigaSnippets(object):
             self.writemembaudrate = kwargs["writemembaudrate"]
         else:
             self.writemembaudrate = self.baudrate
+        #Adopted before anything is uploaded, so the first getaddr already finds whatever a previous session left behind.
+        self.dirport = None
+        self.dirstale = False
+        if self.execlib:
+            self.dirport = self._dirfind()
+            if self.dirport is not None:
+                found = self._dirread(self.dirport)
+                if self.debug:
+                    print(f"snip: reusing {found} snippets from the directory at {hex(self.dirport)}")
+            elif not self.dirstale:
+                self.dirport = self._dircreate()
         #requisites for readwritemem.
         if self.serial and self.execlib:
             readwritemem = True
@@ -128,6 +147,7 @@ class AmigaSnippets(object):
                 if self.debug:
                     print("Upload verified.")
         self.snips[key] = (addr, len(data))
+        self._dirrecord(keysum, addr, len(data))
         return addr
     def upload(self, data):
         addr = self.allocmem(len(data), 0)
@@ -135,6 +155,60 @@ class AmigaSnippets(object):
         if self.execlib.version >= 37:
             self.execlib.ClearCacheU()
         return addr
+    def _dirfind(self):
+        #The name has to exist on the Amiga before FindPort can be asked, and no snippet is available yet to put it there, so it is written the plain way and freed again.
+        name = self.execlib.AllocMem(len(DIRPORTNAME), self.execlib.MEMF_PUBLIC)
+        if not name:
+            return None
+        try:
+            self.amiga._writemem(name, DIRPORTNAME)
+            port = self.execlib.FindPort(name)
+        finally:
+            self.execlib.FreeMem(name, len(DIRPORTNAME))
+        if not port:
+            return None
+        if self.amiga.peek32(port + DIRHEADOFF) != DIRMAGIC:
+            #Publishing a second port under this name would shadow the bad one forever, since AddPort appends and FindPort answers with the first match, so every later session would miss and allocate again. Going without a directory costs only the reuse.
+            print(f"NOTE: snip: the port at {hex(port)} is not a snippet directory, so snippets will not be reused.")
+            self.dirstale = True
+            return None
+        return port
+    def _dirread(self, port):
+        #One transfer for the whole table rather than a round trip per entry, and the count is read with it so a torn write cannot be believed.
+        count = self.amiga.peek32(port + DIRHEADOFF + 4)
+        if not 0 <= count <= (DIRBLOCKSIZE - DIRENTRYOFF) // DIRENTRYSIZE:
+            return 0
+        table = self.amiga._readmem(port + DIRENTRYOFF, count * DIRENTRYSIZE)
+        for entry in range(count):
+            (keysum, addr, size) = struct.unpack_from(">III", table, entry * DIRENTRYSIZE)
+            self.snips[str(keysum)] = (addr, size)
+        return count
+    def _dircreate(self):
+        #Built and filled before AddPort publishes it, so nothing can find a half-made one.
+        block = self.execlib.AllocMem(DIRBLOCKSIZE, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)
+        if not block:
+            return None
+        self.amiga._writemem(block + DIRNAMEOFF, DIRPORTNAME)
+        self.amiga.poke8(block + self.execlib.ln_Type, self.execlib.NT_MSGPORT)
+        self.amiga.poke32(block + self.execlib.ln_Name, block + DIRNAMEOFF)
+        #PA_IGNORE wants no signal and no task, which is what makes this safe to leave behind: nothing will ever be sent to it.
+        self.amiga.poke8(block + self.execlib.mp_Flags, self.execlib.PA_IGNORE)
+        self.amiga.poke32(block + self.execlib.mp_MsgList + self.execlib.lh_Head, block + self.execlib.mp_MsgList + self.execlib.lh_Tail)
+        self.amiga.poke32(block + self.execlib.mp_MsgList + self.execlib.lh_TailPred, block + self.execlib.mp_MsgList + self.execlib.lh_Head)
+        self.amiga.poke8(block + self.execlib.mp_MsgList + self.execlib.lh_Type, self.execlib.NT_MESSAGE)
+        self.amiga.poke32(block + DIRHEADOFF, DIRMAGIC)
+        self.execlib.AddPort(block)
+        return block
+    def _dirrecord(self, keysum, addr, size):
+        #The count is bumped LAST, so a session that dies between the two leaves an entry nothing counts rather than a claim on memory it never wrote.
+        if self.dirport is None:
+            return
+        count = self.amiga.peek32(self.dirport + DIRHEADOFF + 4)
+        if count >= (DIRBLOCKSIZE - DIRENTRYOFF) // DIRENTRYSIZE:
+            return
+        self.amiga._writemem(self.dirport + DIRENTRYOFF + count * DIRENTRYSIZE, struct.pack(">III", keysum, addr, size))
+        self.amiga.poke32(self.dirport + DIRHEADOFF + 4, count + 1)
+        return
     def getaddrasm(self, name):
         addr = self.getaddr(asmdata(name))
         if self.debug:
@@ -264,4 +338,9 @@ class AmigaSnippets(object):
         for (addr, size) in self.snips.values():
             self.execlib.FreeMem(addr, size)
         self.snips.clear()
+        if self.dirport is not None:
+            #Unpublished before it is freed, or FindPort hands the next session a block that exec has taken back.
+            self.execlib.RemPort(self.dirport)
+            self.execlib.FreeMem(self.dirport, DIRBLOCKSIZE)
+            self.dirport = None
         return
