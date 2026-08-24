@@ -296,6 +296,8 @@ class AmigaDebugger(object):
                 return fn()
             except DebuggerLinkError as e:
                 problem = e
+                #Said out loud: a retry here means the wire lost something, and a silent recovery would hide a fault that is worth knowing about.
+                print(f"NOTE: {self.debugger}: {what} came back garbled, resyncing and retrying ({attempt + 1} of {self.callretries}): {e}")
                 self.sync()
         raise DebuggerCallError(f"{self.debugger}: could not {what} in {self.callretries} tries: {problem}")
     def _restoreresume(self):
