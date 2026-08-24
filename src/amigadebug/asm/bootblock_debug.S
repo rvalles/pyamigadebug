@@ -1,6 +1,8 @@
 COLOR00 equ $dff180
 DMACON equ $dff096
 _LVODebug equ -114
+INTREQ equ $dff09c
+INTF_RBF equ $0800
 _LVODisable equ -120
 _LVODoIO equ -456
 io_Command equ $1c
@@ -26,6 +28,7 @@ start:
     jsr _LVODoIO(a6) ;turn boot drive motor off
     move.w #$0AFA,COLOR00 ;green screen before calling debug.
 .debugloop
+    move.w #INTF_RBF,INTREQ ;anything poked at the machine while it booted is still pending, and RawPutChar's own DEL break-in would take it for a request and re-enter from inside the banner
     jsr _LVODebug(a6)
     move.w #$0FAA,COLOR00 ;red screen when returning from debug
     bra .debugloop

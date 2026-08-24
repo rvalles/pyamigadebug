@@ -3,6 +3,8 @@ COLOR00 equ $dff180
 DMACON equ $dff096
 CIAAPRA equ $bfe001
 SERDATR equ $dff018
+INTREQ equ $dff09c
+INTF_RBF equ $0800
 POTINP equ $dff016
 _LVOFindResident equ -96
 _LVODebug equ -114
@@ -190,6 +192,7 @@ dodebug:
     clr.l io_Length(a1)
     jsr _LVODoIO(a6) ;turn boot drive motor off
     move.w #$00F0,COLOR00 ;green screen before calling debug
+    move.w #INTF_RBF,INTREQ ;the byte that asked for this entry is still pending, and RawPutChar's own DEL break-in would take it for a second request and re-enter from inside the banner
     jsr _LVODebug(a6)
     move.w #$0F00,COLOR00 ;red screen when returning from debug
     bra normalboot ;Debug() returned on its own (e.g. SAD connection timeout) -- continue booting normally instead of returning garbage to strap.
