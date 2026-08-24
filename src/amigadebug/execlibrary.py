@@ -172,6 +172,8 @@ class ExecLibrary(Library):
         self.revision = fullversion & 0xFF
         self.sessiondisabled = False
         self._loopentry = None
+        #Whose context the call task displaced, so questions about the interrupted code are not answered from our own TCB.
+        self.calltaskvictim = None
         return
     def libcall(self, **kwargs):
         kwargs["base"] = self.base
@@ -310,6 +312,7 @@ class ExecLibrary(Library):
         sigwait = self.amiga.peek32(victim + self.tc_SigWait)
         self.amiga.poke32(victim + self.tc_SigWait, 0)
         self.amiga.poke32(self.base + self.CurTask, tcb)
+        self.calltaskvictim = victim
         return (tcb, victim, sigwait)
     def releasecalltask(self, tcb, victim, sigwait):
         if (state := self.amiga.peek8(tcb + self.tc_State)) != self.TS_RUN:
@@ -317,6 +320,7 @@ class ExecLibrary(Library):
             print(f"WARNING: exec still holds the call task at {hex(tcb)} in state {state}.")
         self.amiga.poke32(victim + self.tc_SigWait, sigwait)
         self.amiga.poke32(self.base + self.CurTask, victim)
+        self.calltaskvictim = None
         return
     def createmsgport(self):
         if self.version >= 36:
@@ -469,7 +473,8 @@ class ExecLibrary(Library):
                 return name
         return None
     def is_process(self):
-        curtask = self.amiga.peek32(self.base + self.CurTask)
+        #The interrupted code, not ThisTask: once a call task exists it IS ThisTask, and it is built as an NT_TASK, so asking exec would answer about us and never about what was interrupted.
+        curtask = self.calltaskvictim if self.calltaskvictim else self.amiga.peek32(self.base + self.CurTask)
         if not curtask:
             #An NMI taken in exec's idle loop lands with no current task at all, and reading ln_Type off address zero would answer from the vector table.
             return False
