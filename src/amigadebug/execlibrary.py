@@ -184,7 +184,6 @@ class ExecLibrary(Library):
         return addr
     def FreeMem(self, addr, size):
         self.libcall(lvo=self.LVOFreeMem, a1=addr, d0=size)
-        self.amiga.sync()
         return
     def AvailMem(self, flags):
         result = self.libcall(lvo=self.LVOAvailMem, d1=flags, result="d0")
@@ -206,19 +205,15 @@ class ExecLibrary(Library):
         return
     def Disable(self):
         self.libcall(lvo=self.LVODisable)
-        self.amiga.sync()
         return
     def Enable(self):
         self.libcall(lvo=self.LVOEnable)
-        self.amiga.sync()
         return
     def Forbid(self):
         self.libcall(lvo=self.LVOForbid)
-        self.amiga.sync()
         return
     def Permit(self):
         self.libcall(lvo=self.LVOPermit)
-        self.amiga.sync()
         return
     def DoIO(self, ioreqaddr):
         ioerr = self.libcall(lvo=self.LVODoIO, a1=ioreqaddr, result="d0")
@@ -231,35 +226,30 @@ class ExecLibrary(Library):
         return libbase
     def CloseLibrary(self, base):
         self.libcall(lvo=self.LVOCloseLibrary, a1=base)
-        self.amiga.sync()
         return
     def CreateMsgPort(self):
         msgport = self.libcall(lvo=self.LVOCreateMsgPort, result="d0")
         return msgport
     def DeleteMsgPort(self, msgport):
         self.libcall(lvo=self.LVODeleteMsgPort, a0=msgport)
-        self.amiga.sync()
         return
     def CreateIORequest(self, ioreplyport, size):
         ioreq = self.libcall(lvo=self.LVOCreateIORequest, a0=ioreplyport, d0=size, result="d0")
         return ioreq
     def DeleteIORequest(self, ioreq):
         self.libcall(lvo=self.LVODeleteIORequest, a0=ioreq)
-        self.amiga.sync()
         return
     def OpenDevice(self, devname, unitnumber, ioreq, flags):
         err = self.libcall(lvo=self.LVOOpenDevice, a0=devname, d0=unitnumber, a1=ioreq, d1=flags, result="d0")
         return err
     def CloseDevice(self, ioreq):
         self.libcall(lvo=self.LVOCloseDevice, a1=ioreq)
-        self.amiga.sync()
         return
     def AllocSignal(self, signalnum):
         signalnum = self.libcall(lvo=self.LVOAllocSignal, d0=signalnum, result="d0")
         return signalnum
     def FreeSignal(self, signalnum):
         self.libcall(lvo=self.LVOAllocSignal, d0=signalnum)
-        self.amiga.sync()
         return
     def FindResident(self, name):
         resident = self.libcall(lvo=self.LVOFindResident, a1=name, result="d0")
@@ -269,7 +259,6 @@ class ExecLibrary(Library):
         return res
     def PutMsg(self, port, message):
         self.libcall(lvo=self.LVOPutMsg, a0=port, a1=message)
-        self.amiga.sync()
         return
     def GetMsg(self, port):
         message = self.libcall(lvo=self.LVOGetMsg, a0=port, result="d0")
@@ -279,7 +268,6 @@ class ExecLibrary(Library):
         return message
     def ClearCacheU(self):
         self.libcall(lvo=self.LVOCacheClearU)
-        self.amiga.sync()
         return
     def availdump(self):
         print(f'Memory Total: {hex(self.AvailMem(0))} Chip: {hex(self.AvailMem(self.MEMF_CHIP))} Largest: {hex(self.AvailMem(self.MEMF_LARGEST))} LargestChip: {hex(self.AvailMem(self.MEMF_LARGEST|self.MEMF_CHIP))}')
