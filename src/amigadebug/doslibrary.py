@@ -96,14 +96,12 @@ class DosLibrary(Library):
     def Delay(self, ticks):
         #uint32 ticks, 50 ticks per second.
         self.libcall(lvo=self.LVODelay, d1=ticks)
-        self.amiga.sync()
         return
     def Lock(self, name, accessMode):
         lock = self.libcall(lvo=self.LVOLock, d1=name, d2=accessMode, result="d0")
         return lock
     def UnLock(self, lock):
         self.libcall(lvo=self.LVOUnLock, d1=lock)
-        self.amiga.sync()
         return
     def Examine(self, lock, FileInfoBlock):
         success = self.libcall(lvo=self.LVOExamine, d1=lock, d2=FileInfoBlock, result="d0")
