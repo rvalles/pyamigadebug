@@ -257,6 +257,15 @@ class ExecLibrary(Library):
     def InitResident(self, resident, segList):
         res = self.libcall(lvo=self.LVOInitResident, a1=resident, d1=segList, result="d0")
         return res
+    def AddPort(self, port):
+        self.libcall(lvo=self.LVOAddPort, a1=port)
+        return
+    def RemPort(self, port):
+        self.libcall(lvo=self.LVORemPort, a1=port)
+        return
+    def FindPort(self, name):
+        port = self.libcall(lvo=self.LVOFindPort, a1=name, result="d0")
+        return port
     def PutMsg(self, port, message):
         self.libcall(lvo=self.LVOPutMsg, a0=port, a1=message)
         return
