@@ -251,7 +251,7 @@ class FloppyFrame(wx.Frame):
             print("DOSInhibit skipped, as current task is not a process.")
             self.dosbase = None
         if self.dosbase:
-            self.doslib = DosLibrary(debugger=self.amiga, base=self.dosbase)
+            self.doslib = DosLibrary(debugger=self.amiga, base=self.dosbase, execlib=self.execlib)
             self.dosutil = DosUtils(debugger=self.amiga, execlib=self.execlib, doslib=self.doslib, snippets=self.snip)
             for drive in range(0, self.drives):
                 if not self.dosutil.inhibit(f"DF{drive}:", self.doslib.DOSTRUE):

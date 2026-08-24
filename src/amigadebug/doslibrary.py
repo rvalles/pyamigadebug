@@ -1,4 +1,5 @@
 from .library import Library
+from .debugger import DebuggerCallError
 class DosLibrary(Library):
     LVOOpen = -30
     LVOClose = -36
@@ -67,16 +68,28 @@ class DosLibrary(Library):
     ID_WRITE_PROTECTED = 80
     ID_VALIDATING = 81
     ID_VALIDATED = 82 #write enabled, too
-    def __init__(self, debugger, base): #FIXME: Add a sanity check: Are we a Process?.
+    def __init__(self, debugger, base, execlib):
         if not base:
             raise ValueError()
         self.base = base
         self.amiga = debugger
+        self.execlib = execlib
+        (self.isprocess, self.processcheckedfor) = (None, None)
         fullversion = self.amiga.peek32(self.base + self.lib_Version)
         self.version = fullversion >> 16
         self.revision = fullversion & 0xFF
         return
+    def requireprocess(self):
+        #Every entry point here works through the current process, reaching for pr_MsgPort and friends, so a plain task takes an address error and gurus the machine. Lock() and Delay() both hung the rig this way before it was checked.
+        #Re-asked only when the interrupted context changes, since the answer costs two round trips and every dos call would otherwise pay it.
+        victim = self.execlib.calltaskvictim
+        if self.isprocess is None or victim != self.processcheckedfor:
+            (self.isprocess, self.processcheckedfor) = (self.execlib.is_process(), victim)
+        if not self.isprocess:
+            raise DebuggerCallError("dos.library: the interrupted code is not a Process, so calling it would guru the machine. Break in from running program code rather than from exec's idle loop or a plain task.")
+        return
     def libcall(self, **kwargs):
+        self.requireprocess()
         kwargs["base"] = self.base
         return self.amiga.libcall(**kwargs)
     def Open(self, name, accessMode):

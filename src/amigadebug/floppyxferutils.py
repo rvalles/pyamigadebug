@@ -28,7 +28,7 @@ class FloppyXferUtils(object):
         if not dosbase:
             print("DOSInhibit skipped, as dos.library could not be opened.")
             return None
-        self.doslib = DosLibrary(debugger=self.snip.amiga, base=dosbase)
+        self.doslib = DosLibrary(debugger=self.snip.amiga, base=dosbase, execlib=self.snip.execlib)
         self.dosutil = DosUtils(debugger=self.snip.amiga, execlib=self.snip.execlib, doslib=self.doslib, snippets=self.snip)
         if not self.dosutil.inhibit(f"DF{self.unit}:", self.doslib.DOSTRUE):
             print(f"DOSInhibit of DF{self.unit}: failed.")

@@ -529,7 +529,7 @@ class DosFrame(wx.Frame):
         print(f"Allocating bufsize {hex(self.bufsize)}")
         self.bufaddr = self.execlib.AllocMem(self.bufsize, self.execlib.MEMF_PUBLIC)
         print(f"Allocated buffer @ {hex(self.bufaddr)}")
-        self.doslib = DosLibrary(debugger=self.amiga, base=self.dosbase)
+        self.doslib = DosLibrary(debugger=self.amiga, base=self.dosbase, execlib=self.execlib)
         self.dosutil = DosUtils(debugger=self.amiga, execlib=self.execlib, doslib=self.doslib, snippets=self.snip)
         wx.CallAfter(self.DosSetupDone)
         return

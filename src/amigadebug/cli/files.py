@@ -21,7 +21,7 @@ def _opendos(session):
     dosbase = session.execlib.OldOpenLibrary(dosname)
     if not dosbase:
         raise SystemExit("dos.library not available.")
-    doslib = DosLibrary(debugger=session.amiga, base=dosbase)
+    doslib = DosLibrary(debugger=session.amiga, base=dosbase, execlib=session.execlib)
     return (DosUtils(debugger=session.amiga, execlib=session.execlib, doslib=doslib, snippets=session.snip), dosbase)
 def runget(args):
     session = opensession(args)
