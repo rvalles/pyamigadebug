@@ -124,6 +124,13 @@ class RomWack(AmigaDebugger):
             return False
         self.needsync = False
         return True
+    def _hex(self, fields, line, what):
+        #A short or garbled reply has to read as a link fault: only DebuggerLinkError reaches sync() and the retries above it, so a ValueError here kills the session outright instead of being resynced.
+        #Fields are sliced rather than indexed by the callers, so a missing one arrives as an empty join and lands here too.
+        try:
+            return int(b"".join(fields), 16)
+        except ValueError:
+            raise DebuggerLinkError(f"Unparseable {what}: {line!r}") from None
     def _matchregs(self, regexp, what):
         line = self._readline(f"regs {what}").decode(errors="replace")
         match = regexp.match(line)
@@ -145,13 +152,16 @@ class RomWack(AmigaDebugger):
         self._ssp = machinestate["ssp"]
         return machinestate
     def peek16(self, addr):
+        return self._insist(f"peek16 {hex(addr)}", lambda: self._peek16once(addr))
+    def _peek16once(self, addr):
         self._ready()
         self.serial.write(b':2\r')
         self._readline("peek16 framesize echo")
         self._readline("peek16 framesize dump")
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
         self._readline("peek16 address echo")
-        value = int(self._readline("peek16 dump").split(b' ')[1], 16)
+        line = self._readline("peek16 dump")
+        value = self._hex(line.split(b' ')[1:2], line, "peek16 dump")
         return value
     def poke16(self, addr, value):
         self._ready()
@@ -166,13 +176,16 @@ class RomWack(AmigaDebugger):
         self._readline("poke16 value echo")
         return
     def peek32(self, addr):
+        return self._insist(f"peek32 {hex(addr)}", lambda: self._peek32once(addr))
+    def _peek32once(self, addr):
         self._ready()
         self.serial.write(b':4\r')
         self._readline("peek32 framesize echo")
         self._readline("peek32 framesize dump")
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
         self._readline("peek32 address echo")
-        value = int(b"".join(self._readline("peek32 dump").split(b' ')[1:3]), 16)
+        line = self._readline("peek32 dump")
+        value = self._hex(line.split(b' ')[1:3], line, "peek32 dump")
         return value
     def poke32(self, addr, value):
         self._ready()
@@ -220,6 +233,8 @@ class RomWack(AmigaDebugger):
         self._readline("poke8 dump after")
         return
     def _readmem(self, addr, size):
+        return self._insist(f"readmem {hex(addr)} {hex(size)}", lambda: self._readmemonce(addr, size))
+    def _readmemonce(self, addr, size):
         self._ready()
         words = 0
         start = addr & ~1
@@ -238,15 +253,17 @@ class RomWack(AmigaDebugger):
         self.serial.write(f':{hex(size+workaround)[2:]}\r'.encode("ascii"))
         self._readline("readmem framesize echo")
         for i in range(0, totalwords // 8):
-            words = self._readline(f"readmem dump line {i}").split(b' ')[1:]
+            line = self._readline(f"readmem dump line {i}")
+            words = line.split(b' ')[1:]
             for j in range(0, 8):
-                value = int(words[j], 16)
+                value = self._hex(words[j:j + 1], line, f"readmem dump line {i}")
                 buf += struct.pack(">H", value)
         remainingwords = totalwords % 8
         if remainingwords:
-            words = self._readline("readmem dump tail").split(b' ')[1:]
+            line = self._readline("readmem dump tail")
+            words = line.split(b' ')[1:]
             for j in range(0, remainingwords):
-                value = int(words[j], 16)
+                value = self._hex(words[j:j + 1], line, "readmem dump tail")
                 buf += struct.pack(">H", value)
         self.serial.write(b':0\r')
         self._readline("readmem framesize reset echo")
