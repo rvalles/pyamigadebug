@@ -48,6 +48,8 @@ class AmigaDebugger(object):
         self.readstr = self._fallbackreadstr
         self.breakpoints = {}
         self.context = None
+        #The highest pc the CPU could have been executing at, once something knows which CPU it is. A 68000 or 68010 drives 24 address lines, so anything above that in a context frame is not a pc at all.
+        self.maxpc = None
         self._callpad = None
         #A wait for the machine to stop is resumable: a caller polling something else comes back after a TimeoutError, and both the partial banner match and the port's own timeout have to survive until the banner is whole.
         self._stopscan = b''
@@ -255,6 +257,9 @@ class AmigaDebugger(object):
             raise DebuggerCallError(f"{self.debugger}: refusing to start a call while a snippet is still running from a transfer that could not finish. Writing registers into a machine that is not at a prompt is what executes garbage. Reboot the Amiga.")
         if self.context is None:
             self._snapshot()
+        #A frame that cannot be real is worth refusing here rather than later: the pad goes wherever the frame says, and the call then never returns, which surfaces minutes afterwards as a hang rather than as an error. Measured 2026-08-24, a bootblock entry that had re-entered until the supervisor stack was gone reported pc 0xb200000 on a 68010 and hung every call made from it.
+        if self.maxpc is not None and (self.context["pc"] > self.maxpc or self.context["pc"] & 1):
+            raise DebuggerCallError(f"{self.debugger}: refusing to call from a context frame whose pc is {hex(self.context['pc'])}, which this CPU cannot have been executing. The entry is not one the machine really made, so reboot and enter again rather than trusting it.")
         if self.callstack is not None:
             top = self.callstack
         elif not self.context["sr"] & 0x2000:

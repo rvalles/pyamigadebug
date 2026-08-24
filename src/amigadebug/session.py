@@ -33,6 +33,8 @@ class Session(object):
         self.amiga = self._sync(synctimeout)
         if self.wantexeclib:
             self.execlib = ExecLibrary(self.amiga)
+            #Asked of the CPU rather than assumed, since #39 and #40 were both this assumption made statically: an accelerated machine has RAM well above 24 bits and its frames are honest.
+            self.amiga.maxpc = 0xFFFFFF if self.execlib.cputype() in ("68000", "68010") else None
             self._startcalltask()
         if self.wantsnippets:
             self._startsnippets()
