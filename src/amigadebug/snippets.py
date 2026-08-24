@@ -1,4 +1,3 @@
-import shelve
 import pathlib
 import struct
 from .debugger import DebuggerLinkError
@@ -17,10 +16,6 @@ class AmigaSnippets(object):
             raise ValueError()
         self.allocmem = kwargs["allocmem"]
         self.amiga = kwargs["debugger"]
-        if "dbpath" in kwargs:
-            self.dbpath = kwargs["dbpath"]
-        else:
-            self.dbpath = False
         self.debug = False
         if "debug" in kwargs:
             self.debug = kwargs["debug"]
@@ -29,11 +24,8 @@ class AmigaSnippets(object):
             self.serial = kwargs["serial"]
         #Matches FloppyFrame.disk2adfmaxretries: a bad dongle usually gets the same transfer through on the next attempt.
         self.retries = kwargs["retries"] if "retries" in kwargs else 5
-        if self.dbpath:
-            self.snips = shelve.open(self.dbpath)
-        else:
-            self.snips = {}
-        self.reusing = True if len(self.snips) else False
+        self.snips = {}
+        self.reusing = False
         self.crc = Crc(model="CRC-32/ISO-HDLC", reciprocal=True)
         self.verifyupload = False
         self.verifyuse = False
@@ -72,6 +64,7 @@ class AmigaSnippets(object):
             self.dirport = self._dirfind()
             if self.dirport is not None:
                 found = self._dirread(self.dirport)
+                self.reusing = True if found else False
                 if self.debug:
                     print(f"snip: reusing {found} snippets from the directory at {hex(self.dirport)}")
             elif not self.dirstale:
