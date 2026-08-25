@@ -1,4 +1,5 @@
 import struct
+import time
 from .debugger import DebuggerLinkError
 class FloppyXferIO(object):
     FX_NOP = 0x00
@@ -34,6 +35,8 @@ class FloppyXferIO(object):
     #Generous because a DoIO waits on a physical floppy, where trackdisk's own retries take seconds.
     #One value for the whole session: changing it reconfigures the port while the Amiga is answering, and a byte lost there is read as a command rather than as data.
     IOTIMEOUT = 30.0
+    #Long enough for a byte written at the snippet's rate to have left the server before the port is reconfigured. An rfc2217 flush only reaches the network, and a rate change is a negotiated round trip, so the scale here is the link's latency rather than the byte's own 20us.
+    EXITSETTLE = 0.25
     def __init__(self, snip):
         self.snip = snip
         self.floppyxfer = self.snip.getaddrasm("floppyxfer.o")
@@ -76,6 +79,8 @@ class FloppyXferIO(object):
         try:
             self.serial.write(struct.pack(">B", self.FX_EXIT))
             self.serial.flush()
+            #Nothing may touch port settings until this byte has actually gone: measured 2026-08-25, without the wait the snippet never sees FX_EXIT, stays at its prompt at the fast rate, and endcall waits for a return that never comes. Three runs of three hung, and three of three were clean with it.
+            time.sleep(self.EXITSETTLE)
         finally:
             #cmdexit restores SERPER and waits for one more character, so this ends it either way.
             self.amiga._settimeout(self.resting)
