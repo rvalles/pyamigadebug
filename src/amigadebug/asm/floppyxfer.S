@@ -5,18 +5,23 @@ FX_SETLENGTH equ $02
 FX_SETIOREQ equ $03
 FX_SETTRACK equ $04
 FX_SETUSR equ $05
+FX_SETFLAGS equ $06
 FX_SENDBUFFER equ $20
 FX_RECVBUFFER equ $21
 FX_CALLUSR equ $25
 FX_TRACKREAD equ $30
 FX_TRACKFORMAT equ $31
 FX_TRACKSEEK equ $32
+FX_RAWREAD equ $33
+FX_RAWWRITE equ $34
 FX_MOTOROFF equ $40
 CMD_READ equ 2
 CMD_CLEAR equ 5
 TD_SEEK equ 10
 TD_MOTOR equ 9
 TD_FORMAT equ 11
+TD_RAWREAD equ 16
+TD_RAWWRITE equ 17
 io_Command equ $1c
 io_Flags equ $1e
 io_Error equ $1f
@@ -29,6 +34,7 @@ TRACKSIZE equ 5632
 floppyxfer:
     movem.l a2-a6/d2-d6,-(sp)
     move.l $4,a6 ;execbase
+    moveq #0,d4 ;io_Flags, until FX_SETFLAGS says otherwise
     move.l #$DFF018,a2 ;SERDATR
 .busyserial ;wait for transfer idle before changing SERPER
     btst #12,(a2) ;SERDATR TSRE, as we change serper
@@ -91,6 +97,7 @@ recvlong: ;a2 SERDATR, returns read long at d0
 ;a2 SERDATR
 ;d6 buffer size
 ;d5 track
+;d4 io_Flags, raw ops only
 mainloop:
     move.b #$3f,d0 ;'?'
     bsr sendbyte
@@ -109,6 +116,8 @@ mainloop:
     beq cmdsettrack
     cmp.b #FX_SETUSR,d0
     beq cmdsetusr
+    cmp.b #FX_SETFLAGS,d0
+    beq cmdsetflags
     cmp.b #FX_CALLUSR,d0
     beq cmdcallusr
     cmp.b #FX_SENDBUFFER,d0
@@ -121,6 +130,10 @@ mainloop:
     beq cmdtrackformat
     cmp.b #FX_TRACKSEEK,d0
     beq cmdtrackseek
+    cmp.b #FX_RAWREAD,d0
+    beq cmdrawread
+    cmp.b #FX_RAWWRITE,d0
+    beq cmdrawwrite
     cmp.b #FX_MOTOROFF,d0
     beq cmdmotoroff
     move.b #$21,d0 ;'!'
@@ -156,6 +169,10 @@ cmdsettrack:
 cmdsetusr:
     bsr recvlong
     move.l d0,a5
+    bra mainloop
+cmdsetflags:
+    bsr recvlong
+    move.l d0,d4
     bra mainloop
 cmdcallusr: ;meant for crc32() and such
     movem.l a2-a6/d2-d6,-(sp)
@@ -243,6 +260,27 @@ cmdtrackseek:
     move.l d5,d0
     mulu.w #TRACKSIZE,d0
     move.l d0,io_Offset(a1)
+    bra doio
+cmdrawread:
+    move.l a4,a1 ;ioreq
+    bsr trackclear
+    move.l a4,a1 ;a1 is scratch across a library call by the ABI, though 37.175's DoIO happens to preserve it
+    move.w #TD_RAWREAD,io_Command(a1)
+    move.b d4,io_Flags(a1)
+    move.l a3,io_Data(a1)
+    move.l d6,io_Length(a1)
+;A raw offset is the track number and not a byte offset, so d5 goes in as it is: the direct access clamp is trackdisk believing it is on track 0 while the head sits on cylinder 255, and a computed offset would seek for real.
+    move.l d5,io_Offset(a1)
+    bra doio
+cmdrawwrite:
+    move.l a4,a1 ;ioreq
+    bsr trackclear
+    move.l a4,a1 ;a1 is scratch across a library call by the ABI, though 37.175's DoIO happens to preserve it
+    move.w #TD_RAWWRITE,io_Command(a1)
+    move.b d4,io_Flags(a1)
+    move.l a3,io_Data(a1)
+    move.l d6,io_Length(a1)
+    move.l d5,io_Offset(a1)
     bra doio
 cmdmotoroff:
     move.l a4,a1 ;ioreq

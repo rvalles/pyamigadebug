@@ -9,12 +9,15 @@ class FloppyXferIO(object):
     FX_SETIOREQ = 0x03
     FX_SETTRACK = 0x04
     FX_SETUSR = 0x05
+    FX_SETFLAGS = 0x06
     FX_SENDBUFFER = 0x20
     FX_RECVBUFFER = 0x21
     FX_CALLUSR = 0x25
     FX_TRACKREAD = 0x30
     FX_TRACKFORMAT = 0x31
     FX_TRACKSEEK = 0x32
+    FX_RAWREAD = 0x33
+    FX_RAWWRITE = 0x34
     FX_MOTOROFF = 0x40
     TDERR_NotSpecified = 20
     TDERR_NoSecHdr = 21
@@ -181,3 +184,12 @@ class FloppyXferIO(object):
         return self._doio(self.FX_MOTOROFF, "motoroff")
     def seek(self):
         return self._doio(self.FX_TRACKSEEK, "seek")
+    def setflags(self, flags):
+        #io_Flags for the raw operations only; the others write a literal zero. IOTDB_WORDSYNC is what a raw read wants.
+        self._setlong(self.FX_SETFLAGS, flags)
+        return
+    def rawread(self):
+        #io_Offset is the track number itself for a raw operation, not a byte offset, so settrack sets it directly.
+        return self._doio(self.FX_RAWREAD, "rawread")
+    def rawwrite(self):
+        return self._doio(self.FX_RAWWRITE, "rawwrite")
