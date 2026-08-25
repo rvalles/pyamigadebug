@@ -10,6 +10,11 @@ class FloppyXferIO(object):
     FX_SETTRACK = 0x04
     FX_SETUSR = 0x05
     FX_SETFLAGS = 0x06
+    FX_SETUNIT = 0x07
+    FX_PROTOCOL = 0x0f
+    FX_STEPIN = 0x14
+    FX_STEPOUT = 0x15
+    FX_CLEARCHANGE = 0x16
     FX_SENDBUFFER = 0x20
     FX_RECVBUFFER = 0x21
     FX_CALLUSR = 0x25
@@ -40,6 +45,9 @@ class FloppyXferIO(object):
     IOTIMEOUT = 30.0
     #Long enough for a byte written at the snippet's rate to have left the server before the port is reconfigured. An rfc2217 flush only reaches the network, and a rate change is a negotiated round trip, so the scale here is the link's latency rather than the byte's own 20us.
     EXITSETTLE = 0.25
+    #What FX_PROTOCOL must answer. The snippet object is gitignored package data, so a .S edited without a make is the likely mismatch, and an unknown command answers '!' rather than nothing.
+    PROTOCOL = 1
+    UNKNOWNCOMMAND = 0x21
     def __init__(self, snip):
         self.snip = snip
         self.floppyxfer = self.snip.getaddrasm("floppyxfer.o")
@@ -59,6 +67,12 @@ class FloppyXferIO(object):
         ser.write(b"\0")
         ser.flush()
         self.sync()
+        #The snippet is already running and owns the wire, so a refusal here has to hand the machine back before it propagates: otherwise the debugger is unreachable and even the caller's cleanup cannot run.
+        try:
+            self.protocol()
+        except DebuggerLinkError:
+            self.exit()
+            raise
         return
     def sync(self):
         self.amiga._readuntil(b'?', "floppyxfer prompt", self.IOTIMEOUT, "floppyxfer")
@@ -184,6 +198,31 @@ class FloppyXferIO(object):
         return self._doio(self.FX_MOTOROFF, "motoroff")
     def seek(self):
         return self._doio(self.FX_TRACKSEEK, "seek")
+    def setunit(self, unit):
+        self._setlong(self.FX_SETUNIT, unit)
+        return
+    def protocol(self):
+        #A command that answers nothing cannot be told from one the snippet does not know, since sync() reads past the '!' looking for the prompt. This one answers, so it settles the question for every command at once.
+        answer = self._doio(self.FX_PROTOCOL, "protocol")
+        if answer == self.UNKNOWNCOMMAND:
+            raise DebuggerLinkError("floppyxfer does not know FX_PROTOCOL, so the resident object predates it: run make -C src/amigadebug/asm")
+        if answer != self.PROTOCOL:
+            raise DebuggerLinkError(f"floppyxfer answers protocol {answer}, not {self.PROTOCOL}: the object and this file disagree, so run make -C src/amigadebug/asm")
+        return answer
+    def _acked(self, command, what):
+        #These cannot fail, so the byte says the command was recognised: without it a stale object steps nowhere and the visit reads the wrong cylinder without a word.
+        if (answer := self._doio(command, what)):
+            raise DebuggerLinkError(f"floppyxfer answered {answer} to {what}, which should acknowledge with zero")
+        return
+    def stepin(self):
+        self._acked(self.FX_STEPIN, "stepin")
+        return
+    def stepout(self):
+        self._acked(self.FX_STEPOUT, "stepout")
+        return
+    def clearchange(self):
+        self._acked(self.FX_CLEARCHANGE, "clearchange")
+        return
     def setflags(self, flags):
         #io_Flags for the raw operations only; the others write a literal zero. IOTDB_WORDSYNC is what a raw read wants.
         self._setlong(self.FX_SETFLAGS, flags)

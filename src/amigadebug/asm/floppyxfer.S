@@ -6,6 +6,11 @@ FX_SETIOREQ equ $03
 FX_SETTRACK equ $04
 FX_SETUSR equ $05
 FX_SETFLAGS equ $06
+FX_SETUNIT equ $07
+FX_PROTOCOL equ $0f
+FX_STEPIN equ $14
+FX_STEPOUT equ $15
+FX_CLEARCHANGE equ $16
 FX_SENDBUFFER equ $20
 FX_RECVBUFFER equ $21
 FX_CALLUSR equ $25
@@ -30,11 +35,17 @@ io_Data equ $28
 io_Offset equ $2c
 _LVODoIO equ -456
 TRACKSIZE equ 5632
+;Bumped whenever a command is added. FX_PROTOCOL is what tells a stale floppyxfer.o apart from a working one: an unknown command answers '!', $21, so anything but this value means the object was not rebuilt.
+FXPROTOCOL equ 1
+;The direct access cylinder, and the rate trackdisk itself steps at, well clear of the 1ms FlashFloppy takes to latch one.
+STEPCOUNT equ 255
+STEPLINES equ 48
 ;params: d0w SERPER, d0hw original SERPER.
 floppyxfer:
     movem.l a2-a6/d2-d6,-(sp)
     move.l $4,a6 ;execbase
     moveq #0,d4 ;io_Flags, until FX_SETFLAGS says otherwise
+    moveq #0,d2 ;trackdisk unit, until FX_SETUNIT says otherwise
     move.l #$DFF018,a2 ;SERDATR
 .busyserial ;wait for transfer idle before changing SERPER
     btst #12,(a2) ;SERDATR TSRE, as we change serper
@@ -98,6 +109,7 @@ recvlong: ;a2 SERDATR, returns read long at d0
 ;d6 buffer size
 ;d5 track
 ;d4 io_Flags, raw ops only
+;d2 trackdisk unit
 mainloop:
     move.b #$3f,d0 ;'?'
     bsr sendbyte
@@ -118,6 +130,16 @@ mainloop:
     beq cmdsetusr
     cmp.b #FX_SETFLAGS,d0
     beq cmdsetflags
+    cmp.b #FX_SETUNIT,d0
+    beq cmdsetunit
+    cmp.b #FX_PROTOCOL,d0
+    beq cmdprotocol
+    cmp.b #FX_STEPIN,d0
+    beq cmdstepin
+    cmp.b #FX_STEPOUT,d0
+    beq cmdstepout
+    cmp.b #FX_CLEARCHANGE,d0
+    beq cmdclearchange
     cmp.b #FX_CALLUSR,d0
     beq cmdcallusr
     cmp.b #FX_SENDBUFFER,d0
@@ -173,6 +195,38 @@ cmdsetusr:
 cmdsetflags:
     bsr recvlong
     move.l d0,d4
+    bra mainloop
+cmdsetunit:
+    bsr recvlong
+    move.l d0,d2
+    bra mainloop
+cmdprotocol:
+    moveq #FXPROTOCOL,d0
+    bsr sendbyte
+    bra mainloop
+cmdstepin:
+    moveq #1,d7
+    bra.b dostep
+cmdstepout:
+    moveq #0,d7
+dostep:
+;floppystep wants the unit in d0 and the direction in d2, which is where the unit lives here.
+    move.l d2,-(sp)
+    move.l d2,d0
+    move.l d7,d2
+    move.l #STEPCOUNT,d1
+    moveq #STEPLINES,d3
+    bsr floppystep
+    move.l (sp)+,d2
+    moveq #0,d0
+    bsr sendbyte ;an ack that the command was recognised, since stepping cannot fail and a silent no-op would read as success against a stale object
+    bra mainloop
+cmdclearchange:
+    move.l d2,d0
+    moveq #STEPLINES,d3
+    bsr clearchange
+    moveq #0,d0
+    bsr sendbyte
     bra mainloop
 cmdcallusr: ;meant for crc32() and such
     movem.l a2-a6/d2-d6,-(sp)
@@ -291,3 +345,5 @@ doio:
     jsr _LVODoIO(a6)
     bsr sendbyte ;ioerr
     bra mainloop
+;The stepping and the change-clearing, shared with floppystep.o rather than copied. Last, because the entry above has to stay at offset 0.
+    include "floppystep.i"

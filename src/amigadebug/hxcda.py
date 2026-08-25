@@ -141,19 +141,21 @@ def directaccess(session, unit, size=CAPTUREBYTES, batch=False):
     floppy = TrackdiskDevice(debugger=amiga, execlib=execlib, ioreqaddr=ioaddr)
     buf = execlib.AllocMem(size, execlib.MEMF_CHIP)
     try:
-        #The seed read is what leaves trackdisk believing it is on track 0, so its error matters: unacknowledged, the next read seeks for real and the head ends up nowhere near where the stepping put it.
-        _seed(session, unit, floppy, buf, size)
-        steprange(session, unit, inward=True)
-        #The snippet owns the wire while it runs, so it starts after the stepping and ends before the cleanup: everything either side is a library call or a CIA poke through the debugger.
-        if not batch:
-            yield _Track(session, floppy, buf, size)
-        else:
-            with _batchtrack(session, ioaddr, buf, size) as track:
+        if batch:
+            #The seed and the stepping happen inside the snippet on this path, where they cost a serial exchange rather than a library call each.
+            with _batchtrack(session, unit, ioaddr, buf, size) as track:
                 yield track
+        else:
+            #The seed read is what leaves trackdisk believing it is on track 0, so its error matters: unacknowledged, the next read seeks for real and the head ends up nowhere near where the stepping put it.
+            _seed(session, unit, floppy, buf, size)
+            steprange(session, unit, inward=True)
+            try:
+                yield _Track(session, floppy, buf, size)
+            finally:
+                #Always, including the failure paths: leaving the head where trackdisk does not think it is makes the next ordinary read return the wrong cylinder silently.
+                steprange(session, unit, inward=False)
+                floppy.motoroff()
     finally:
-        #Always, including the failure paths: leaving the head where trackdisk does not think it is makes the next ordinary read return the wrong cylinder silently.
-        steprange(session, unit, inward=False)
-        floppy.motoroff()
         execlib.FreeMem(buf, size)
         execlib.CloseDevice(ioaddr)
         execlib.deleteiorequest(ioaddr)
@@ -203,17 +205,34 @@ class _XferTrack(_Track):
         self.fxio.sendbuffer(data, verify=verify)
         if (ioerr := self.fxio.rawwrite()):
             raise RuntimeError(f"TD_RAWWRITE to the direct access cylinder failed: io_Error {ioerr}")
+def _xferseed(fxio, tries=3):
+    #The snippet's own seed. Its rawread already clears trackdisk's buffer first, so this is the same clear-then-read the library path makes, and /CHNG is cleared by stepping inside the snippet because the host cannot reach the CIAs while it owns the wire.
+    for attempt in range(tries):
+        if not (ioerr := fxio.rawread()):
+            return
+        if ioerr != fxio.TDERR_DiskChanged:
+            raise RuntimeError(f"TD_RAWREAD of track 0 failed with io_Error {ioerr}, so trackdisk's idea of the head position cannot be trusted")
+        fxio.clearchange()
+    raise RuntimeError(f"trackdisk still reports a disk change after {tries} attempts, so the drive is telling it there is no disk")
 @contextmanager
-def _batchtrack(session, ioaddr, buf, size):
+def _batchtrack(session, unit, ioaddr, buf, size):
     fxio = FloppyXferIO(session.snip)
     try:
+        fxio.setunit(unit)
         fxio.setbuffer(buf)
         fxio.setioreq(ioaddr)
         fxio.setusr(session.snip.amigacrc)
         fxio.setflags(0)
         #Never anything else: a raw offset is the track number, and trackdisk believing it is still on 0 is the whole clamp.
         fxio.settrack(0)
-        yield _XferTrack(fxio, size)
+        fxio.setlength(size)
+        _xferseed(fxio)
+        fxio.stepin()
+        try:
+            yield _XferTrack(fxio, size)
+        finally:
+            fxio.stepout()
+            fxio.motoroff()
     finally:
         fxio.exit()
 def readstatus(session, unit, batch=False):
