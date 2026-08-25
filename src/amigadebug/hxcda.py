@@ -35,8 +35,8 @@ CMDSECTOR = 0
 NOWINDOW = 0xFFFFFFFF
 #One revolution of raw MFM, the same capture size floppyutils uses.
 RAWTRACKBYTES = 0x3200
-#What is actually captured: a sector straddling the end of a one-revolution capture is lost, and a window read wants all eight of them at once. TD_RAWREAD allows about 32K.
-CAPTUREBYTES = RAWTRACKBYTES * 2
+#A capture starts at whatever rotational phase the DMA catches, so one revolution always splits the sector straddling the wrap and can never yield all nine at once. One revolution plus a sector covers every phase; measured 1.0x losing a sector in 2 captures of 6, and nothing lost from 1.1x up. The margin over that is for rotational speed, not coverage.
+CAPTUREBYTES = RAWTRACKBYTES * 5 // 4
 SECTORSIZE = 512
 #The raw MFM word every IBM sync run is made of, an encoding violation so it cannot occur in data.
 SYNCWORD = b"\x44\x89"
