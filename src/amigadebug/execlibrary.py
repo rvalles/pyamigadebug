@@ -251,7 +251,7 @@ class ExecLibrary(Library):
         signalnum = self.libcall(lvo=self.LVOAllocSignal, d0=signalnum, result="d0")
         return signalnum
     def FreeSignal(self, signalnum):
-        self.libcall(lvo=self.LVOAllocSignal, d0=signalnum)
+        self.libcall(lvo=self.LVOFreeSignal, d0=signalnum)
         return
     def FindResident(self, name):
         resident = self.libcall(lvo=self.LVOFindResident, a1=name, result="d0")
