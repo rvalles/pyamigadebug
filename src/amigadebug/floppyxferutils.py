@@ -3,14 +3,15 @@ from .dosutils import DosUtils
 from .floppyxferio import FloppyXferIO
 class FloppyXferUtils(object):
     tracksize = 512*11
-    def __init__(self, snip, unit=0):
+    def __init__(self, snip, unit=0, buffersize=None):
         self.snip = snip
         self.unit = unit
-        self.trackbuffer = self._getbuffer(self.tracksize)
+        self.buffersize = self.tracksize if buffersize is None else buffersize
+        self.trackbuffer = self._getbuffer(self.buffersize)
         print(f"Trackbuffer: {hex(self.trackbuffer)}")
         (self.ioreq, self.msgport) = self._getioreq(unit)
         if not self.ioreq:
-            self.snip.execlib.FreeMem(self.trackbuffer, self.tracksize)
+            self.snip.execlib.FreeMem(self.trackbuffer, self.buffersize)
             raise OSError(f"could not open trackdisk.device unit {unit}")
         self.dosbase = self._inhibit()
         self.fxio = FloppyXferIO(snip) #from here, floppyxfer is running exclusively.
@@ -37,9 +38,9 @@ class FloppyXferUtils(object):
         return dosbase
     def _getbuffer(self, size):
         if self.snip.execlib.version >= 36:
-            bufaddr = self.snip.execlib.AllocMem(self.tracksize, self.snip.execlib.MEMF_PUBLIC)
+            bufaddr = self.snip.execlib.AllocMem(size, self.snip.execlib.MEMF_PUBLIC)
         else:
-            bufaddr = self.snip.execlib.AllocMem(self.tracksize, self.snip.execlib.MEMF_CHIP|self.snip.execlib.MEMF_PUBLIC)
+            bufaddr = self.snip.execlib.AllocMem(size, self.snip.execlib.MEMF_CHIP|self.snip.execlib.MEMF_PUBLIC)
         return bufaddr
     def _getioreq(self, unit):
         msgport = self.snip.execlib.createmsgport()
@@ -66,7 +67,7 @@ class FloppyXferUtils(object):
         if self.dosbase:
             self.dosutil.inhibit(f"DF{self.unit}:", self.doslib.DOSFALSE)
             self.snip.execlib.CloseLibrary(self.dosbase)
-        self.snip.execlib.FreeMem(self.trackbuffer, self.tracksize)
+        self.snip.execlib.FreeMem(self.trackbuffer, self.buffersize)
         return
     def readfloppy(self):
         diskdump = bytearray()
