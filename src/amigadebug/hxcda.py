@@ -229,8 +229,9 @@ class _Track:
         if (ioerr := self.floppy.rawread(self.buf, self.size, 0, 0)):
             raise RuntimeError(f"TD_RAWREAD of the direct access cylinder failed with io_Error {ioerr}")
         return self.session.snip.readmem(self.buf, self.size)
-    def write(self, data):
-        self.session.snip.verifiedwritemem(self.buf, data)
+    def write(self, data, verify=True):
+        #Verifying costs an Amiga-side CRC call, which is a whole libcall and about half the write's time. Worth it for a command whose only confirmation is the device's own counters, redundant for one the following read re-checks.
+        (self.session.snip.verifiedwritemem if verify else self.session.snip.writemem)(self.buf, data)
         self.floppy.clear()
         if (ioerr := self.floppy.rawwrite(self.buf, len(data), 0, 0)):
             raise RuntimeError(f"TD_RAWWRITE to the direct access cylinder failed: io_Error {ioerr}")
@@ -263,7 +264,8 @@ def sendcommand(track, cmd, params=b""):
 def setwindow(track, lba):
     #Unlike a selection, this takes effect inside the write handler, so the window moves and is read again without ever leaving the cylinder.
     #It is not confirmed the way other commands are: the read that follows is the confirmation, since the window is what the sectors it returns come from, and a status read either side would triple the cost of the one command a directory walk sends constantly.
-    track.write(namedsector(CMDSECTOR, commandsector(CMD_SET_LBA, lba.to_bytes(4, "little"))))
+    #Unverified on purpose: windowread checks the status sector's own lbabase against what was asked for, so a write that did not land is caught by the read it was issued for rather than by a CRC beforehand.
+    track.write(namedsector(CMDSECTOR, commandsector(CMD_SET_LBA, lba.to_bytes(4, "little"))), verify=False)
 def windowread(track, base):
     #The status sector rides in the same capture as the data and reports the window it came from, so the command is confirmed by the very read it was issued for.
     setwindow(track, base)
