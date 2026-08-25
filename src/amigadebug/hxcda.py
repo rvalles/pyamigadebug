@@ -1,8 +1,7 @@
 import struct
 import time
 from contextlib import contextmanager
-from .crc import Crc
-from .floppyutils import findsyncbit
+from .floppyutils import IBMSECTORSIZE, IBMSYNCWORD, IBMGAPBYTES, RAWTRACKBYTES, bintomfm, ibmcrc, ibmfindsector
 from .trackdiskdevice import TrackdiskDevice
 #Every floppy control line is on the CIAs and every one is active low. CIA-A PRA's inputs only mean anything for the drive currently selected.
 (CIABPRB, CIAAPRA) = (0xBFD100, 0xBFE001)
@@ -33,16 +32,8 @@ NAMEDMARK = 0x01
 CMDSECTOR = 0
 #The lba_base the firmware reads as "no window", which turns sector 1 into the mounted image's name instead.
 NOWINDOW = 0xFFFFFFFF
-#One revolution of raw MFM, the same capture size floppyutils uses.
-RAWTRACKBYTES = 0x3200
 #A capture starts at whatever rotational phase the DMA catches, so one revolution always splits the sector straddling the wrap and can never yield all nine at once. One revolution plus a sector covers every phase; measured 1.0x losing a sector in 2 captures of 6, and nothing lost from 1.1x up. The margin over that is for rotational speed, not coverage.
 CAPTUREBYTES = RAWTRACKBYTES * 5 // 4
-SECTORSIZE = 512
-#The raw MFM word every IBM sync run is made of, an encoding violation so it cannot occur in data.
-SYNCWORD = b"\x44\x89"
-#Written either side of the sector: enough for the drive's write channel to settle and for the firmware to have the run of words its scan wants before and after.
-GAPBYTES = 64
-ccitt = Crc(model="CRC-16/IBM-3740")
 def _prb(amiga, value):
     amiga.poke8(CIABPRB, value)
 def _idle(unit, motor):
@@ -117,64 +108,15 @@ def probedrive(amiga, unit):
         back += 1
     motoroff(amiga, unit)
     return (back == PROBECYL, back)
-def mfmtobin(word):
-    #MFM interleaves a clock bit before each data bit, so the data is every other bit; this is the usual compaction of them.
-    value = word & 0x5555
-    value = (value | (value >> 1)) & 0x3333
-    value = (value | (value >> 2)) & 0x0F0F
-    return (value | (value >> 4)) & 0x00FF
-def bintomfm(data, previous=0):
-    #The inverse of mfmtobin over a run of bytes, returning (mfm, lastbit). A clock bit is set only between two zero data bits, so the encoding of a byte depends on the bit before it and the run has to be carried across byte boundaries.
-    out = bytearray()
-    for byte in data:
-        word = 0
-        for shift in range(7, -1, -1):
-            bit = (byte >> shift) & 1
-            word = (word << 2) | ((0 if previous or bit else 1) << 1) | bit
-            previous = bit
-        out += word.to_bytes(2, "big")
-    return (bytes(out), previous)
-def namedsector(sector, data, gap=GAPBYTES):
+def namedsector(sector, data, gap=IBMGAPBYTES):
     #The write form the firmware parses at src/image/da.c:431: a sync run, mark 0x01, then the sector number, which is what lets a write name its target instead of having to land on it.
     #The CRC is seeded over the sync bytes and the mark exactly as the firmware seeds it, and covers the data; the firmware checks the whole lot comes out to the residue.
     body = bytes([0xA1] * 3 + [NAMEDMARK, sector]) + bytes(data)
     (lead, previous) = bintomfm(bytes([0x4E] * gap))
-    (encoded, previous) = bintomfm(body[3:] + ccitt.crc(body).to_bytes(2, "big"), previous=1)
+    (encoded, previous) = bintomfm(body[3:] + ibmcrc.crc(body).to_bytes(2, "big"), previous=1)
     #The sync words are written raw: their missing clock bit is the deliberate encoding violation that makes them findable, so they cannot come out of the encoder.
     (tail, previous) = bintomfm(bytes([0x4E] * gap), previous=previous)
-    return lead + SYNCWORD * 3 + encoded + tail
-def _word(track, bit):
-    return int.from_bytes(track[bit // 8:bit // 8 + 3], "big") >> (8 - bit % 8) & 0xFFFF
-def _bytes(track, bit, count):
-    return bytes(mfmtobin(_word(track, bit + 16 * n)) for n in range(count))
-def _sectors(track):
-    #Yields (mark, payload) for every sync run that decodes, leaving the caller to judge the marks. Sync runs are three 0xA1 on this format, but skipping however many there are costs nothing and assumes less.
-    bit = findsyncbit(track, 0)
-    while bit is not None:
-        skipped = bit
-        while skipped + 16 <= len(track) * 8 and mfmtobin(_word(track, skipped)) == 0xA1:
-            skipped += 16
-        marks = (skipped - bit) // 16
-        if marks and skipped + 16 * (4 + SECTORSIZE + 2) <= len(track) * 8:
-            mark = mfmtobin(_word(track, skipped))
-            #The CRC covers the sync bytes and the mark as well, which is why they are rebuilt here rather than skipped.
-            body = bytes([0xA1] * 3) + _bytes(track, skipped, 1 + (SECTORSIZE + 2 if mark == 0xFB else 4 + 2))
-            yield (mark, body)
-        bit = findsyncbit(track, bit + 16)
-def findsector(track, sector):
-    #Returns the 512 data bytes of that sector, or None. The IDAM names the sector and the DAM that follows it carries the data.
-    wanted = None
-    for (mark, body) in _sectors(track):
-        if mark == 0xFE and len(body) >= 10:
-            (cyl, head, sec, size) = body[4:8]
-            if ccitt.crc(body[:8]) == struct.unpack(">H", body[8:10])[0] and cyl == DACYL and sec == sector:
-                wanted = True
-        elif mark == 0xFB and wanted:
-            data = body[4:4 + SECTORSIZE]
-            if ccitt.crc(body[:4 + SECTORSIZE]) == struct.unpack(">H", body[4 + SECTORSIZE:4 + SECTORSIZE + 2])[0]:
-                return data
-            wanted = None
-    return None
+    return lead + IBMSYNCWORD * 3 + encoded + tail
 def parsestatus(data):
     #Field for field the da_status_sector of FlashFloppy's inc/da.h, which is public domain. Little endian, as an ARM wrote it.
     (sig, fwver) = (data[0:8].split(b"\x00")[0], data[8:20].split(b"\x00")[0])
@@ -236,7 +178,7 @@ class _Track:
         if (ioerr := self.floppy.rawwrite(self.buf, len(data), 0, 0)):
             raise RuntimeError(f"TD_RAWWRITE to the direct access cylinder failed: io_Error {ioerr}")
     def status(self):
-        if (data := findsector(self.read(), 0)) is None:
+        if (data := ibmfindsector(self.read(), 0, DACYL)) is None:
             return None
         status = parsestatus(data)
         return status if status["signature"] == DASIG else None
@@ -247,7 +189,7 @@ def commandsector(cmd, params=b""):
     #The da_cmd_sector of inc/da.h: the signature the firmware compares against its own, the command byte, and its parameters from offset 9.
     if len(params) > MAXNAME:
         raise ValueError(f"{len(params)} bytes of parameters, and the firmware reads at most {MAXNAME}")
-    return (DASIG + b"\x00" + bytes([cmd]) + bytes(params)).ljust(SECTORSIZE, b"\x00")
+    return (DASIG + b"\x00" + bytes([cmd]) + bytes(params)).ljust(IBMSECTORSIZE, b"\x00")
 def sendcommand(track, cmd, params=b""):
     #Every command bumps cmd_cnt and sets last_cmd_status, so the device itself says whether it took: a command that was never parsed leaves the count alone, which is what tells a bad write from a rejected one.
     #Both counters are zeroed each time the head arrives on the track, so before and after have to be read within the one visit.
@@ -270,14 +212,14 @@ def windowread(track, base):
     #The status sector rides in the same capture as the data and reports the window it came from, so the command is confirmed by the very read it was issued for.
     setwindow(track, base)
     sectors = track.read()
-    if (data := findsector(sectors, 0)) is None:
+    if (data := ibmfindsector(sectors, 0, DACYL)) is None:
         raise RuntimeError(f"no status sector in the capture, so the window at {base:#x} cannot be trusted")
     if (reported := parsestatus(data)["lbabase"]) != base:
         raise RuntimeError(f"asked for the window at {base:#x} but the device reports {reported:#x}")
     return sectors
 def currentname(track):
     #A window of 0xFFFFFFFF is the firmware's "no window", and it puts the mounted image's name in sector 1.
-    data = findsector(windowread(track, NOWINDOW), 1)
+    data = ibmfindsector(windowread(track, NOWINDOW), 1, DACYL)
     return None if data is None else data.split(b"\x00")[0].decode("ascii", "replace")
 def selectimage(session, unit, cmd, params=b""):
     #Unlike CMD_SET_LBA, a selection is only a dirty flag until FlashFloppy's main loop runs, and that only happens once the floppy layer exits: leaving the cylinder is part of issuing it, not cleanup after it.

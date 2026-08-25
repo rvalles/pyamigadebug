@@ -1,4 +1,5 @@
 import struct
+from .crc import Crc
 SYNCBITS = 32
 SYNCPATTERN = 0x44894489
 SECTORSTRIDEBITS = 8704 #sync-to-sync stride, 1088 bytes
@@ -7,6 +8,14 @@ SECTORSPERTRACK = 11
 SECTORSIGNATURE = 0xFF
 WRAPDRIFTSEARCHBITS = 32 #see decodewrappedsector
 RAWTRACKBYTES = 0x3200 #one revolution per the ADF FAQ
+#The IBM System 34 format the same drive reads, and what FlashFloppy's direct access track is built as. 512-byte sectors, an ID field naming each one and a data field following it, both CRC-16/IBM-3740 with the sync run and mark included in the cover.
+IBMSECTORSIZE = 512
+#The raw MFM word every IBM sync run is made of, an encoding violation so it cannot occur in data.
+IBMSYNCWORD = b"\x44\x89"
+#Written either side of a sector: enough for the drive's write channel to settle and for a scanner to have the run of words it wants before and after.
+IBMGAPBYTES = 64
+(IBMIDMARK, IBMDATAMARK) = (0xFE, 0xFB)
+ibmcrc = Crc(model="CRC-16/IBM-3740")
 def decodeamigamfm(odd, even):
     mask = 0x55555555
     if len(odd) != len(even):
@@ -210,6 +219,55 @@ def parsetrackbuffer(buffer, track, results=None, good=None, pending=None, anoma
             expectedsg -= 1
         bit = findsyncbit(buffer, bit+SECTORSTRIDEBITS)
     return results, good, pending, anomalies
+def mfmtobin(word):
+    #MFM interleaves a clock bit before each data bit, so the data is every other bit; this is the usual compaction of them.
+    value = word & 0x5555
+    value = (value | (value >> 1)) & 0x3333
+    value = (value | (value >> 2)) & 0x0F0F
+    return (value | (value >> 4)) & 0x00FF
+def bintomfm(data, previous=0):
+    #The inverse of mfmtobin over a run of bytes, returning (mfm, lastbit). A clock bit is set only between two zero data bits, so the encoding of a byte depends on the bit before it and the run has to be carried across byte boundaries.
+    out = bytearray()
+    for byte in data:
+        word = 0
+        for shift in range(7, -1, -1):
+            bit = (byte >> shift) & 1
+            word = (word << 2) | ((0 if previous or bit else 1) << 1) | bit
+            previous = bit
+        out += word.to_bytes(2, "big")
+    return (bytes(out), previous)
+def _mfmword(track, bit):
+    return int.from_bytes(track[bit // 8:bit // 8 + 3], "big") >> (8 - bit % 8) & 0xFFFF
+def _mfmbytes(track, bit, count):
+    return bytes(mfmtobin(_mfmword(track, bit + 16 * n)) for n in range(count))
+def ibmsectors(track):
+    #Yields (mark, payload) for every sync run that decodes, leaving the caller to judge the marks. Sync runs are three 0xA1 on this format, but skipping however many there are costs nothing and assumes less.
+    bit = findsyncbit(track, 0)
+    while bit is not None:
+        skipped = bit
+        while skipped + 16 <= len(track) * 8 and mfmtobin(_mfmword(track, skipped)) == 0xA1:
+            skipped += 16
+        marks = (skipped - bit) // 16
+        if marks and skipped + 16 * (4 + IBMSECTORSIZE + 2) <= len(track) * 8:
+            mark = mfmtobin(_mfmword(track, skipped))
+            #The CRC covers the sync bytes and the mark as well, which is why they are rebuilt here rather than skipped.
+            body = bytes([0xA1] * 3) + _mfmbytes(track, skipped, 1 + (IBMSECTORSIZE + 2 if mark == IBMDATAMARK else 4 + 2))
+            yield (mark, body)
+        bit = findsyncbit(track, bit + 16)
+def ibmfindsector(track, sector, cyl):
+    #Returns the 512 data bytes of that sector, or None. The ID field names the sector and the data field that follows it carries it.
+    wanted = None
+    for (mark, body) in ibmsectors(track):
+        if mark == IBMIDMARK and len(body) >= 10:
+            (idcyl, head, sec, size) = body[4:8]
+            if ibmcrc.crc(body[:8]) == struct.unpack(">H", body[8:10])[0] and idcyl == cyl and sec == sector:
+                wanted = True
+        elif mark == IBMDATAMARK and wanted:
+            data = body[4:4 + IBMSECTORSIZE]
+            if ibmcrc.crc(body[:4 + IBMSECTORSIZE]) == struct.unpack(">H", body[4 + IBMSECTORSIZE:4 + IBMSECTORSIZE + 2])[0]:
+                return data
+            wanted = None
+    return None
 class FloppyUtils(object):
     def __init__(self, **kwargs):
         self.amiga = kwargs["debugger"]
