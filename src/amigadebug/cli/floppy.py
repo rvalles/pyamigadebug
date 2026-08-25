@@ -1,4 +1,5 @@
 import struct
+from ..floppyxferio import FloppyXferIO
 from ..floppyutils import FloppyUtils, RAWTRACKBYTES, SECTORSPERTRACK, validatedata
 from ..floppyxferutils import FloppyXferUtils
 from ..trackdiskdevice import TrackdiskDevice
@@ -21,6 +22,7 @@ def register(subparsers):
     rescue.add_argument("destination", help="Local path to write the ADF to.")
     rescue.add_argument("--unit", type=int, default=0, help="trackdisk.device unit number. Defaults to 0.")
     rescue.add_argument("--max-attempts", type=int, default=20, help="Raw reads of a track before giving up on it. Defaults to 20.")
+    rescue.add_argument("--nofloppyxfer", action="store_true", help="Read each raw track through trackdisk.device instead of the resident floppyxfer command loop. Slower, since every attempt costs a library call, but it is a genuinely different path on the Amiga side.")
     rescue.set_defaults(run=runrescue)
     bootblock = sub.add_parser("bootblock", help="Read or write the floppy's 1024-byte bootblock.")
     bootblocksub = bootblock.add_subparsers(dest="bootblockcommand", required=True)
@@ -112,14 +114,17 @@ def runbootblockwrite(args):
     print(f"{'Formatted track 0 and wrote' if args.format else 'Wrote'} {args.image} to unit {args.unit}. Read-back {'matches' if written == bytes(expected) else 'DIFFERS FROM'} what was written.")
     print("Amiga left halted, not resumed.")
     return 0
-def _rescuetracks(floppyutil, floppy, maxattempts):
+def _rescuetracks(floppyutil, floppy, maxattempts, fxio=None):
     diskdump = bytearray()
     badtracks = []
     #One buffer for the whole disk: allocating per read costs two library calls, each about as dear as the transfer.
     bufaddr = floppyutil.rawbuffer()
+    if fxio is not None:
+        fxio.setbuffer(bufaddr)
+        fxio.setusr(floppyutil.snip.amigacrc)
     try:
         for track in range(160):
-            (sectors, attempts, anomalies) = floppyutil.recovertrack(floppy, track, maxattempts=maxattempts, bufaddr=bufaddr)
+            (sectors, attempts, anomalies) = floppyutil.recovertrack(floppy, track, maxattempts=maxattempts, bufaddr=bufaddr, fxio=fxio)
             recovered = {number for (number, sector) in sectors.items() if validatedata(sector)}
             print(f"track {track:3d}: {len(recovered)}/{SECTORSPERTRACK} good sectors, {attempts} attempt(s)")
             if len(recovered) < SECTORSPERTRACK:
@@ -139,7 +144,15 @@ def runrescue(args):
         (floppy, ioaddr, msgport) = _openfloppy(session, args.unit)
         try:
             floppyutil = FloppyUtils(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
-            (diskdump, badtracks) = _rescuetracks(floppyutil, floppy, args.max_attempts)
+            #The snippet owns the wire while it runs, so it is entered and left around the whole disk rather than per track.
+            fxio = None if args.nofloppyxfer else FloppyXferIO(session.snip)
+            try:
+                if fxio is not None:
+                    fxio.setioreq(ioaddr)
+                (diskdump, badtracks) = _rescuetracks(floppyutil, floppy, args.max_attempts, fxio=fxio)
+            finally:
+                if fxio is not None:
+                    fxio.exit()
             floppy.motoroff()
         finally:
             _closefloppy(session, ioaddr, msgport)

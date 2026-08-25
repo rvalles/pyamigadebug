@@ -398,10 +398,17 @@ class FloppyUtils(object):
     def rawbuffer(self, size=RAWTRACKBYTES):
         #On rawops the buffer has to be chip.
         return self.execlib.AllocMem(size, self.execlib.MEMF_CHIP|self.execlib.MEMF_PUBLIC|self.execlib.MEMF_CLEAR)
-    def readrawtrack(self, floppy, track, flags, size=RAWTRACKBYTES, bufaddr=None):
+    def readrawtrack(self, floppy, track, flags, size=RAWTRACKBYTES, bufaddr=None, fxio=None):
         #A track is 11968 (1088*11) + a 696 gap. Pass a larger size, up to TD_RAWREAD's ~32K limit, for multiple revolutions in one DMA transfer.
         #bufaddr lets a caller doing repeated reads own the buffer: AllocMem and FreeMem are a library call each, and one costs about as much as the transfer itself.
         #Reuse needs no MEMF_CLEAR: TD_RAWREAD DMAs the full io_Length, so nothing of the previous read survives to be decoded as an independent sample.
+        #Through the snippet the whole exchange is serial rather than a DoIO and a readmem through the debugger, which is where nearly all of a per-attempt cost goes. The buffer was given to it once at setup, so bufaddr is the caller's business either way.
+        if fxio is not None:
+            fxio.setflags(flags)
+            fxio.settrack(track)
+            fxio.setlength(size)
+            ioerr = fxio.rawread()
+            return fxio.recvbuffer()
         owned = bufaddr is None
         if owned:
             bufaddr = self.rawbuffer(size)
@@ -419,7 +426,7 @@ class FloppyUtils(object):
         print(f"rawwrite ioerr: {ioerr}")
         self.execlib.FreeMem(bufaddr, size)
         return
-    def recovertrack(self, floppy, track, maxattempts=20, debug=False, rawsize=None, bufaddr=None):
+    def recovertrack(self, floppy, track, maxattempts=20, debug=False, rawsize=None, bufaddr=None, fxio=None):
         #Repeated readrawtrack() calls land at different rotational phases, so merging across attempts can complete a track no single read gets clean. Stops early once every sector is CONFIRMED; otherwise returns whatever was assembled after maxattempts, for the caller to inspect via validateheader()/validatedata().
         #`rawsize`, if given, requests a larger, multi-revolution capture -- see parsetrackbuffer's docstring.
         #Returns (results, attemptsused, anomalies); anomalies is always populated regardless of `debug`, which only adds the routine per-candidate trace.
@@ -435,7 +442,7 @@ class FloppyUtils(object):
             for attempt in range(1, maxattempts+1):
                 if debug:
                     print(f"track {track}, attempt {attempt}:")
-                buffer = self.readrawtrack(floppy, track, floppy.IOTDB_WORDSYNC, size=size, bufaddr=bufaddr)
+                buffer = self.readrawtrack(floppy, track, floppy.IOTDB_WORDSYNC, size=size, bufaddr=bufaddr, fxio=fxio)
                 results, good, pending, anomalies = parsetrackbuffer(buffer, track, results, good, pending, anomalies, debug=debug)
                 if len(good) >= SECTORSPERTRACK:
                     return results, attempt, anomalies
