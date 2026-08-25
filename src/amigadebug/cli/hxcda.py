@@ -17,6 +17,7 @@ def register(subparsers):
     for leaf in (identify, status, nop, selectcmd):
         leaf.add_argument("--unit", type=int, default=1, help="trackdisk.device unit. Defaults to 1, where an external Gotek sits; 0 is usually the real internal drive.")
         leaf.add_argument("--force", action="store_true", help=f"Go to cylinder {DACYL} even when the drive looks real. A real drive has nowhere to put its head past about cylinder 80 and grinds against the stop for the rest of the way.")
+        leaf.add_argument("--batch", action="store_true", help="Drive the visit from inside the floppyxfer snippet rather than one library call per operation. Worth it for several operations in one visit and not for one, since entering costs a call of its own.")
         leaf.add_argument("--slow-probe", action="store_true", help=f"Decide by stepping instead: {PROBECYL} cylinders in, then count the steps back out to track 0. Moves a real drive's head against its stop and takes a few hundred round trips, but depends on nothing but STEP and TRK0.")
     return parser
 def _probe(session, args):
@@ -75,7 +76,7 @@ def _mounted(status):
 def runnop(args):
     session = _open(args)
     try:
-        with directaccess(session, args.unit) as track:
+        with directaccess(session, args.unit, batch=args.batch) as track:
             status = sendcommand(track, CMD_NOP)
         print(f"unit {args.unit}: the device parsed and counted the command. Now at {_mounted(status)}.")
     finally:
@@ -89,9 +90,9 @@ def runselect(args):
     session = _open(args)
     try:
         if args.name is not None:
-            (asked, status) = (repr(args.name), selectimage(session, args.unit, CMD_SELECT_NAME, args.name.encode() + b"\x00"))
+            (asked, status) = (repr(args.name), selectimage(session, args.unit, CMD_SELECT_NAME, args.name.encode() + b"\x00", batch=args.batch))
         else:
-            (asked, status) = (f"slot {args.index}", selectimage(session, args.unit, CMD_SELECT_IMAGE, args.index.to_bytes(2, "little")))
+            (asked, status) = (f"slot {args.index}", selectimage(session, args.unit, CMD_SELECT_IMAGE, args.index.to_bytes(2, "little"), batch=args.batch))
         print(f"unit {args.unit}: asked for {asked}, and the device now reports {status['name']!r} at {_mounted(status)}.")
         _confirm(args.name, status)
     finally:
@@ -108,7 +109,7 @@ def _open(args):
 def runstatus(args):
     session = _open(args)
     try:
-        code = _report(readstatus(session, args.unit))
+        code = _report(readstatus(session, args.unit, batch=args.batch))
     finally:
         session.close()
     print("Amiga left halted, not resumed.")

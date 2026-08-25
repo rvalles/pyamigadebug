@@ -1,6 +1,7 @@
 import struct
 import time
 from contextlib import contextmanager
+from .floppyxferio import FloppyXferIO
 from .floppyutils import IBMSECTORSIZE, IBMSYNCWORD, IBMGAPBYTES, RAWTRACKBYTES, bintomfm, ibmcrc, ibmfindsector
 from .trackdiskdevice import TrackdiskDevice
 #Every floppy control line is on the CIAs and every one is active low. CIA-A PRA's inputs only mean anything for the drive currently selected.
@@ -128,7 +129,7 @@ def parsestatus(data):
             "keys": keys, "sdstatus": sdstatus, "sdwriteprotect": sdwp, "sdpresent": sdcd,
             "sectors": nrsec, "index": index}
 @contextmanager
-def directaccess(session, unit, size=CAPTUREBYTES):
+def directaccess(session, unit, size=CAPTUREBYTES, batch=False):
     #trackdisk only steps when the asked-for track differs from the one it thinks it is on, so seeding that and then moving the head underneath makes it DMA whatever is really there. Measured 2026-08-23.
     (amiga, execlib) = (session.amiga, session.execlib)
     msgport = execlib.createmsgport()
@@ -143,7 +144,12 @@ def directaccess(session, unit, size=CAPTUREBYTES):
         #The seed read is what leaves trackdisk believing it is on track 0, so its error matters: unacknowledged, the next read seeks for real and the head ends up nowhere near where the stepping put it.
         _seed(session, unit, floppy, buf, size)
         steprange(session, unit, inward=True)
-        yield _Track(session, floppy, buf, size)
+        #The snippet owns the wire while it runs, so it starts after the stepping and ends before the cleanup: everything either side is a library call or a CIA poke through the debugger.
+        if not batch:
+            yield _Track(session, floppy, buf, size)
+        else:
+            with _batchtrack(session, ioaddr, buf, size) as track:
+                yield track
     finally:
         #Always, including the failure paths: leaving the head where trackdisk does not think it is makes the next ordinary read return the wrong cylinder silently.
         steprange(session, unit, inward=False)
@@ -182,8 +188,36 @@ class _Track:
             return None
         status = parsestatus(data)
         return status if status["signature"] == DASIG else None
-def readstatus(session, unit):
-    with directaccess(session, unit) as track:
+class _XferTrack(_Track):
+    #The same three operations driven from inside the floppyxfer snippet, where each is a serial exchange rather than a DoIO through the debugger. Measured 2026-08-25: a window costs libcall overhead, not disk or wire.
+    def __init__(self, fxio, size):
+        (self.fxio, self.size) = (fxio, size)
+    def read(self):
+        #The snippet's d6 is at once io_Length, the count it blasts back and the length it CRCs, so a stale one from the last write returns a capture too short to hold a status sector.
+        self.fxio.setlength(self.size)
+        if (ioerr := self.fxio.rawread()):
+            raise RuntimeError(f"TD_RAWREAD of the direct access cylinder failed with io_Error {ioerr}")
+        return self.fxio.recvbuffer()
+    def write(self, data, verify=True):
+        self.fxio.setlength(len(data))
+        self.fxio.sendbuffer(data, verify=verify)
+        if (ioerr := self.fxio.rawwrite()):
+            raise RuntimeError(f"TD_RAWWRITE to the direct access cylinder failed: io_Error {ioerr}")
+@contextmanager
+def _batchtrack(session, ioaddr, buf, size):
+    fxio = FloppyXferIO(session.snip)
+    try:
+        fxio.setbuffer(buf)
+        fxio.setioreq(ioaddr)
+        fxio.setusr(session.snip.amigacrc)
+        fxio.setflags(0)
+        #Never anything else: a raw offset is the track number, and trackdisk believing it is still on 0 is the whole clamp.
+        fxio.settrack(0)
+        yield _XferTrack(fxio, size)
+    finally:
+        fxio.exit()
+def readstatus(session, unit, batch=False):
+    with directaccess(session, unit, batch=batch) as track:
         return track.status()
 def commandsector(cmd, params=b""):
     #The da_cmd_sector of inc/da.h: the signature the firmware compares against its own, the command byte, and its parameters from offset 9.
@@ -221,15 +255,15 @@ def currentname(track):
     #A window of 0xFFFFFFFF is the firmware's "no window", and it puts the mounted image's name in sector 1.
     data = ibmfindsector(windowread(track, NOWINDOW), 1, DACYL)
     return None if data is None else data.split(b"\x00")[0].decode("ascii", "replace")
-def selectimage(session, unit, cmd, params=b""):
+def selectimage(session, unit, cmd, params=b"", batch=False):
     #Unlike CMD_SET_LBA, a selection is only a dirty flag until FlashFloppy's main loop runs, and that only happens once the floppy layer exits: leaving the cylinder is part of issuing it, not cleanup after it.
-    with directaccess(session, unit) as track:
+    with directaccess(session, unit, batch=batch) as track:
         sendcommand(track, cmd, params)
     #The change can land in the middle of the confirming visit, so it is given time to arrive first, and a visit that catches it anyway is simply made again: the next one re-seeds trackdisk and re-steps the head.
     for attempt in range(SELECTTRIES):
         time.sleep(SETTLE)
         try:
-            with directaccess(session, unit) as track:
+            with directaccess(session, unit, batch=batch) as track:
                 if (status := track.status()) is None:
                     raise RuntimeError("nothing answered on the direct access cylinder")
                 #The name, because a selection that matched nothing still leaves a valid index behind and would otherwise look like it took.
