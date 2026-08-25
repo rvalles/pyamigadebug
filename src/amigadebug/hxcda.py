@@ -131,6 +131,11 @@ def parsestatus(data):
 @contextmanager
 def directaccess(session, unit, size=CAPTUREBYTES, batch=False):
     #trackdisk only steps when the asked-for track differs from the one it thinks it is on, so seeding that and then moving the head underneath makes it DMA whatever is really there. Measured 2026-08-23.
+    if batch:
+        #The snippet owns the whole visit, so none of the plumbing below runs.
+        with _xfervisit(session, unit, size) as track:
+            yield track
+        return
     (amiga, execlib) = (session.amiga, session.execlib)
     msgport = execlib.createmsgport()
     ioaddr = execlib.createiorequest(msgport)
@@ -141,20 +146,15 @@ def directaccess(session, unit, size=CAPTUREBYTES, batch=False):
     floppy = TrackdiskDevice(debugger=amiga, execlib=execlib, ioreqaddr=ioaddr)
     buf = execlib.AllocMem(size, execlib.MEMF_CHIP)
     try:
-        if batch:
-            #The seed and the stepping happen inside the snippet on this path, where they cost a serial exchange rather than a library call each.
-            with _batchtrack(session, unit, ioaddr, buf, size) as track:
-                yield track
-        else:
-            #The seed read is what leaves trackdisk believing it is on track 0, so its error matters: unacknowledged, the next read seeks for real and the head ends up nowhere near where the stepping put it.
-            _seed(session, unit, floppy, buf, size)
-            steprange(session, unit, inward=True)
-            try:
-                yield _Track(session, floppy, buf, size)
-            finally:
-                #Always, including the failure paths: leaving the head where trackdisk does not think it is makes the next ordinary read return the wrong cylinder silently.
-                steprange(session, unit, inward=False)
-                floppy.motoroff()
+        #The seed read is what leaves trackdisk believing it is on track 0, so its error matters: unacknowledged, the next read seeks for real and the head ends up nowhere near where the stepping put it.
+        _seed(session, unit, floppy, buf, size)
+        steprange(session, unit, inward=True)
+        try:
+            yield _Track(session, floppy, buf, size)
+        finally:
+            #Always, including the failure paths: leaving the head where trackdisk does not think it is makes the next ordinary read return the wrong cylinder silently.
+            steprange(session, unit, inward=False)
+            floppy.motoroff()
     finally:
         execlib.FreeMem(buf, size)
         execlib.CloseDevice(ioaddr)
@@ -215,24 +215,34 @@ def _xferseed(fxio, tries=3):
         fxio.clearchange()
     raise RuntimeError(f"trackdisk still reports a disk change after {tries} attempts, so the drive is telling it there is no disk")
 @contextmanager
-def _batchtrack(session, unit, ioaddr, buf, size):
+def _xfervisit(session, unit, size):
+    #Port, io request, buffer, seed and stepping all happen inside the snippet, a serial exchange each rather than a library call.
     fxio = FloppyXferIO(session.snip)
     try:
         fxio.setunit(unit)
-        fxio.setbuffer(buf)
-        fxio.setioreq(ioaddr)
-        fxio.setusr(session.snip.amigacrc)
-        fxio.setflags(0)
-        #Never anything else: a raw offset is the track number, and trackdisk believing it is still on 0 is the whole clamp.
-        fxio.settrack(0)
-        fxio.setlength(size)
-        _xferseed(fxio)
-        fxio.stepin()
+        if (err := fxio.opendev()):
+            raise RuntimeError(fxio.openerror(err, unit))
         try:
-            yield _XferTrack(fxio, size)
+            #setbuffer and setioreq have nothing to say here: the snippet holds both itself.
+            if not fxio.allocbuf(size):
+                raise BufferError(f"no {size} bytes of chip memory for the direct access capture")
+            try:
+                fxio.setusr(session.snip.amigacrc)
+                fxio.setflags(0)
+                #Never anything else: a raw offset is the track number, and trackdisk believing it is still on 0 is the whole clamp.
+                fxio.settrack(0)
+                fxio.setlength(size)
+                _xferseed(fxio)
+                fxio.stepin()
+                try:
+                    yield _XferTrack(fxio, size)
+                finally:
+                    fxio.stepout()
+                    fxio.motoroff()
+            finally:
+                fxio.freebuf(size)
         finally:
-            fxio.stepout()
-            fxio.motoroff()
+            fxio.closedev()
     finally:
         fxio.exit()
 def readstatus(session, unit, batch=False):

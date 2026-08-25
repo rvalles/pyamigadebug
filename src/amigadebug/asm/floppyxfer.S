@@ -8,6 +8,10 @@ FX_SETUSR equ $05
 FX_SETFLAGS equ $06
 FX_SETUNIT equ $07
 FX_PROTOCOL equ $0f
+FX_ALLOCBUF equ $10
+FX_FREEBUF equ $11
+FX_OPENDEV equ $12
+FX_CLOSEDEV equ $13
 FX_STEPIN equ $14
 FX_STEPOUT equ $15
 FX_CLEARCHANGE equ $16
@@ -27,6 +31,35 @@ TD_MOTOR equ 9
 TD_FORMAT equ 11
 TD_RAWREAD equ 16
 TD_RAWWRITE equ 17
+_LVOAllocMem equ -198
+_LVOFreeMem equ -210
+_LVOAllocSignal equ -330
+_LVOFreeSignal equ -336
+_LVOOpenDevice equ -444
+_LVOCloseDevice equ -450
+;Hand-built rather than CreateMsgPort, which is V36 and up. A DoIO reply port is private, so it is never AddPort()ed.
+ThisTask equ 276
+ln_Type equ 8
+mp_SigBit equ 15
+mp_SigTask equ 16
+mp_MsgList equ 20
+mp_sizeof equ 34
+mn_ReplyPort equ 14
+mn_Length equ 18
+lh_Tail equ 4
+lh_TailPred equ 8
+lh_Type equ 12
+NT_MSGPORT equ 4
+NT_MESSAGE equ 5
+MEMF_PUBLIC equ 1
+MEMF_CHIP equ 2
+MEMF_CLEAR equ $10000
+IOSTD_SIZE equ $30
+;Which stage of the open failed. Bit 16 keeps a device error clear of these.
+FXOPEN_NOPORT equ 1
+FXOPEN_NOSIGNAL equ 2
+FXOPEN_NOIOREQ equ 3
+FXOPEN_DEVERR equ $10000
 io_Command equ $1c
 io_Flags equ $1e
 io_Error equ $1f
@@ -36,13 +69,13 @@ io_Offset equ $2c
 _LVODoIO equ -456
 TRACKSIZE equ 5632
 ;Bumped whenever a command is added. FX_PROTOCOL is what tells a stale floppyxfer.o apart from a working one: an unknown command answers '!', $21, so anything but this value means the object was not rebuilt.
-FXPROTOCOL equ 1
+FXPROTOCOL equ 2
 ;The direct access cylinder, and the rate trackdisk itself steps at, well clear of the 1ms FlashFloppy takes to latch one.
 STEPCOUNT equ 255
 STEPLINES equ 48
 ;params: d0w SERPER, d0hw original SERPER.
 floppyxfer:
-    movem.l a2-a6/d2-d6,-(sp)
+    movem.l a2-a6/d2-d7,-(sp)
     move.l $4,a6 ;execbase
     moveq #0,d4 ;io_Flags, until FX_SETFLAGS says otherwise
     moveq #0,d2 ;trackdisk unit, until FX_SETUNIT says otherwise
@@ -110,6 +143,7 @@ recvlong: ;a2 SERDATR, returns read long at d0
 ;d5 track
 ;d4 io_Flags, raw ops only
 ;d2 trackdisk unit
+;d3 reply port, zero when none
 mainloop:
     move.b #$3f,d0 ;'?'
     bsr sendbyte
@@ -134,6 +168,14 @@ mainloop:
     beq cmdsetunit
     cmp.b #FX_PROTOCOL,d0
     beq cmdprotocol
+    cmp.b #FX_ALLOCBUF,d0
+    beq cmdallocbuf
+    cmp.b #FX_FREEBUF,d0
+    beq cmdfreebuf
+    cmp.b #FX_OPENDEV,d0
+    beq cmdopendev
+    cmp.b #FX_CLOSEDEV,d0
+    beq cmdclosedev
     cmp.b #FX_STEPIN,d0
     beq cmdstepin
     cmp.b #FX_STEPOUT,d0
@@ -170,7 +212,7 @@ cmdexit:
     btst #14,(a2) ;SERDATR RBF
     beq .waitforserialend
     move.w #$0800,132(a2) ;INTREQ RBF clear
-    movem.l (sp)+,a2-a6/d2-d6
+    movem.l (sp)+,a2-a6/d2-d7
     rts
 cmdsetbuffer:
     bsr recvlong
@@ -204,27 +246,131 @@ cmdprotocol:
     moveq #FXPROTOCOL,d0
     bsr sendbyte
     bra mainloop
+cmdallocbuf:
+    bsr recvlong
+    move.l #MEMF_CHIP|MEMF_PUBLIC,d1 ;trackdisk DMAs a raw read straight into this
+    jsr _LVOAllocMem(a6)
+    move.l d0,a3
+    bsr sendlong ;the address, or zero
+    bra mainloop
+cmdfreebuf:
+    bsr recvlong ;the size, which the host knows and d6 does not keep
+    move.l a3,a1
+    jsr _LVOFreeMem(a6)
+    sub.l a3,a3
+    bra mainloop
+cmdopendev:
+;A failure gives back everything it took, so FX_CLOSEDEV only ever follows a success and needs no guards.
+    moveq #mp_sizeof,d0
+    move.l #MEMF_CLEAR|MEMF_PUBLIC,d1
+    jsr _LVOAllocMem(a6)
+    move.l d0,d3
+    beq.b .noport
+    moveq #-1,d0
+    jsr _LVOAllocSignal(a6)
+    cmp.b #-1,d0
+    beq.b .nosignal
+    move.l d3,a1
+    move.b #NT_MSGPORT,ln_Type(a1)
+    move.b d0,mp_SigBit(a1)
+    move.l ThisTask(a6),mp_SigTask(a1) ;mp_Flags wants PA_SIGNAL, which is zero and MEMF_CLEAR already left there
+    lea.l mp_MsgList(a1),a0
+    move.b #NT_MESSAGE,lh_Type(a0)
+    move.l a0,d0
+    addq.l #lh_Tail,d0
+    move.l d0,(a0)
+    move.l a0,lh_TailPred(a0)
+    moveq #IOSTD_SIZE,d0
+    move.l #MEMF_CLEAR|MEMF_PUBLIC,d1
+    jsr _LVOAllocMem(a6)
+    tst.l d0
+    beq.b .noioreq
+    move.l d0,a4
+    move.b #NT_MESSAGE,ln_Type(a4)
+    move.w #IOSTD_SIZE,mn_Length(a4)
+    move.l d3,mn_ReplyPort(a4)
+    lea.l trackdiskname(pc),a0
+    move.l d2,d0
+    move.l a4,a1
+    moveq #0,d1
+    jsr _LVOOpenDevice(a6)
+    and.l #$ff,d0 ;IOERR_OPENFAIL would otherwise sign extend over the stage codes
+    bne.b .noopen
+    bsr sendlong
+    bra mainloop
+.noopen
+    move.l d0,d7
+    move.l a4,a1
+    moveq #IOSTD_SIZE,d0
+    jsr _LVOFreeMem(a6)
+    or.l #FXOPEN_DEVERR,d7
+    bra.b .freesignal
+.noioreq
+    moveq #FXOPEN_NOIOREQ,d7
+.freesignal
+    move.l d3,a1
+    moveq #0,d0
+    move.b mp_SigBit(a1),d0
+    jsr _LVOFreeSignal(a6)
+    bra.b .freeport
+.nosignal
+    moveq #FXOPEN_NOSIGNAL,d7
+.freeport
+    move.l d3,a1
+    moveq #mp_sizeof,d0
+    jsr _LVOFreeMem(a6)
+    sub.l a4,a4
+    moveq #0,d3
+    move.l d7,d0
+    bsr sendlong
+    bra mainloop
+.noport
+    moveq #FXOPEN_NOPORT,d0
+    bsr sendlong
+    bra mainloop
+cmdclosedev:
+    move.l a4,a1
+    jsr _LVOCloseDevice(a6)
+    move.l a4,a1
+    moveq #IOSTD_SIZE,d0
+    jsr _LVOFreeMem(a6)
+    move.l d3,a1
+    moveq #0,d0
+    move.b mp_SigBit(a1),d0
+    jsr _LVOFreeSignal(a6)
+    move.l d3,a1
+    moveq #mp_sizeof,d0
+    jsr _LVOFreeMem(a6)
+    sub.l a4,a4
+    moveq #0,d3
+    moveq #0,d0
+    bsr sendbyte
+    bra mainloop
+trackdiskname:
+    dc.b "trackdisk.device",0
+    even
 cmdstepin:
-    moveq #1,d7
+    moveq #1,d0
     bra.b dostep
 cmdstepout:
-    moveq #0,d7
+    moveq #0,d0
 dostep:
-;floppystep wants the unit in d0 and the direction in d2, which is where the unit lives here.
-    move.l d2,-(sp)
-    move.l d2,d0
-    move.l d7,d2
+;floppystep wants unit in d0, direction in d2, step rate in d3, and the last two are our unit and our reply port.
+    movem.l d2/d3,-(sp)
+    exg d0,d2
     move.l #STEPCOUNT,d1
     moveq #STEPLINES,d3
     bsr floppystep
-    move.l (sp)+,d2
+    movem.l (sp)+,d2/d3
     moveq #0,d0
-    bsr sendbyte ;an ack that the command was recognised, since stepping cannot fail and a silent no-op would read as success against a stale object
+    bsr sendbyte ;acks that the command was recognised: stepping cannot fail, but a stale object would silently not step
     bra mainloop
 cmdclearchange:
+    move.l d3,-(sp) ;the step rate goes in d3, over the reply port
     move.l d2,d0
     moveq #STEPLINES,d3
     bsr clearchange
+    move.l (sp)+,d3
     moveq #0,d0
     bsr sendbyte
     bra mainloop

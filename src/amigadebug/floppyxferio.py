@@ -12,6 +12,10 @@ class FloppyXferIO(object):
     FX_SETFLAGS = 0x06
     FX_SETUNIT = 0x07
     FX_PROTOCOL = 0x0f
+    FX_ALLOCBUF = 0x10
+    FX_FREEBUF = 0x11
+    FX_OPENDEV = 0x12
+    FX_CLOSEDEV = 0x13
     FX_STEPIN = 0x14
     FX_STEPOUT = 0x15
     FX_CLEARCHANGE = 0x16
@@ -46,7 +50,10 @@ class FloppyXferIO(object):
     #Long enough for a byte written at the snippet's rate to have left the server before the port is reconfigured. An rfc2217 flush only reaches the network, and a rate change is a negotiated round trip, so the scale here is the link's latency rather than the byte's own 20us.
     EXITSETTLE = 0.25
     #What FX_PROTOCOL must answer. The snippet object is gitignored package data, so a .S edited without a make is the likely mismatch, and an unknown command answers '!' rather than nothing.
-    PROTOCOL = 1
+    PROTOCOL = 2
+    #Which stage of an open failed. Bit 16 marks a device error so it cannot be read as one of these.
+    FXOPEN = {1: "no memory for the reply port", 2: "no signal bit free", 3: "no memory for the io request"}
+    FXOPEN_DEVERR = 0x10000
     UNKNOWNCOMMAND = 0x21
     def __init__(self, snip):
         self.snip = snip
@@ -200,6 +207,30 @@ class FloppyXferIO(object):
         return self._doio(self.FX_TRACKSEEK, "seek")
     def setunit(self, unit):
         self._setlong(self.FX_SETUNIT, unit)
+        return
+    def allocbuf(self, size):
+        #Chip, because trackdisk DMAs a raw read straight into it. Answers the address, or zero.
+        self.serial.write(struct.pack(">B", self.FX_ALLOCBUF))
+        self.serial.flush()
+        self.sendlong(size)
+        addr = struct.unpack(">I", self.amiga._read(4, "allocbuf result", self.IOTIMEOUT, "floppyxfer"))[0]
+        self.sync()
+        return addr
+    def freebuf(self, size):
+        self._setlong(self.FX_FREEBUF, size)
+        return
+    def opendev(self):
+        self.serial.write(struct.pack(">B", self.FX_OPENDEV))
+        self.serial.flush()
+        err = struct.unpack(">I", self.amiga._read(4, "opendev result", self.IOTIMEOUT, "floppyxfer"))[0]
+        self.sync()
+        return err
+    def openerror(self, err, unit):
+        if err & self.FXOPEN_DEVERR:
+            return f"OpenDevice trackdisk.device unit {unit} failed inside the snippet with io_Error {err & 0xFF}"
+        return f"the snippet could not open trackdisk.device unit {unit}: {self.FXOPEN.get(err, err)}"
+    def closedev(self):
+        self._acked(self.FX_CLOSEDEV, "closedev")
         return
     def protocol(self):
         #A command that answers nothing cannot be told from one the snippet does not know, since sync() reads past the '!' looking for the prompt. This one answers, so it settles the question for every command at once.
