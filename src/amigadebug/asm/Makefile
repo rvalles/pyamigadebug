@@ -47,7 +47,7 @@ checknmi: checknmi.S stublayout.i
 nmistatus: nmistatus.S stublayout.i
 	@echo "* assembling nmistatus (cli tool to print the level-7 vector and which debugger NMI entry it holds)..."
 	$(as) $(hunkflags) $< -o $@
-floppystep.o: floppystep.S
+floppystep.o: floppystep.S floppystep.i
 	@echo "* assembling floppystep (snippet to step a drive's head, for reaching a Gotek's direct access cylinder)..."
 	$(as) $(asflags) $< -o $@
 orange.o: orange.S
@@ -116,7 +116,7 @@ bootblock_warmdos.dd: bootblock_warmdos.o
 bootblock_noboot.dd: bootblock_noboot.S
 	@echo "* assembling bootblock that AmigaOS won't recognize as bootable..."
 	$(as) $(asflags) $< -o $@
-floppyxfer.o: floppyxfer.S
+floppyxfer.o: floppyxfer.S floppystep.i
 	@echo "* assembling floppy xfer..."
 	$(as) $(asflags) $< -o $@
 flashid.o: flashid.S
