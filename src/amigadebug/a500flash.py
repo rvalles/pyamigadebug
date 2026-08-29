@@ -153,13 +153,6 @@ class A500Flash(object):
         if declared != len(data):
             return f"header {header:08x} declares {declared//1024} KB but the image is {len(data)//1024} KB"
         return None
-    def _cmd(self, window, chipaddr, data):
-        self.amiga.poke16(window + chipaddr * 2, data)
-        return
-    def _unlock(self, window):
-        self._cmd(window, self.UNLOCK1, self.CMD_UNLOCK1)
-        self._cmd(window, self.UNLOCK2, self.CMD_UNLOCK2)
-        return
     def reset(self, window):
         self.amiga.poke16(window, self.CMD_RESET)
         return
@@ -192,7 +185,7 @@ class A500Flash(object):
         #The six command cycles run from a snippet: as host poke16 traffic they land milliseconds apart.
         #On a 68030 accelerator that made every sector above a window's low 128K silently refuse to erase.
         #Polling stays host side, since reads were never the problem.
-        self.amiga.callargs(addr=self.flasherase, a0=window, a1=cpuaddr, d2=delay)
+        self.amiga.callargs(addr=self.flasherase, a0=window, a1=cpuaddr, d2=delay, d3=self.CMD_ERASESECTOR)
         self._pollerase(window, cpuaddr, self.SECTORERASETIMEOUT)
         return
     def erasebank(self, bank, delay=0):
@@ -201,16 +194,14 @@ class A500Flash(object):
             self.erasesector(offset, delay=delay)
             print(f"erased chip words {offset:05x}-{offset+size-1:05x} ({size*2//1024} KB) in {time.monotonic()-start:.1f}s")
         return
-    def erasechip(self):
+    def erasechip(self, delay=0):
         #The board's write protect stops the CPU reaching bank0, not the chip's own device-wide erase, which in Mode II would wipe an unrewritable kickstart.
         self._checkaddressable()
         if self.mode == 2:
             raise ValueError("Chip erase wipes bank0 too, and bank0 cannot be reprogrammed in Mode II. Erase bank1 by sector, or switch to Mode I.")
         window = self.window(0)
-        self._unlock(window)
-        self._cmd(window, self.UNLOCK1, self.CMD_ERASE)
-        self._unlock(window)
-        self._cmd(window, self.UNLOCK1, self.CMD_ERASECHIP)
+        #Chip erase carries word $555 in the last cycle where sector erase carries the sector.
+        self.amiga.callargs(addr=self.flasherase, a0=window, a1=window + self.UNLOCK1 * 2, d2=delay, d3=self.CMD_ERASECHIP)
         self._pollerase(window, window, self.CHIPERASETIMEOUT)
         return
     def blockfor(self, size):
