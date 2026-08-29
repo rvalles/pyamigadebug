@@ -116,6 +116,12 @@ def _closeflash(session, cached):
     return
 def _blank(session):
     return session.snip.keysum(b"\xff" * BANKSIZE)
+def _verifyblank(session, flash, targets):
+    #An unerased word whose top bit is set reads DQ7 exactly like a finished erase, so polling cannot tell that from a command the device never saw. The readback can.
+    for (chipoffset, words, what) in targets:
+        if flash.crc(chipoffset, words) != session.snip.keysum(b"\xff" * (words * 2)):
+            raise SystemExit(f"{what} still reads back non-blank: the erase did not take, though the device reported it finished.")
+    return
 def _bankcrcs(session, flash):
     blank = _blank(session)
     for bank in range(len(A500Flash.BANKS)):
@@ -212,8 +218,9 @@ def runerase(args):
     try:
         if args.all:
             print("Erasing the whole device...")
-            flash.erasechip()
+            flash.erasechip(delay=args.delay)
             print("Chip erased.")
+            verify = [(bank * A500Flash.BANKWORDS, A500Flash.BANKWORDS, f"bank{bank}") for bank in range(len(A500Flash.BANKS))]
         elif args.sector is not None:
             allsectors = flash.sectors()
             if not 0 <= args.sector < len(allsectors):
@@ -221,10 +228,13 @@ def runerase(args):
             (offset, size) = allsectors[args.sector]
             print(f"Erasing SA{args.sector}: chip words {offset:05x}-{offset+size-1:05x} ({size*2//1024} KB)...")
             flash.erasesector(offset, delay=args.delay)
+            verify = [(offset, size, f"SA{args.sector}")]
         else:
             print(f"Erasing bank{args.bank}...")
             flash.erasebank(args.bank, delay=args.delay)
+            verify = [(args.bank * A500Flash.BANKWORDS, A500Flash.BANKWORDS, f"bank{args.bank}")]
         _bankcrcs(session, flash)
+        _verifyblank(session, flash, verify)
     finally:
         _closeflash(session, cached)
     return 0
