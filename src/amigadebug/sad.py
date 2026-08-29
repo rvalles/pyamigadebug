@@ -174,12 +174,9 @@ class SAD(AmigaDebugger):
         return buf
     def nop(self):
         self._flush()
-        #V39 discards a command byte of zero before it walks the table, so there is nothing to read back there.
-        if self.sadbug:
-            self.serial.write(b'\xAF' + self.sadcmd['NOP'])
-            self.serial.flush()
-            return
-        self._cmd('NOP')
+        #Measured on 40.63, 2026-08-16: nothing acknowledges a NOP on either generation, so there is never a reply to read.
+        self.serial.write(b'\xAF' + self.sadcmd['NOP'])
+        self.serial.flush()
         return
     def _resume(self):
         self._flush()
