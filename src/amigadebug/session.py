@@ -31,19 +31,48 @@ class Session(object):
         self.wantsnippets = snippets
         self.execlib = None
         self.snip = None
+        #The loop is entered before the snippets are built, so self.snip cannot stand in for it.
+        self.indebugloop = False
         self.calltask = None
         self.victimtask = None
         self.victimsigwait = None
         #serial_for_url so a device path and an rfc2217:// or socket:// URL are both accepted; exclusive is ignored by the URL backends rather than rejected.
         self.serial = serial.serial_for_url(port, baudrate=9600, timeout=None, exclusive=True)
         self.amiga = self._sync(synctimeout)
-        if self.wantexeclib:
-            self.execlib = ExecLibrary(self.amiga)
-            #Asked of the CPU rather than assumed, since #39 and #40 were both this assumption made statically: an accelerated machine has RAM well above 24 bits and its frames are honest.
-            self.amiga.maxpc = 0xFFFFFF if self.execlib.cputype() in ("68000", "68010") else None
-            self._startcalltask()
-        if self.wantsnippets:
-            self._startsnippets()
+        #Nothing below has an owner until __init__ returns: a caller that never receives the object cannot close() it.
+        try:
+            if self.wantexeclib:
+                self.execlib = ExecLibrary(self.amiga)
+                #Asked of the CPU rather than assumed, since #39 and #40 were both this assumption made statically: an accelerated machine has RAM well above 24 bits and its frames are honest.
+                self.amiga.maxpc = 0xFFFFFF if self.execlib.cputype() in ("68000", "68010") else None
+                self._startcalltask()
+            if self.wantsnippets:
+                self._startsnippets()
+        except BaseException:
+            self._unwind()
+            raise
+        return
+    def _unwind(self):
+        #Each step guarded so one failure hides neither the rest nor the exception on its way out.
+        for step in (self._unwinddebugloop, self._unwindcalltask, self._unwindenable, self.serial.close):
+            try:
+                step()
+            except Exception as error:
+                print(f"NOTE: session setup failed and so did part of undoing it: {error}")
+        return
+    def _unwinddebugloop(self):
+        if self.execlib and self.amiga.debugger == "SAD" and self.indebugloop:
+            self.execlib.exitdebugloop()
+            self.indebugloop = False
+        return
+    def _unwindcalltask(self):
+        if self.calltask:
+            self.execlib.releasecalltask(self.calltask, self.victimtask, self.victimsigwait)
+            (self.calltask, self.victimtask, self.victimsigwait) = (None, None, None)
+        return
+    def _unwindenable(self):
+        if self.execlib:
+            self.execlib.sessionenable()
         return
     def _sync(self, synctimeout):
         if synctimeout is None:
@@ -75,6 +104,7 @@ class Session(object):
         self.execlib.sessiondisable()
         if self.amiga.debugger == "SAD":
             self.execlib.enterdebugloop()
+            self.indebugloop = True
         pal = self.execlib.is_pal()
         serper = self.serper if self.rate is None else serperforrate(self.rate, pal)
         readserper = serper if self.readserper is None else self.readserper
@@ -110,9 +140,10 @@ class Session(object):
         if self.execlib:
             #Never conditional on the snippets, since execlib tracks the Disable itself and is a no-op when there was none: one left standing stops the machine running even when it is told to, so DOS never finishes and a floppy write leaves the motor spinning.
             self.execlib.sessionenable()
-        if self.snip and self.amiga.debugger == "SAD":
+        if self.indebugloop:
             #Restores the entry context wholesale, so it must come after the partial register restore above rather than before it.
             self.execlib.exitdebugloop()
+            self.indebugloop = False
         #Always, even when the machine is left halted: ThisTask must name the interrupted task again before anything dispatches it.
         if self.calltask:
             self.execlib.releasecalltask(self.calltask, self.victimtask, self.victimsigwait)
