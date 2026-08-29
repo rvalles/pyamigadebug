@@ -301,21 +301,6 @@ class FloppyUtils(object):
             return self.snip.verifiedreadmem(bufaddr, size)
         finally:
             self.execlib.FreeMem(bufaddr, size)
-    def writefloppyonego(self, floppy, blockdump):
-        #write whole floppy
-        size = len(blockdump)
-        if self.execlib.version >= 36:
-            bufaddr = self.execlib.AllocMem(size, self.execlib.MEMF_PUBLIC)
-        else:
-            bufaddr = self.execlib.AllocMem(size, self.execlib.MEMF_CHIP|self.execlib.MEMF_PUBLIC)
-        print(f"buffer addr: {hex(bufaddr)}")
-        self.snip.verifiedwritemem(bufaddr, blockdump)
-        ioerr = floppy.write(bufaddr, size, 0)
-        print(f"write ioerr: {ioerr}")
-        ioerr = floppy.motoroff()
-        print(f"motor off ioerr: {ioerr}")
-        self.execlib.FreeMem(bufaddr, size)
-        return
     def writefloppy(self, floppy, blockdump):
         tracksize = 512*11
         disksize = tracksize * 80 * 2
@@ -344,15 +329,6 @@ class FloppyUtils(object):
                 raise BufferError()
         print("Done     ")
         floppy.motoroff()
-        return
-    def writebootblockraw(self, floppy, bootblock):
-        print(f"buffer addr: {hex(bootblock)}")
-        ioerr = floppy.write(bootblock, 1024, 0)
-        print(f"write ioerr: {ioerr}")
-        ioerr = floppy.update()
-        print(f"update ioerr: {ioerr}")
-        ioerr = floppy.motoroff()
-        print(f"motor off ioerr: {ioerr}")
         return
     def writebootblockformat(self, floppy, bootblock):
         #TD_FORMAT lays down fresh MFM for the whole of track 0, which is what lets an unformatted disk take a bootblock at all. Nothing is read from the disk first, so nothing is inherited: the image's own fs flags, root block and checksum are what land.
