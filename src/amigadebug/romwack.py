@@ -3,6 +3,7 @@ from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
 from .stublayout import CALLSTACKSIZE, NMIMAGIC, NMI_MAGIC, NMI_STACK, NMI_STACKSIZE
 import re
 import struct
+import time
 class RomWack(AmigaDebugger):
     #ROM-Wack restores the opcode, backs the PC over the trap and frees the slot before the prompt.
     autoclears = True
@@ -37,6 +38,10 @@ class RomWack(AmigaDebugger):
     STEPCHARS = {b'_\x18': b'\t', b'_\r': b'\x18'}
     #How long sync() waits for one ping to come back before sending another, not a deadline: see _ping().
     pingtimeout = 0.2
+    #Quiet a drain treats as proof the ROM has stopped talking, never below this multiple of the measured round trip.
+    #A relay ships whole batches, so a settle shorter than the gap between them ends inside the stream; the floor only binds on transports fast enough not to batch.
+    SYNCSETTLE = 0.02
+    SYNCSETTLERTT = 1.5
     def __init__(self, **kwargs):
         super().__init__()
         if not "serial" in kwargs:
@@ -62,6 +67,7 @@ class RomWack(AmigaDebugger):
         self.needsync = False
         self.frameptroff = None
         self.syncescape = None
+        self.linkrtt = 0.0
         self._ssp = None
         self._verifiedssp = None
         self._verifiedbase = None
@@ -88,6 +94,7 @@ class RomWack(AmigaDebugger):
         while True:
             for escape in candidates:
                 for _attempt in range(self.escaperetries):
+                    sent = time.monotonic()
                     self.serial.write(escape)
                     self.serial.flush()
                     try:
@@ -95,10 +102,12 @@ class RomWack(AmigaDebugger):
                     except DebuggerLinkError:
                         #No answer means the machine is running, not that the link is bad, so this is a poll interval and not a deadline.
                         continue
+                    #The ROM answers an escape immediately, so this exchange times the link rather than the machine.
+                    self.linkrtt = max(self.linkrtt, time.monotonic() - sent)
                     self.syncescape = escape
                     if escape.endswith(b'\r'):
                         #This escape runs the '_' as a command, so the ROM's complaint trails the terminator.
-                        self._drain(0.05)
+                        self._drain(max(0.05, self._syncsettle()))
                     return echoed
             #A whole rotation always completes before giving up, so a short timeout cannot hide the fallback escape.
             if self.syncabort:
@@ -111,13 +120,15 @@ class RomWack(AmigaDebugger):
             if self._synconce():
                 return
         raise DebuggerLinkError(f"RomWack: sync could not get a clean pair of pings in {tries} tries. The machine may not be at a prompt.")
+    def _syncsettle(self):
+        return max(self.SYNCSETTLE, self.SYNCSETTLERTT * self.linkrtt)
     def _synconce(self):
-        self._drain(0.02)
+        self._drain(self._syncsettle())
         #^X also cancels a value prompt or alter mode at the cost of a second CR LF, so the first exchange only gets us back to the main prompt, where the second one's reply length is known exactly.
         #0.7's CR escape cannot: catching that ROM mid-prompt answers the prompt instead of escaping it.
         #The drain must wait for silence rather than sample in_waiting: those leftover bytes have not started arriving when the first exchange returns.
         self._ping("sync escape")
-        self._drain(0.02)
+        self._drain(self._syncsettle())
         #Both ROMs end a line with one or more CRs then the LF, never a bare LF, so requiring a CR is what catches a spurious one: matching the LF alone would take the injected LF as the terminator.
         echoed = self._ping("sync terminator")
         if (typed := echoed.rstrip(b'\r')) == echoed or typed.strip(b'_'):
