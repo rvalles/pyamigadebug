@@ -10,6 +10,12 @@ SYNCTIMEOUTS = {"romwack": 6.0, "sad": 30.0}
 class Session(object):
     #Everything a script needs before it can do anything: the serial port, a synced debugger, exec.library, and the snippet transport.
     def __init__(self, port="/dev/ttyUSB0", debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0):
+        #The rate arithmetic these feed runs inside _startsnippets, by which point exec is Disabled and a raise leaves no object to close.
+        for (name, value) in (("serper", serper), ("readserper", readserper), ("writeserper", writeserper)):
+            if value is not None and not 0 <= value <= 0xFFFF:
+                raise ValueError(f"{name} {value} is outside what the SERPER register holds (0 to 65535).")
+        if rate is not None and rate <= 0:
+            raise ValueError(f"rate {rate} is not a bitrate.")
         self.debuggername = debugger
         self.debug = debug
         self.serper = serper

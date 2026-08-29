@@ -71,11 +71,11 @@ class FloppyXferIO(object):
         #Bound the session up front rather than per call, since cmdsendbuffer starts blasting the instant its command byte lands.
         self.resting = ser.timeout
         self.amiga._settimeout(self.IOTIMEOUT)
-        ser.write(b"\0")
-        ser.flush()
-        self.sync()
-        #The snippet is already running and owns the wire, so a refusal here has to hand the machine back before it propagates: otherwise the debugger is unreachable and even the caller's cleanup cannot run.
+        #The snippet is already running and owns the wire, so a refusal from here has to hand the machine back before it propagates: otherwise the debugger is unreachable and even the caller's cleanup cannot run.
         try:
+            ser.write(b"\0")
+            ser.flush()
+            self.sync()
             self.protocol()
         except DebuggerLinkError:
             self.exit()

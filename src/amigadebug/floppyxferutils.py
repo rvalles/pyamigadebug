@@ -16,12 +16,28 @@ class FloppyXferUtils(object):
         if not self.ioreq:
             self.snip.execlib.FreeMem(self.trackbuffer, self.buffersize)
             raise OSError(f"could not open trackdisk.device unit {unit}")
-        self.dosbase = self._inhibit()
-        self.fxio = FloppyXferIO(snip) #from here, floppyxfer is running exclusively.
-        self.fxio.setbuffer(self.trackbuffer)
-        self.fxio.setlength(self.tracksize)
-        self.fxio.setioreq(self.ioreq)
-        self.fxio.setusr(self.snip.amigacrc)
+        #Nothing acquired past here has an owner until __init__ returns.
+        self.dosbase = None
+        try:
+            self.dosbase = self._inhibit()
+            self.fxio = FloppyXferIO(snip) #from here, floppyxfer is running exclusively.
+            self.fxio.setbuffer(self.trackbuffer)
+            self.fxio.setlength(self.tracksize)
+            self.fxio.setioreq(self.ioreq)
+            self.fxio.setusr(self.snip.amigacrc)
+        except BaseException:
+            self._unwind()
+            raise
+        return
+    def _unwind(self):
+        #What close() gives back, minus the snippet, which either never started or left on its own.
+        self.snip.execlib.CloseDevice(self.ioreq)
+        self.snip.execlib.deleteiorequest(self.ioreq)
+        self.snip.execlib.deletemsgport(self.msgport)
+        if self.dosbase:
+            self.dosutil.inhibit(f"DF{self.unit}:", self.doslib.DOSFALSE)
+            self.snip.execlib.CloseLibrary(self.dosbase)
+        self.snip.execlib.FreeMem(self.trackbuffer, self.buffersize)
         return
     def _inhibit(self):
         #Raw track writes bypass DOS, which otherwise keeps stale cached blocks and asks to validate a disk it never saw change.
