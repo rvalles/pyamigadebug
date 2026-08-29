@@ -168,28 +168,32 @@ def rundump(args):
         with open(args.destination, "wb") as fh:
             fh.write(dumped)
         print(f"wrote {len(dumped)} bytes to {args.destination}")
-        print(f"bank{args.bank} crc32 {crc:08x} on the Amiga, {session.snip.keysum(dumped):08x} for the file: {'MATCH' if session.snip.keysum(dumped) == crc else 'MISMATCH, do not trust this dump'}")
+        matched = session.snip.keysum(dumped) == crc
+        print(f"bank{args.bank} crc32 {crc:08x} on the Amiga, {session.snip.keysum(dumped):08x} for the file: {'MATCH' if matched else 'MISMATCH, do not trust this dump'}")
     finally:
         _closeflash(session, cached)
-    return 0
+    return 0 if matched else 1
 def _report(session, flash, args, image):
+    matched = True
     for (bank, data) in _targets(args, image):
         expected = flash.bankdata(data)
         crc = flash.bankcrc(bank)
+        matched = matched and crc == session.snip.keysum(expected)
         print(f"bank{bank} crc32 {crc:08x}, image {session.snip.keysum(expected):08x}: {'MATCH' if crc == session.snip.keysum(expected) else 'MISMATCH'}")
         if args.readback:
             actual = flash.readback(bank * A500Flash.BANKWORDS, A500Flash.BANKWORDS)
+            matched = matched and actual == expected
             print(f"bank{bank} readback: {'MATCH' if actual == expected else 'MISMATCH'}")
-    return
+    return matched
 def runverify(args):
     image = _loadimage(args.image)
     _targets(args, image) #reject a bad size or bank now, before anything reaches the bus
     (session, flash, cached) = _openflash(args)
     try:
-        _report(session, flash, args, image)
+        matched = _report(session, flash, args, image)
     finally:
         _closeflash(session, cached)
-    return 0
+    return 0 if matched else 1
 def runwrite(args):
     image = _loadimage(args.image)
     _targets(args, image)
@@ -209,10 +213,10 @@ def runwrite(args):
         for (bank, data) in targets:
             print(f"Writing {len(data)//1024} KB to bank{bank}: {_describe(data)}")
             flash.program(bank * A500Flash.BANKWORDS, flash.bankdata(data), delay=args.delay, blocksize=args.block_size)
-        _report(session, flash, args, image)
+        matched = _report(session, flash, args, image)
     finally:
         _closeflash(session, cached)
-    return 0
+    return 0 if matched else 1
 def runerase(args):
     (session, flash, cached) = _openflash(args)
     try:
