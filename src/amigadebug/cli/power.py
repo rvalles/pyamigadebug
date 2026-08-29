@@ -20,8 +20,8 @@ def runresume(args):
         amiga.resume()
         peeled += 1
         print(f"Peeled a pending Debug() entry ({peeled}).")
-    amiga.resume()
-    session.close()
+    #The context has to go back while the debugger still answers, so the release is close()'s to make.
+    session.close(resume=True)
     print(f"Resumed after peeling {peeled} pending Debug() entr{'y' if peeled == 1 else 'ies'}.")
     return 0
 def runreboot(args):
