@@ -175,6 +175,7 @@ class BootblockFrame(wx.Frame):
             if bbhdr[0:3] != b"DOS":
                 print("Floppy's current bootblock lacks DOS signature. Guessing flags/root block is not supported.")
                 wx.CallAfter(self.UpdateStatus, "NDOS.")
+                floppy.motoroff()
                 wx.CallAfter(self.InstallCleanup)
                 return
             oldsum = struct.unpack(">I", bootblock[4:8])[0]
