@@ -273,7 +273,12 @@ class SetupDialog(wx.Frame):
             print(f'In SAD debugger. Bugged: {amiga.sadbug}. Entry: {amiga.entry}.')
         else:
             print(f"In {amiga.debugger} debugger.")
-        #execlib should be the same as before, else CoolCapture wouldn't be called, as execbase would have been rebuilt.
+        oldbase = execlib.base
+        #Every libcall below goes through the debugger the ExecLibrary was built on, and that one's entry context died with the reboot.
+        execlib = ExecLibrary(amiga)
+        if execlib.base != oldbase:
+            print(f"ExecBase moved from {oldbase:#x} to {execlib.base:#x}: the reboot rebuilt exec, so this entry is not our CoolCapture.")
+            return
         if execlib.version < 36:
             print("Patching table of residents to disable strap.")
             execlib.removeresidentstrap()
