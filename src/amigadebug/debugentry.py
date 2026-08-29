@@ -139,7 +139,19 @@ def trapstub(vector, entry, original):
 def trapgroup(execlib):
     #Line F is the FPU's escape rather than a fault where one is fitted.
     return tuple(vector for vector in TRAPGROUP if not (vector == 11 and execlib.fputype()))
+def checkvectors(vectors):
+    #0 and 1 are the initial supervisor stack and the reset PC rather than handlers, and --force is about who owns a vector, not about which ones exist; 64 upwards is off the end of the table everything here indexes.
+    #The table is read once, so a repeated vector hooks over its own stub or frees it twice, TRAP_MAGIC sitting past the MemChunk header a free writes.
+    checked = []
+    for vector in vectors:
+        if not 2 <= vector <= 63:
+            raise ValueError(f"vector {vector} is outside the exception vectors this can touch, 2 to 63.")
+        if vector in checked:
+            raise ValueError(f"vector {vector} is listed more than once.")
+        checked.append(vector)
+    return tuple(checked)
 def hooktraps(session, vectors, force):
+    vectors = checkvectors(vectors)
     (amiga, execlib) = (session.amiga, session.execlib)
     (kind, entry) = findentry(session, SADCRASH)
     region = kickregion(amiga, execlib)
@@ -165,6 +177,7 @@ def hooktraps(session, vectors, force):
         hooked.append((vector, stub))
     return (kind, hooked)
 def unhooktraps(session, vectors):
+    vectors = checkvectors(vectors)
     (amiga, execlib) = (session.amiga, session.execlib)
     region = kickregion(amiga, execlib)
     table = readvectors(amiga)

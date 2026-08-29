@@ -1,7 +1,12 @@
-from ..debugentry import TRAPMAGIC, TRAP_MAGIC, classify, defaulttable, hooktraps, kickregion, onladder, readvectors, trapgroup, unhooktraps, vectorname
+import argparse
+from ..debugentry import TRAPMAGIC, TRAP_MAGIC, checkvectors, classify, defaulttable, hooktraps, kickregion, onladder, readvectors, trapgroup, unhooktraps, vectorname
 from ._common import opensession
 def vectorlist(text):
-    return tuple(int(item, 0) for item in text.split(","))
+    #So a typo is refused before a session is opened.
+    try:
+        return checkvectors(int(item, 0) for item in text.split(","))
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
 def register(subparsers):
     parser = subparsers.add_parser("traps", help="Point the CPU's fault vectors at the debugger, so a crash parks with its own frame instead of reaching Alert.")
     sub = parser.add_subparsers(dest="trapscommand", required=True)
