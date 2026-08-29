@@ -17,6 +17,8 @@ class DosLibrary(Library):
     #insanity
     DOSTRUE = 0xFFFFFFFF #aka -1
     DOSFALSE = 0
+    #Read() and Write() answer this on failure. It arrives out of a longword register, so it is unsigned.
+    IOERROR = 0xFFFFFFFF
     #lock accessModes
     SHARED_LOCK = -2
     ACCESS_READ = -2
