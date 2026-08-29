@@ -487,20 +487,22 @@ class AmigaDebugger(object):
         if self._callpad is None:
             self._snapshot(state)
         return {"pc": pc, "reason": reason, "cause": cause, "sticky": sticky, "state": state}
-    def _rearmpending(self):
+    def _rearmpending(self, timeout=None):
+        #Answers whether it stepped: step() wants that as its step, startcont() wants it hidden.
         pc = self.getreg("pc")
         if pc not in self.breakpoints:
-            return
+            return False
         (saved, sticky) = self.breakpoints[pc]
         if not sticky:
-            return
+            return False
         #The real instruction has to execute before the trap can go back over it.
-        self._stepraw()
-        self._armbreak(pc)
-        return
-    def step(self, timeout=None):
-        self._rearmpending()
         self._stepraw(timeout)
+        self._armbreak(pc)
+        return True
+    def step(self, timeout=None):
+        #One request, one instruction: the rearm's step is this one, when it happened.
+        if not self._rearmpending(timeout):
+            self._stepraw(timeout)
         return self._stopped(expectstep=True)
     def stepn(self, count, timeout=None):
         return [self.step(timeout) for i in range(count)]
