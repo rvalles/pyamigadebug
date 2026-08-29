@@ -124,9 +124,11 @@ class RomWack(AmigaDebugger):
             return False
         self.needsync = False
         return True
-    def _hex(self, fields, line, what):
+    def _hex(self, fields, line, what, count):
         #A short or garbled reply has to read as a link fault: only DebuggerLinkError reaches sync() and the retries above it, so a ValueError here kills the session outright instead of being resynced.
-        #Fields are sliced rather than indexed by the callers, so a missing one arrives as an empty join and lands here too.
+        #A slice short by one still joins to a valid number, so only the count catches a truncated dump.
+        if len(fields) != count:
+            raise DebuggerLinkError(f"Unparseable {what}, wanted {count} field(s) and got {len(fields)}: {line!r}")
         try:
             return int(b"".join(fields), 16)
         except ValueError:
@@ -160,8 +162,8 @@ class RomWack(AmigaDebugger):
         self._readline("peek16 framesize dump")
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
         self._readline("peek16 address echo")
-        line = self._readline("peek16 dump")
-        value = self._hex(line.split(b' ')[1:2], line, "peek16 dump")
+        line = self._readline("peek16 dump", 1)
+        value = self._hex(line.split(b' ')[1:2], line, "peek16 dump", 1)
         return value
     def poke16(self, addr, value):
         self._ready()
@@ -184,8 +186,8 @@ class RomWack(AmigaDebugger):
         self._readline("peek32 framesize dump")
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
         self._readline("peek32 address echo")
-        line = self._readline("peek32 dump")
-        value = self._hex(line.split(b' ')[1:3], line, "peek32 dump")
+        line = self._readline("peek32 dump", 2)
+        value = self._hex(line.split(b' ')[1:3], line, "peek32 dump", 2)
         return value
     def poke32(self, addr, value):
         self._ready()
@@ -253,17 +255,17 @@ class RomWack(AmigaDebugger):
         self.serial.write(f':{hex(size+workaround)[2:]}\r'.encode("ascii"))
         self._readline("readmem framesize echo")
         for i in range(0, totalwords // 8):
-            line = self._readline(f"readmem dump line {i}")
+            line = self._readline(f"readmem dump line {i}", 1)
             words = line.split(b' ')[1:]
             for j in range(0, 8):
-                value = self._hex(words[j:j + 1], line, f"readmem dump line {i}")
+                value = self._hex(words[j:j + 1], line, f"readmem dump line {i}", 1)
                 buf += struct.pack(">H", value)
         remainingwords = totalwords % 8
         if remainingwords:
-            line = self._readline("readmem dump tail")
+            line = self._readline("readmem dump tail", 1)
             words = line.split(b' ')[1:]
             for j in range(0, remainingwords):
-                value = self._hex(words[j:j + 1], line, "readmem dump tail")
+                value = self._hex(words[j:j + 1], line, "readmem dump tail", 1)
                 buf += struct.pack(">H", value)
         self.serial.write(b':0\r')
         self._readline("readmem framesize reset echo")
