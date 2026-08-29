@@ -121,9 +121,15 @@ class AmigaSnippets(object):
             (addr, allocsize) = self.snips[key]
         else:
             addr = None
+        if addr and allocsize != len(data):
+            #A CRC-32 is a key, not a length, and these sizes can come from another session's directory.
+            raise BufferError(f"snippet crc {keysum:#x} is recorded as {allocsize} bytes at {addr:#x} but this payload is {len(data)}; the key does not identify it.")
         if addr and self.verifyuse:
             if self.amigakeysum(addr, len(data)) != keysum:
                 print("Snippet exists, but Amiga crc does not match. Reuploading to new allocation.")
+                #freeall() frees whatever self.snips holds, so overwriting the key would hand this block to nobody.
+                self.execlib.FreeMem(addr, allocsize)
+                del self.snips[key]
                 addr = None
             else:
                 if self.debug:
@@ -132,13 +138,13 @@ class AmigaSnippets(object):
             return addr
         addr = self.upload(data)
         if self.verifyupload:
-            amigasum = self.amigakeysum(addr, len(data)) 
+            amigasum = self.amigakeysum(addr, len(data))
             if amigasum != keysum:
-                print(f"Upload verify FAILED. key: {hex(keysum)}, amiga: {hex(amigasum)}.")
-                return None
-            else:
-                if self.debug:
-                    print("Upload verified.")
+                #Nothing records this block yet, so it is lost for the session if it does not go back here.
+                self.execlib.FreeMem(addr, len(data))
+                raise BufferError(f"snippet upload verify failed: host crc {keysum:#x}, Amiga {amigasum:#x}, {len(data)} bytes at {addr:#x}.")
+            if self.debug:
+                print("Upload verified.")
         self.snips[key] = (addr, len(data))
         self._dirrecord(keysum, addr, len(data))
         return addr
