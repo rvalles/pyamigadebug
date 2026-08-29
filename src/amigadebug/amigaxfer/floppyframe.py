@@ -18,6 +18,7 @@ class FloppyFrame(wx.Frame):
         self.wantclose = False
         self.busy = False
         self.drives = 4 #maximum we test for
+        self.dosbase = None
         self.timerperiod = 50
         self.disk2adfmaxretries = 5
         super().__init__(None, id=wx.ID_ANY, title=u"amigaXfer floppy tool", pos=wx.DefaultPosition, size=wx.Size(450, 340), style=wx.DEFAULT_FRAME_STYLE | wx.TAB_TRAVERSAL)
