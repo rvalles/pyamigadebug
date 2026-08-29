@@ -328,7 +328,9 @@ class ExecLibrary(Library):
         else:
             msgport = self.AllocMem(self.mp_sizeof, self.MEMF_CLEAR|self.MEMF_PUBLIC)
             msgportsig = self.AllocSignal(-1)
-            if msgportsig == 0xFF:
+            #AllocSignal answers 0 to 31 or -1, and result="d0" hands back the whole longword.
+            if msgportsig > 31:
+                self.FreeMem(msgport, self.mp_sizeof)
                 return None
             #fill node
             self.amiga.poke8(msgport+self.ln_Type, self.NT_MSGPORT)
@@ -347,7 +349,6 @@ class ExecLibrary(Library):
             ioaddr = self.CreateIORequest(msgport, 0x30)
         else:
             ioaddr = self.AllocMem(0x30, self.MEMF_CLEAR|self.MEMF_PUBLIC)
-            self.amiga.poke32(ioaddr+0x0, msgport) #io_Message
             self.amiga.poke8(ioaddr+self.ln_Type, self.NT_MESSAGE)
             self.amiga.poke16(ioaddr+self.mn_Length, 0x30) #mn_Length
             self.amiga.poke32(ioaddr+self.mn_ReplyPort, msgport) #io_Message
