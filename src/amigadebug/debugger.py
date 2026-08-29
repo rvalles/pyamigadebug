@@ -181,7 +181,8 @@ class AmigaDebugger(object):
     def _checkstrandedpad(self):
         #An abandoned pad is three coincidences at once: the pc sitting exactly on the stack pointer, our TRAP #15 pair at that address, and the return longword still below it pointing back at itself.
         pad = self.context["usp"]
-        if self.context["pc"] != pad or pad & 1 or pad < 8:
+        #ROM-Wack backs the pc onto the trap; SAD reports the instruction after it.
+        if (self.context["pc"] if self.autoclears else self.context["pc"] - 2) != pad or pad & 1 or pad < 8:
             return
         if self.peek32(pad) != (self.BREAKOPCODE << 16 | self.BREAKOPCODE) or self.peek32(pad - 4) != pad:
             return
