@@ -95,6 +95,8 @@ class AmigaXfer(wx.App):
             self.execlib.sessionenable()
             if self.amiga.debugger == "SAD":
                 self.execlib.exitdebugloop()
+            #A call clobbers the interrupted code's scratch registers, and the next session snapshots whatever is parked here.
+            self.amiga.restorecontext()
             wx.Exit()
         elif choice == "floppytool":
             print(f"Tool selected: {choice}.")
