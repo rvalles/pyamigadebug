@@ -140,7 +140,7 @@ def trapgroup(execlib):
     #Line F is the FPU's escape rather than a fault where one is fitted.
     return tuple(vector for vector in TRAPGROUP if not (vector == 11 and execlib.fputype()))
 def checkvectors(vectors):
-    #0 and 1 are the initial supervisor stack and the reset PC rather than handlers, and --force is about who owns a vector, not about which ones exist; 64 upwards is off the end of the table everything here indexes.
+    #$0 and $4 are not handlers: $4 holds ExecBase, and the reset SSP and PC come from the ROM overlaid at $0. --force is about who owns a vector, not which ones exist.
     #The table is read once, so a repeated vector hooks over its own stub or frees it twice, TRAP_MAGIC sitting past the MemChunk header a free writes.
     checked = []
     for vector in vectors:
