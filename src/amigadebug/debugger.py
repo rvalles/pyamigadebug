@@ -275,16 +275,22 @@ class AmigaDebugger(object):
         if sp & 1:
             raise DebuggerCallError(f"Refusing to call: stack top {hex(top)} is odd.")
         self._callpad = sp + 4
+        resumed = False
         try:
             self._callsetup()
             self._writemem(sp, struct.pack(">IHH", self._callpad, self.BREAKOPCODE, self.BREAKOPCODE))
             self.setreg("sp", sp)
             #User mode on a stack we control is what makes this work from a supervisor entry.
             self.setreg("sr", self._callmask(wait, ipl))
+            #go() sends its resume and then reads, so a failure inside it has already let the callee run.
+            resumed = True
             self.go(addr)
         except Exception:
-            #Failing before go() means nothing was resumed, so there is no call in flight for endcall() to finish.
-            self._callpad = None
+            #Leaving SAD's TRAP #15 stolen sends every later one into the debugger instead of exec.
+            self._callteardown()
+            #Once the resume is out the pad is in flight, and endcall() is what finishes it.
+            if not resumed:
+                self._callpad = None
             raise
         return
     def _insist(self, what, fn):
@@ -312,7 +318,8 @@ class AmigaDebugger(object):
         state = self._insist("read the machine after a call", self.getmachinestate)
         hit = state["pc"] if self.autoclears else state["pc"] - 2
         if state["xcpt"] != self.CALLPADCAUSE or hit != self._callpad:
-            #A callee that crashed or a breakpoint that fired is the only evidence of itself, so do not restore over it.
+            #The call is over either way; only the context is left alone.
+            self._callteardown()
             raise DebuggerCallError(f"{self.debugger}: call did not return through its pad at {hex(self._callpad)}: xcpt {hex(state['xcpt'])}, pc {hex(state['pc'])}.")
         self._callpad = None
         self._callteardown()

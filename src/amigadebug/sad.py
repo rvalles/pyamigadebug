@@ -345,9 +345,12 @@ class SAD(AmigaDebugger):
         return
     def _stepraw(self, timeout=None):
         oldvec = self._turnonsingle()
-        self._resume()
-        self._waitstop(timeout)
-        self._turnoffsingle(oldvec)
+        try:
+            self._resume()
+            self._waitstop(timeout)
+        finally:
+            #A timeout here would leave the trace vector borrowed.
+            self._turnoffsingle(oldvec)
         return
     def _waitcall(self):
         self._waitstop()
