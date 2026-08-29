@@ -318,7 +318,7 @@ class SCSIDevice(object):
             if ioerr:
                 raise BufferError()
         if self.debug:
-            print('Read done')
+            print('Write done')
         return
     def printrdb(self):
         iobuf = self.execlib.AllocMem(0x200, 0)
