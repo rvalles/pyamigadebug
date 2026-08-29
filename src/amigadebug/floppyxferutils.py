@@ -7,6 +7,9 @@ class FloppyXferUtils(object):
         self.snip = snip
         self.unit = unit
         self.buffersize = self.tracksize if buffersize is None else buffersize
+        #The snippet is told tracksize below and uses it for both the DMA and the copy. Larger is the point of the argument: raw work needs more than a decoded track.
+        if self.buffersize < self.tracksize:
+            raise ValueError(f"buffersize {self.buffersize} is below one track ({self.tracksize}); the snippet would overrun it.")
         self.trackbuffer = self._getbuffer(self.buffersize)
         print(f"Trackbuffer: {hex(self.trackbuffer)}")
         (self.ioreq, self.msgport) = self._getioreq(unit)
