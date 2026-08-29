@@ -195,9 +195,12 @@ def runwrite(args):
         if note:
             print(f"Note: {note}")
         blank = _blank(session)
-        for (bank, data) in _targets(args, image):
+        targets = _targets(args, image)
+        #Every target is checked before any is written: a two-bank image must not modify bank0 and then discover bank1 is not blank.
+        for (bank, data) in targets:
             if flash.bankcrc(bank) != blank:
                 raise SystemExit(f"bank{bank} is not blank. Erase it first: a500flash erase --bank {bank} --yes")
+        for (bank, data) in targets:
             print(f"Writing {len(data)//1024} KB to bank{bank}: {_describe(data)}")
             flash.program(bank * A500Flash.BANKWORDS, flash.bankdata(data), delay=args.delay, blocksize=args.block_size)
         _report(session, flash, args, image)
