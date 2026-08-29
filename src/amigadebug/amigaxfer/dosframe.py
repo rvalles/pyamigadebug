@@ -380,15 +380,6 @@ class DosFrame(wx.Frame):
                 self.StopFromWorker()
                 return
         print(f"Amiga path: {amigapath}, Local path: {localpath}")
-        try:
-            fh = open(localpath, "wb")
-        except:
-            fh = None
-        if not fh:
-            print("Could not open destination file.")
-            wx.CallAfter(self.UpdateStatus, "DstFile?")
-            self.StopFromWorker()
-            return
         amigapathaddr = self.snip.getaddrstr(amigapath)
         lock = self.doslib.Lock(amigapathaddr, self.doslib.ACCESS_READ)
         if not lock:
@@ -416,6 +407,17 @@ class DosFrame(wx.Frame):
             wx.CallAfter(self.UpdateStatus, "SrcFile?")
             self.StopFromWorker()
             return
+        #"wb" truncates, so the destination is not touched until the source is known to be readable.
+        try:
+            fh = open(localpath, "wb")
+        except:
+            fh = None
+        if not fh:
+            print("Could not open destination file.")
+            wx.CallAfter(self.UpdateStatus, "DstFile?")
+            self.doslib.Close(dosfh)
+            self.StopFromWorker()
+            return
         blocks = length // self.bufsize
         if length % self.bufsize:
             blocks += 1
@@ -432,11 +434,13 @@ class DosFrame(wx.Frame):
                 print(f"returnedLength: {hex(returnedLength)}")
                 print("Error: size read != requested length.")
                 self.doslib.Close(dosfh)
+                fh.close()
                 wx.CallAfter(self.UpdateStatus, "IOErr.")
                 self.StopFromWorker()
                 return
             if self.abort.is_set():
                 success = self.doslib.Close(dosfh)
+                fh.close()
                 wx.CallAfter(self.UpdateStatus, "UserStop.")
                 print("User stopped.")
                 self.StopFromWorker()
@@ -447,6 +451,7 @@ class DosFrame(wx.Frame):
             wx.CallAfter(self.UpdateProgressValue, block)
             if self.abort.is_set():
                 success = self.doslib.Close(dosfh)
+                fh.close()
                 wx.CallAfter(self.UpdateStatus, "UserStop.")
                 print("User stopped.")
                 self.StopFromWorker()
