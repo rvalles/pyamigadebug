@@ -290,16 +290,17 @@ class FloppyUtils(object):
             bufaddr = self.execlib.AllocMem(size, self.execlib.MEMF_PUBLIC)
         else:
             bufaddr = self.execlib.AllocMem(size, self.execlib.MEMF_CHIP|self.execlib.MEMF_PUBLIC)
-        print(f"buffer addr: {hex(bufaddr)}")
-        ioerr = floppy.clear()
-        print(f"clear ioerr: {ioerr}")
-        ioerr = floppy.read(bufaddr, size, 0)
-        print(f"read ioerr: {ioerr}")
-        ioerr = floppy.motoroff()
-        print(f"motor off ioerr: {ioerr}")
-        blockdump = self.snip.verifiedreadmem(bufaddr, size)
-        self.execlib.FreeMem(bufaddr, size)
-        return blockdump
+        try:
+            #The CRC below only proves host and Amiga agree about whatever is in the buffer.
+            if ioerr := floppy.clear():
+                raise IOError(f"CMD_CLEAR before reading the disk failed with io_Error {ioerr}.")
+            if ioerr := floppy.read(bufaddr, size, 0):
+                raise IOError(f"CMD_READ of the whole disk failed with io_Error {ioerr}.")
+            #A motor that will not stop does not make the bytes already read any less real.
+            floppy.motoroff()
+            return self.snip.verifiedreadmem(bufaddr, size)
+        finally:
+            self.execlib.FreeMem(bufaddr, size)
     def writefloppyonego(self, floppy, blockdump):
         #write whole floppy
         size = len(blockdump)
@@ -359,15 +360,17 @@ class FloppyUtils(object):
             raise NotImplementedError("Passed bootblock is above 1024 bytes. Not supported.")
         tracksize = 512 * SECTORSPERTRACK
         bufaddr = self.execlib.AllocMem(tracksize, self.execlib.MEMF_CHIP)
-        #The rest of the track goes down zeroed rather than as whatever the buffer held.
-        self.snip.verifiedwritemem(bufaddr, bytes(bootblock) + bytes(tracksize - len(bootblock)))
-        floppy.clear()
-        if ioerr := floppy.tdformat(bufaddr, tracksize, 0):
-            raise BufferError(f"Couldn't format track 0: ioerr {ioerr:#x}. Is the floppy write-protected, missing, or bad?")
-        if ioerr := floppy.update():
-            raise BufferError(f"Couldn't update after formatting: ioerr {ioerr:#x}.")
-        floppy.motoroff()
-        self.execlib.FreeMem(bufaddr, tracksize)
+        try:
+            #The rest of the track goes down zeroed rather than as whatever the buffer held.
+            self.snip.verifiedwritemem(bufaddr, bytes(bootblock) + bytes(tracksize - len(bootblock)))
+            floppy.clear()
+            if ioerr := floppy.tdformat(bufaddr, tracksize, 0):
+                raise BufferError(f"Couldn't format track 0: ioerr {ioerr:#x}. Is the floppy write-protected, missing, or bad?")
+            if ioerr := floppy.update():
+                raise BufferError(f"Couldn't update after formatting: ioerr {ioerr:#x}.")
+            floppy.motoroff()
+        finally:
+            self.execlib.FreeMem(bufaddr, tracksize)
         return
     def writebootblock(self, floppy, bootblock):
         if len(bootblock) > 1024:
@@ -376,24 +379,26 @@ class FloppyUtils(object):
         if len(bootblock) < 1024:
             bootblock += bytes(1024 - len(bootblock))
         bufaddr = self.execlib.AllocMem(1024, self.execlib.MEMF_CHIP)
-        ioerr = floppy.read(bufaddr, 1024, 0)
-        if ioerr:
-            raise BufferError("bootblock on target can't be read. Is this floppy formatted?")
-        bbhdr = self.amiga.readmem(bufaddr, 12)
-        if bbhdr[0:3] != b"DOS":
-            raise NotImplementedError("Floppy's current bootblock lacks DOS signature. Guessing flags/root block is not supported.")
-        bootblock[3] = bbhdr[3]
-        bootblock[4:8] = bytes(4)
-        bootblock[8:12] = bbhdr[8:12]
-        bootblock[4:8] = struct.pack(">I", self.bootblocksum(bootblock))
-        self.snip.verifiedwritemem(bufaddr, bootblock)
-        if ioerr := floppy.write(bufaddr, 1024, 0):
-            raise BufferError("Couldn't write. Is the floppy write-protected?")
-        if ioerr := floppy.update():
-            raise BufferError("Couldn't update after write. Is the floppy write-protected?")
-        if ioerr := floppy.motoroff():
-            raise Exception("Couldn't stop motor. Why?!")
-        self.execlib.FreeMem(bufaddr, 1024)
+        try:
+            ioerr = floppy.read(bufaddr, 1024, 0)
+            if ioerr:
+                raise BufferError("bootblock on target can't be read. Is this floppy formatted?")
+            bbhdr = self.amiga.readmem(bufaddr, 12)
+            if bbhdr[0:3] != b"DOS":
+                raise NotImplementedError("Floppy's current bootblock lacks DOS signature. Guessing flags/root block is not supported.")
+            bootblock[3] = bbhdr[3]
+            bootblock[4:8] = bytes(4)
+            bootblock[8:12] = bbhdr[8:12]
+            bootblock[4:8] = struct.pack(">I", self.bootblocksum(bootblock))
+            self.snip.verifiedwritemem(bufaddr, bootblock)
+            if ioerr := floppy.write(bufaddr, 1024, 0):
+                raise BufferError("Couldn't write. Is the floppy write-protected?")
+            if ioerr := floppy.update():
+                raise BufferError("Couldn't update after write. Is the floppy write-protected?")
+            if ioerr := floppy.motoroff():
+                raise Exception("Couldn't stop motor. Why?!")
+        finally:
+            self.execlib.FreeMem(bufaddr, 1024)
         return
     def rawbuffer(self, size=RAWTRACKBYTES):
         #On rawops the buffer has to be chip.
