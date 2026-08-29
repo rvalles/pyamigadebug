@@ -10,6 +10,9 @@ class NBDServer(object):
     NBD_REPLY_MAGIC = 0x3e889045565a9
     NBD_SIMPLE_REPLY_MAGIC = 0x67446698
     NBD_REQUEST_MAGIC = 0x25609513
+    #errno values, which is what an NBD simple reply carries.
+    NBD_EIO = 5
+    NBD_EINVAL = 22
     #handshake flags
     NBD_FLAG_FIXED_NEWSTYLE = 1
     NBD_FLAG_NO_ZEROES = 1<<1
@@ -74,6 +77,12 @@ class NBDServer(object):
                 raise ConnectionError("NBD connection closed by peer.")
             data += chunk
         return bytes(data)
+    def simplereply(self, conn, handle, error=0, data=b''):
+        #Every request that is not a disconnect gets exactly one of these, or the client waits for a reply that never comes.
+        conn.sendall(struct.pack('>IIQ', self.NBD_SIMPLE_REPLY_MAGIC, error, handle))
+        if data:
+            conn.sendall(data)
+        return
     def handshake_oldstyle(self, conn, disksize):
         conn.sendall(self.NBD_INIT_PASSWD)
         conn.sendall(self.NBD_CLISERV_MAGIC)
@@ -138,26 +147,50 @@ class NBDServer(object):
                     if magic != self.NBD_REQUEST_MAGIC:
                         print(f'NBD req wrong request magic: {magic}.')
                         break
+                    inrange = length <= self.disksize and offset <= self.disksize - length
                     if cmdtype == self.NBD_CMD_READ:
                         if self.debug:
                             print("NBD NBD_CMD_READ")
-                        data = self.read(offset, length)
-                        conn.sendall(struct.pack('>I', self.NBD_SIMPLE_REPLY_MAGIC))
-                        conn.sendall(bytes(4)) #error
-                        conn.sendall(struct.pack('>Q', handle))
-                        conn.sendall(data)
+                        if not inrange:
+                            print(f'NBD read outside the export: offset {offset} length {length}.')
+                            self.simplereply(conn, handle, self.NBD_EINVAL)
+                            continue
+                        try:
+                            data = self.read(offset, length)
+                        except Exception as error:
+                            print(f'NBD read failed: {error}')
+                            self.simplereply(conn, handle, self.NBD_EIO)
+                            continue
+                        if len(data) != length:
+                            print(f'NBD read returned {len(data)} of {length} bytes.')
+                            self.simplereply(conn, handle, self.NBD_EIO)
+                            continue
+                        self.simplereply(conn, handle, 0, data)
                     elif cmdtype == self.NBD_CMD_WRITE:
                         if self.debug:
                             print("NBD NBD_CMD_WRITE")
+                        if length > self.disksize:
+                            #The payload cannot be drained to resynchronise, so the connection is all that can be given back.
+                            print(f'NBD write length {length} is larger than the export.')
+                            self.simplereply(conn, handle, self.NBD_EINVAL)
+                            break
                         data = self.recvall(conn, length)
-                        self.write(offset, data)
-                        conn.sendall(struct.pack('>I', self.NBD_SIMPLE_REPLY_MAGIC))
-                        conn.sendall(bytes(4)) #error
-                        conn.sendall(struct.pack('>Q', handle))
+                        if not inrange:
+                            print(f'NBD write outside the export: offset {offset} length {length}.')
+                            self.simplereply(conn, handle, self.NBD_EINVAL)
+                            continue
+                        try:
+                            self.write(offset, data)
+                        except Exception as error:
+                            print(f'NBD write failed: {error}')
+                            self.simplereply(conn, handle, self.NBD_EIO)
+                            continue
+                        self.simplereply(conn, handle)
                     elif cmdtype == self.NBD_CMD_DISC:
                         if self.debug:
                             print("NBD NBD_CMD_DISC")
                         break
                     else:
                         print(f'NBD unsupported type: {cmdtype}.')
+                        self.simplereply(conn, handle, self.NBD_EINVAL)
             return
