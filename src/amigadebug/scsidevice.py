@@ -322,55 +322,55 @@ class SCSIDevice(object):
         return
     def printrdb(self):
         iobuf = self.execlib.AllocMem(0x200, 0)
-        ioerr = self.read(iobuf, 0x200, 0)
-        print(f"IOErr: {ioerr}")
-        if ioerr:
-            exit(-1)
-        rdbid = diskvendor = self.amiga.readmem(iobuf+self.rdb_ID, 4)
-        if rdbid != b'RDSK':
-            print(f"Not an RDB disk. Magic: {rdbid}")
-            exit(-1)
-        #controllervendor = self.amiga.readmem(iobuf+self.rdb_ControllerVendor, 8)
-        #controllerproduct = self.amiga.readmem(iobuf+self.rdb_ControllerProduct, 16)
-        #controllerrevision = self.amiga.readmem(iobuf+self.rdb_ControllerRevision, 4)
-        #print(f"vendor: {controllervendor}, product: {controllerproduct}, revision: {controllerrevision}")
-        diskvendor = self.amiga.readmem(iobuf+self.rdb_DiskVendor, 8)
-        diskproduct = self.amiga.readmem(iobuf+self.rdb_DiskProduct, 16)
-        diskrevision = self.amiga.readmem(iobuf+self.rdb_DiskRevision, 4)
-        print(f"vendor: {diskvendor}, product: {diskproduct}, revision: {diskrevision}")
-        diskcyl = self.amiga.peek32(iobuf+self.rdb_Cylinders)
-        cylblocks = self.amiga.peek32(iobuf+self.rdb_CylBlocks)
-        blocksize = self.amiga.peek32(iobuf+self.rdb_BlockBytes)
-        cylbytes = cylblocks * blocksize
-        print(f"blocksize {blocksize}, cyl: {diskcyl}, blockspercyl: {cylblocks}, bytespercyl: {cylbytes}")
-        nextpart = self.amiga.peek32(iobuf+self.rdb_PartitionList)
-        self.execlib.FreeMem(iobuf, 0x200)
-        iobuf = self.execlib.AllocMem(blocksize, 0)
-        while nextpart and nextpart != 0xFFFFFFFF:
-            ioerr = self.read(iobuf, blocksize, nextpart*blocksize)
-            if ioerr:
-                print(f"IOErr: {ioerr}")
-                exit(-1)
-            partid = self.amiga.readmem(iobuf+self.pb_ID, 4)
-            if partid != b'PART':
-                print(f"bad partblock magic: {partid}")
-                exit(-1)
-            partnamelen = self.amiga.peek8(iobuf+self.pb_DriveName)
-            partname = self.amiga.readmem(iobuf+self.pb_DriveName+1, partnamelen)
-            dostype =  self.amiga.readmem(iobuf+self.DOSEnvVec_DosType, 4)
-            lowcyl = self.amiga.peek32(iobuf+self.DOSEnvVec_LowCyl)
-            highcyl = self.amiga.peek32(iobuf+self.DOSEnvVec_HighCyl)
-            bootblocks = self.amiga.peek32(iobuf+self.DOSEnvVec_BootBlocks)
-            maxtransfer = self.amiga.peek32(iobuf+self.DOSEnvVec_MaxTransfer)
-            #surfaces = self.amiga.peek32(iobuf+self.DOSEnvVec_Surfaces)
-            #blockspertrack = self.amiga.peek32(iobuf+self.DOSEnvVec_BlocksPerTrack)
-            #blockspercyl = blockspertrack*surfaces
-            #print(f"CHS surfaces: {surfaces} blockspertrack: {blockspertrack} blockspercyl: {blockspercyl}")
-            partoffset = lowcyl * cylbytes
-            partsize = (highcyl-lowcyl+1)*cylbytes
-            print(f"partblock block: {nextpart}, dostype: {dostype}, name: {partname}, Cyl {lowcyl}:{highcyl}, offset: {hex(partoffset)}, size: {hex(partsize)}, bootblocks: {bootblocks}, maxtransfer: {hex(maxtransfer)}.")
-            nextpart = self.amiga.peek32(iobuf+self.pb_Next)
-        self.execlib.FreeMem(iobuf, blocksize)
+        bufsize = 0x200
+        try:
+            if ioerr := self.read(iobuf, 0x200, 0):
+                raise IOError(f"reading the RDB block failed with io_Error {ioerr}.")
+            rdbid = diskvendor = self.amiga.readmem(iobuf+self.rdb_ID, 4)
+            if rdbid != b'RDSK':
+                raise ValueError(f"not an RDB disk, magic {rdbid}.")
+            #controllervendor = self.amiga.readmem(iobuf+self.rdb_ControllerVendor, 8)
+            #controllerproduct = self.amiga.readmem(iobuf+self.rdb_ControllerProduct, 16)
+            #controllerrevision = self.amiga.readmem(iobuf+self.rdb_ControllerRevision, 4)
+            #print(f"vendor: {controllervendor}, product: {controllerproduct}, revision: {controllerrevision}")
+            diskvendor = self.amiga.readmem(iobuf+self.rdb_DiskVendor, 8)
+            diskproduct = self.amiga.readmem(iobuf+self.rdb_DiskProduct, 16)
+            diskrevision = self.amiga.readmem(iobuf+self.rdb_DiskRevision, 4)
+            print(f"vendor: {diskvendor}, product: {diskproduct}, revision: {diskrevision}")
+            diskcyl = self.amiga.peek32(iobuf+self.rdb_Cylinders)
+            cylblocks = self.amiga.peek32(iobuf+self.rdb_CylBlocks)
+            blocksize = self.amiga.peek32(iobuf+self.rdb_BlockBytes)
+            cylbytes = cylblocks * blocksize
+            print(f"blocksize {blocksize}, cyl: {diskcyl}, blockspercyl: {cylblocks}, bytespercyl: {cylbytes}")
+            nextpart = self.amiga.peek32(iobuf+self.rdb_PartitionList)
+            self.execlib.FreeMem(iobuf, bufsize)
+            (iobuf, bufsize) = (None, 0)
+            iobuf = self.execlib.AllocMem(blocksize, 0)
+            bufsize = blocksize
+            while nextpart and nextpart != 0xFFFFFFFF:
+                if ioerr := self.read(iobuf, blocksize, nextpart*blocksize):
+                    raise IOError(f"reading partition block {nextpart} failed with io_Error {ioerr}.")
+                partid = self.amiga.readmem(iobuf+self.pb_ID, 4)
+                if partid != b'PART':
+                    raise ValueError(f"bad partblock magic at block {nextpart}: {partid}.")
+                partnamelen = self.amiga.peek8(iobuf+self.pb_DriveName)
+                partname = self.amiga.readmem(iobuf+self.pb_DriveName+1, partnamelen)
+                dostype =  self.amiga.readmem(iobuf+self.DOSEnvVec_DosType, 4)
+                lowcyl = self.amiga.peek32(iobuf+self.DOSEnvVec_LowCyl)
+                highcyl = self.amiga.peek32(iobuf+self.DOSEnvVec_HighCyl)
+                bootblocks = self.amiga.peek32(iobuf+self.DOSEnvVec_BootBlocks)
+                maxtransfer = self.amiga.peek32(iobuf+self.DOSEnvVec_MaxTransfer)
+                #surfaces = self.amiga.peek32(iobuf+self.DOSEnvVec_Surfaces)
+                #blockspertrack = self.amiga.peek32(iobuf+self.DOSEnvVec_BlocksPerTrack)
+                #blockspercyl = blockspertrack*surfaces
+                #print(f"CHS surfaces: {surfaces} blockspertrack: {blockspertrack} blockspercyl: {blockspercyl}")
+                partoffset = lowcyl * cylbytes
+                partsize = (highcyl-lowcyl+1)*cylbytes
+                print(f"partblock block: {nextpart}, dostype: {dostype}, name: {partname}, Cyl {lowcyl}:{highcyl}, offset: {hex(partoffset)}, size: {hex(partsize)}, bootblocks: {bootblocks}, maxtransfer: {hex(maxtransfer)}.")
+                nextpart = self.amiga.peek32(iobuf+self.pb_Next)
+        finally:
+            if iobuf:
+                self.execlib.FreeMem(iobuf, bufsize)
         return
     def readtofile(self, start, length, step, path):
         if ((start+length) >= 1<<32) and not self.has_64bit():

@@ -239,7 +239,7 @@ class SetupDialog(wx.Frame):
             print("Waiting for Amiga to enter unrecoverable alert routine (the blink + reboot + guru sort).")
             while not ser.in_waiting:
                 if self.syncabort.is_set():
-                    exit(1)
+                    return
                 ser.write(b'\x7F')
                 time.sleep(0.3)
             print("Amiga is alive. Attempting debugger entry.")
