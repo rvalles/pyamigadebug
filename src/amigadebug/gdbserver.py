@@ -285,13 +285,13 @@ class GDBServer(object):
         return b'OK'
     def _readreg(self, rest):
         num = int(rest, 16)
-        if num >= len(self.REGNAMES):
+        if not 0 <= num < len(self.REGNAMES):
             return b'E01'
         return f"{self._regvalues()[num] & 0xFFFFFFFF:08x}".encode("ascii")
     def _writereg(self, rest):
         (num, value) = rest.split(b'=')
         num = int(num, 16)
-        if num >= len(self.REGNAMES):
+        if not 0 <= num < len(self.REGNAMES):
             return b'E01'
         self._setregvalue(num, int(value, 16))
         return b'OK'
@@ -319,7 +319,9 @@ class GDBServer(object):
         if not size:
             #gdb probes for X support with a zero-length write.
             return b'OK'
-        self.amiga.writemem(addr, data[:size])
+        if len(data) != size:
+            return b'E01'
+        self.amiga.writemem(addr, data)
         return b'OK'
     def _breakpoint(self, rest, insert):
         fields = rest.split(b';')[0].split(b',')
