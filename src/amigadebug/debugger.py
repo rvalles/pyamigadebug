@@ -203,6 +203,12 @@ class AmigaDebugger(object):
         if not owned[0] <= spreg < owned[1]:
             return None
         return (task, spreg)
+    def checkcapturedtask(self):
+        #Only answerable while the stack range is still known, which releasecallstack() forgets.
+        if captured := self._capturedtask():
+            owned = self._ownedstackrange()
+            raise DebuggerCallError(f"{self.debugger}: refusing to resume: exec captured one of our calls into task {hex(captured[0])}, whose saved stack pointer {hex(captured[1])} now points into the call stack at {hex(owned[0])}..{hex(owned[1])}. That task no longer has a context to return to, and dispatching it is what gurus the machine seconds after a resume. Reboot the Amiga.")
+        return
     def _ownedstackrange(self):
         if self.callstackbase is None or self.callstack is None:
             return None
@@ -342,8 +348,7 @@ class AmigaDebugger(object):
             print(f"WARNING: {self.debugger}: IDNestCnt {self.nestcounts[0]} -> {now[0]}, TDNestCnt {self.nestcounts[1]} -> {now[1]} since attach.")
             print("WARNING: a Disable() or Forbid() went unmatched, so the interrupted code resumes at the wrong nesting.")
         self._resumefixups()
-        if captured := self._capturedtask():
-            raise DebuggerCallError(f"{self.debugger}: refusing to resume: exec captured one of our calls into task {hex(captured[0])}, whose saved stack pointer {hex(captured[1])} now points into the call stack at {hex(self._ownedstackrange()[0])}..{hex(self._ownedstackrange()[1])}. That task no longer has a context to return to, and dispatching it is what gurus the machine seconds after a resume. Reboot the Amiga.")
+        self.checkcapturedtask()
         if self.strandedpad:
             raise DebuggerCallError(f"{self.debugger}: refusing to resume onto the abandoned call pad at {hex(self.context['pc'])}. A previous session left a call unfinished, so the interrupted context is gone and this would only re-execute the pad. Reboot, or clear strandedpad to insist.")
         #Overrides go on top of the restore, since the point of one is to differ from the context that was found.

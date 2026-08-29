@@ -148,6 +148,8 @@ class Session(object):
         if self.calltask:
             self.execlib.releasecalltask(self.calltask, self.victimtask, self.victimsigwait)
             (self.calltask, self.victimtask, self.victimsigwait) = (None, None, None)
+        #Releasing the stack forgets the range this compares against.
+        self.amiga.checkcapturedtask()
         #After the last call, since a call is what needs it, and before any resume, since the debugger stops answering once the machine runs.
         self.amiga.releasecallstack()
         if resume:
