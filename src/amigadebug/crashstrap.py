@@ -4,6 +4,7 @@ import serial
 from .debugger import DebuggerLinkError
 from .romwack import RomWack
 from .sad import SAD
+from .session import SYNCTIMEOUTS
 #RawPutChar polls for this while it prints, and calls Debug() when it sees one, which is the only way into a machine that is blinking rather than talking.
 DELCHAR = 0x7F
 #What to poke at a machine that will enter through a bootblock instead. optdebug tests SERDATR's RBF, which any byte sets, and only RawPutChar cares that the byte is DEL: one left pending when the bootblock calls Debug() is taken by RawPutChar as a fresh request, and since it re-tests a stale D0 without ever reading the port, the entries nest a frame deeper each time until the supervisor stack is gone. Measured 2026-08-24: DEL gave pc 0xb200000, NUL gave a clean entry off the same disk.
@@ -33,10 +34,12 @@ def waitforentry(port, timeout, poke=False, char=DELCHAR):
     finally:
         link.close()
 #Long enough for a debugger that is there to answer, short enough that a running machine is barely delayed.
-ATTACHTIMEOUT = 3.0
-def alreadyparked(port, debuggername, timeout=ATTACHTIMEOUT):
+def alreadyparked(port, debuggername, timeout=None):
     #Neither listening nor poking finds a debugger that is already parked, so the only thing that does is a real attach.
     #Also a safety check rather than a convenience: firing BERR at a parked machine faults the debugger's own polling loop.
+    #A parked SAD only re-prompts about every six seconds, and calling it absent is what sends the burst below into it.
+    if timeout is None:
+        timeout = SYNCTIMEOUTS[debuggername]
     link = serial.serial_for_url(port, baudrate=9600, timeout=None, exclusive=True)
     abort = threading.Event()
     timer = threading.Timer(timeout, abort.set)
