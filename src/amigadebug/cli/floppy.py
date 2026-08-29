@@ -17,6 +17,7 @@ def register(subparsers):
     write.add_argument("source", help="Local ADF to write.")
     write.add_argument("--unit", type=int, default=0, help="trackdisk.device unit number. Defaults to 0.")
     write.add_argument("--verify", type=int, choices=(0, 1, 2, 3), default=2, help="0 none, 1 CRC the transfer, 2 CRC the readback, 3 both. Defaults to 2.")
+    write.add_argument("--nofloppyxfer", action="store_true", help="Write through trackdisk.device one track at a time instead of the resident floppyxfer command loop. Slower, and it does not Inhibit DOS, but it is a genuinely different path on the Amiga side.")
     write.set_defaults(run=runwrite)
     rescue = sub.add_parser("rescue", help="Recover the floppy from raw MFM track by track and save it as an ADF, for disks a normal read cannot get through.")
     rescue.add_argument("destination", help="Local path to write the ADF to.")
@@ -213,11 +214,19 @@ def runwrite(args):
         raise SystemExit(f"{args.source} is {len(diskdump)} bytes, not a standard DD ADF ({TRACKSIZE * 160}).")
     session = opensession(args)
     try:
-        xfer = FloppyXferUtils(session.snip, args.unit)
-        try:
-            xfer.writefloppy(diskdump, args.verify)
-        finally:
-            xfer.close()
+        if args.nofloppyxfer:
+            (floppy, ioaddr, msgport) = _openfloppy(session, args.unit)
+            try:
+                floppyutil = FloppyUtils(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+                floppyutil.writefloppy(floppy, diskdump, args.verify)
+            finally:
+                _closefloppy(session, ioaddr, msgport)
+        else:
+            xfer = FloppyXferUtils(session.snip, args.unit)
+            try:
+                xfer.writefloppy(diskdump, args.verify)
+            finally:
+                xfer.close()
     finally:
         session.close()
     print(f"Wrote {args.source} to unit {args.unit}. Amiga left halted, not resumed.")

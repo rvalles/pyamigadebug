@@ -301,34 +301,42 @@ class FloppyUtils(object):
             return self.snip.verifiedreadmem(bufaddr, size)
         finally:
             self.execlib.FreeMem(bufaddr, size)
-    def writefloppy(self, floppy, blockdump):
-        tracksize = 512*11
+    def writefloppy(self, floppy, blockdump, verify=2):
+        #Verify 0:None/1:CRCxfer/2:CRCread/3:Both, as FloppyXferUtils.writefloppy takes it.
+        #No Inhibit: this path exists to be reachable when dos.library is not, so DOS keeps what it cached and the disk wants re-inserting.
+        tracksize = 512*SECTORSPERTRACK
         disksize = tracksize * 80 * 2
-        if len(blockdump)!=disksize:
-            raise ValueError()
+        if len(blockdump) != disksize:
+            raise ValueError(f"{len(blockdump)} bytes is not a standard DD floppy ADF image ({disksize}).")
         if self.execlib.version >= 36:
             bufaddr = self.execlib.AllocMem(tracksize, self.execlib.MEMF_PUBLIC)
         else:
             bufaddr = self.execlib.AllocMem(tracksize, self.execlib.MEMF_CHIP|self.execlib.MEMF_PUBLIC)
-        for track in range(0, 160):
-            trackstart = track*tracksize
-            trackend = trackstart+tracksize
-            self.snip.verifiedwritemem(bufaddr, blockdump[trackstart:trackend])
-            print(f'Writing   Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
-            ioerr = floppy.tdformat(bufaddr, tracksize, trackstart)
-        for track in range(0, 160):
-            trackstart = track*tracksize
-            trackend = trackstart+tracksize
-            print(f'Verifying Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
-            ioerr = floppy.clear()
-            ioerr = floppy.read(bufaddr, tracksize, trackstart)
-            readcrc = self.snip.amigakeysum(bufaddr, tracksize)
-            localcrc = self.snip.keysum(blockdump[trackstart:trackend])
-            if readcrc != localcrc:
-                print(f"ERROR.")
-                raise BufferError()
-        print("Done     ")
-        floppy.motoroff()
+        sendmem = self.snip.verifiedwritemem if verify % 2 else self.snip.writemem
+        try:
+            for track in range(0, 160):
+                trackstart = track*tracksize
+                trackend = trackstart+tracksize
+                print(f'Writing   Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
+                sendmem(bufaddr, blockdump[trackstart:trackend])
+                if ioerr := floppy.tdformat(bufaddr, tracksize, trackstart):
+                    raise BufferError(f"TD_FORMAT of track {track} failed with io_Error {ioerr}. Is the floppy write-protected, missing, or bad?")
+            if verify & 2:
+                for track in range(0, 160):
+                    trackstart = track*tracksize
+                    trackend = trackstart+tracksize
+                    print(f'Verifying Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
+                    #Without it the readback can come from trackdisk's cache of what was just written.
+                    if ioerr := floppy.clear():
+                        raise BufferError(f"CMD_CLEAR before verifying track {track} failed with io_Error {ioerr}.")
+                    if ioerr := floppy.read(bufaddr, tracksize, trackstart):
+                        raise BufferError(f"CMD_READ of track {track} to verify it failed with io_Error {ioerr}.")
+                    if self.snip.amigakeysum(bufaddr, tracksize) != self.snip.keysum(blockdump[trackstart:trackend]):
+                        raise BufferError(f"Verify CRC mismatch on track {track}.")
+            print("Done     ")
+            floppy.motoroff()
+        finally:
+            self.execlib.FreeMem(bufaddr, tracksize)
         return
     def writebootblockformat(self, floppy, bootblock):
         #TD_FORMAT lays down fresh MFM for the whole of track 0, which is what lets an unformatted disk take a bootblock at all. Nothing is read from the disk first, so nothing is inherited: the image's own fs flags, root block and checksum are what land.
