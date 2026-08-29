@@ -61,6 +61,10 @@ class DosUtils(object):
         self.execlib.FreeMem(msg, 68)
         return res1
     def inhibit(self, filesystem, flag):
+        #Both branches end in a packet, and a packet is replied to a Process's own port.
+        if not self.execlib.is_process():
+            print("DOSInhibit skipped, as current task is not a process.")
+            return self.doslib.DOSFALSE
         filesystemaddr = self.snip.getaddrstr(filesystem)
         if self.execlib.version >= 36:
             success = self.doslib.Inhibit(filesystemaddr, flag)
