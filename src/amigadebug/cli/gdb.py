@@ -9,10 +9,16 @@ def register(subparsers):
 def run(args):
     #No snippets: their transport is bootstrapped behind a session-long Disable(), and this session hands the machine back every time gdb continues.
     session = opensession(args, execlib=False, snippets=False)
+    server = GDBServer(debugger=session.amiga, debug=args.debug)
     try:
-        GDBServer(debugger=session.amiga, debug=args.debug).serve(args.listen, args.port)
+        server.serve(args.listen, args.port)
     except KeyboardInterrupt:
         print("Interrupted.")
     finally:
-        session.close()
+        if server.running:
+            #Not close(): the machine is not at a prompt, so restoring a context would write registers at a running CPU.
+            print("gdb left the Amiga running; closing the port without touching it.")
+            session.serial.close()
+        else:
+            session.close()
     return 0
