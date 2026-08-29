@@ -220,6 +220,8 @@ class A500Flash(object):
         if blocksize is None:
             blocksize = self.blockfor(len(data))
             print(f"block size {blocksize:#x} from AvailMem")
+        if blocksize < 2 or blocksize % 2:
+            raise ValueError(f"Block size {blocksize:#x} must be a whole number of words: a short block programs nothing and never advances.")
         buffer = self.execlib.AllocMem(blocksize, self.memflags)
         try:
             start = time.monotonic()

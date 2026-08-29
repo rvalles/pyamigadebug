@@ -187,6 +187,8 @@ def runverify(args):
 def runwrite(args):
     image = _loadimage(args.image)
     _targets(args, image)
+    if args.block_size is not None and (args.block_size < 2 or args.block_size % 2):
+        raise SystemExit(f"--block-size must be a whole number of words; {args.block_size:#x} programs nothing and never advances")
     (session, flash, cached) = _openflash(args)
     try:
         note = flash.headernote(image if len(image) != (BANKSIZE * 2) else image[:BANKSIZE])
