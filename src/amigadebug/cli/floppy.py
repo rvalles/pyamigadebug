@@ -117,6 +117,8 @@ def runbootblockwrite(args):
 def _rescuetracks(floppyutil, floppy, maxattempts, fxio=None):
     diskdump = bytearray()
     badtracks = []
+    #Every sector that did not reach two matching reads, so a later pass knows where to look.
+    unconfirmed = []
     #One buffer for the whole disk: allocating per read costs two library calls, each about as dear as the transfer.
     bufaddr = floppyutil.rawbuffer()
     if fxio is not None:
@@ -124,20 +126,28 @@ def _rescuetracks(floppyutil, floppy, maxattempts, fxio=None):
         fxio.setusr(floppyutil.snip.amigacrc)
     try:
         for track in range(160):
-            (sectors, attempts, anomalies) = floppyutil.recovertrack(floppy, track, maxattempts=maxattempts, bufaddr=bufaddr, fxio=fxio)
-            recovered = {number for (number, sector) in sectors.items() if validatedata(sector)}
-            print(f"track {track:3d}: {len(recovered)}/{SECTORSPERTRACK} good sectors, {attempts} attempt(s)")
-            if len(recovered) < SECTORSPERTRACK:
-                print(f"  INCOMPLETE, missing or bad: {sorted(set(range(SECTORSPERTRACK)) - recovered)}")
+            (sectors, confirmed, attempts, anomalies) = floppyutil.recovertrack(floppy, track, maxattempts=maxattempts, bufaddr=bufaddr, fxio=fxio)
+            #validatedata() is the on-disk checksum alone, which a single marginal read can pass with wrong bytes.
+            print(f"track {track:3d}: {len(confirmed)}/{SECTORSPERTRACK} confirmed, {attempts} attempt(s)")
+            if len(confirmed) < SECTORSPERTRACK:
+                print(f"  INCOMPLETE, unconfirmed or missing: {sorted(set(range(SECTORSPERTRACK)) - confirmed)}")
                 badtracks.append(track)
             for anomaly in anomalies:
                 print(f"  {anomaly}")
             for number in range(SECTORSPERTRACK):
-                #A sector that never decoded at all is zero filled, so the image keeps the layout every other block's position depends on.
-                diskdump += sectors[number]["data"] if number in sectors else bytes(512)
+                if number in confirmed:
+                    diskdump += sectors[number]["data"]
+                elif number in sectors:
+                    #A marginal sector's only surviving copy is worth keeping, named in the manifest.
+                    unconfirmed.append((track, number, "single-read" if validatedata(sectors[number]) else "bad-data-fallback"))
+                    diskdump += sectors[number]["data"]
+                else:
+                    #A sector that never decoded at all is zero filled, so the image keeps the layout every other block's position depends on.
+                    unconfirmed.append((track, number, "missing, zero filled"))
+                    diskdump += bytes(512)
     finally:
         floppyutil.execlib.FreeMem(bufaddr, RAWTRACKBYTES)
-    return (bytes(diskdump), badtracks)
+    return (bytes(diskdump), badtracks, unconfirmed)
 def runrescue(args):
     session = opensession(args)
     try:
@@ -149,7 +159,7 @@ def runrescue(args):
             try:
                 if fxio is not None:
                     fxio.setioreq(ioaddr)
-                (diskdump, badtracks) = _rescuetracks(floppyutil, floppy, args.max_attempts, fxio=fxio)
+                (diskdump, badtracks, unconfirmed) = _rescuetracks(floppyutil, floppy, args.max_attempts, fxio=fxio)
             finally:
                 if fxio is not None:
                     fxio.exit()
@@ -161,12 +171,19 @@ def runrescue(args):
     with open(args.destination, "wb") as fh:
         fh.write(diskdump)
     print(f"Wrote {len(diskdump)} bytes to {args.destination}.")
+    if unconfirmed:
+        manifest = args.destination + ".unconfirmed"
+        with open(manifest, "w") as fh:
+            for (track, number, why) in unconfirmed:
+                fh.write(f"track {track} sector {number}  {why}\n")
+        print(f"Wrote {len(unconfirmed)} unconfirmed sector(s) to {manifest}.")
     if badtracks:
         print(f"{len(badtracks)} track(s) INCOMPLETE: {badtracks}")
     else:
         print("All 160 tracks fully recovered.")
     print("Amiga left halted, not resumed.")
-    return 0
+    #Nonzero so a script cannot mistake a partial rescue for a clean one.
+    return 1 if badtracks else 0
 def runread(args):
     session = opensession(args)
     try:

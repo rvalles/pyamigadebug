@@ -401,19 +401,21 @@ class FloppyUtils(object):
     def readrawtrack(self, floppy, track, flags, size=RAWTRACKBYTES, bufaddr=None, fxio=None):
         #A track is 11968 (1088*11) + a 696 gap. Pass a larger size, up to TD_RAWREAD's ~32K limit, for multiple revolutions in one DMA transfer.
         #bufaddr lets a caller doing repeated reads own the buffer: AllocMem and FreeMem are a library call each, and one costs about as much as the transfer itself.
-        #Reuse needs no MEMF_CLEAR: TD_RAWREAD DMAs the full io_Length, so nothing of the previous read survives to be decoded as an independent sample.
+        #TD_RAWREAD DMAs the full io_Length only when it runs; a failed one leaves the previous capture, which parsetrackbuffer would confirm against itself.
         #Through the snippet the whole exchange is serial rather than a DoIO and a readmem through the debugger, which is where nearly all of a per-attempt cost goes. The buffer was given to it once at setup, so bufaddr is the caller's business either way.
         if fxio is not None:
             fxio.setflags(flags)
             fxio.settrack(track)
             fxio.setlength(size)
-            ioerr = fxio.rawread()
+            if (ioerr := fxio.rawread()):
+                raise IOError(f"TD_RAWREAD of track {track} failed with io_Error {ioerr}.")
             return fxio.recvbuffer()
         owned = bufaddr is None
         if owned:
             bufaddr = self.rawbuffer(size)
         try:
-            ioerr = floppy.rawread(bufaddr, size, track, flags)
+            if (ioerr := floppy.rawread(bufaddr, size, track, flags)):
+                raise IOError(f"TD_RAWREAD of track {track} failed with io_Error {ioerr}.")
             return self.snip.verifiedreadmem(bufaddr, size)
         finally:
             if owned:
@@ -429,7 +431,7 @@ class FloppyUtils(object):
     def recovertrack(self, floppy, track, maxattempts=20, debug=False, rawsize=None, bufaddr=None, fxio=None):
         #Repeated readrawtrack() calls land at different rotational phases, so merging across attempts can complete a track no single read gets clean. Stops early once every sector is CONFIRMED; otherwise returns whatever was assembled after maxattempts, for the caller to inspect via validateheader()/validatedata().
         #`rawsize`, if given, requests a larger, multi-revolution capture -- see parsetrackbuffer's docstring.
-        #Returns (results, attemptsused, anomalies); anomalies is always populated regardless of `debug`, which only adds the routine per-candidate trace.
+        #Returns (results, good, attemptsused, anomalies). Only `good` is confirmed by two matching reads; `results` also holds single-read candidates and bad-checksum fallbacks. anomalies is always populated regardless of `debug`, which only adds the routine per-candidate trace.
         results = {}
         good = set()
         pending = {}
@@ -442,11 +444,18 @@ class FloppyUtils(object):
             for attempt in range(1, maxattempts+1):
                 if debug:
                     print(f"track {track}, attempt {attempt}:")
-                buffer = self.readrawtrack(floppy, track, floppy.IOTDB_WORDSYNC, size=size, bufaddr=bufaddr, fxio=fxio)
+                try:
+                    buffer = self.readrawtrack(floppy, track, floppy.IOTDB_WORDSYNC, size=size, bufaddr=bufaddr, fxio=fxio)
+                except IOError as error:
+                    #The attempt is spent either way, so a drive that answers nothing still terminates.
+                    anomalies.append(f"attempt {attempt}: {error}")
+                    if debug:
+                        print(f"  {error}")
+                    continue
                 results, good, pending, anomalies = parsetrackbuffer(buffer, track, results, good, pending, anomalies, debug=debug)
                 if len(good) >= SECTORSPERTRACK:
-                    return results, attempt, anomalies
-            return results, maxattempts, anomalies
+                    return results, good, attempt, anomalies
+            return results, good, maxattempts, anomalies
         finally:
             if owned:
                 self.execlib.FreeMem(bufaddr, size)
