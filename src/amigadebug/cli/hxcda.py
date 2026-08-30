@@ -1,7 +1,7 @@
 from ..hxcda import CMD_NOP, CMD_SELECT_IMAGE, CMD_SELECT_NAME, DACYL, MAXNAME, PROBECYL, RDY, directaccess, pranames, probedrive, probeready, readstatus, selectimage, sendcommand
 from ._common import opensession
 def register(subparsers):
-    parser = subparsers.add_parser("hxcda", help="Talk to a Gotek running FlashFloppy through its Direct Access track, the in-band command channel it inherits from HxC.")
+    parser = subparsers.add_parser("hxcda", help="Talk to a Gotek through HxC Direct Access, the in-band command channel it exposes on a cylinder past the end of the disk.")
     sub = parser.add_subparsers(dest="hxcdacommand", required=True)
     identify = sub.add_parser("identify", help="Say whether the drive is emulated or real. Nothing here goes near the Direct Access track.")
     identify.set_defaults(run=runidentify)
@@ -11,8 +11,8 @@ def register(subparsers):
     nop.set_defaults(run=runnop)
     selectcmd = sub.add_parser("select", help="Mount a different disk image.")
     target = selectcmd.add_mutually_exclusive_group(required=True)
-    target.add_argument("--name", help="Image to mount, by name. FlashFloppy prefix-matches this against the folder it is currently showing, and a folder name steps into that folder rather than mounting anything.")
-    target.add_argument("--index", type=int, help="Image to mount, by slot number. The numbering is FlashFloppy's own filtered and sorted view of that folder, so this is for a number already known; index 0 is the parent folder whenever it is not showing the root.")
+    target.add_argument("--name", help="Image to mount, by name. The firmware prefix-matches this against the folder it is currently showing, and a folder name steps into that folder rather than mounting anything.")
+    target.add_argument("--index", type=int, help="Image to mount, by slot number. The numbering is the firmware's own filtered and sorted view of that folder, so this is for a number already known; index 0 is the parent folder whenever it is not showing the root.")
     selectcmd.set_defaults(run=runselect)
     for leaf in (identify, status, nop, selectcmd):
         leaf.add_argument("--unit", type=int, default=1, help="trackdisk.device unit. Defaults to 1, where an external Gotek sits; 0 is usually the real internal drive.")
@@ -42,7 +42,7 @@ def _probe(session, args):
     return emulated
 def _report(status):
     if status is None:
-        print(f"No Direct Access sector at cylinder {DACYL}: nothing with FlashFloppy or HxC firmware is answering there.")
+        print(f"No Direct Access sector at cylinder {DACYL}: nothing speaking HxC Direct Access is answering there.")
         return 1
     laststatus = "ok" if status["laststatus"] == 0 else f"error {status['laststatus']}"
     print(f"signature:     {status['signature'].decode('ascii', 'replace')}")

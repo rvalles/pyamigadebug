@@ -74,8 +74,8 @@ FC2 duty in `berry status` is the cheapest liveness check there is: roughly
 85-98% while the machine idles normally, 100% in supervisor code or halted, and
 a few percent for a user-mode spin or a dead end.
 
-`hxcda` talks to a Gotek running FlashFloppy through its Direct Access
-track, the in-band command channel it inherits from HxC. That track sits at
+`hxcda` talks to a Gotek through HxC Direct Access, the in-band command
+channel it exposes on a cylinder past the end of the disk. That track sits at
 cylinder 255, past the end of any real disk, so before going near it `identify`
 works out whether the drive is emulated at all: it stops the motor, starts it
 again and reads the ready line straight away. A real drive needs hundreds of
@@ -92,7 +92,7 @@ defaults to unit 1, since unit 0 is usually the real internal drive:
 
 `select` mounts a different image, by name or by slot number, and `nop` sends the
 command that does nothing, which is the smallest check that the write path works
-at all. Prefer the name: the numbers `--index` takes are FlashFloppy's own
+at all. Prefer the name: the numbers `--index` takes are the firmware's own
 filtered and sorted view of the folder it is showing, which cannot be predicted
 from outside, and a folder name steps into that folder rather than mounting
 anything. A name that matches nothing is reported as a success, so every
@@ -103,7 +103,7 @@ Reading it needs no seek of trackdisk's own, which refuses any track past its
 disk: trackdisk only steps when the track asked for differs from the one it
 thinks it is on, so the head is moved over the CIAs and it is then asked for the
 track it already believes it is on. The move is a snippet that pulses STEP the
-whole range in one direction, since FlashFloppy refuses a step that would carry
+whole range in one direction, since the firmware refuses a step that would carry
 the cylinder past its end: that lands on cylinder 255, and stepping the range
 back out lands on 0 again, so trackdisk's idea of where the head is stays true.
 
