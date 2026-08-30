@@ -1,8 +1,9 @@
 import struct
 import time
 from contextlib import contextmanager
+from .fat32 import Fat32
 from .floppyxferio import FloppyXferIO
-from .floppyutils import IBMSECTORSIZE, IBMSYNCWORD, IBMGAPBYTES, RAWTRACKBYTES, bintomfm, ibmcrc, ibmfindsector
+from .floppyutils import IBMSECTORSIZE, IBMSYNCWORD, IBMGAPBYTES, RAWTRACKBYTES, bintomfm, ibmcrc, ibmfindsector, ibmsectormap
 from .trackdiskdevice import TrackdiskDevice
 #HxC Direct Access, the in-band channel a Gotek exposes on a cylinder past the end of the disk. FlashFloppy implements the same protocol for compatibility, so this drives either.
 #A selection only ever names something in the directory the device is already showing, and HxC DA 1.2 has no command that leaves one: the way back out is the device's own buttons, or a power cycle.
@@ -35,6 +36,13 @@ CMDSECTOR = 0
 NOWINDOW = 0xFFFFFFFF
 #One revolution always splits the sector straddling the wrap; a revolution plus a sector covers every phase. Measured: 1.0x lost a sector in 2 captures of 6, nothing from 1.1x up.
 CAPTUREBYTES = RAWTRACKBYTES * 5 // 4
+#Sectors 1 upwards are the mass storage, at lba_base + n - 1, and this is how many of them one visit exposes.
+WINDOW = 8
+#Where the firmware records the path of the image it mounted: its config directory when that exists, else the volume root.
+IMAGECFG = "IMAGE_A.CFG"
+CFGDIR = "FF"
+#The eject flag the firmware appends to that path and skips when reading it back.
+EJECTFLAG = "\\EJ"
 def _prb(amiga, value):
     amiga.poke8(CIABPRB, value)
 def _idle(unit, motor):
@@ -269,16 +277,50 @@ def setwindow(track, lba):
 def windowread(track, base):
     #The status sector rides in the same capture, so the command is confirmed by the read it was issued for.
     setwindow(track, base)
-    sectors = track.read()
-    if (data := ibmfindsector(sectors, 0, DACYL)) is None:
+    #Decoded once and returned as a map: a window wants nine sectors out of the one capture.
+    sectors = ibmsectormap(track.read(), DACYL)
+    if (data := sectors.get(0)) is None:
         raise RuntimeError(f"no status sector in the capture, so the window at {base:#x} cannot be trusted")
     if (reported := parsestatus(data)["lbabase"]) != base:
         raise RuntimeError(f"asked for the window at {base:#x} but the device reports {reported:#x}")
     return sectors
 def currentname(track):
     #NOWINDOW is the firmware's "no window", which puts the mounted image's name in sector 1 instead.
-    data = ibmfindsector(windowread(track, NOWINDOW), 1, DACYL)
+    data = windowread(track, NOWINDOW).get(1)
     return None if data is None else data.split(b"\x00")[0].decode("ascii", "replace")
+def sectorreader(track, end=None, cache=None):
+    #A read(lba, count) for Fat32. One visit yields eight sectors whatever is asked for, so all eight are kept: a directory walk returns to the same ones constantly.
+    #Nothing may read past the volume: an unsatisfiable disk_read is an F_die, which faults the device and holds it on an error screen until a button is pressed.
+    cache = {} if cache is None else cache
+    def read(lba, count):
+        if end is not None and lba + count > end:
+            raise RuntimeError(f"refusing to read lba {lba}+{count}, past the {end} sectors of the volume: the device faults rather than refusing")
+        out = bytearray()
+        for wanted in range(lba, lba + count):
+            if wanted not in cache:
+                base = wanted - wanted % WINDOW
+                sectors = windowread(track, base)
+                for n in range(WINDOW):
+                    if (data := sectors.get(n + 1)) is not None:
+                        cache[base + n] = data
+                if wanted not in cache:
+                    raise RuntimeError(f"lba {wanted} did not come back from the window at {base}")
+            out += cache[wanted]
+        return bytes(out)
+    return read
+def volume(track):
+    #The volume's own end is the read bound and is only known once the BPB has been read, so the reader is rebuilt around it over the same cache.
+    cache = {}
+    fs = Fat32(sectorreader(track, cache=cache))
+    fs.read = sectorreader(track, end=fs.end, cache=cache)
+    return fs
+def mountedpath(fs):
+    #Slash separated, and what the firmware itself walks to rebuild its current directory at startup.
+    for directory in (CFGDIR, ""):
+        if (entry := fs.find(f"{directory}/{IMAGECFG}" if directory else IMAGECFG)) is not None:
+            path = fs.readfile(entry[2], entry[3]).split(b"\x00")[0].decode("ascii", "replace").strip()
+            return path[:-len(EJECTFLAG)].strip() if path.endswith(EJECTFLAG) else path
+    return None
 def selectimage(session, unit, cmd, params=b"", batch=False):
     #Unlike CMD_SET_LBA, a selection is only a dirty flag until the firmware's main loop runs, and that happens once the floppy layer exits: leaving the cylinder is part of issuing it, not cleanup after it.
     with directaccess(session, unit, batch=batch) as track:
@@ -296,3 +338,12 @@ def selectimage(session, unit, cmd, params=b"", batch=False):
         except RuntimeError as error:
             if attempt == SELECTTRIES - 1:
                 raise RuntimeError(f"the selection was accepted, but the device never settled enough to confirm it: {error}")
+def parts(path):
+    return [part for part in path.replace("\\", "/").split("/") if part]
+def selectpath(session, unit, path, batch=False):
+    #A selection has no notion of a path: a name is matched against the directory being shown, and a directory name steps into it rather than mounting it, so a path is walked a component at a time.
+    if not (walk := parts(path)):
+        raise RuntimeError(f"there is nothing to select in {path!r}: a path needs at least one component")
+    for part in walk:
+        status = selectimage(session, unit, CMD_SELECT_NAME, part.encode() + b"\x00", batch=batch)
+    return status

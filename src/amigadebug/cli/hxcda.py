@@ -1,4 +1,6 @@
-from ..hxcda import CMD_NOP, CMD_SELECT_IMAGE, CMD_SELECT_NAME, DACYL, MAXNAME, PROBECYL, RDY, directaccess, pranames, probedrive, probeready, readstatus, selectimage, sendcommand
+import os
+from ..fat32 import ATTRDIR
+from ..hxcda import CMD_NOP, CMD_SELECT_IMAGE, CMD_SELECT_NAME, DACYL, MAXNAME, PROBECYL, RDY, currentname, directaccess, mountedpath, pranames, parts, probedrive, probeready, readstatus, selectimage, selectpath, sendcommand, volume
 from ._common import opensession
 def register(subparsers):
     parser = subparsers.add_parser("hxcda", help="Talk to a Gotek through HxC Direct Access, the in-band command channel it exposes on a cylinder past the end of the disk.")
@@ -12,9 +14,18 @@ def register(subparsers):
     selectcmd = sub.add_parser("select", help="Mount a different disk image.")
     target = selectcmd.add_mutually_exclusive_group(required=True)
     target.add_argument("--name", help="Image to mount, by name. The firmware prefix-matches this against the folder it is currently showing, and a folder name steps into that folder rather than mounting anything.")
+    target.add_argument("--path", help="Image to mount, by slash-separated path from the root, walked a component at a time. Downwards only: HxC Direct Access has no command that leaves a directory.")
     target.add_argument("--index", type=int, help="Image to mount, by slot number. The numbering is the firmware's own filtered and sorted view of that folder, so this is for a number already known; index 0 is the parent folder whenever it is not showing the root.")
     selectcmd.set_defaults(run=runselect)
-    for leaf in (identify, status, nop, selectcmd):
+    lscmd = sub.add_parser("ls", help="List what is on the device's storage, reading its filesystem through the Direct Access window.")
+    lscmd.add_argument("path", nargs="?", default="", help="Folder to list, slash separated. Defaults to the root of the volume.")
+    lscmd.set_defaults(run=runls)
+    pwd = sub.add_parser("pwd", help="Report the image the device has mounted, and the path it recorded for it.")
+    pwd.set_defaults(run=runpwd)
+    get = sub.add_parser("get", help="Copy files off the device's storage.")
+    get.add_argument("paths", nargs="+", help="One or more paths on the device, slash separated, followed by the local destination. With more than one source the destination must be an existing directory, imitating cp. All are read in one visit, since entering costs far more than a file does.")
+    get.set_defaults(run=runget)
+    for leaf in (identify, status, nop, selectcmd, lscmd, pwd, get):
         leaf.add_argument("--unit", type=int, default=1, help="trackdisk.device unit. Defaults to 1, where an external Gotek sits; 0 is usually the real internal drive.")
         leaf.add_argument("--force", action="store_true", help=f"Go to cylinder {DACYL} even when the drive looks real. A real drive has nowhere to put its head past about cylinder 80 and grinds against the stop for the rest of the way.")
         leaf.add_argument("--batch", action="store_true", help="Drive the visit from inside the floppyxfer snippet rather than one library call per operation. Worth it for several operations in one visit and not for one, since entering costs a call of its own.")
@@ -83,18 +94,24 @@ def runnop(args):
         session.close()
     print("Amiga left halted, not resumed.")
     return 0
+#The protocol can only ever name something in the directory the device is already showing.
+NOWAYUP = ("..", "\\", "/")
 def runselect(args):
-    for value in (args.name,):
+    if args.path is not None and args.path.strip() in NOWAYUP:
+        raise SystemExit("HxC Direct Access cannot leave a directory: a selection only ever names something in the one the device is already showing. Use the device's buttons, or power it off and on.")
+    for value in (args.name, *(parts(args.path) if args.path else ())):
         if value is not None and not 0 < len(value.encode()) <= MAXNAME:
             raise SystemExit(f"A name has to be between 1 and {MAXNAME} bytes.")
     session = _open(args)
     try:
         if args.name is not None:
             (asked, status) = (repr(args.name), selectimage(session, args.unit, CMD_SELECT_NAME, args.name.encode() + b"\x00", batch=args.batch))
+        elif args.path is not None:
+            (asked, status) = (repr(args.path), selectpath(session, args.unit, args.path, batch=args.batch))
         else:
             (asked, status) = (f"slot {args.index}", selectimage(session, args.unit, CMD_SELECT_IMAGE, args.index.to_bytes(2, "little"), batch=args.batch))
         print(f"unit {args.unit}: asked for {asked}, and the device now reports {status['name']!r} at {_mounted(status)}.")
-        _confirm(args.name, status)
+        _confirm(parts(args.path)[-1] if args.path else args.name, status)
     finally:
         session.close()
     print("Amiga left halted, not resumed.")
@@ -114,3 +131,67 @@ def runstatus(args):
         session.close()
     print("Amiga left halted, not resumed.")
     return code
+def runls(args):
+    session = _open(args)
+    try:
+        with directaccess(session, args.unit, batch=args.batch) as track:
+            fs = volume(track)
+            entry = fs.find(args.path)
+            if args.path and entry is None:
+                raise SystemExit(f"No {args.path!r} on the volume.")
+            if entry is not None and not entry[1] & ATTRDIR:
+                raise SystemExit(f"{args.path!r} is a file, not a folder.")
+            print(f"{fs.kind}, {fs.clusters} clusters of {fs.sectorspercluster * 512} bytes")
+            for (name, attrs, cluster, size) in fs.readdir(entry[2] if entry else None):
+                print(f"  {'DIR ' if attrs & ATTRDIR else '    '}  {name:<40} {'' if attrs & ATTRDIR else size}")
+    finally:
+        session.close()
+    print("Amiga left halted, not resumed.")
+    return 0
+def runpwd(args):
+    session = _open(args)
+    try:
+        with directaccess(session, args.unit, batch=args.batch) as track:
+            #Two different answers: what is mounted now, and what the device would mount at power-on.
+            path = mountedpath(volume(track))
+            name = currentname(track)
+        print(f"mounted:  {name or 'nothing the device would name'}")
+        print(f"recorded: {path or 'no IMAGE_A.CFG on the volume'}")
+    finally:
+        session.close()
+    print("Amiga left halted, not resumed.")
+    return 0
+def runget(args):
+    if len(args.paths) < 2:
+        raise SystemExit("at least one source and a destination are required")
+    (sources, destination) = (args.paths[:-1], args.paths[-1])
+    intodir = os.path.isdir(destination)
+    if len(sources) > 1 and not intodir:
+        raise SystemExit(f"destination must be an existing directory when fetching several files: {destination}")
+    targets = []
+    for source in sources:
+        dest = os.path.join(destination, source.replace("\\", "/").rstrip("/").split("/")[-1]) if intodir else destination
+        if os.path.exists(dest):
+            raise SystemExit(f"{dest} already exists; refusing to overwrite it")
+        targets.append((source, dest))
+    session = _open(args)
+    (files, total) = (0, 0)
+    try:
+        #One visit for all of them: the window cache and the FAT walk are shared, and entering costs far more than a file does.
+        with directaccess(session, args.unit, batch=args.batch) as track:
+            fs = volume(track)
+            for (source, dest) in targets:
+                if (entry := fs.find(source)) is None:
+                    raise SystemExit(f"No {source!r} on the volume.")
+                if entry[1] & ATTRDIR:
+                    raise SystemExit(f"{source!r} is a folder, not a file.")
+                print(f"Reading {source} ({entry[3]} bytes)...")
+                data = fs.readfile(entry[2], entry[3])
+                #Written as it lands, because a later source failing must not discard the minutes of reading already done.
+                with open(dest, "wb") as fh:
+                    fh.write(data)
+                (files, total) = (files + 1, total + len(data))
+    finally:
+        session.close()
+    print(f"Done. {files} file(s), {total} bytes. Amiga left halted, not resumed.")
+    return 0
