@@ -15,7 +15,8 @@ IBMSYNCWORD = b"\x44\x89"
 #Written either side of a sector: enough for the drive's write channel to settle and for a scanner to have the run of words it wants before and after.
 IBMGAPBYTES = 64
 (IBMIDMARK, IBMDATAMARK) = (0xFE, 0xFB)
-ibmcrc = Crc(model="CRC-16/IBM-3740")
+#Not reciprocal: this model is not reflected, and the reciprocal form would bit-reverse every byte on the way in to use the reflected table.
+ibmcrc = Crc(model="CRC-16/IBM-3740", reciprocal=False)
 def decodeamigamfm(odd, even):
     mask = 0x55555555
     if len(odd) != len(even):
