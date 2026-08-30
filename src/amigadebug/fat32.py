@@ -17,9 +17,10 @@ FREECLUSTER = 0
 class Fat32Error(Exception):
     pass
 class Fat32:
-    def __init__(self, read):
+    def __init__(self, read, write=None):
         #read(lba, count) returns count*512 bytes, and bounding it against the real device is that caller's business: every lba derived here is inside the volume the BPB describes, because the cluster walk refuses one that is not.
-        self.read = read
+        #write(lba, data) is optional, and only ever reaches clusters a chain already holds: nothing here allocates, frees or touches the FAT or a directory entry.
+        (self.read, self.write) = (read, write)
         self.base = self._findvolume()
         self._readbpb()
         self.fatcache = {}
@@ -78,6 +79,28 @@ class Fat32:
             cluster = self._fatentry(cluster)
     def clusterdata(self, cluster):
         return self.read(self.base + self.datastart + (cluster - 2) * self.sectorspercluster, self.sectorspercluster)
+    def writecluster(self, cluster, data):
+        if self.write is None:
+            raise Fat32Error("this volume was opened without a writer")
+        if len(data) != self.sectorspercluster * SECTORSIZE:
+            raise Fat32Error(f"a cluster is {self.sectorspercluster * SECTORSIZE} bytes and this is {len(data)}")
+        self.write(self.base + self.datastart + (cluster - 2) * self.sectorspercluster, data)
+    def writefile(self, cluster, size, data):
+        #Overwrites a file in the clusters it already holds. The length has to match what the entry declares, because changing it means rewriting a directory entry and nothing here does.
+        #A short final cluster is read first and rewritten whole, so the slack past the end keeps whatever was in it.
+        if len(data) != size:
+            raise Fat32Error(f"the entry declares {size} bytes and this is {len(data)}: an in-place write cannot change a file's length")
+        clusters = list(self.chain(cluster))
+        clustersize = self.sectorspercluster * SECTORSIZE
+        if len(data) > len(clusters) * clustersize:
+            raise Fat32Error(f"{len(data)} bytes will not fit the {len(clusters) * clustersize} the chain actually holds")
+        for (n, current) in enumerate(clusters):
+            chunk = data[n * clustersize:(n + 1) * clustersize]
+            if not chunk:
+                break
+            if len(chunk) < clustersize:
+                chunk += self.clusterdata(current)[len(chunk):]
+            self.writecluster(current, chunk)
     def readdir(self, cluster=None):
         #Yields (name, attributes, cluster, size) for every live entry, long names reassembled from the entries that precede each short one.
         longparts = {}

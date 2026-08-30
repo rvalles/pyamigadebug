@@ -25,7 +25,11 @@ def register(subparsers):
     get = sub.add_parser("get", help="Copy files off the device's storage.")
     get.add_argument("paths", nargs="+", help="One or more paths on the device, slash separated, followed by the local destination. With more than one source the destination must be an existing directory, imitating cp. All are read in one visit, since entering costs far more than a file does.")
     get.set_defaults(run=runget)
-    for leaf in (identify, status, nop, selectcmd, lscmd, pwd, get):
+    put = sub.add_parser("put", help="Copy a local file onto the device's storage, over a file already there.")
+    put.add_argument("source", help="Local file to send.")
+    put.add_argument("path", help="Path on the device, slash separated. It has to exist already and be the same size: this writes into the clusters the file holds, and never allocates one or edits a directory entry.")
+    put.set_defaults(run=runput)
+    for leaf in (identify, status, nop, selectcmd, lscmd, pwd, get, put):
         leaf.add_argument("--unit", type=int, default=1, help="trackdisk.device unit. Defaults to 1, where an external Gotek sits; 0 is usually the real internal drive.")
         leaf.add_argument("--force", action="store_true", help=f"Go to cylinder {DACYL} even when the drive looks real. A real drive has nowhere to put its head past about cylinder 80 and grinds against the stop for the rest of the way.")
         leaf.add_argument("--batch", action="store_true", help="Drive the visit from inside the floppyxfer snippet rather than one library call per operation. Worth it for several operations in one visit and not for one, since entering costs a call of its own.")
@@ -194,4 +198,25 @@ def runget(args):
     finally:
         session.close()
     print(f"Done. {files} file(s), {total} bytes. Amiga left halted, not resumed.")
+    return 0
+def runput(args):
+    if not os.path.isfile(args.source):
+        raise SystemExit(f"No such file: {args.source}")
+    with open(args.source, "rb") as fh:
+        data = fh.read()
+    session = _open(args)
+    try:
+        with directaccess(session, args.unit, batch=args.batch) as track:
+            fs = volume(track, writable=True)
+            if (entry := fs.find(args.path)) is None:
+                raise SystemExit(f"No {args.path!r} on the volume. put writes over a file that is already there, and cannot create one.")
+            if entry[1] & ATTRDIR:
+                raise SystemExit(f"{args.path!r} is a folder, not a file.")
+            if len(data) != entry[3]:
+                raise SystemExit(f"{args.source} is {len(data)} bytes and {args.path!r} is {entry[3]}: an in-place write cannot change a file's length.")
+            print(f"Writing {len(data)} bytes over {args.path}...")
+            fs.writefile(entry[2], entry[3], data)
+    finally:
+        session.close()
+    print(f"Done. {len(data)} bytes. Amiga left halted, not resumed.")
     return 0

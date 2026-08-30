@@ -308,11 +308,43 @@ def sectorreader(track, end=None, cache=None):
             out += cache[wanted]
         return bytes(out)
     return read
-def volume(track):
+def _statusretry(track, when, tries=3):
+    #A capture taken while the firmware is still flushing a burst of writes to its stick can come back without the status sector. Reading it again costs one capture and changes nothing.
+    for attempt in range(tries):
+        if (status := track.status()) is not None:
+            return status
+    raise RuntimeError(f"no status sector came back in {tries} captures {when}")
+def sectorwriter(track, end=None, cache=None):
+    #A write(lba, data) for Fat32, through the same window the reader uses, a windowful at a time.
+    #Checked against the device's own write counter, because the firmware drops a sector whose CRC fails or whose lba is outside the volume silently, and a refused write is otherwise indistinguishable from a good one.
+    def write(lba, data):
+        (count, done) = (len(data) // IBMSECTORSIZE, 0)
+        if end is not None and lba + count > end:
+            raise RuntimeError(f"refusing to write lba {lba}+{count}, past the {end} sectors of the volume")
+        while done < count:
+            target = lba + done
+            base = target - target % WINDOW
+            span = min(count - done, base + WINDOW - target)
+            setwindow(track, base)
+            before = _statusretry(track, "before the write")
+            for n in range(span):
+                track.write(namedsector(target - base + 1 + n, data[(done + n) * IBMSECTORSIZE:(done + n + 1) * IBMSECTORSIZE]), verify=False)
+            after = _statusretry(track, "after the write")
+            #The counter is a byte and wraps.
+            if (landed := (after["writes"] - before["writes"]) % 256) != span:
+                raise RuntimeError(f"the device counted {landed} of {span} sectors written at lba {target}: one was refused for a bad CRC or an lba outside the volume")
+            if cache is not None:
+                for n in range(span):
+                    cache.pop(target + n, None)
+            done += span
+    return write
+def volume(track, writable=False):
     #The volume's own end is the read bound and is only known once the BPB has been read, so the reader is rebuilt around it over the same cache.
     cache = {}
     fs = Fat32(sectorreader(track, cache=cache))
     fs.read = sectorreader(track, end=fs.end, cache=cache)
+    if writable:
+        fs.write = sectorwriter(track, end=fs.end, cache=cache)
     return fs
 def mountedpath(fs):
     #Slash separated, and what the firmware itself walks to rebuild its current directory at startup.
