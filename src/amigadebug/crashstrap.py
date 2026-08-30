@@ -8,7 +8,8 @@ from .session import SYNCTIMEOUTS
 #RawPutChar polls for this while it prints, and calls Debug() when it sees one, which is the only way into a machine that is blinking rather than talking.
 DELCHAR = 0x7F
 #What to poke at a machine that will enter through a bootblock instead. optdebug tests SERDATR's RBF, which any byte sets, and only RawPutChar cares that the byte is DEL: one left pending when the bootblock calls Debug() is taken by RawPutChar as a fresh request, and since it re-tests a stale D0 without ever reading the port, the entries nest a frame deeper each time until the supervisor stack is gone. Measured 2026-08-24: DEL gave pc 0xb200000, NUL gave a clean entry off the same disk.
-WAKECHAR = 0x00
+#Not NUL either: one reaching a parked line editor faults ROM-Wack at a wild address, and the alert that follows reboots the machine. XON is the byte RawPutChar's flow control already expects to mean nothing, and a parked ROM-Wack answers it with silence.
+WAKECHAR = 0x11
 POKEINTERVAL = 0.3
 #One fault alone reaches an alert only a mouse button can answer. A mechanical contact bounces, and the second fault during alert handling is what faults the alert handler itself and takes the blink-then-reboot path.
 BURSTPULSES = 2
