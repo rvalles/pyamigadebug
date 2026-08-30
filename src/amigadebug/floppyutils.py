@@ -254,6 +254,20 @@ def ibmsectors(track):
             body = bytes([0xA1] * 3) + _mfmbytes(track, skipped, 1 + (IBMSECTORSIZE + 2 if mark == IBMDATAMARK else 4 + 2))
             yield (mark, body)
         bit = findsyncbit(track, bit + 16)
+def ibmsectormap(track, cyl):
+    #Every sector of the capture in one pass, as {number: data}. ibmfindsector rescans the whole track per sector, which costs 0.36s of Python each time on a 16000-byte capture; a window wants nine of them.
+    out = {}
+    wanted = None
+    for (mark, body) in ibmsectors(track):
+        if mark == IBMIDMARK and len(body) >= 10:
+            (idcyl, head, sec, size) = body[4:8]
+            wanted = sec if ibmcrc.crc(body[:8]) == struct.unpack(">H", body[8:10])[0] and idcyl == cyl else None
+        elif mark == IBMDATAMARK and wanted is not None:
+            data = body[4:4 + IBMSECTORSIZE]
+            if ibmcrc.crc(body[:4 + IBMSECTORSIZE]) == struct.unpack(">H", body[4 + IBMSECTORSIZE:4 + IBMSECTORSIZE + 2])[0]:
+                out[wanted] = data
+            wanted = None
+    return out
 def ibmfindsector(track, sector, cyl):
     #Returns the 512 data bytes of that sector, or None. The ID field names the sector and the data field that follows it carries it.
     wanted = None
