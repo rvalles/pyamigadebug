@@ -40,12 +40,18 @@ def findsyncbit(buffer, startbit=0):
     totalbits = len(buffer)*8
     if startbit < 0 or startbit + SYNCBITS > totalbits:
         return None
-    bufint = int.from_bytes(buffer, "big")
-    for bit in range(startbit, totalbits-SYNCBITS+1):
-        shift = totalbits-bit-SYNCBITS
-        if (bufint>>shift)&0xFFFFFFFF == SYNCPATTERN:
-            return bit
-    return None
+    #Each of the eight bit phases is made byte aligned once, so the pattern is located by bytes.find in C instead of by shifting a buffer-sized integer per bit.
+    pattern = SYNCPATTERN.to_bytes(SYNCBITS // 8, "big")
+    (value, mask, best) = (int.from_bytes(buffer, "big"), (1 << totalbits) - 1, None)
+    for phase in range(8):
+        shifted = ((value << phase) & mask).to_bytes(len(buffer), "big")
+        found = shifted.find(pattern, max(0, -(-(startbit - phase) // 8)))
+        if found >= 0:
+            bit = found * 8 + phase
+            #A later match in the same phase is only ever further into the buffer, so a match that runs off the end rules the phase out entirely.
+            if bit + SYNCBITS <= totalbits and (best is None or bit < best):
+                best = bit
+    return best
 def _decodesectorfields(raw):
     info = decodeamigamfm(raw[0x00:0x04], raw[0x04:0x08])
     label = decodeamigamfm(raw[0x08:0x18], raw[0x18:0x28])
