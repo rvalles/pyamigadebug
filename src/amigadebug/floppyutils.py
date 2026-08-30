@@ -245,8 +245,18 @@ def bintomfm(data, previous=0):
     return (bytes(out), previous)
 def _mfmword(track, bit):
     return int.from_bytes(track[bit // 8:bit // 8 + 3], "big") >> (8 - bit % 8) & 0xFFFF
+def _mfmnibble(byte):
+    #The four data bits of one MFM byte, which is mfmtobin over half a word.
+    value = byte & 0x55
+    value = (value | (value >> 1)) & 0x33
+    return (value | (value >> 2)) & 0x0F
+_MFMNIBBLE = bytes(_mfmnibble(byte) for byte in range(256))
 def _mfmbytes(track, bit, count):
-    return bytes(mfmtobin(_mfmword(track, bit + 16 * n)) for n in range(count))
+    #Every word of the run shares one bit phase, so the span is brought into byte alignment once and decoded by table, rather than sliced and masked a word at a time.
+    span = track[bit // 8:bit // 8 + 2 * count + 1]
+    value = (int.from_bytes(span, "big") >> (8 * len(span) - bit % 8 - 16 * count)) & ((1 << (16 * count)) - 1)
+    nibbles = value.to_bytes(2 * count, "big").translate(_MFMNIBBLE)
+    return bytes((high << 4) | low for (high, low) in zip(nibbles[0::2], nibbles[1::2]))
 def ibmsectors(track):
     #Yields (mark, payload) for every sync run that decodes, leaving the caller to judge the marks. Sync runs are three 0xA1 on this format, but skipping however many there are costs nothing and assumes less.
     bit = findsyncbit(track, 0)
