@@ -12,6 +12,8 @@ class AmigaDebugger(object):
     BITSPERBYTE = 10 #8N1: a start bit and a stop bit around the byte
     #A halted debugger answers in milliseconds or never, and this bounds the gap between bytes rather than the whole read, so no size-aware budget is needed.
     iotimeout = 5.0
+    #syncabort is armed for the attach and cancelled once it lands, so the sync loops need a bound of their own.
+    syncdeadline = 60.0
     BREAKOPCODE = 0x4E4F
     #Return address plus the TRAP #15 pair it points at, see startcall().
     CALLPADSIZE = 8

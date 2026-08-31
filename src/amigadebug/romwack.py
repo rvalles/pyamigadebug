@@ -91,6 +91,7 @@ class RomWack(AmigaDebugger):
         #Match the LF alone and let the caller check what precedes it, since 37.175 terminates a line with CR CR LF and Hyperion 47.111 with CR LF.
         #Once an escape has answered, stay on it: sending the ^X one to 0.7 single steps the target.
         candidates = (self.syncescape,) if self.syncescape else self.SYNCESCAPES
+        giveup = time.monotonic() + self.syncdeadline
         while True:
             for escape in candidates:
                 for _attempt in range(self.escaperetries):
@@ -113,6 +114,8 @@ class RomWack(AmigaDebugger):
             if self.syncabort:
                 if self.syncabort.is_set():
                     raise DebuggerLinkError(f"RomWack: no reply to any sync escape in {what}. The machine is not at a prompt, or this ROM's line editor answers neither {b' nor '.join(candidates)!r}.")
+            if time.monotonic() > giveup:
+                raise DebuggerLinkError(f"RomWack: no reply to any sync escape in {what} after {self.syncdeadline}s. The machine is not at a prompt, or this ROM's line editor answers neither {b' nor '.join(candidates)!r}.")
     def sync(self, tries=4):
         #Residue outlives a drain when a transport batches: silence is not proof the ROM has stopped talking.
         #The check stays strict; repeating the exchange lets a merely late stream settle instead of failing the session.

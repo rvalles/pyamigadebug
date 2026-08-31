@@ -79,6 +79,8 @@ class SAD(AmigaDebugger):
         #Scanning rather than framed, so only for joining mid-flight: attach, a re-entry owed by resume(), and _waitstop(). Everything else uses _banner().
         #Nothing is put back until the banner is whole: a polled caller comes back after a TimeoutError, and pyserial reconfiguring the port between slices would eventually drop a byte of what it is waiting for.
         deadline = None if timeout is None else time.monotonic() + timeout
+        #A named timeout keeps TimeoutError, which _waitstop's pollers expect; the backstop raises the link error _insist retries on.
+        backstop = time.monotonic() + self.syncdeadline if timeout is None else None
         self._beginstopscan(0.1)
         while not (len(self._stopscan) == 4 and self._stopscan[0:3] == b'SAD' and self._stopscan[3] in self.BANNERS):
             if self.syncabort:
@@ -87,6 +89,8 @@ class SAD(AmigaDebugger):
                     raise DebuggerLinkError("SAD: no entry banner before the sync was aborted. The machine is not parked in the debugger, or it is part way through a command.")
             if deadline is not None and time.monotonic() > deadline:
                 raise TimeoutError("Timed out waiting for SAD to stop.")
+            if backstop is not None and time.monotonic() > backstop:
+                raise DebuggerLinkError(f"SAD: no entry banner in {self.syncdeadline}s. The machine is not parked in the debugger, or it is part way through a command.")
             if c := self.serial.read(1):
                 self._stopscan = (self._stopscan + c)[-4:]
         self.entry = self.BANNERS[self._stopscan[3]]
