@@ -40,9 +40,8 @@ class RomWack(AmigaDebugger):
     pingtimeout = 0.2
     #Quiet a drain treats as proof the ROM has stopped talking, never below this multiple of the measured round trip.
     #A relay ships whole batches, so a settle shorter than the gap between them ends inside the stream; the floor only binds on transports fast enough not to batch.
-    #Scaling is off pending rework: it made a pre-existing timing race fire every time in the first session after a boot. Measured on the rig, clock after a fresh optdebug entry, 0 of 8 against 3 of 5 before. See task #78.
     SYNCSETTLE = 0.02
-    SYNCSETTLERTT = 0
+    SYNCSETTLERTT = 1.5
     def __init__(self, **kwargs):
         super().__init__()
         if not "serial" in kwargs:
