@@ -14,6 +14,8 @@ class AmigaDebugger(object):
     iotimeout = 5.0
     #syncabort is armed for the attach and cancelled once it lands, so the sync loops need a bound of their own.
     syncdeadline = 60.0
+    #Every marker read is a prompt, an echo or one line; this far past one the stream is not what the caller thinks.
+    readlimit = 4096
     BREAKOPCODE = 0x4E4F
     #Return address plus the TRAP #15 pair it points at, see startcall().
     CALLPADSIZE = 8
@@ -107,6 +109,8 @@ class AmigaDebugger(object):
                 if not c:
                     raise DebuggerLinkError(f"{who or self.debugger}: link stalled waiting for {marker!r} in {what} after {len(buf)} bytes, ending {buf[-16:]!r}")
                 buf += c
+                if len(buf) > self.readlimit:
+                    raise DebuggerLinkError(f"{who or self.debugger}: {len(buf)} bytes and no {marker!r} in {what}, ending {buf[-16:]!r}")
         finally:
             self._settimeout(old)
         return buf
