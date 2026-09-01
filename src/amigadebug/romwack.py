@@ -1,6 +1,7 @@
 #import sys
 from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
 from .stublayout import CALLSTACKSIZE, NMIMAGIC, NMI_MAGIC, NMI_STACK, NMI_STACKSIZE
+import collections
 import re
 import struct
 import time
@@ -42,6 +43,8 @@ class RomWack(AmigaDebugger):
     #A relay ships whole batches, so a settle shorter than the gap between them ends inside the stream; the floor only binds on transports fast enough not to batch.
     SYNCSETTLE = 0.02
     SYNCSETTLERTT = 1.5
+    #Held over a window: one slow sample would otherwise set the floor for every drain left in the session.
+    SYNCRTTSAMPLES = 8
     def __init__(self, **kwargs):
         super().__init__()
         if not "serial" in kwargs:
@@ -68,6 +71,7 @@ class RomWack(AmigaDebugger):
         self.frameptroff = None
         self.syncescape = None
         self.linkrtt = 0.0
+        self.rttwindow = collections.deque(maxlen=self.SYNCRTTSAMPLES)
         self._ssp = None
         self._verifiedssp = None
         self._verifiedbase = None
@@ -104,7 +108,8 @@ class RomWack(AmigaDebugger):
                         #No answer means the machine is running, not that the link is bad, so this is a poll interval and not a deadline.
                         continue
                     #The ROM answers an escape immediately, so this exchange times the link rather than the machine.
-                    self.linkrtt = max(self.linkrtt, time.monotonic() - sent)
+                    self.rttwindow.append(time.monotonic() - sent)
+                    self.linkrtt = max(self.rttwindow)
                     self.syncescape = escape
                     if escape.endswith(b'\r'):
                         #This escape runs the '_' as a command, so the ROM's complaint trails the terminator.
