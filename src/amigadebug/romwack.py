@@ -162,6 +162,12 @@ class RomWack(AmigaDebugger):
             return int(b"".join(fields), 16)
         except ValueError:
             raise DebuggerLinkError(f"Unparseable {what}: {line!r}") from None
+    def _dumpfields(self, line, addr, what):
+        #The dump repeats the address it was given, so this is what tells a reply to the current request apart from one an earlier command left behind. The ROM clears bit 0 of what it was given, so the comparison matches that.
+        want = f'{addr & ~1:08X}'.encode("ascii")
+        if not line.startswith(want):
+            raise DebuggerLinkError(f"Unparseable {what}: wanted the dump of {want.decode()}, got {line!r}")
+        return line.split(b' ')
     def _matchregs(self, regexp, what):
         line = self._readline(f"regs {what}").decode(errors="replace")
         match = regexp.match(line)
@@ -192,7 +198,7 @@ class RomWack(AmigaDebugger):
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
         self._readline("peek16 address echo")
         line = self._readline("peek16 dump", 1)
-        value = self._hex(line.split(b' ')[1:2], line, "peek16 dump", 1)
+        value = self._hex(self._dumpfields(line, addr, "peek16 dump")[1:2], line, "peek16 dump", 1)
         return value
     def poke16(self, addr, value):
         self._ready()
@@ -216,7 +222,7 @@ class RomWack(AmigaDebugger):
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
         self._readline("peek32 address echo")
         line = self._readline("peek32 dump", 2)
-        value = self._hex(line.split(b' ')[1:3], line, "peek32 dump", 2)
+        value = self._hex(self._dumpfields(line, addr, "peek32 dump")[1:3], line, "peek32 dump", 2)
         return value
     def poke32(self, addr, value):
         self._ready()
