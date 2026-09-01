@@ -38,7 +38,9 @@ class RomWack(AmigaDebugger):
     #Same dialect split: 34.5 and later step on TAB, which 0.7 does not know, and 0.7 steps on ^X.
     STEPCHARS = {b'_\x18': b'\t', b'_\r': b'\x18'}
     #How long sync() waits for one ping to come back before sending another, not a deadline: see _ping().
-    pingtimeout = 0.2
+    #Scaled like the drain: a fixed bound under the round trip retries on a reply that was only late, and off-LAN measures 278ms against this floor.
+    PINGTIMEOUT = 0.2
+    PINGTIMEOUTRTT = 3.0
     #Quiet a drain treats as proof the ROM has stopped talking, never below this multiple of the measured round trip.
     #A relay ships whole batches, so a settle shorter than the gap between them ends inside the stream; the floor only binds on transports fast enough not to batch.
     SYNCSETTLE = 0.02
@@ -98,18 +100,24 @@ class RomWack(AmigaDebugger):
         giveup = time.monotonic() + self.syncdeadline
         while True:
             for escape in candidates:
+                outstanding = 0
                 for _attempt in range(self.escaperetries):
                     sent = time.monotonic()
                     self.serial.write(escape)
                     self.serial.flush()
+                    outstanding += 1
                     try:
-                        echoed = self._readuntil(b'\n', what, self.pingtimeout)[:-1]
+                        echoed = self._readuntil(b'\n', what, self._pingtimeout())[:-1]
                     except DebuggerLinkError:
                         #No answer means the machine is running, not that the link is bad, so this is a poll interval and not a deadline.
                         continue
-                    #The ROM answers an escape immediately, so this exchange times the link rather than the machine.
-                    self.rttwindow.append(time.monotonic() - sent)
-                    self.linkrtt = max(self.rttwindow)
+                    if outstanding > 1:
+                        #A timed-out escape was late, not lost, and still owes an echo: returning with one in flight lands the caller's next command inside the ROM's printing window, where RawPutChar discards it.
+                        self._drain(self._syncsettle())
+                    else:
+                        #Only an unambiguous exchange times the link: a reply matched to the wrong escape reads as impossibly fast and would drag the window down.
+                        self.rttwindow.append(time.monotonic() - sent)
+                        self.linkrtt = max(self.rttwindow)
                     self.syncescape = escape
                     if escape.endswith(b'\r'):
                         #This escape runs the '_' as a command, so the ROM's complaint trails the terminator.
@@ -128,6 +136,8 @@ class RomWack(AmigaDebugger):
             if self._synconce():
                 return
         raise DebuggerLinkError(f"RomWack: sync could not get a clean pair of pings in {tries} tries. The machine may not be at a prompt.")
+    def _pingtimeout(self):
+        return max(self.PINGTIMEOUT, self.PINGTIMEOUTRTT * self.linkrtt)
     def _syncsettle(self):
         return max(self.SYNCSETTLE, self.SYNCSETTLERTT * self.linkrtt)
     def _synconce(self):
