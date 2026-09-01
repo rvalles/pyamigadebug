@@ -1,4 +1,3 @@
-import pathlib
 import struct
 from .debugger import DebuggerLinkError
 from .crc import Crc
@@ -214,7 +213,7 @@ class AmigaSnippets(object):
             print(f'snip getaddrasm() @ {hex(addr)} name: {name}')
         return addr
     def getaddrfile(self, path):
-        with open(pathlib.Path(path), "rb") as f:
+        with open(path, "rb") as f:
             data = f.read()
         addr = self.getaddr(data)
         if self.debug:
