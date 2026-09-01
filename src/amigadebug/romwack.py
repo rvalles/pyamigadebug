@@ -163,8 +163,8 @@ class RomWack(AmigaDebugger):
         except ValueError:
             raise DebuggerLinkError(f"Unparseable {what}: {line!r}") from None
     def _dumpfields(self, line, addr, what):
-        #The dump repeats the address it was given, so this is what tells a reply to the current request apart from one an earlier command left behind. The ROM clears bit 0 of what it was given, so the comparison matches that.
-        want = f'{addr & ~1:08X}'.encode("ascii")
+        #The dump repeats the address it was given, so this is what tells a reply to the current request apart from one an earlier command left behind. Only even addresses reach here, since peek16 and peek32 split an odd one first.
+        want = f'{addr:08X}'.encode("ascii")
         if not line.startswith(want):
             raise DebuggerLinkError(f"Unparseable {what}: wanted the dump of {want.decode()}, got {line!r}")
         return line.split(b' ')
@@ -189,6 +189,9 @@ class RomWack(AmigaDebugger):
         self._ssp = machinestate["ssp"]
         return machinestate
     def peek16(self, addr):
+        if addr & 1:
+            #ROM-Wack dumps in whole words from an even address, so an odd one is assembled from the two words it straddles rather than silently reading the aligned word below it.
+            return ((self.peek16(addr - 1) & 0xFF) << 8) | (self.peek16(addr + 1) >> 8)
         return self._insist(f"peek16 {hex(addr)}", lambda: self._peek16once(addr))
     def _peek16once(self, addr):
         self._ready()
@@ -201,6 +204,9 @@ class RomWack(AmigaDebugger):
         value = self._hex(self._dumpfields(line, addr, "peek16 dump")[1:2], line, "peek16 dump", 1)
         return value
     def poke16(self, addr, value):
+        if addr & 1:
+            #ROM-Wack alters whole words from an even address, so rounding an odd one here would overwrite the word below it instead. poke8 and writemem both take odd addresses.
+            raise ValueError(f"poke16 needs an even address, not {hex(addr)}. Use poke8 or writemem to write across an odd one.")
         self._ready()
         self.serial.write(b':0\r')
         self._readline("poke16 framesize echo")
@@ -213,6 +219,8 @@ class RomWack(AmigaDebugger):
         self._readline("poke16 value echo")
         return
     def peek32(self, addr):
+        if addr & 1:
+            return ((self.peek16(addr - 1) & 0xFF) << 24) | (self.peek16(addr + 1) << 8) | (self.peek16(addr + 3) >> 8)
         return self._insist(f"peek32 {hex(addr)}", lambda: self._peek32once(addr))
     def _peek32once(self, addr):
         self._ready()
@@ -225,6 +233,8 @@ class RomWack(AmigaDebugger):
         value = self._hex(self._dumpfields(line, addr, "peek32 dump")[1:3], line, "peek32 dump", 2)
         return value
     def poke32(self, addr, value):
+        if addr & 1:
+            raise ValueError(f"poke32 needs an even address, not {hex(addr)}. Use poke8 or writemem to write across an odd one.")
         self._ready()
         self.serial.write(b':0\r')
         self._readline("poke32 framesize echo")
