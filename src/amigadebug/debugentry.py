@@ -1,4 +1,5 @@
-from .stublayout import CALLSTACKSIZE, KICKMASK, NMIMAGIC, NMISTUBSIZE, NMITEMPLATE, NMI_COUNT, NMI_COUNTOP, NMI_ENTRYOP, NMI_MAGIC, NMI_ORIG, NMI_STACK, NMI_STACKSIZE, TRAPMAGIC, TRAPSTUBSIZE, TRAP_MAGIC, TRAP_ORIG
+from .resources import asmdata
+from .stublayout import AROSMAGIC, AROSSTUBSIZE, AROS_BOUNCE, AROS_COUNT, AROS_MAGIC, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, KICKMASK, NMIMAGIC, NMISTUBSIZE, NMITEMPLATE, NMI_COUNT, NMI_COUNTOP, NMI_ENTRYOP, NMI_MAGIC, NMI_ORIG, NMI_STACK, NMI_STACKSIZE, TRAPMAGIC, TRAPSTUBSIZE, TRAP_MAGIC, TRAP_ORIG
 import struct
 #Two debugger families exist and the kickstart version cannot tell them apart -- Hyperion 3.2.x is v45/47 with ROM-Wack, 3.0/3.1 are v39/40 with SAD -- so each is found by its entry instruction.
 #Always match the whole six-byte instruction, never the bare $F1E2D3C4 constant: it also occurs in v39+ ROMs inside an unrelated exec routine, and again as the cmpi.l operand two instructions later.
@@ -39,10 +40,65 @@ def findentry(session, sadsignature):
         if found >= 0:
             return (kind, anchor - SCANBYTES + found)
     raise SystemExit("neither debugger's entry instruction is in this kickstart")
+#AROS is its own case throughout: findentry() scans a kickstart for the two Commodore debuggers' entry instructions and correctly finds neither, and the stub it installs is written verbatim rather than patched.
+#m68k_exception.c leaves vector 31 unset, commented "for debuggers", but a booted AROS holds a real handler there: measured 2026-09-02, an interrupt prologue inside AROS's own image rather than the bare RTE a Commodore ROM leaves.
+#The same region test still tells it from anything else, since AROS is soft-kicked into RAM 512K aligned exactly like a kickstart and exec's own name string lands inside it.
+def arosnmistate(amiga, execlib):
+    target = amiga.peek32(NMIVECTOR)
+    return (classify(amiga, target, AROSMAGIC, AROS_MAGIC, kickregion(amiga, execlib)), target)
+def installarosnmi(session):
+    (amiga, execlib) = (session.amiga, session.execlib)
+    (state, old) = arosnmistate(amiga, execlib)
+    if state == "ours":
+        return (state, old, False)
+    if state not in ("unset", "default"):
+        raise SystemExit(f"the level-7 vector holds {old:#x}, which is {state}; refusing to overwrite a handler that is not a default")
+    #AM, not a call: an entry that arrived without a register frame cannot make one, and installing the stub is what gives later entries a frame at all.
+    stub = amiga.allocatememory(AROSSTUBSIZE)
+    image = asmdata("arossad.o")
+    amiga.writemem(stub, image)
+    if amiga.readmem(stub, AROSSTUBSIZE) != image:
+        amiga.freememory(stub)
+        raise SystemExit(f"the stub at {stub:#x} did not land intact; not installing it")
+    amiga.poke32(stub + AROS_ORIGNMI, old)
+    try:
+        callstack = amiga.allocatememory(CALLSTACKSIZE)
+    except BufferError:
+        #Worth installing without one: the host refuses to call rather than borrowing the interrupted task's stack.
+        callstack = 0
+    if callstack:
+        amiga.poke32(stub + AROS_STACK, callstack)
+        amiga.poke32(stub + AROS_STACKSIZE, CALLSTACKSIZE)
+    #Written last, so a stray NMI part way through cannot land on a half-built stub.
+    amiga.poke32(NMIVECTOR, stub)
+    return ("ours", stub, True)
+def removearosnmi(session):
+    (amiga, execlib) = (session.amiga, session.execlib)
+    (state, target) = arosnmistate(amiga, execlib)
+    if state != "ours":
+        raise SystemExit(f"the level-7 vector holds {target:#x}, which is {state}; nothing of ours to remove")
+    #The ROM-Wack stub jumps into the debugger and never comes back, so freeing it under a parked machine costs nothing. This one is what the machine returns THROUGH: Debug() returns into it, and its own code restores USP and rte's from there.
+    #So freeing it while parked in it leaves the resume executing whatever the allocator has since put in its place.
+    if amiga.frame is not None:
+        raise SystemExit(f"this entry came in through the stub at {target:#x} and will resume through it; refusing to free code the machine is standing in. Resume, re-enter through Debug(), and remove from there")
+    (orig, stack) = (amiga.peek32(target + AROS_ORIGNMI), amiga.peek32(target + AROS_STACK))
+    #Restored before anything is freed, so the vector never points at memory that is back on the free list.
+    amiga.poke32(NMIVECTOR, orig)
+    amiga.freememory(target)
+    #Nothing may read the stub's fields again once it is back on the free list.
+    amiga.stub = None
+    if stack and amiga.callstack is None:
+        amiga.freememory(stack)
+        return (state, 0)
+    return (state, stack)
 def nmistate(amiga, execlib):
+    if amiga.debugger == "AROSSAD":
+        return arosnmistate(amiga, execlib)
     target = amiga.peek32(NMIVECTOR)
     return (classify(amiga, target, NMIMAGIC, NMI_MAGIC, kickregion(amiga, execlib)), target)
 def installnmi(session):
+    if session.amiga.debugger == "AROSSAD":
+        return installarosnmi(session)
     (amiga, execlib) = (session.amiga, session.execlib)
     (state, old) = nmistate(amiga, execlib)
     if state in ("ours", "sadnmi"):
@@ -74,6 +130,8 @@ def installnmi(session):
     amiga.poke32(NMIVECTOR, stub)
     return ("ours", stub, True)
 def removenmi(session):
+    if session.amiga.debugger == "AROSSAD":
+        return removearosnmi(session)
     (amiga, execlib) = (session.amiga, session.execlib)
     (state, target) = nmistate(amiga, execlib)
     if state == "sadnmi":

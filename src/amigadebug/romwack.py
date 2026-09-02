@@ -37,6 +37,13 @@ class RomWack(AmigaDebugger):
     escaperetries = 4
     #Same dialect split: 34.5 and later step on TAB, which 0.7 does not know, and 0.7 steps on ^X.
     STEPCHARS = {b'_\x18': b'\t', b'_\r': b'\x18'}
+    #A ping is answered straight away, so an attach that has not landed in this long is not going to.
+    synctimeout = 6.0
+    serper = 372 #romwack rawioinit() puts 372 in SERPER
+    baudrate = 9600
+    #What to poke at a machine that will enter through a bootblock. optdebug tests SERDATR's RBF, which any byte sets, and only RawPutChar cares which: a DEL left pending when the bootblock calls Debug() is taken as a fresh request, and since it re-tests a stale D0 without ever reading the port, the entries nest a frame deeper each time until the supervisor stack is gone. Measured 2026-08-24: DEL gave pc 0xb200000.
+    #Not NUL either: one reaching a parked line editor faults ROM-Wack at a wild address, and the alert that follows reboots the machine. XON is the byte RawPutChar's flow control already expects to mean nothing, and a parked ROM-Wack answers it with silence.
+    WAKECHAR = 0x11
     #How long sync() waits for one ping to come back before sending another, not a deadline: see _ping().
     #Scaled like the drain: a fixed bound under the round trip retries on a reply that was only late, and off-LAN measures 278ms against this floor.
     PINGTIMEOUT = 0.2
@@ -66,8 +73,6 @@ class RomWack(AmigaDebugger):
         self.regsre3 = re.compile(r'AR:+((?: [0-9A-F]{8}){7})')
         self.readmem = self._readmem
         self.writemem = self._writemem
-        self.serper = 372 #romwack rawioinit() puts 372 in SERPER
-        self.baudrate = 9600
         self.serial.baudrate = self.baudrate
         self.needsync = False
         self.frameptroff = None

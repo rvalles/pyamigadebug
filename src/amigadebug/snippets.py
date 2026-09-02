@@ -9,6 +9,9 @@ DIRMAGIC = 0x50414453
 #Port struct, then the name it points at, then the directory. Entries are keysum, address, size.
 (DIRNAMEOFF, DIRHEADOFF, DIRENTRYOFF, DIRENTRYSIZE) = (34, 64, 72, 12)
 DIRBLOCKSIZE = 1024
+#Where the snippet transport starts beating AROS SAD's own memory commands, measured on a local port 2026-09-02.
+#Both paths pay about 0.8s to start a snippet, so the crossover is wherever the debugger's own cost passes that: reads cost about 0.9ms per byte through RA and cross at ~930, writes about 15.7ms per byte through WL and cross at ~50.
+(AROSSAD_READ_THRESHOLD, AROSSAD_WRITE_THRESHOLD) = (896, 48)
 class AmigaSnippets(object):
     def __init__(self, **kwargs):
         if not "allocmem" in kwargs or not "debugger" in kwargs:
@@ -84,6 +87,10 @@ class AmigaSnippets(object):
             elif self.amiga.debugger == "SAD":
                 self.readmem_threshold = 138
                 self.writemem_threshold = 146
+            elif self.amiga.debugger == "AROSSAD":
+                #Its link already runs at 115200 and reads in bulk, so only a write is cheap to beat: one costs a round trip per character of the command.
+                self.readmem_threshold = AROSSAD_READ_THRESHOLD
+                self.writemem_threshold = AROSSAD_WRITE_THRESHOLD
             else:
                 self.readmem_threshold = 128
                 self.writemem_threshold = 128

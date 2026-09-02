@@ -13,6 +13,8 @@ def run(args):
         print(f"debugger:  {amiga.debugger}")
         if amiga.debugger == "SAD":
             print(f"           bugged: {amiga.sadbug}, entry: {amiga.entry}")
+        if amiga.debugger == "AROSSAD":
+            print(f"           stub: {hex(amiga.stub) if amiga.stub else 'none'}, entry: {amiga.entry or 'no register frame'}")
         print(f"execbase:  {amiga.execbase:#x}")
         print(f"exec:      v{execlib.version}.{execlib.revision}")
         attnflags = amiga.peek16(execlib.base + execlib.AttnFlags)

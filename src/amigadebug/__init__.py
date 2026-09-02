@@ -1,6 +1,7 @@
 from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
 from .romwack import RomWack
 from .sad import SAD
+from .arossad import AROSSAD
 from .execlibrary import ExecLibrary
 from .doslibrary import DosLibrary
 from .library import Library
@@ -21,6 +22,7 @@ from .session import Session
 __all__ = [
     "A500Flash",
     "AmigaDebugger",
+    "AROSSAD",
     "AmigaSnippets",
     "Crc",
     "DebuggerCallError",

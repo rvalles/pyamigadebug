@@ -22,14 +22,14 @@ def run(args):
         print("The Amiga must be running, and best at the strap prompt with the drive empty: a crash that reboots before the break-in lands just boots whatever is in there, and the window is gone until the next one.")
         berry = Berry84(url=args.berry84_url)
         print(f"Firing BERR bursts from the rig at {berry.url}, at most {args.bursts}.")
-        burst = crashintodebugger(args.serial, berry, args.bursts)
+        burst = crashintodebugger(args.serial, berry, args.bursts, args.debugger)
         if burst is None:
             raise SystemExit(f"{args.bursts} BERR bursts and the Amiga never answered. It is issuing no bus cycles to fault, or it is not reaching the blink.")
         print(f"The Amiga answered after burst {burst}.")
     else:
         print("The Amiga must be running, and best at the strap prompt with the drive empty: a crash that reboots before the break-in lands just boots whatever is in there, and the window is gone until the next one.")
         print("Touch BERR to GND for an instant now. The contact bounces, and that is what the procedure needs: the second fault lands during alert handling and takes the blink-then-reboot path instead of a guru only a mouse can answer.")
-        if not waitforentry(args.serial, args.entry_timeout, poke=True):
+        if not waitforentry(args.serial, args.entry_timeout, args.debugger, poke=True):
             raise SystemExit(f"Nothing from the Amiga in {args.entry_timeout:g} seconds.")
     session = opensession(args, snippets=False)
     execbase = session.amiga.execbase
@@ -42,7 +42,7 @@ def run(args):
         #Not close(): there is nothing to release, and writing a context back into a machine that is already resetting only stalls the link.
         session.serial.close()
     print("Rebooted. CoolCapture runs before the resident walk, so the debugger should come back on its own.")
-    if not waitforentry(args.serial, args.entry_timeout):
+    if not waitforentry(args.serial, args.entry_timeout, args.debugger):
         raise SystemExit(f"No debugger in {args.entry_timeout:g} seconds after the reboot; the reboot went cold and rebuilt ExecBase, taking CoolCapture with it.")
     session = opensession(args, snippets=False)
     resume = False
@@ -58,7 +58,7 @@ def run(args):
         resume = True
     finally:
         session.close(resume=resume)
-    if not waitforentry(args.serial, args.entry_timeout):
+    if not waitforentry(args.serial, args.entry_timeout, args.debugger):
         raise SystemExit(f"No debugger in {args.entry_timeout:g} seconds after the release; strap was not taken out of the walk, so the boot carried on without us.")
     session = opensession(args, snippets=False)
     try:

@@ -1,4 +1,4 @@
-from ..debugentry import CALLSTACKSIZE, NMI_COUNT, NMI_ENTRYOP, NMI_ORIG, NMI_STACK, NMI_STACKSIZE, installnmi, nmistate, removenmi
+from ..debugentry import AROS_BOUNCE, AROS_COUNT, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, NMI_COUNT, NMI_ENTRYOP, NMI_ORIG, NMI_STACK, NMI_STACKSIZE, installnmi, nmistate, removenmi
 from ._common import opensession
 DESCRIPTIONS = {"unset": "unset", "ours": "our own stub", "sadnmi": "SAD's own NMI entry in ROM",
                 "sadcrash": "SAD's crash entry in ROM", "default": "this kickstart's default handler",
@@ -20,7 +20,14 @@ def runstatus(args):
         (amiga, execlib) = (session.amiga, session.execlib)
         (state, target) = nmistate(amiga, execlib)
         print(f"level-7 vector: {target:#x}, {DESCRIPTIONS[state]}")
-        if state == "ours":
+        if state == "ours" and amiga.debugger == "AROSSAD":
+            #Nothing is patched into the AROS stub at install, so there is no entry target to report; the counts and the saved vector are all it keeps.
+            print(f"  saved original:    {amiga.peek32(target + AROS_ORIGNMI):#x}")
+            print(f"  entries taken:     {amiga.peek32(target + AROS_COUNT)}")
+            print(f"  bounces swallowed: {amiga.peek32(target + AROS_BOUNCE)}")
+            (stack, size) = (amiga.peek32(target + AROS_STACK), amiga.peek32(target + AROS_STACKSIZE))
+            print(f"  call stack:        {stack:#x} size {size:#x}" if stack and size else "  call stack:        none, so the host will refuse to call")
+        elif state == "ours":
             print(f"  entry target:      {amiga.peek32(target + NMI_ENTRYOP):#x}")
             print(f"  saved original:    {amiga.peek32(target + NMI_ORIG):#x}")
             #The only way to tell that the debounce fired from a press that happened to be clean.
@@ -32,7 +39,8 @@ def runstatus(args):
     print("Amiga left halted, not resumed.")
     return 0
 def runinstall(args):
-    session = opensession(args)
+    #AROS needs no snippets here: its stub is written verbatim and AM allocates inside the debugger's own handler, so there is no ROM scan and nothing to call.
+    session = opensession(args, snippets=args.debugger != "arossad")
     try:
         (state, addr, changed) = installnmi(session)
         if not changed:

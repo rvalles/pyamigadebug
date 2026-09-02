@@ -2,6 +2,11 @@ from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
 import time
 import struct
 class SAD(AmigaDebugger):
+    #SAD only re-sends its banner every few seconds, so a short abort lands between two of them.
+    synctimeout = 30.0
+    serper = 372
+    baudrate = 9600
+    WAKECHAR = 0x11
     #Every entry stub reports $3F, our borrowed TRAP #15 included.
     CALLPADCAUSE = 0x3F
     sadcmdbook = [("ALLOCATE_MEMORY", 0x0A),
@@ -54,8 +59,6 @@ class SAD(AmigaDebugger):
         self.entry = None
         self._oldtrap15 = None
         self._sadstub = None
-        self.serper = 372
-        self.baudrate = 9600
         self.serial.baudrate = self.baudrate
         #self.serial.stopbits = 1
         self.needsync = False

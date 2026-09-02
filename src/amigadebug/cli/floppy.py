@@ -43,7 +43,7 @@ def _openfloppy(session, unit):
     execlib = session.execlib
     msgport = execlib.createmsgport()
     ioaddr = execlib.createiorequest(msgport)
-    devname = session.snip.getaddrstr("trackdisk.device")
+    devname = session.getaddrstr("trackdisk.device")
     err = execlib.OpenDevice(devname, unit, ioaddr, 0)
     if err:
         execlib.deleteiorequest(ioaddr)
@@ -65,7 +65,8 @@ def _readbootblock(session, floppy):
     finally:
         execlib.FreeMem(bufaddr, 1024)
 def runbootblockread(args):
-    session = opensession(args)
+    #Reading a bootblock is library calls the whole way down, so the transport is only in the way for a backend that has none.
+    session = opensession(args, snippets=args.debugger != "arossad")
     try:
         (floppy, ioaddr, msgport) = _openfloppy(session, args.unit)
         try:

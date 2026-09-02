@@ -2,11 +2,13 @@ import threading
 import serial
 from .romwack import RomWack
 from .sad import SAD
+from .arossad import AROSSAD
 from .execlibrary import ExecLibrary
 from .snippets import AmigaSnippets
 from .serialrate import rateforserper, serperforrate, usablerate
-#RomWack answers a ping straight away; SAD only re-sends its banner every few seconds, so a short abort lands between two of them.
-SYNCTIMEOUTS = {"romwack": 6.0, "sad": 30.0}
+#A registry rather than a chain of comparisons: the old form fell back to RomWack for any name it did not know, so a typo attached the wrong protocol to a live machine.
+#Each class carries its own synctimeout, so adding a backend needs nothing here but the entry.
+DEBUGGERS = {"romwack": RomWack, "sad": SAD, "arossad": AROSSAD}
 class Session(object):
     #Everything a script needs before it can do anything: the serial port, a synced debugger, exec.library, and the snippet transport.
     def __init__(self, port="/dev/ttyUSB0", debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0):
@@ -31,6 +33,8 @@ class Session(object):
         self.wantsnippets = snippets
         self.execlib = None
         self.snip = None
+        #What getaddrstr() allocated when there is no snippet transport to key it against, so close() can give it back.
+        self.strings = []
         #The loop is entered before the snippets are built, so self.snip cannot stand in for it.
         self.indebugloop = False
         self.calltask = None
@@ -75,13 +79,13 @@ class Session(object):
             self.execlib.sessionenable()
         return
     def _sync(self, synctimeout):
+        cls = DEBUGGERS[self.debuggername]
         if synctimeout is None:
-            synctimeout = SYNCTIMEOUTS[self.debuggername]
+            synctimeout = cls.synctimeout
         abort = threading.Event()
         timer = threading.Timer(synctimeout, abort.set)
         timer.start()
         try:
-            cls = SAD if self.debuggername == "sad" else RomWack
             return cls(serial=self.serial, Debug=self.debug, syncabort=abort)
         finally:
             timer.cancel()
@@ -100,8 +104,9 @@ class Session(object):
         (self.calltask, self.victimtask, self.victimsigwait) = self.execlib.createcalltask(tcb, *self.amiga.ownedcallstack())
         return
     def _startsnippets(self):
-        #romwack/sad are unreliable at wire speed with interrupts on, on a 7MHz 000/010.
+        #Every backend is unreliable at wire speed with interrupts on, on a 7MHz 000/010, whichever debugger got us here.
         self.execlib.sessiondisable()
+        #AROS has no debug-loop equivalent and must not be sent into one; the rest of the bootstrap is the same for all three.
         if self.amiga.debugger == "SAD":
             self.execlib.enterdebugloop()
             self.indebugloop = True
@@ -131,6 +136,15 @@ class Session(object):
             writememserper=writeserper,
             writemembaudrate=writebaudrate)
         return
+    def getaddrstr(self, text):
+        #All the library-call subcommands want from the snippet transport is a NUL-terminated string in the Amiga's memory, which needs no transport at all.
+        if self.snip is not None:
+            return self.snip.getaddrstr(text)
+        data = text.encode("ascii") + b"\0"
+        addr = self.execlib.AllocMem(len(data), self.execlib.MEMF_PUBLIC)
+        self.amiga.writemem(addr, data)
+        self.strings.append((addr, len(data)))
+        return addr
     def close(self, resume=False, free=None):
         #Freeing is worth the time only when the machine keeps running afterwards; a session that leaves it halted can reuse the snippets next time.
         if free is None:
@@ -144,6 +158,10 @@ class Session(object):
             #Restores the entry context wholesale, so it must come after the partial register restore above rather than before it.
             self.execlib.exitdebugloop()
             self.indebugloop = False
+        #While calls still work, and whether or not the snippets are being kept: unlike a snippet these carry no key for a later session to find them by.
+        for (addr, size) in self.strings:
+            self.execlib.FreeMem(addr, size)
+        self.strings = []
         #Always, even when the machine is left halted: ThisTask must name the interrupted task again before anything dispatches it.
         if self.calltask:
             self.execlib.releasecalltask(self.calltask, self.victimtask, self.victimsigwait)
