@@ -240,6 +240,11 @@ class AmigaDebugger(object):
         if self.context:
             self._writecontext(self.context)
         return
+    def _borrowedstacktop(self):
+        #The interrupted code's own stack, usable for a pad only where it was in user mode: a supervisor entry's USP is not a high-water mark.
+        if not self.context["sr"] & 0x2000:
+            return self.context["usp"]
+        return None
     def _findcallstack(self):
         #A stack the debugger can adopt without allocating one. Only ROM-Wack has such a thing.
         return None
@@ -275,8 +280,8 @@ class AmigaDebugger(object):
             raise DebuggerCallError(f"{self.debugger}: refusing to call from a context frame whose pc is {hex(self.context['pc'])}, which this CPU cannot have been executing. The entry is not one the machine really made, so reboot and enter again rather than trusting it.")
         if self.callstack is not None:
             top = self.callstack
-        elif not self.context["sr"] & 0x2000:
-            top = self.context["usp"]
+        elif (borrowed := self._borrowedstacktop()) is not None:
+            top = borrowed
         elif self._findcallstack() is not None:
             top = self.callstack
         elif self._makecallstack() is not None:
