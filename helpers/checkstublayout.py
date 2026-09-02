@@ -9,7 +9,15 @@ PAIRS = {"NMI_MAGIC": "NMIMAGIC", "NMI_STUBSIZE": "NMISTUBSIZE", "NMI_OFF_COUNTO
          "NMI_OFF_COUNT": "NMI_COUNT", "NMI_OFF_STACK": "NMI_STACK", "NMI_OFF_STACKSIZE": "NMI_STACKSIZE",
          "CALLSTACKSIZE": "CALLSTACKSIZE", "TRAP_MAGIC": "TRAPMAGIC", "TRAP_STUBSIZE": "TRAPSTUBSIZE",
          "TRAP_OFF_CAUSE": None, "TRAP_OFF_ENTRY": None, "TRAP_OFF_MAGIC": "TRAP_MAGIC",
-         "TRAP_OFF_ORIG": "TRAP_ORIG", "KICKMASK": "KICKMASK"}
+         "TRAP_OFF_ORIG": "TRAP_ORIG", "KICKMASK": "KICKMASK",
+         "AROS_MAGIC": "AROSMAGIC", "AROS_STUBSIZE": "AROSSTUBSIZE", "AROS_OFF_NMI": "AROS_NMI",
+         "AROS_OFF_TRAP": "AROS_TRAP", "AROS_OFF_TRACE": "AROS_TRACE", "AROS_OFF_PROMOTE": "AROS_PROMOTE",
+         "AROS_OFF_MAGIC": "AROS_MAGIC", "AROS_OFF_FRAME": "AROS_FRAME", "AROS_OFF_CAUSE": "AROS_CAUSE",
+         "AROS_OFF_USP": "AROS_USP", "AROS_OFF_COUNT": "AROS_COUNT", "AROS_OFF_BOUNCE": "AROS_BOUNCE",
+         "AROS_OFF_ORIGNMI": "AROS_ORIGNMI", "AROS_OFF_ORIGTRAP": "AROS_ORIGTRAP",
+         "AROS_OFF_ORIGTRACE": "AROS_ORIGTRACE", "AROS_OFF_STACK": "AROS_STACK",
+         "AROS_OFF_STACKSIZE": "AROS_STACKSIZE", "AROS_OFF_RETURN": "AROS_RETURN",
+         "AROS_FRAME_REGS": "AROSFRAME_REGS", "AROS_FRAME_SR": "AROSFRAME_SR", "AROS_FRAME_PC": "AROSFRAME_PC"}
 def readinclude(path):
     values = {}
     for line in open(path):
@@ -26,6 +34,7 @@ parser = argparse.ArgumentParser(description="Check the asm and host copies of t
 parser.add_argument("--include", required=True, help="asm/stublayout.i")
 parser.add_argument("--module", required=True, help="the stublayout.py mirroring it")
 parser.add_argument("--artifact", required=True, help="an assembled binary carrying the NMI template, e.g. bootblock_optdebug.dd")
+parser.add_argument("--arossad", required=True, help="the assembled arossad.o, whose offsets are checked directly")
 args = parser.parse_args()
 asm = readinclude(args.include)
 host = readmodule(args.module)
@@ -53,7 +62,20 @@ if not found:
     failures.append(f"no NMI stub in {args.artifact}: its magic appears nowhere at offset {magicoff} of a {size} byte window")
 elif (offsets := differing(min(found, key=lambda i: len(differing(i))))):
     failures.append(f"NMITEMPLATE differs from the stub assembled into {args.artifact} at offsets {offsets}")
+#The AROS stub is written verbatim rather than patched, so its offsets are checked against the artifact itself instead of against a template.
+aros = open(args.arossad, "rb").read()
+if len(aros) != host["AROSSTUBSIZE"]:
+    failures.append(f"{args.arossad} is {len(aros)} bytes but AROSSTUBSIZE is {host['AROSSTUBSIZE']}")
+if aros[host["AROS_MAGIC"]:host["AROS_MAGIC"] + 4] != struct.pack(">I", host["AROSMAGIC"]):
+    failures.append(f"{args.arossad} has no AROS magic at offset {host['AROS_MAGIC']}")
+#The jsr the host looks below a frame for. Its address is what tells our own frame from anyone else's.
+if aros[host["AROS_RETURN"] - 4:host["AROS_RETURN"]] != bytes.fromhex("4EAEFF8E"):
+    failures.append(f"{args.arossad} has no jsr -114(a6) ending at AROS_RETURN {host['AROS_RETURN']}")
+#Each table slot must be a jmp d16(pc). vasm shortens a bra whose target is near, which would silently move every offset below it.
+for (name, off) in (("NMI", host["AROS_NMI"]), ("TRAP", host["AROS_TRAP"]), ("TRACE", host["AROS_TRACE"])):
+    if aros[off:off + 2] != bytes.fromhex("4EFA"):
+        failures.append(f"{args.arossad} offset {off} is not a jmp d16(pc), so the {name} entry has moved")
 if failures:
     print("checkstublayout: " + "\ncheckstublayout: ".join(failures), file=sys.stderr)
     raise SystemExit(1)
-print(f"checkstublayout: {len(PAIRS)} layout values agree, and the template matches the stub in {args.artifact}")
+print(f"checkstublayout: {len(PAIRS)} layout values agree, the template matches the stub in {args.artifact}, and {args.arossad} matches its offsets")

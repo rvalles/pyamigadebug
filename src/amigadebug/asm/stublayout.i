@@ -20,3 +20,26 @@ TRAP_OFF_ENTRY equ 8
 TRAP_OFF_MAGIC equ 12
 TRAP_OFF_ORIG equ 16
 KICKMASK equ $FFF80000 ;kickstart images are 512K and 512K-aligned, in ROM or soft-kicked into RAM
+;arossad.S, the entry stub for AROS's own debugger. Unlike the two above nothing in it is patched at install, so the host writes it verbatim and these are read offsets only.
+;The jump table and the data lead the stub so that editing its body cannot move any of them.
+AROS_MAGIC equ $41534144 ;ASAD
+AROS_STUBSIZE equ 166
+AROS_OFF_NMI equ 0 ;vector 31, and the only one AROS leaves free for us
+AROS_OFF_TRAP equ 4 ;vector 47, borrowed only while a call is in flight
+AROS_OFF_TRACE equ 8 ;vector 9
+AROS_OFF_PROMOTE equ 12 ;a bare trap, to give an entry that arrived without a frame one of ours
+AROS_OFF_MAGIC equ 16
+AROS_OFF_FRAME equ 20 ;where the movem area starts, and zero when not parked in the stub
+AROS_OFF_CAUSE equ 24
+AROS_OFF_USP equ 28
+AROS_OFF_COUNT equ 32
+AROS_OFF_BOUNCE equ 36
+AROS_OFF_ORIGNMI equ 40
+AROS_OFF_ORIGTRAP equ 44
+AROS_OFF_ORIGTRACE equ 48
+AROS_OFF_STACK equ 52
+AROS_OFF_STACKSIZE equ 56
+AROS_OFF_RETURN equ 90 ;the jsr's return address, so the longword below a frame identifies it as ours
+AROS_FRAME_REGS equ 0 ;d0-d7 then a0-a6, 15 longwords, in ascending order
+AROS_FRAME_SR equ 60 ;SR and PC sit here for every frame format; only the total size varies
+AROS_FRAME_PC equ 62
