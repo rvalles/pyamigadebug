@@ -228,7 +228,7 @@ def _xfervisit(session, unit, size):
         if (err := fxio.opendev()):
             raise RuntimeError(fxio.openerror(err, unit))
         try:
-            if not fxio.allocbuf(size):
+            if not fxio.allocbuf(size, session.execlib.MEMF_CHIP|session.execlib.MEMF_PUBLIC):
                 raise BufferError(f"no {size} bytes of chip memory for the direct access capture")
             try:
                 fxio.setusr(session.snip.amigacrc)

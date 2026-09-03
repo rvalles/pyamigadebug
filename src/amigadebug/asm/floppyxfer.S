@@ -15,6 +15,8 @@ FX_CLOSEDEV equ $13
 FX_STEPIN equ $14
 FX_STEPOUT equ $15
 FX_CLEARCHANGE equ $16
+FX_GETDEV equ $17
+FX_SETDEV equ $18
 FX_SENDBUFFER equ $20
 FX_RECVBUFFER equ $21
 FX_CALLUSR equ $25
@@ -176,6 +178,10 @@ mainloop:
     beq cmdopendev
     cmp.b #FX_CLOSEDEV,d0
     beq cmdclosedev
+    cmp.b #FX_GETDEV,d0
+    beq cmdgetdev
+    cmp.b #FX_SETDEV,d0
+    beq cmdsetdev
     cmp.b #FX_STEPIN,d0
     beq cmdstepin
     cmp.b #FX_STEPOUT,d0
@@ -248,7 +254,10 @@ cmdprotocol:
     bra mainloop
 cmdallocbuf:
     bsr recvlong
-    move.l #MEMF_CHIP|MEMF_PUBLIC,d1 ;trackdisk DMAs a raw read straight into this
+    move.l d0,d7 ;the size, parked across the second recvlong
+    bsr recvlong
+    move.l d0,d1 ;the caller's MEMF flags, since only a raw read needs chip
+    move.l d7,d0
     jsr _LVOAllocMem(a6)
     move.l d0,a3
     bsr sendlong ;the address, or zero
@@ -327,6 +336,19 @@ cmdopendev:
 .noport
     moveq #FXOPEN_NOPORT,d0
     bsr sendlong
+    bra mainloop
+cmdgetdev:
+;The ioreq and its port together, because cmdclosedev frees the port from d3: parking one without the other would later give back the wrong memory.
+    move.l a4,d0
+    bsr sendlong
+    move.l d3,d0
+    bsr sendlong
+    bra mainloop
+cmdsetdev:
+    bsr recvlong
+    move.l d0,a4
+    bsr recvlong
+    move.l d0,d3
     bra mainloop
 cmdclosedev:
     move.l a4,a1

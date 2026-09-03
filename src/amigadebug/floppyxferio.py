@@ -19,6 +19,8 @@ class FloppyXferIO(object):
     FX_STEPIN = 0x14
     FX_STEPOUT = 0x15
     FX_CLEARCHANGE = 0x16
+    FX_GETDEV = 0x17
+    FX_SETDEV = 0x18
     FX_SENDBUFFER = 0x20
     FX_RECVBUFFER = 0x21
     FX_CALLUSR = 0x25
@@ -208,11 +210,12 @@ class FloppyXferIO(object):
     def setunit(self, unit):
         self._setlong(self.FX_SETUNIT, unit)
         return
-    def allocbuf(self, size):
-        #Chip, because trackdisk DMAs a raw read straight into it. Answers the address, or zero.
+    def allocbuf(self, size, flags):
+        #The flags are the caller's because a raw read is DMAd straight into this and needs chip, where a decoded track does not. Answers the address, or zero.
         self.serial.write(struct.pack(">B", self.FX_ALLOCBUF))
         self.serial.flush()
         self.sendlong(size)
+        self.sendlong(flags)
         addr = struct.unpack(">I", self.amiga._read(4, "allocbuf result", self.IOTIMEOUT, "floppyxfer"))[0]
         self.sync()
         return addr
@@ -231,6 +234,20 @@ class FloppyXferIO(object):
         return f"the snippet could not open trackdisk.device unit {unit}: {self.FXOPEN.get(err, err)}"
     def closedev(self):
         self._acked(self.FX_CLOSEDEV, "closedev")
+        return
+    def getdev(self):
+        #Both halves, because closedev frees the port from whatever setdev last put there.
+        self.serial.write(struct.pack(">B", self.FX_GETDEV))
+        self.serial.flush()
+        (ioreq, port) = struct.unpack(">II", self.amiga._read(8, "getdev result", self.IOTIMEOUT, "floppyxfer"))
+        self.sync()
+        return (ioreq, port)
+    def setdev(self, ioreq, port):
+        self.serial.write(struct.pack(">B", self.FX_SETDEV))
+        self.serial.flush()
+        self.sendlong(ioreq)
+        self.sendlong(port)
+        self.sync()
         return
     def protocol(self):
         #A command that answers nothing cannot be told from one the snippet does not know, since sync() reads past the '!' looking for the prompt. This one answers, so it settles the question for every command at once.
