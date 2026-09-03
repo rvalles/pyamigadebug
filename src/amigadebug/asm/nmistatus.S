@@ -1,5 +1,6 @@
     include "stublayout.i"
-;Prints the level-7 (NMI) vector, and if it's a setnmi stub, the stub's jump target, saved original vector, bounce count and the call stack allocated beside it, all in hex.
+;Prints the level-7 (NMI) vector, and if it is one of our stubs, its saved original vector, counters and the call stack allocated beside it, all in hex.
+;Recognition is by each stub's own magic, so no AROS detection is needed here: the magic says which stub it is.
 _LVOOpenLibrary equ -552
 _LVOCloseLibrary equ -414
 _LVOOutput equ -60
@@ -39,6 +40,39 @@ start:
     bsr writestr
     bra .done
 .notsad
+    cmp.l #AROS_MAGIC,AROS_OFF_MAGIC(a1)
+    bne.b .notaros
+    movea.l a1,a3
+    lea.l arosmsg(pc),a2
+    move.l #arosmsglen,d3
+    bsr writestr
+    lea.l origmsg(pc),a2
+    move.l #origmsglen,d3
+    bsr writestr
+    move.l AROS_OFF_ORIGNMI(a3),d0
+    bsr printhex
+    lea.l entriesmsg(pc),a2
+    move.l #entriesmsglen,d3
+    bsr writestr
+    move.l AROS_OFF_COUNT(a3),d0
+    bsr printhex
+    lea.l countmsg(pc),a2
+    move.l #countmsglen,d3
+    bsr writestr
+    move.l AROS_OFF_BOUNCE(a3),d0 ;the arossad stub counts entries and bounces separately, unlike the setnmi one
+    bsr printhex
+    lea.l stackmsg(pc),a2
+    move.l #stackmsglen,d3
+    bsr writestr
+    move.l AROS_OFF_STACK(a3),d0
+    bsr printhex
+    lea.l stacksizemsg(pc),a2
+    move.l #stacksizemsglen,d3
+    bsr writestr
+    move.l AROS_OFF_STACKSIZE(a3),d0
+    bsr printhex
+    bra .done
+.notaros
     cmp.l #NMI_MAGIC,NMI_OFF_MAGIC(a1) ;identify the stub by its own bytes, since it can be allocated anywhere including 32-bit fast RAM
     bne .notstub
     movea.l a1,a3 ;stub address, kept here since a1 is scratch across writestr's Write() call
@@ -131,8 +165,14 @@ setmsglen equ *-setmsg
 sadmsg:
     dc.b "  is SAD's own NMI entry in ROM",10
 sadmsglen equ *-sadmsg
+arosmsg:
+    dc.b "  is the arossad stub",10
+arosmsglen equ *-arosmsg
+entriesmsg:
+    dc.b "  entries:     "
+entriesmsglen equ *-entriesmsg
 notsetmsg:
-    dc.b "  is not a setnmi stub",10
+    dc.b "  is not a setnmi or arossad stub",10
 notsetmsglen equ *-notsetmsg
 rommsg:
     dc.b "  points into the running kickstart (default handler)",10

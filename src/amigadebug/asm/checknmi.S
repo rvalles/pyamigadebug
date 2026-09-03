@@ -1,11 +1,14 @@
     include "stublayout.i"
-;Reports whether the level-7 (NMI) vector points at an installed NMI entry: a setnmi-built stub on ROM-Wack kickstarts, or SAD's own entry in ROM on v39+ ones.
+;Reports whether the level-7 (NMI) vector points at an installed NMI entry: a setnmi-built stub on ROM-Wack kickstarts, SAD's own entry in ROM on v39+ ones, or the arossad stub under AROS.
 ;Returns 0 when one of them is in place, -1 otherwise.
+;Recognition needs no AROS detection: each stub carries its own magic, so the magic alone says which one is there.
 start:
     move.l $7c,d0
     beq.b .notset
     movea.l d0,a1
     cmp.l #NMI_MAGIC,NMI_OFF_MAGIC(a1)
+    beq.b .set
+    cmp.l #AROS_MAGIC,AROS_OFF_MAGIC(a1)
     beq.b .set
     cmp.l #$2f3c5341,(a1)
     bne.b .notset

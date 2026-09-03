@@ -39,6 +39,8 @@ start:
     movea.l d4,a1
     cmp.l #TRAP_MAGIC,TRAP_OFF_MAGIC(a1)
     beq.b .ours
+    cmp.l #AROS_MAGIC,AROS_OFF_MAGIC(a1)
+    beq.b .aros
     cmp.l #$2f3c5341,(a1)
     bne.b .region
     cmp.w #$4421,4(a1)
@@ -50,6 +52,11 @@ start:
     bne.b .other
     lea.l defmsg(pc),a2
     move.l #defmsglen,d3
+    bsr writestr
+    bra.b .next
+.aros
+    lea.l arosmsg(pc),a2 ;the arossad stub borrows vector 47 only while a call is in flight, so seeing it here is normal mid-call and stale otherwise
+    move.l #arosmsglen,d3
     bsr writestr
     bra.b .next
 .unset
@@ -132,6 +139,9 @@ unsetmsglen equ *-unsetmsg
 sadmsg:
     dc.b "SAD's crash entry in ROM",10
 sadmsglen equ *-sadmsg
+arosmsg:
+    dc.b "arossad stub",10
+arosmsglen equ *-arosmsg
 othermsg:
     dc.b "something else",10
 othermsglen equ *-othermsg
