@@ -10,34 +10,39 @@ class FloppyXferUtils(object):
         #The snippet is told tracksize below and uses it for both the DMA and the copy. Larger is the point of the argument: raw work needs more than a decoded track.
         if self.buffersize < self.tracksize:
             raise ValueError(f"buffersize {self.buffersize} is below one track ({self.tracksize}); the snippet would overrun it.")
-        self.trackbuffer = self._getbuffer(self.buffersize)
-        print(f"Trackbuffer: {hex(self.trackbuffer)}")
-        (self.ioreq, self.msgport) = self._getioreq(unit)
-        if not self.ioreq:
-            self.snip.execlib.FreeMem(self.trackbuffer, self.buffersize)
-            raise OSError(f"could not open trackdisk.device unit {unit}")
-        #Nothing acquired past here has an owner until __init__ returns.
-        self.dosbase = None
+        #Inhibiting needs dos.library and so has to happen before the snippet, which owns the wire from the moment it runs.
+        self.dosbase = self._inhibit()
+        #Nothing past here has an owner until __init__ returns, and _unwind gives back only what was reached.
+        self.fxio = None
+        self.opened = False
+        self.trackbuffer = None
         try:
-            self.dosbase = self._inhibit()
             self.fxio = FloppyXferIO(snip) #from here, floppyxfer is running exclusively.
-            self.fxio.setbuffer(self.trackbuffer)
+            self.fxio.setunit(unit)
+            if (err := self.fxio.opendev()):
+                raise OSError(self.fxio.openerror(err, unit))
+            self.opened = True
+            self.trackbuffer = self.fxio.allocbuf(self.buffersize, self._bufferflags())
+            if not self.trackbuffer:
+                raise BufferError(f"no {self.buffersize} bytes of memory for the track buffer")
             self.fxio.setlength(self.tracksize)
-            self.fxio.setioreq(self.ioreq)
             self.fxio.setusr(self.snip.amigacrc)
         except BaseException:
             self._unwind()
             raise
         return
     def _unwind(self):
-        #What close() gives back, minus the snippet, which either never started or left on its own.
-        self.snip.execlib.CloseDevice(self.ioreq)
-        self.snip.execlib.deleteiorequest(self.ioreq)
-        self.snip.execlib.deletemsgport(self.msgport)
+        #What close() gives back, minus whatever construction never reached. A failed opendev has already given back everything it took.
+        if self.trackbuffer:
+            self.fxio.freebuf(self.buffersize)
+        if self.opened:
+            self.fxio.closedev()
+        if self.fxio is not None:
+            self.fxio.exit()
+            self.snip.amiga.sync()
         if self.dosbase:
             self.dosutil.inhibit(f"DF{self.unit}:", self.doslib.DOSFALSE)
             self.snip.execlib.CloseLibrary(self.dosbase)
-        self.snip.execlib.FreeMem(self.trackbuffer, self.buffersize)
         return
     def _inhibit(self):
         #Raw track writes bypass DOS, which otherwise keeps stale cached blocks and asks to validate a disk it never saw change.
@@ -55,38 +60,19 @@ class FloppyXferUtils(object):
             self.snip.execlib.CloseLibrary(dosbase)
             return None
         return dosbase
-    def _getbuffer(self, size):
+    def _bufferflags(self):
+        #Only trackdisk's own decoded reads land here, so chip is needed only where every buffer must be.
         if self.snip.execlib.version >= 36:
-            bufaddr = self.snip.execlib.AllocMem(size, self.snip.execlib.MEMF_PUBLIC)
-        else:
-            bufaddr = self.snip.execlib.AllocMem(size, self.snip.execlib.MEMF_CHIP|self.snip.execlib.MEMF_PUBLIC)
-        return bufaddr
-    def _getioreq(self, unit):
-        msgport = self.snip.execlib.createmsgport()
-        print(f"msgport: {hex(msgport)}")
-        ioaddr = self.snip.execlib.createiorequest(msgport)
-        print(f"ioreq: {hex(ioaddr)}")
-        devname = self.snip.getaddrstr("trackdisk.device")
-        err = self.snip.execlib.OpenDevice(devname, unit, ioaddr, 0)
-        if err:
-            print(f"OpenDevice err: {hex(err)}")
-            self.snip.execlib.deleteiorequest(ioaddr)
-            self.snip.execlib.deletemsgport(msgport)
-            return (None, None)
-        return (ioaddr, msgport)
+            return self.snip.execlib.MEMF_PUBLIC
+        return self.snip.execlib.MEMF_CHIP|self.snip.execlib.MEMF_PUBLIC
     def close(self):
+        self.fxio.freebuf(self.buffersize)
+        self.fxio.closedev()
         self.fxio.exit()
         self.snip.amiga.sync()
-        self.snip.execlib.CloseDevice(self.ioreq)
-        print(f"ioreq: {hex(self.ioreq)}")
-        self.snip.execlib.deleteiorequest(self.ioreq)
-        print("ioreq deleted")
-        self.snip.execlib.deletemsgport(self.msgport)
-        print("msgport deleted")
         if self.dosbase:
             self.dosutil.inhibit(f"DF{self.unit}:", self.doslib.DOSFALSE)
             self.snip.execlib.CloseLibrary(self.dosbase)
-        self.snip.execlib.FreeMem(self.trackbuffer, self.buffersize)
         return
     def readfloppy(self):
         diskdump = bytearray()

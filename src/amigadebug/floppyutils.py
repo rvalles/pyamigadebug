@@ -1,5 +1,6 @@
 import struct
 from .crc import Crc
+from .trackdiskdevice import TrackdiskDevice
 SYNCBITS = 32
 SYNCPATTERN = 0x44894489
 SECTORSTRIDEBITS = 8704 #sync-to-sync stride, 1088 bytes
@@ -465,7 +466,8 @@ class FloppyUtils(object):
                 if debug:
                     print(f"track {track}, attempt {attempt}:")
                 try:
-                    buffer = self.readrawtrack(floppy, track, floppy.IOTDB_WORDSYNC, size=size, bufaddr=bufaddr, fxio=fxio)
+                    #Off the class, not the instance: the snippet path has no host-side device object to ask.
+                    buffer = self.readrawtrack(floppy, track, TrackdiskDevice.IOTDB_WORDSYNC, size=size, bufaddr=bufaddr, fxio=fxio)
                 except IOError as error:
                     #The attempt is spent either way, so a drive that answers nothing still terminates.
                     anomalies.append(f"attempt {attempt}: {error}")

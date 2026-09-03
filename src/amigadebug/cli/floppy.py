@@ -116,58 +116,69 @@ def runbootblockwrite(args):
     print(f"{'Formatted track 0 and wrote' if args.format else 'Wrote'} {args.image} to unit {args.unit}. Read-back {'matches' if written == bytes(expected) else 'DIFFERS FROM'} what was written.")
     print("Amiga left halted, not resumed.")
     return 0
-def _rescuetracks(floppyutil, floppy, maxattempts, fxio=None):
+def _rescuetracks(floppyutil, floppy, maxattempts, bufaddr, fxio=None):
     diskdump = bytearray()
     badtracks = []
     #Every sector that did not reach two matching reads, so a later pass knows where to look.
     unconfirmed = []
-    #One buffer for the whole disk: allocating per read costs two library calls, each about as dear as the transfer.
-    bufaddr = floppyutil.rawbuffer()
     if fxio is not None:
-        fxio.setbuffer(bufaddr)
         fxio.setusr(floppyutil.snip.amigacrc)
-    try:
-        for track in range(160):
-            (sectors, confirmed, attempts, anomalies) = floppyutil.recovertrack(floppy, track, maxattempts=maxattempts, bufaddr=bufaddr, fxio=fxio)
-            #validatedata() is the on-disk checksum alone, which a single marginal read can pass with wrong bytes.
-            print(f"track {track:3d}: {len(confirmed)}/{SECTORSPERTRACK} confirmed, {attempts} attempt(s)")
-            if len(confirmed) < SECTORSPERTRACK:
-                print(f"  INCOMPLETE, unconfirmed or missing: {sorted(set(range(SECTORSPERTRACK)) - confirmed)}")
-                badtracks.append(track)
-            for anomaly in anomalies:
-                print(f"  {anomaly}")
-            for number in range(SECTORSPERTRACK):
-                if number in confirmed:
-                    diskdump += sectors[number]["data"]
-                elif number in sectors:
-                    #A marginal sector's only surviving copy is worth keeping, named in the manifest.
-                    unconfirmed.append((track, number, "single-read" if validatedata(sectors[number]) else "bad-data-fallback"))
-                    diskdump += sectors[number]["data"]
-                else:
-                    #A sector that never decoded at all is zero filled, so the image keeps the layout every other block's position depends on.
-                    unconfirmed.append((track, number, "missing, zero filled"))
-                    diskdump += bytes(512)
-    finally:
-        floppyutil.execlib.FreeMem(bufaddr, RAWTRACKBYTES)
+    for track in range(160):
+        (sectors, confirmed, attempts, anomalies) = floppyutil.recovertrack(floppy, track, maxattempts=maxattempts, bufaddr=bufaddr, fxio=fxio)
+        #validatedata() is the on-disk checksum alone, which a single marginal read can pass with wrong bytes.
+        print(f"track {track:3d}: {len(confirmed)}/{SECTORSPERTRACK} confirmed, {attempts} attempt(s)")
+        if len(confirmed) < SECTORSPERTRACK:
+            print(f"  INCOMPLETE, unconfirmed or missing: {sorted(set(range(SECTORSPERTRACK)) - confirmed)}")
+            badtracks.append(track)
+        for anomaly in anomalies:
+            print(f"  {anomaly}")
+        for number in range(SECTORSPERTRACK):
+            if number in confirmed:
+                diskdump += sectors[number]["data"]
+            elif number in sectors:
+                #A marginal sector's only surviving copy is worth keeping, named in the manifest.
+                unconfirmed.append((track, number, "single-read" if validatedata(sectors[number]) else "bad-data-fallback"))
+                diskdump += sectors[number]["data"]
+            else:
+                #A sector that never decoded at all is zero filled, so the image keeps the layout every other block's position depends on.
+                unconfirmed.append((track, number, "missing, zero filled"))
+                diskdump += bytes(512)
     return (bytes(diskdump), badtracks, unconfirmed)
 def runrescue(args):
     session = opensession(args)
     try:
-        (floppy, ioaddr, msgport) = _openfloppy(session, args.unit)
-        try:
-            floppyutil = FloppyUtils(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
-            #The snippet owns the wire while it runs, so it is entered and left around the whole disk rather than per track.
-            fxio = None if args.nofloppyxfer else FloppyXferIO(session.snip)
+        floppyutil = FloppyUtils(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+        #One buffer for the whole disk: allocating per read costs two library calls, each about as dear as the transfer.
+        if args.nofloppyxfer:
+            (floppy, ioaddr, msgport) = _openfloppy(session, args.unit)
             try:
-                if fxio is not None:
-                    fxio.setioreq(ioaddr)
-                (diskdump, badtracks, unconfirmed) = _rescuetracks(floppyutil, floppy, args.max_attempts, fxio=fxio)
+                bufaddr = floppyutil.rawbuffer()
+                try:
+                    (diskdump, badtracks, unconfirmed) = _rescuetracks(floppyutil, floppy, args.max_attempts, bufaddr)
+                finally:
+                    session.execlib.FreeMem(bufaddr, RAWTRACKBYTES)
+                floppy.motoroff()
             finally:
-                if fxio is not None:
-                    fxio.exit()
-            floppy.motoroff()
-        finally:
-            _closefloppy(session, ioaddr, msgport)
+                _closefloppy(session, ioaddr, msgport)
+        else:
+            #The snippet owns the wire while it runs, so it is entered and left around the whole disk rather than per track.
+            fxio = FloppyXferIO(session.snip)
+            try:
+                fxio.setunit(args.unit)
+                if (err := fxio.opendev()):
+                    raise SystemExit(fxio.openerror(err, args.unit))
+                try:
+                    if not (bufaddr := fxio.allocbuf(RAWTRACKBYTES, session.execlib.MEMF_CHIP|session.execlib.MEMF_PUBLIC|session.execlib.MEMF_CLEAR)):
+                        raise SystemExit(f"no {RAWTRACKBYTES} bytes of chip memory for the raw track buffer")
+                    try:
+                        (diskdump, badtracks, unconfirmed) = _rescuetracks(floppyutil, None, args.max_attempts, bufaddr, fxio=fxio)
+                        fxio.motoroff()
+                    finally:
+                        fxio.freebuf(RAWTRACKBYTES)
+                finally:
+                    fxio.closedev()
+            finally:
+                fxio.exit()
     finally:
         session.close()
     with open(args.destination, "wb") as fh:
