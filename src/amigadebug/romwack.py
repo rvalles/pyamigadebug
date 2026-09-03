@@ -173,11 +173,14 @@ class RomWack(AmigaDebugger):
         if not line.startswith(want):
             raise DebuggerLinkError(f"Unparseable {what}: wanted the dump of {want.decode()}, got {line!r}")
         return line.split(b' ')
-    def _matchregs(self, regexp, what):
+    def _matchregs(self, regexp, what, exact=False):
         line = self._readline(f"regs {what}").decode(errors="replace")
         match = regexp.match(line)
         if not match:
             raise DebuggerLinkError(f"Unparseable regs {what} line: {line!r}")
+        #.match anchors the start only, so a longer line, two merged by a stale echo, matches and the surplus is silently dropped.
+        if exact and line[match.end():].strip(' \r\n'):
+            raise DebuggerLinkError(f"Unparseable regs {what} line: wanted nothing after the last register, got {line!r}")
         return match
     def getmachinestate(self):
         machinestate = {}
@@ -188,8 +191,8 @@ class RomWack(AmigaDebugger):
         self._readline("regs echo")
         match = self._matchregs(self.regsre1, "header")
         (machinestate["pc"], machinestate["sr"], machinestate["usp"], machinestate["ssp"], machinestate["xcpt"], machinestate["task"]) = [int(x, 16) for x in match.group(1, 2, 3, 4, 6, 7)]
-        machinestate["d"] = [int(x, 16) for x in self._matchregs(self.regsre2, "DR").group(1).split(' ')[1:]]
-        machinestate["a"] = [int(x, 16) for x in self._matchregs(self.regsre3, "AR").group(1).split(' ')[1:]]
+        machinestate["d"] = [int(x, 16) for x in self._matchregs(self.regsre2, "DR", exact=True).group(1).split(' ')[1:]]
+        machinestate["a"] = [int(x, 16) for x in self._matchregs(self.regsre3, "AR", exact=True).group(1).split(' ')[1:]]
         self._readline("regs SF")
         self._ssp = machinestate["ssp"]
         return machinestate
