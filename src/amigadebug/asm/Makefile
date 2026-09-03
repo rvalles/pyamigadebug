@@ -32,10 +32,10 @@ softreset: softreset.S
 hardreset: hardreset.S
 	@echo "* assembling hardreset (cli/wb tool to force a cold reboot via corrupting execbase)..."
 	$(as) $(hunkflags) $< -o $@
-setnmi: setnmi.S stublayout.i
+setnmi: setnmi.S stublayout.i arosdetect.i arossad.o
 	@echo "* assembling setnmi (cli/wb tool to point the level-7 vector at this ROMs debugger NMI entry, RomWack stub or SADs own)..."
 	$(as) $(hunkflags) $< -o $@
-settrap: settrap.S stublayout.i
+settrap: settrap.S stublayout.i arosdetect.i
 	@echo "* assembling settrap (cli/wb tool to point the fault vectors at the debugger, so a crash keeps its frame)..."
 	$(as) $(hunkflags) $< -o $@
 trapstatus: trapstatus.S stublayout.i

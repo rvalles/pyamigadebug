@@ -14,8 +14,12 @@ MEMF_PUBLIC equ 1
 AttnFlags equ 296
 FPUBITS equ $00F0 ;68881, 68882, FPU40, and the 68060's built-in one
 LINEF equ 11 ;the FPU's escape rather than a fault where one is fitted, so it is left alone there
+;AROS IS REFUSED RATHER THAN GUESSED AT. The arossad stub's three entries carry FIXED causes -- 31 for NMI, 47 for the borrowed TRAP #15, 9 for trace -- so there is no general exception entry that could record which trap actually fired. Pointing the trap group at it would reach the debugger while reporting the wrong cause, which the host's classification and gdbserver's signal mapping both believe. Refusing is honest; misreporting is not.
+;Giving AROS real trap coverage needs a fourth stub entry that saves the vector number, which is a change to arossad.S and to the host that reads it.
 start:
     movea.l $4,a6
+    bsr isaros
+    beq .fail
     moveq.l #0,d4
     move.w AttnFlags(a6),d0
     andi.w #FPUBITS,d0
@@ -131,3 +135,4 @@ stubmagic:
 stuborig:
     dc.l 0
 stubend:
+    include "arosdetect.i"

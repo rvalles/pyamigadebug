@@ -3,6 +3,8 @@
 ;Two families exist and the version number cannot tell them apart -- Hyperion 3.2.x is v45/47 and has ROM-Wack, 3.0/3.1 are v39/40 and have SAD -- so each is found by its entry instruction.
 ;ROM-Wack: the shared exception entry begins move.l #$F1E2D3C4,-(sp) and expects the vector number pushed already, so a stub is allocated to push $1F and jump there, recognised afterwards by NMI_MAGIC just past its code.
 ;The stub also debounces: ROM-Wack cannot survive being re-entered while it prints, and a mechanical button bounces. See the stub for the test.
+;AROS: neither Commodore entry exists, so the arossad stub is installed instead, verbatim from arossad.o. Nothing in it is patched: only ORIGNMI and the call stack are filled in, exactly as the host's installarosnmi does.
+;AROS is identified positively, through exec's id string rather than the scan coming up empty. See arosdetect.i.
 ;SAD: the ROM already holds a complete NMI entry beginning move.l #$534144BF,-(sp), the two bytes before it being the do-nothing RTE that is the default, so the vector points straight at that and nothing is allocated.
 ;Always match the whole 6-byte instruction, never the bare $F1E2D3C4 constant: it also occurs in v39+ ROMs inside an unrelated exec routine, and again as the cmpi.l operand two instructions later, so a 4-byte match lands mid-instruction or on the wrong one.
 _LVOFindResident equ -96
@@ -19,11 +21,15 @@ start:
     movea.l d3,a1
     cmp.l #NMI_MAGIC,NMI_OFF_MAGIC(a1)
     beq.b .alreadyset
+    cmp.l #AROS_MAGIC,AROS_OFF_MAGIC(a1)
+    beq.b .alreadyset
     cmp.l #$2f3c5341,(a1)
     bne.b .notset
     cmp.w #$44bf,4(a1)
     beq.b .alreadyset
 .notset
+    bsr isaros
+    beq .arosinstall
     lea.l execname(pc),a1
     jsr _LVOFindResident(a6)
     tst.l d0
@@ -86,6 +92,33 @@ start:
     move.l d4,$7c.w
     moveq.l #0,d0
     rts
+.arosinstall
+    move.l #AROS_STUBSIZE,d0
+    move.l #MEMF_PUBLIC,d1
+    jsr _LVOAllocMem(a6)
+    tst.l d0
+    beq.b .fail
+    move.l d0,d4
+    movea.l d0,a1
+    lea.l arosimage(pc),a0
+    move.l #AROS_STUBSIZE-1,d2
+.aroscopy
+    move.b (a0)+,(a1)+
+    dbra d2,.aroscopy
+    movea.l d4,a1
+    move.l d3,AROS_OFF_ORIGNMI(a1) ;whatever the vector held. Under AROS that is a real handler of its own, not the spare slot its source comments describe.
+    move.l #CALLSTACKSIZE,d0
+    move.l #MEMF_PUBLIC,d1
+    jsr _LVOAllocMem(a6)
+    movea.l d4,a1
+    tst.l d0
+    beq.b .arosnostack ;worth installing without one; the host refuses to call instead
+    move.l d0,AROS_OFF_STACK(a1)
+    move.l #CALLSTACKSIZE,AROS_OFF_STACKSIZE(a1)
+.arosnostack
+    move.l d4,$7c.w ;written last, so a stray NMI cannot land on a half-built stub
+    moveq.l #0,d0
+    rts
 .fail
     moveq.l #-1,d0
     rts
@@ -123,3 +156,7 @@ stubstack:
 stubstacksize:
     dc.l 0
 stubend:
+arosimage:
+    incbin "arossad.o" ;the one built image, so this cannot drift from what the host installs
+    even
+    include "arosdetect.i"
