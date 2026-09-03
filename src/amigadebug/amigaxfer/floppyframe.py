@@ -228,6 +228,13 @@ class FloppyFrame(wx.Frame):
         self.execlib = execlib
         self.snip = snip
         self.wantclose = False
+        #CleanUp can run before XferSetupWorker gets anywhere, so everything it gives back has to exist first.
+        self.fxio = None
+        self.trackbuffer = None
+        self._ioreq = []
+        self.dosbase = None
+        #Counted apart from self.drives, which a drive that inhibits but will not open trims further.
+        self.inhibited = 0
         self.timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.onTimer, self.timer)
         self.Enablement(False)
@@ -236,14 +243,7 @@ class FloppyFrame(wx.Frame):
         return
     def XferSetupWorker(self):
         wx.CallAfter(self.UpdateProgressValue, 0)
-        wx.CallAfter(self.UpdateStatus, "Buffer")
-        self.trackbuffer = self._getbuffer(self.tracksize)
-        self.drives = self._initdrives(self.drives)
-        if self.drives == 0:
-            print("Couldn't open DF0. Aborting.")
-            wx.CallAfter(self.UpdateStatus, "NoDrives")
-            wx.CallAfter(self.CleanUp)
-            return
+        #Inhibiting needs dos.library and so has to happen before the snippet, which owns the wire from the moment it runs. A drive that is not there fails its inhibit and trims the count, which is how this loop already found the end.
         wx.CallAfter(self.UpdateStatus, "DOSInhibit")
         if self.execlib.is_process():
             dosname = self.snip.getaddrstr("dos.library")
@@ -258,10 +258,23 @@ class FloppyFrame(wx.Frame):
                 if not self.dosutil.inhibit(f"DF{drive}:", self.doslib.DOSTRUE):
                     self.drives = drive
                     break
+                self.inhibited = drive + 1
         wx.CallAfter(self.UpdateStatus, "Call")
         self.fxio = FloppyXferIO(self.snip) #from here, floppyxfer is running exclusively.
+        wx.CallAfter(self.UpdateStatus, "Buffer")
+        self.trackbuffer = self.fxio.allocbuf(self.tracksize, self._bufferflags())
+        if not self.trackbuffer:
+            print("Couldn't allocate the track buffer. Aborting.")
+            wx.CallAfter(self.UpdateStatus, "NoDrives")
+            wx.CallAfter(self.CleanUp)
+            return
+        self.drives = self._initdrives(self.drives)
+        if self.drives == 0:
+            print("Couldn't open DF0. Aborting.")
+            wx.CallAfter(self.UpdateStatus, "NoDrives")
+            wx.CallAfter(self.CleanUp)
+            return
         wx.CallAfter(self.UpdateStatus, "Test")
-        self.fxio.setbuffer(self.trackbuffer)
         testdata = b"123456789"
         self.fxio.setlength(len(testdata))
         self.fxio.setusr(self.snip.amigacrc)
@@ -283,46 +296,26 @@ class FloppyFrame(wx.Frame):
         self.Unbind(wx.EVT_CLOSE, handler=self.onCloseSetup)
         self.Bind(wx.EVT_CLOSE, self.onClose)
         return
-    def _getbuffer(self, size):
+    def _bufferflags(self):
+        #Only trackdisk's own decoded reads land here, so chip is needed only where every buffer must be.
         if self.execlib.version >= 36:
-            bufaddr = self.execlib.AllocMem(size, self.execlib.MEMF_PUBLIC)
-        else:
-            bufaddr = self.execlib.AllocMem(size, self.execlib.MEMF_CHIP | self.execlib.MEMF_PUBLIC)
-        print(f'Allocated {hex(size)} bytes buffer @ {hex(bufaddr)}')
-        return bufaddr
-    def getioreq(self, unit):
-        (ioreq, msgport) = self._ioreq[unit]
-        return ioreq
-    def _getioreq(self, devname, unit):
-        msgport = self.execlib.createmsgport()
-        if not msgport:
-            print('Failed to obtain msgport.')
-            raise BufferError()
-        ioaddr = self.execlib.createiorequest(msgport)
-        if not ioaddr:
-            print('Failed to obtain ioreq.')
-            raise BufferError()
-        devname = self.snip.getaddrstr("trackdisk.device")
-        err = self.execlib.OpenDevice(devname, unit, ioaddr, 0)
-        if err:
-            self.execlib.deleteiorequest(ioaddr)
-            self.execlib.deletemsgport(msgport)
-            return (None, None)
-        return (ioaddr, msgport)
+            return self.execlib.MEMF_PUBLIC
+        return self.execlib.MEMF_CHIP | self.execlib.MEMF_PUBLIC
+    def getdev(self, unit):
+        return self._ioreq[unit]
     def _initdrives(self, maxdrives):
-        devname = self.snip.getaddrstr("trackdisk.device")
+        #The snippet holds one device at a time, so each open is parked as a handle and put back when that drive is next used.
         self._ioreq = []
         founddrives = 0
         for unit in range(0, maxdrives):
             wx.CallAfter(self.UpdateStatus, f'Init DF{unit}:')
-            (ioreq, msgport) = self._getioreq(devname, unit)
-            if ioreq:
-                self._ioreq.append((ioreq, msgport))
-                founddrives += 1
-                print(f'DF{unit} @ {hex(ioreq)}.')
-            else:
-                print(f'DF{unit} Not Present.')
+            self.fxio.setunit(unit)
+            if (err := self.fxio.opendev()):
+                print(f'DF{unit} Not Present: {self.fxio.openerror(err, unit)}')
                 break
+            self._ioreq.append(self.fxio.getdev())
+            founddrives += 1
+            print(f'DF{unit} @ {hex(self._ioreq[-1][0])}.')
         return founddrives
     def onExitPressed(self, event):
         self.wantclose = True
@@ -335,20 +328,17 @@ class FloppyFrame(wx.Frame):
         return
     def CleanUpWorker(self):
         print("CleanUp start.")
-        if self.drives:
+        if self.fxio is not None:
+            for (ioreq, port) in self._ioreq:
+                self.fxio.setdev(ioreq, port)
+                self.fxio.closedev()
+            if self.trackbuffer:
+                self.fxio.freebuf(self.tracksize)
             self.fxio.exit()
-        for (ioaddr, msgport) in self._ioreq:
-            if not ioaddr:
-                continue
-            print(f"ioreq: {hex(ioaddr)}")
-            self.execlib.CloseDevice(ioaddr)
-            self.execlib.deleteiorequest(ioaddr)
-            self.execlib.deletemsgport(msgport)
         if self.dosbase:
-            for drive in range(0, self.drives):
+            for drive in range(0, self.inhibited):
                 self.dosutil.inhibit(f"DF{drive}:", self.doslib.DOSFALSE)
             self.execlib.CloseLibrary(self.dosbase)
-        self.execlib.FreeMem(self.trackbuffer, self.tracksize)
         print("CleanUp done.")
         wx.CallAfter(self.endcallback)
         return
@@ -425,7 +415,7 @@ class FloppyFrame(wx.Frame):
         return
     def _adf2disk(self, drive, diskdump, verify):
         wx.CallAfter(self.UpdateProgressRange, 159)
-        self.fxio.setioreq(self.getioreq(drive))
+        self.fxio.setdev(*self.getdev(drive))
         for track in range(0, 160):
             wx.CallAfter(self.UpdateProgressValue, track)
             cyl = track // 2
@@ -528,7 +518,7 @@ class FloppyFrame(wx.Frame):
         return
     def _comparediskadf(self, drive, diskdump):
         wx.CallAfter(self.UpdateProgressRange, 159)
-        self.fxio.setioreq(self.getioreq(drive))
+        self.fxio.setdev(*self.getdev(drive))
         for track in range(0, 160):
             wx.CallAfter(self.UpdateProgressValue, track)
             cyl = track // 2
@@ -619,7 +609,7 @@ class FloppyFrame(wx.Frame):
     def _disk2adf(self, drive, adf):
         wx.CallAfter(self.UpdateProgressRange, 159)
         diskdump = bytearray()
-        self.fxio.setioreq(self.getioreq(drive))
+        self.fxio.setdev(*self.getdev(drive))
         for track in range(0, 160):
             wx.CallAfter(self.UpdateProgressValue, track)
             cyl = track // 2
