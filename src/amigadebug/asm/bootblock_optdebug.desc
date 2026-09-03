@@ -1,7 +1,7 @@
 This is an "optionally Debug()" bootblock.
 
 Behaves as a standard-ish AmigaDOS bootblock, but also:
-* Disables the audio filter (dims power led).
+* Disables the audio filter (dims power led), unless the left mouse button is held.
 * Points the level-7 (NMI) vector at the ROM's own RomWack/SAD debugger entry point, found via a live scan, so a genuine NMI is correctly recognized instead of always reporting exception 0.
 * If the NMI vector already points somewhere other than the Kickstart ROM's default, it's left alone -- something else may have hooked it deliberately.
 
