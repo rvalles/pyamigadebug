@@ -1,0 +1,19 @@
+This is a "debug first, boot on request" bootblock.
+
+Calls execlib->Debug() straight away, then reads the longword at address 0 to decide what happens when you resume:
+* 0: calls Debug() again, so you can re-enter as often as you like without a reset. Useful where the debugger gives up on its own.
+* $FFFFFFFF: carries on into an ordinary AmigaDOS boot.
+* Anything else: hands that address to the strap in place of dos.library's rt_Init, so the machine jumps there instead of starting DOS. Autoconfig has run and DOS has not, which is what a foreign payload wants.
+
+Address 0 is free to use once the OS is up: it is the reset initial-SSP slot, which the CPU only ever fetches under the ROM overlay. That is the same reason SysBase lives at 4. Exec's pending-alert flag is the one other user, and a guru that has been shown or dismissed has already cleared it.
+
+Hold the left mouse button at boot to skip the debugger entirely and boot normally.
+
+Always disables the audio filter (dims the power LED).
+
+The screen background colour reports which path was taken, useful without a serial console:
+* Blue-white: LMB held, debugger never called.
+* Blue-green: the first Debug() entry.
+* Pastel red: re-entered, because address 0 was still 0 on resume. It stays up for as long as the re-entry lasts, so the colour tells a re-entry from a first entry.
+* Pastel yellow: carrying on into a normal boot.
+* Pastel magenta: handing the strap an address of your own. The copper is deliberately left off on this path, so the colour survives to the handover and the payload gets a quiesced machine.

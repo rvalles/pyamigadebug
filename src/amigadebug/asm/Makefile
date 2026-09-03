@@ -8,7 +8,7 @@ checkstublayout = ../../../helpers/checkstublayout.py
 picsources = arossad.S debug.S orange.S debugloop.S crc16.S crc16_xmodem.S crc32_nolut.S crc32.S memrecv.S memsend.S memsend_bne.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S
 .PHONY: all piccheck layoutcheck
 #all leads because the first target is what a bare make builds: with piccheck first, make ran the checks and built nothing.
-all: piccheck arossad.o debug.o debug softreset hardreset setnmi unsetnmi checknmi nmistatus settrap trapstatus orange.o debugloop.o crc16.o crc16_xmodem.o crc32_nolut.o crc32c_nolut.o crc32.o crc32c.o memrecv.o memsend.o memsend_bne.o bootblock_dos.dd bootblock_debug.dd bootblock_optdebug.dd bootblock_strapexit.dd bootblock_warmdos.dd bootblock_noboot.dd floppyxfer.o flashid.o flashprog.o flasherase.o floppystep.o
+all: piccheck arossad.o debug.o debug softreset hardreset setnmi unsetnmi checknmi nmistatus settrap trapstatus orange.o debugloop.o crc16.o crc16_xmodem.o crc32_nolut.o crc32c_nolut.o crc32.o crc32c.o memrecv.o memsend.o memsend_bne.o bootblock_dos.dd bootblock_debug.dd bootblock_optdebug.dd bootblock_debugstrap.dd bootblock_strapexit.dd bootblock_warmdos.dd bootblock_noboot.dd floppyxfer.o flashid.o flashprog.o flasherase.o floppystep.o
 	@$(MAKE) --no-print-directory layoutcheck
 piccheck:
 	@echo "* checking every -Fbin source is position independent..."
@@ -103,6 +103,12 @@ bootblock_optdebug.o: bootblock_optdebug.S stublayout.i
 	$(as) $(asflags) $< -o $@
 bootblock_optdebug.dd: bootblock_optdebug.o
 	@echo "* preparing bootblock that optionally calls debug..."
+	$(prepbb) $< $@
+bootblock_debugstrap.o: bootblock_debugstrap.S
+	@echo "* assembling bootblock that calls debug and lets it steer the strap..."
+	$(as) $(asflags) $< -o $@
+bootblock_debugstrap.dd: bootblock_debugstrap.o
+	@echo "* preparing bootblock that calls debug and lets it steer the strap..."
 	$(prepbb) $< $@
 bootblock_strapexit.o: bootblock_strapexit.S
 	@echo "* assembling bootblock that causes strap to actually return..."
