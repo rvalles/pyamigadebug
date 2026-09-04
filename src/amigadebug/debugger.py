@@ -163,6 +163,10 @@ class AmigaDebugger(object):
             s += bytes([c])
             addr += 1
         return s
+    def readstrn(self, addr, limit):
+        #Bounded in the spirit of strlcpy: never reads past limit, and a result exactly limit long is how a caller sees that no terminator was found rather than losing the tail silently.
+        #One readmem rather than readstr's per-character peek8, so this is the quicker way to read a string as well as the safe one for a pointer that has not been vouched for.
+        return self.readmem(addr, limit).split(b"\0", 1)[0]
     def isreg(self, reg):
         if reg.lower() in ['a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'sp', 'pc', 'sr', 'd0', 'd1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7']:
             return True
