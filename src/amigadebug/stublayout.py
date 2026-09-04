@@ -13,6 +13,10 @@ CALLSTACKSIZE = 1024
 TRAPMAGIC = 0x54524150
 TRAPSTUBSIZE = 20
 (TRAP_MAGIC, TRAP_ORIG) = (12, 16)
+#setrbf's resident block. The offsets are into the data area the Interrupt's is_Data points at, so a reader reaches everything from the vector alone.
+RBFMAGIC = 0x52424621
+(RBF_MAGIC, RBF_TASK, RBF_MASK, RBF_ORIG, RBF_BLOCK, RBF_SIZE) = (0, 4, 8, 12, 16, 20)
+RBFDATASIZE = 24
 #arossad.S, for AROS's own debugger. Nothing in it is patched at install, so there is no template to pin: the host writes the assembled bytes verbatim and these are read offsets only.
 AROSMAGIC = 0x41534144
 AROSSTUBSIZE = 166

@@ -19,6 +19,18 @@ TRAP_OFF_CAUSE equ 2 ;the pushed vector number, since a plain 68000 puts none in
 TRAP_OFF_ENTRY equ 8
 TRAP_OFF_MAGIC equ 12
 TRAP_OFF_ORIG equ 16
+;setrbf's resident block, which is not a stub but is read by checkrbf and unsetrbf the same way, so it belongs to the same contract.
+;These offsets are into the DATA AREA, which is what the Interrupt's is_Data points at, so a reader reaches everything from the vector alone without knowing where the block starts.
+;MAGIC leads it, as in the two stubs above, so a field added later appends at the end and no identity check moves.
+RBF_MAGIC equ $52424621 ;RBF!
+RBF_OFF_MAGIC equ 0
+RBF_OFF_TASK equ 4 ;the daemon to signal, and the one unsetrbf removes
+RBF_OFF_MASK equ 8
+RBF_OFF_ORIG equ 12 ;the Interrupt SetIntVector replaced, so unsetrbf can put it back
+RBF_OFF_BLOCK equ 16 ;the AllocMem'd base, recorded because the data area sits inside it
+RBF_OFF_SIZE equ 20
+RBF_DATASIZE equ 24
+RBF_IVECT equ 216 ;exec's IntVects[INTB_RBF], 84 + 11*12. Not part of our block, but the one place every RBF tool starts from.
 KICKMASK equ $FFF80000 ;kickstart images are 512K and 512K-aligned, in ROM or soft-kicked into RAM
 ;arossad.S, the entry stub for AROS's own debugger. Unlike the two above nothing in it is patched at install, so the host writes it verbatim and these are read offsets only.
 ;The jump table and the data lead the stub so that editing its body cannot move any of them.
