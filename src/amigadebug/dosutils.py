@@ -55,6 +55,8 @@ class DosUtils(object):
             #Buffered writes flush here, so a full disk reaches us nowhere else. Pre-V36 answers None, which is not DOSFALSE.
             if closed == self.doslib.DOSFALSE:
                 raise IOError(f"Close() failed on {filepath}, so it was not written in full.")
+            #Close() empties dos's buffers into the handler, which is not the handler having written them out. A debugger entry stops the machine for good, so this is the last chance.
+            self.flush(filepath.split(":", 1)[0] + ":" if ":" in filepath else "SYS:")
         finally:
             if bufaddr:
                 self.execlib.FreeMem(bufaddr, bufsize)
@@ -74,6 +76,24 @@ class DosUtils(object):
         res1 = self.amiga.peek32(pkt+self.doslib.dp_Res1)
         self.execlib.FreeMem(msg, 68)
         return res1
+    def flush(self, filesystem):
+        #There is no dos.library veneer for this in any version, so the packet is the only route, and it is the same one on v33 as on v40 and AROS.
+        #The reply is the handler saying it has finished: settlement cannot be observed from outside, since the motor is latched inside the drive and the CIA only reports the last commanded level.
+        if not self.execlib.is_process():
+            print("flush skipped, as current task is not a process.")
+            return self.doslib.DOSFALSE
+        handlerport = self.doslib.DeviceProc(self.snip.getaddrstr(filesystem))
+        if not handlerport:
+            print(f"DeviceProc failed for {filesystem}, so nothing was flushed.")
+            return self.doslib.DOSFALSE
+        msgport = self.execlib.createmsgport()
+        if not msgport:
+            print("createmsgport() failed.")
+            return self.doslib.DOSFALSE
+        try:
+            return self.sendpacket(msgport, handlerport, self.doslib.ACTION_FLUSH, 0)
+        finally:
+            self.execlib.deletemsgport(msgport)
     def inhibit(self, filesystem, flag):
         #Both branches end in a packet, and a packet is replied to a Process's own port.
         if not self.execlib.is_process():
@@ -94,4 +114,7 @@ class DosUtils(object):
             print(f"msgport: {hex(msgport)}")
             success = self.sendpacket(msgport, handlerport, self.doslib.ACTION_INHIBIT, flag)
             self.execlib.deletemsgport(msgport)
+        #A release lets the handler validate and write again, and this is where that lands rather than in whatever stops the machine next.
+        if flag == self.doslib.DOSFALSE and success:
+            self.flush(filesystem)
         return success

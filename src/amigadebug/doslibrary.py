@@ -42,6 +42,7 @@ class DosLibrary(Library):
     dp_Arg6 = 40
     dp_Arg7 = 44
     #dos packet types
+    ACTION_FLUSH = 27
     ACTION_INHIBIT = 31
     ACTION_DISK_TYPE = 32
     ACTION_DISK_CHANGE = 33

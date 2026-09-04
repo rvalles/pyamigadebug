@@ -12,6 +12,9 @@ def register(subparsers):
     put = sub.add_parser("put", help="Upload one or more local files to the Amiga.")
     put.add_argument("paths", nargs="+", help="One or more local files, followed by the Amiga-side destination (e.g. RAM: or RAM:blah/foo). With multiple sources the destination must be a volume or directory, ending in ':' or '/', imitating cp.")
     put.set_defaults(run=runput)
+    flush = sub.add_parser("flush", help="Make a filesystem write out everything it still has buffered, and wait until it says it has.")
+    flush.add_argument("volume", nargs="?", default="SYS:", help="Amiga-side volume or device, e.g. SYS: or DF0:. Defaults to SYS:.")
+    flush.set_defaults(run=runflush)
     return parser
 def _opendos(session):
     #dos.library works through the current process: Open() reaches for pr_MsgPort and friends, so calling it with a plain task, or with none at all, takes an address error and gurus the machine. The GUI greys its DOS tool out on the same test.
@@ -23,6 +26,20 @@ def _opendos(session):
         raise SystemExit("dos.library not available.")
     doslib = DosLibrary(debugger=session.amiga, base=dosbase, execlib=session.execlib)
     return (DosUtils(debugger=session.amiga, execlib=session.execlib, doslib=doslib, snippets=session.snip), dosbase)
+def runflush(args):
+    session = opensession(args)
+    try:
+        (dosutil, dosbase) = _opendos(session)
+        try:
+            print(f"Flushing {args.volume}")
+            result = dosutil.flush(args.volume)
+        finally:
+            session.execlib.CloseLibrary(dosbase)
+    finally:
+        session.close()
+    #A handler that does not implement the packet answers failure, which is worth saying rather than raising: nothing was harmed and nothing was settled.
+    print(f"{'Done' if result else 'The handler refused the flush'}. Amiga left halted, not resumed.")
+    return 0
 def runget(args):
     session = opensession(args)
     try:

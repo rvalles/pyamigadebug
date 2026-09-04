@@ -5,16 +5,89 @@
 ;ONE-SHOT: the arming is consumed before Debug() is called, not after, so a re-arm from inside the session survives the resume.
 ;RETURNS 0 when it did nothing, so an ordinary boot is never disturbed.
 ;The debug path gives back whatever Debug() left in d0, so startup-sequence can branch on what the session decided.
+;BEFORE STOPPING IT FLUSHES THE FILESYSTEM. Debug() stops the machine for good, so nothing runs afterwards to do it, and a file written moments earlier is left half on the platter.
+;ACTION_FLUSH is the only route: no dos.library veneer exists in any version, and the packet's reply is the handler saying it has finished.
+;Best-effort throughout. Anything that fails falls through to Debug() rather than disturbing a boot, and the result in dp_Res1 is not read.
 _LVODebug equ -114
+_LVODeviceProc equ -174
+_LVOFindTask equ -294
+_LVOPutMsg equ -366
+_LVOGetMsg equ -372
+_LVOWaitPort equ -384
+_LVOCloseLibrary equ -414
+_LVOOpenLibrary equ -552
 STRAPCELL equ 0
 STRAPARM equ -1
+ln_Name equ 10
+pr_MsgPort equ 92
+dp_Link equ 0
+dp_Port equ 4
+dp_Type equ 8
+ACTION_FLUSH equ 27
+MSGSIZE equ 20 ;the exec Message the packet is delivered as, with the DosPacket following it
+PKTSIZE equ 68 ;that Message plus the 48-byte DosPacket
 start:
     cmpi.l #STRAPARM,STRAPCELL
     bne.b .notarmed
     clr.l STRAPCELL
+;On the stack, so there is no AllocMem to fail and nothing to give back on any exit path.
+    lea.l -PKTSIZE(sp),sp
+    movea.l sp,a2
+    movea.l a2,a1
+    moveq.l #PKTSIZE/4-1,d0
+.clearpkt
+    clr.l (a1)+ ;the handler reads fields we never set, and stack is not zeroed
+    dbra d0,.clearpkt
+    movea.l $4,a6
+    lea.l dosname(pc),a1
+    moveq.l #0,d0
+    jsr _LVOOpenLibrary(a6)
+    tst.l d0
+    beq.b .noflush
+    movea.l d0,a3
+    movea.l a3,a6
+    lea.l sysname(pc),a0
+    move.l a0,d1
+    jsr _LVODeviceProc(a6)
+    tst.l d0
+    beq.b .closedos
+    move.l d0,d2
+    movea.l $4,a6
+    suba.l a1,a1
+    jsr _LVOFindTask(a6) ;a packet is replied to the sender's own port, and a Process already has one
+    movea.l d0,a4
+    lea.l pr_MsgPort(a4),a4
+    lea.l MSGSIZE(a2),a1
+    move.l a1,ln_Name(a2) ;how a handler finds the packet from the message it was sent
+    move.l a2,dp_Link(a1)
+    move.l a4,dp_Port(a1)
+    move.l #ACTION_FLUSH,dp_Type(a1)
+    movea.l d2,a0
+    movea.l a2,a1
+    jsr _LVOPutMsg(a6)
+.waitreply
+    movea.l a4,a0
+    jsr _LVOWaitPort(a6)
+    movea.l a4,a0
+    jsr _LVOGetMsg(a6)
+    tst.l d0
+    beq.b .waitreply ;woken with nothing queued
+    cmpa.l d0,a2
+    bne.b .waitreply ;somebody else's message on our own port would be a bug elsewhere, but taking it as our reply would be worse
+.closedos
+    movea.l $4,a6
+    movea.l a3,a1
+    jsr _LVOCloseLibrary(a6)
+.noflush
+    lea.l PKTSIZE(sp),sp
     movea.l $4,a6
     jsr _LVODebug(a6)
     rts
 .notarmed
     moveq.l #0,d0
     rts
+dosname:
+    dc.b "dos.library",0
+sysname:
+    dc.b "SYS:",0
+    even
