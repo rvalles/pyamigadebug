@@ -146,6 +146,7 @@ def runls(args):
             if entry is not None and not entry[1] & ATTRDIR:
                 raise SystemExit(f"{args.path!r} is a file, not a folder.")
             print(f"{fs.kind}, {fs.clusters} clusters of {fs.sectorspercluster * 512} bytes")
+            print(f"volume: LBA {fs.base}-{fs.end}, {fs.end - fs.base} sectors, {'superfloppy' if not fs.base else 'partitioned'}")
             entries = list(fs.readdir(entry[2] if entry else None))
             depth = len([part for part in args.path.split("/") if part])
             offered = 0
