@@ -43,22 +43,22 @@ def _probe(session, args, unit):
         (emulated, pra) = probeready(session.amiga, unit)
         lines = pranames(pra)
         if emulated:
-            print(f"unit {unit}: emulated. Ready the moment it was selected, with no motor to spin up. Asserted: {lines}.")
+            print(f"unit {unit}: emulated. Asserted: {lines}.")
         elif pra & RDY:
             #A Gotek with nothing mounted answers at once and still reports the change, so say so rather than calling it a real drive outright.
-            print(f"unit {unit}: ready at once, but reporting a media change, so this reads as a real drive with a disk just inserted. Asserted: {lines}.")
+            print(f"unit {unit}: real drive, disk just inserted. Asserted: {lines}.")
         elif not pra & DISKLINES:
             #Not conclusive: a real drive with its head away from track 0 asserts nothing either. The drive ID would settle it.
-            print(f"unit {unit}: nothing asserted at all, so either no drive on this unit or a real one whose head is away from track 0.")
+            print(f"unit {unit}: undetermined: no drive, or a real one away from track 0.")
         else:
-            print(f"unit {unit}: looks like a real drive. Not ready straight after select, so something has to spin up. Asserted: {lines}.")
+            print(f"unit {unit}: real drive. Asserted: {lines}.")
         return emulated
     #A real drive's head stops at its innermost cylinder and loses the remaining steps, so it comes home in fewer than it went out. An emulator counts pulses, has no stop, and the two match exactly.
     (emulated, steps) = probedrive(session.amiga, unit)
     if emulated:
-        print(f"unit {unit}: emulated. {PROBECYL} steps in, {steps} back out, so nothing stopped the head.")
+        print(f"unit {unit}: emulated. {PROBECYL} steps in, {steps} back out.")
     else:
-        print(f"unit {unit}: looks like a real drive. {PROBECYL} steps in but only {steps} back out, so the head stopped around cylinder {steps}.")
+        print(f"unit {unit}: real drive. {PROBECYL} steps in, only {steps} back out.")
     return emulated
 def _report(status):
     if status is None:
@@ -79,7 +79,7 @@ def runidentify(args):
     #Every unit by default: naming one would assume the answer this command exists to find.
     #Reads a status line, or with --slow-probe steps no further in than PROBECYL, so this is the safe thing to run against a drive whose nature is unknown.
     if args.slow_probe and args.unit is None:
-        raise SystemExit(f"--slow-probe steps {PROBECYL} cylinders and grinds a real head against its stop, so name a --unit rather than doing it to every one.")
+        raise SystemExit("--slow-probe moves a real head against its stop, so it needs an explicit --unit.")
     session = opensession(args, snippets=False)
     try:
         found = [unit for unit in (range(UNITS) if args.unit is None else (args.unit,)) if _probe(session, args, unit)]
