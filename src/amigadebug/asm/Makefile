@@ -8,7 +8,7 @@ checkstublayout = ../../../helpers/checkstublayout.py
 picsources = arossad.S debug.S orange.S debugloop.S crc16.S crc16_xmodem.S crc32_nolut.S crc32.S memrecv.S memsend.S memsend_bne.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S
 .PHONY: all piccheck layoutcheck
 #all leads because the first target is what a bare make builds: with piccheck first, make ran the checks and built nothing.
-all: piccheck arossad.o debug.o debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap trapstatus orange.o debugloop.o crc16.o crc16_xmodem.o crc32_nolut.o crc32c_nolut.o crc32.o crc32c.o memrecv.o memsend.o memsend_bne.o bootblock_dos.dd bootblock_debug.dd bootblock_optdebug.dd bootblock_debugstrap.dd bootblock_strapexit.dd bootblock_warmdos.dd bootblock_noboot.dd floppyxfer.o flashid.o flashprog.o flasherase.o floppystep.o
+all: piccheck arossad.o debug.o debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus orange.o debugloop.o crc16.o crc16_xmodem.o crc32_nolut.o crc32c_nolut.o crc32.o crc32c.o memrecv.o memsend.o memsend_bne.o bootblock_dos.dd bootblock_debug.dd bootblock_optdebug.dd bootblock_debugstrap.dd bootblock_strapexit.dd bootblock_warmdos.dd bootblock_noboot.dd floppyxfer.o flashid.o flashprog.o flasherase.o floppystep.o
 	@$(MAKE) --no-print-directory layoutcheck
 piccheck:
 	@echo "* checking every -Fbin source is position independent..."
@@ -52,6 +52,12 @@ setnmi: setnmi.S stublayout.i arosdetect.i arossad.o
 	$(as) $(hunkflags) $< -o $@
 settrap: settrap.S stublayout.i arosdetect.i
 	@echo "* assembling settrap (cli/wb tool to point the fault vectors at the debugger, so a crash keeps its frame)..."
+	$(as) $(hunkflags) $< -o $@
+unsettrap: unsettrap.S stublayout.i
+	@echo "* assembling unsettrap (cli tool to undo settrap, restoring each vector and freeing its stub)..."
+	$(as) $(hunkflags) $< -o $@
+checktrap: checktrap.S stublayout.i
+	@echo "* assembling checktrap (cli tool to report whether the fault vectors hold a debugger entry)..."
 	$(as) $(hunkflags) $< -o $@
 trapstatus: trapstatus.S stublayout.i
 	@echo "* assembling trapstatus (cli tool to print each fault vector and whether it is a settrap stub)..."
