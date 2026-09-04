@@ -4,6 +4,7 @@ import struct
 SECTORSIZE = 512
 #The last two directory entry markers: this one ends the directory, 0xE5 marks one deleted.
 (ENDOFDIR, DELETED) = (0x00, 0xE5)
+ATTRHIDDEN = 0x02
 ATTRDIR = 0x10
 ATTRVOLUME = 0x08
 #A long name entry sets every attribute bit of the four that make no sense together, which is what makes it invisible to a reader that only knows 8.3.

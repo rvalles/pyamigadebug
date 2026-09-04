@@ -1,6 +1,6 @@
 import os
 from ..fat32 import ATTRDIR
-from ..hxcda import CMD_NOP, CMD_SELECT_IMAGE, CMD_SELECT_NAME, DACYL, MAXNAME, PROBECYL, RDY, currentname, directaccess, mountedpath, pranames, parts, probedrive, probeready, readstatus, selectimage, selectpath, sendcommand, volume
+from ..hxcda import CMD_NOP, CMD_SELECT_IMAGE, CMD_SELECT_NAME, DACYL, MAXNAME, PROBECYL, RDY, currentname, directaccess, mountedpath, pranames, parts, probedrive, probeready, readstatus, selectimage, selectpath, sendcommand, unselectable, volume
 from ._common import opensession
 def register(subparsers):
     parser = subparsers.add_parser("hxcda", help="Talk to a Gotek through HxC Direct Access, the in-band command channel it exposes on a cylinder past the end of the disk.")
@@ -146,8 +146,17 @@ def runls(args):
             if entry is not None and not entry[1] & ATTRDIR:
                 raise SystemExit(f"{args.path!r} is a file, not a folder.")
             print(f"{fs.kind}, {fs.clusters} clusters of {fs.sectorspercluster * 512} bytes")
-            for (name, attrs, cluster, size) in fs.readdir(entry[2] if entry else None):
-                print(f"  {'DIR ' if attrs & ATTRDIR else '    '}  {name:<40} {'' if attrs & ATTRDIR else size}")
+            entries = list(fs.readdir(entry[2] if entry else None))
+            depth = len([part for part in args.path.split("/") if part])
+            offered = 0
+            for (name, attrs, cluster, size) in entries:
+                reason = unselectable(name, attrs, size, depth)
+                offered += reason is None
+                mark = "" if reason is None else f"  SKIPPED: {reason}"
+                print(f"  {'DIR ' if attrs & ATTRDIR else '    '}  {name:<40} {'' if attrs & ATTRDIR else size:>9}{mark}".rstrip())
+            print(f"{offered} of {len(entries)} entries are offered by the device's own selector.")
+            if any(attrs & ATTRDIR for (name, attrs, cluster, size) in entries):
+                print("Folders count as offered only on a Gotek with an LCD or OLED: a display-less one navigates none.")
     finally:
         session.close()
     print("Amiga left halted, not resumed.")

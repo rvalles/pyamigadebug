@@ -1,7 +1,7 @@
 import struct
 import time
 from contextlib import contextmanager
-from .fat32 import Fat32
+from .fat32 import ATTRDIR, ATTRHIDDEN, Fat32
 from .floppyxferio import FloppyXferIO
 from .floppyutils import IBMSECTORSIZE, IBMSYNCWORD, IBMGAPBYTES, RAWTRACKBYTES, bintomfm, ibmcrc, ibmfindsector, ibmsectormap
 from .trackdiskdevice import TrackdiskDevice
@@ -22,6 +22,30 @@ SELECTTRIES = 3
 STEPLINES = 48
 STEPLIMIT = 1024
 DASIG = b"HxCFEDA"
+#The device's selector offers a FILTERED subset of what is on the stick, so a listing that does not say so implies more is reachable than is.
+#Taken from FlashFloppy v3.44: native_dir_next() in src/main.c and image_valid() in src/image/image.c.
+IMAGEEXTS = ("adf", "atr", "d1m", "d2m", "d4m", "d81", "dsk", "hdm", "hfe", "img", "ima", "out", "sf7", "st", "adl", "adm", "mbd", "mgt", "fdi", "trd", "opd", "ssd", "dsd", "sdu", "jvc", "vdk", "v9t9", "xdf")
+#On a Shugart target an .adf is judged by its size rather than by that table: two sides, eleven sectors, 512 bytes.
+ADFCYLBYTES = 2*11*512
+def unselectable(name, attrs, size, depth):
+    #Answers why the selector will not offer this entry, or None when it will.
+    #A FOLDER ALSO NEEDS AN LCD OR OLED, since navigation is gated on display_type, and the host cannot read that: None is the best that can be said.
+    if name.startswith("."):
+        return "dot file"
+    if attrs & ATTRHIDDEN:
+        return "hidden"
+    if attrs & ATTRDIR:
+        if name == "__MACOSX":
+            return "zip resource-fork folder"
+        if depth == 0 and name == "FF":
+            return "FlashFloppy's own config folder, skipped at the root"
+        return None
+    if not size:
+        return "empty file"
+    ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+    if ext == "adf":
+        return None if size % ADFCYLBYTES == 0 else f"adf size is not a multiple of {ADFCYLBYTES}"
+    return None if ext in IMAGEEXTS else "not an image extension"
 CMD_NOP = 0 #Does nothing, but is still counted, so it is the smallest proof the write path works
 CMD_SET_LBA = 1 #Moves the mass storage window; p0-3 the LBA, p4 the HxC write enable, p5 the sector count
 CMD_SET_CYL = 2 #Reported head position of drives A and B; unused here
