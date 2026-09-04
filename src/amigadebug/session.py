@@ -50,6 +50,8 @@ class Session(object):
                 #Asked of the CPU rather than assumed, since #39 and #40 were both this assumption made statically: an accelerated machine has RAM well above 24 bits and its frames are honest.
                 self.amiga.maxpc = 0xFFFFFF if self.execlib.cputype() in ("68000", "68010") else None
                 self._startcalltask()
+                #Disabled from attaching rather than from whenever the transport starts: every backend is unreliable at wire speed with interrupts on, on a 7MHz 000/010, and a peek-only session runs the same wire.
+                self.execlib.sessiondisable()
             if self.wantsnippets:
                 self._startsnippets()
         except BaseException:
@@ -104,8 +106,6 @@ class Session(object):
         (self.calltask, self.victimtask, self.victimsigwait) = self.execlib.createcalltask(tcb, *self.amiga.ownedcallstack())
         return
     def _startsnippets(self):
-        #Every backend is unreliable at wire speed with interrupts on, on a 7MHz 000/010, whichever debugger got us here.
-        self.execlib.sessiondisable()
         #AROS has no debug-loop equivalent and must not be sent into one; the rest of the bootstrap is the same for all three.
         if self.amiga.debugger == "SAD":
             self.execlib.enterdebugloop()

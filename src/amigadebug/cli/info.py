@@ -5,7 +5,7 @@ def register(subparsers):
     parser.set_defaults(run=run)
     return parser
 def run(args):
-    #No snippets: everything here is a handful of peeks, and bootstrapping the transport would allocate memory and disable interrupts for nothing.
+    #No snippets: everything here is a handful of peeks, and bootstrapping the transport would allocate memory for nothing. Attaching disables interrupts either way, which the wire needs.
     session = opensession(args, snippets=False)
     try:
         amiga = session.amiga
