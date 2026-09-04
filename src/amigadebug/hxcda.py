@@ -11,8 +11,12 @@ from .trackdiskdevice import TrackdiskDevice
 (CIABPRB, CIAAPRA) = (0xBFD100, 0xBFE001)
 (STEP, DIR, SEL0, MTR) = (0x01, 0x02, 0x08, 0x80)
 (TRK0, RDY, CHNG, WPRO) = (0x10, 0x20, 0x04, 0x08)
+#PRA carries the fire buttons, the power LED and OVL as well, so a test for "nothing from the drive" has to mask to these four.
+DISKLINES = TRK0 | RDY | CHNG | WPRO
 #254 is the FM cylinder, 255 the MFM one; both are past any real drive.
 DACYL = 255
+#SEL0 to SEL3, every unit the Amiga can address.
+UNITS = 4
 PROBECYL = 90
 SPINDOWN = 0.6
 #A mount asserts disk change and trackdisk re-seeks on one, so a read across that moment succeeds while returning the wrong track.
