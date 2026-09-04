@@ -11,6 +11,9 @@ class DosLibrary(Library):
     LVOExamine = -102
     LVOExNext = -108
     LVOInfo = -114
+    LVOCreateProc = -138
+    LVOLoadSeg = -150
+    LVOUnLoadSeg = -156
     LVODeviceProc = -174
     #v36+
     LVOInhibit = -726
@@ -128,6 +131,17 @@ class DosLibrary(Library):
     def Info(self, lock, InfoData):
         success = self.libcall(lvo=self.LVOInfo, d1=lock, d2=InfoData, result="d0")
         return success
+    def LoadSeg(self, name):
+        #Answers a BPTR, which is what CreateProc wants back unshifted, so it is passed straight through rather than converted.
+        seglist = self.libcall(lvo=self.LVOLoadSeg, d1=name, result="d0")
+        return seglist
+    def UnLoadSeg(self, seglist):
+        self.libcall(lvo=self.LVOUnLoadSeg, d1=seglist)
+        return
+    def CreateProc(self, name, pri, seglist, stacksize):
+        #Answers the new Process's MsgPort, not the Process itself. It runs on past the session that started it, because its code is dos's to free rather than the snippet allocator's.
+        msgport = self.libcall(lvo=self.LVOCreateProc, d1=name, d2=pri, d3=seglist, d4=stacksize, result="d0")
+        return msgport
     def DeviceProc(self, name):
         process = self.libcall(lvo=self.LVODeviceProc, d1=name, result="d0")
         return process
