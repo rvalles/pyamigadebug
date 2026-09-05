@@ -169,10 +169,11 @@ class RomWack(AmigaDebugger):
             raise DebuggerLinkError(f"Unparseable {what}: {line!r}") from None
     def _dumpfields(self, line, addr, what):
         #The dump repeats the address it was given, so this is what tells a reply to the current request apart from one an earlier command left behind. Only even addresses reach here, since peek16 and peek32 split an odd one first.
-        want = f'{addr:08X}'.encode("ascii")
-        if not line.startswith(want):
-            raise DebuggerLinkError(f"Unparseable {what}: wanted the dump of {want.decode()}, got {line!r}")
-        return line.split(b' ')
+        #Compared as a value rather than as text: 34.5 prints six digits where 37 and later print eight, and a prefix test would let 00000400 pass for 000004.
+        fields = line.split(b' ')
+        if not re.fullmatch(rb'[0-9A-F]{6,8}', fields[0]) or int(fields[0], 16) != addr:
+            raise DebuggerLinkError(f"Unparseable {what}: wanted the dump of {addr:08X}, got {line!r}")
+        return fields
     def _matchregs(self, regexp, what, exact=False):
         line = self._readline(f"regs {what}").decode(errors="replace")
         match = regexp.match(line)
