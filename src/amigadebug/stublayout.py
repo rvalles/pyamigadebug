@@ -17,6 +17,8 @@ TRAPSTUBSIZE = 20
 RBFMAGIC = 0x52424621
 (RBF_MAGIC, RBF_TASK, RBF_MASK, RBF_ORIG, RBF_BLOCK, RBF_SIZE) = (0, 4, 8, 12, 16, 20)
 RBFDATASIZE = 24
+#exec's IntVects[INTB_RBF], 84 + 11*12: where every RBF tool starts from.
+RBF_IVECT = 216
 #arossad.S, for AROS's own debugger. Nothing in it is patched at install, so there is no template to pin: the host writes the assembled bytes verbatim and these are read offsets only.
 AROSMAGIC = 0x41534144
 AROSSTUBSIZE = 166
