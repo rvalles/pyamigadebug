@@ -62,8 +62,6 @@ class DosUtils(object):
                 self.execlib.FreeMem(bufaddr, bufsize)
         return
     def launch(self, path, outpath, exitcode, stacksize=8192, priority=0, cli=False):
-        if cli and self.doslib.version < 36:
-            raise NotImplementedError(f"dos.library is v{self.doslib.version}: a CLI structure needs NP_Cli, which is v36+, and building one by hand is not done here. MEASURED on 34.5: without one a stock program's startup code reads pr_CLI zero, takes itself for Workbench-launched and waits forever for a startup message that never comes.")
         #The output has to be open before the child can be dispatched, or it prints into pr_COS zero. Nothing runs until the caller resumes, so there is no window here to lose.
         seglist = self.doslib.LoadSeg(self.snip.getaddrstr(path))
         if not seglist:
@@ -77,7 +75,7 @@ class DosUtils(object):
             if self.doslib.version >= 36:
                 #NP_FreeSeglist has dos unload the program itself, so this path leaves nothing for reap().
                 return (self._newproc(name, seglist, fh, exitcode, stacksize, priority, cli), fh, None)
-            leftovers = self._oldproc(name, seglist, fh, exitcode, stacksize, priority)
+            leftovers = self._oldproc(name, seglist, fh, exitcode, stacksize, priority, cli)
         except BaseException:
             self.doslib.Close(fh)
             self.doslib.UnLoadSeg(seglist)
@@ -98,16 +96,42 @@ class DosUtils(object):
         if not process:
             raise IOError(f"CreateNewProc() refused to start {name}.")
         return process
-    def _oldproc(self, name, seglist, fh, exitcode, stacksize, priority):
-        #CreateProc has no exit hook and no way to hand the child a stream, so the program is reached through a seglist of our own and the stream fields are poked once it exists. A running system could not poke them, the child being dispatchable the moment CreateProc returns; here nothing runs until the caller resumes.
-        #jsr the program, jsr the same hook NP_ExitCode gives the other path, rts: the hook sees the d0 the program returned, and the rts goes on into dos's own teardown.
-        code = struct.pack(">HIHIH", 0x4EB9, (seglist << 2) + 4, 0x4EB9, exitcode, 0x4E75)
+    #lea args.l,a0 / moveq #1,d0 / jsr program.l / jsr hook.l / rts.
+    WRAPCODE = ">HIHHIHIH"
+    def _wrapperblock(self, base, name, seglist, fh, exitcode, stacksize):
+        #Seglist header, code, command line, then the CLI structure and the BSTRs it points at: one allocation, so reap() has one thing to give back.
+        #Every offset is derived rather than fixed, since the block holds absolute pointers into itself and a change to the code's length would otherwise silently move what they name.
+        #A BSTR is a length byte then the characters, addressed as a BPTR, so each one starts on a longword.
+        namebstr = bytes([len(name)]) + name.encode("ascii")
+        argsoff = 8 + struct.calcsize(self.WRAPCODE)
+        clioff = (argsoff + 2 + 3) & ~3
+        nameoff = clioff + 64
+        emptyoff = nameoff + ((len(namebstr) + 3) & ~3)
+        block = bytearray(emptyoff + 4)
         #A seglist is a length, the next segment's BPTR and then the code, and the BPTR names the next-segment longword rather than the block.
-        block = struct.pack(">II", 8 + len(code), 0) + code
+        block[0:8] = struct.pack(">II", len(block), 0)
+        #a0 and d0 are the shell's own entry convention, and a startup taking the CLI branch writes its terminator back over the newline, so that buffer has to be ours and writable.
+        #The hook sees the d0 the program returned, exactly as NP_ExitCode does, and the rts goes on into dos's own teardown.
+        block[8:argsoff] = struct.pack(self.WRAPCODE, 0x41F9, base + argsoff, 0x7001,
+                                       0x4EB9, (seglist << 2) + 4, 0x4EB9, exitcode, 0x4E75)
+        block[argsoff:argsoff + 2] = b"\n\0"
+        #struct CommandLineInterface in 1.3's own field order: Result2, SetName, CommandDir, ReturnCode, CommandName, FailLevel, Prompt, StandardInput, CurrentInput, CommandFile, Interactive, Background, CurrentOutput, DefaultStack, StandardOutput, Module.
+        #Background rather than Interactive, since nothing is going to answer a prompt, and DefaultStack alone is counted in longwords.
+        empty = (base + emptyoff) >> 2
+        block[clioff:nameoff] = struct.pack(">16I", 0, empty, 0, 0, (base + nameoff) >> 2, 10, empty,
+                                            0, 0, empty, self.doslib.DOSFALSE, self.doslib.DOSTRUE,
+                                            fh, stacksize // 4, fh, 0)
+        block[nameoff:nameoff + len(namebstr)] = namebstr
+        return (bytes(block), clioff)
+    def _oldproc(self, name, seglist, fh, exitcode, stacksize, priority, cli):
+        #CreateProc has no exit hook and no way to hand the child a stream or a CLI, so the program is reached through a seglist of our own and the fields are poked once it exists. A running system could not poke them, the child being dispatchable the moment CreateProc returns; here nothing runs until the caller resumes.
+        #Built once against a base of zero only to learn its size, since the allocation has to exist before the pointers into it can be resolved.
+        (block, clioff) = self._wrapperblock(0, name, seglist, fh, exitcode, stacksize)
         wrapper = self.execlib.AllocMem(len(block), self.execlib.MEMF_PUBLIC)
         if not wrapper:
             raise MemoryError(f"AllocMem() failed for the {len(block)}-byte launch wrapper.")
         try:
+            (block, clioff) = self._wrapperblock(wrapper, name, seglist, fh, exitcode, stacksize)
             self.snip.verifiedwritemem(wrapper, block)
             msgport = self.doslib.CreateProc(self.snip.getaddrstr(name), priority, (wrapper + 4) >> 2, stacksize)
             if not msgport:
@@ -121,6 +145,9 @@ class DosUtils(object):
         self.amiga.poke32(process + self.doslib.pr_ConsoleTask, 0)
         #-1 for the reason NP_WindowPtr gets it above: no console, so a requester is a deadend alert.
         self.amiga.poke32(process + self.doslib.pr_WindowPtr, 0xFFFFFFFF)
+        #Only when asked, matching NP_Cli rather than going further: a startup reads pr_CLI to decide it was not launched from Workbench, and MEASURED on 34.5 that test is a tst.l, never a dereference.
+        if cli:
+            self.amiga.poke32(process + self.doslib.pr_CLI, (wrapper + clioff) >> 2)
         return (process, seglist, wrapper, len(block))
     def reap(self, leftovers):
         #Only once the child is gone: it returns THROUGH the wrapper, and the seglist is its own code.

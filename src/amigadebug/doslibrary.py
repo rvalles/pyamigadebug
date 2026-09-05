@@ -24,6 +24,7 @@ class DosLibrary(Library):
     pr_CIS = 156
     pr_COS = 160
     pr_ConsoleTask = 164
+    pr_CLI = 172
     pr_WindowPtr = 184
     #CreateNewProc tags. NP_Dummy is TAG_USER + 1000, and every tag below is an offset from it.
     TAG_DONE = 0

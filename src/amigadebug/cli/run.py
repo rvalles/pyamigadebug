@@ -1,4 +1,5 @@
 from ..crashstrap import alreadyparked, openlink, waitfordebugger, waitforentry
+from ..doslibrary import DosLibrary
 from ..stublayout import RBFMAGIC, RBF_IVECT, RBF_MAGIC
 from ._common import opensession
 from .files import _opendos
@@ -16,7 +17,7 @@ def register(subparsers):
     parser.add_argument("--output", help=f"Send its output to this Amiga-side path and leave it there, instead of the temporary {DEFAULTOUTPUT} that is deleted once read.")
     parser.add_argument("--timeout", type=float, default=60.0, help="Seconds to wait for it to exit and hand the machine back. Defaults to 60.")
     parser.add_argument("--stack", type=int, default=8192, help="Stack for the new process. Defaults to 8192.")
-    parser.add_argument("--cli", action="store_true", help="Give it a CLI structure, which needs dos v36+. Our own tools do not need one, but a program written as a shell command blocks without it, taking itself for Workbench-launched.")
+    parser.add_argument("--cli", action="store_true", help="Give it a CLI structure. Our own tools do not need one, but a program written as a shell command blocks without it, taking itself for Workbench-launched.")
     parser.set_defaults(run=run)
     return parser
 def _rbfresident(session):
@@ -60,6 +61,9 @@ def run(args):
     pc = session.amiga.getmachinestate()["pc"]
     landed = pc - 2 == pad or pc == pad
     print(f"Came back at pc {pc:#x}: {'the exit hook' if landed else f'NOT the exit hook at {pad:#x}, so it did not reach its exit'}.")
+    if leftovers and landed and args.cli:
+        #Ours to take back before dos tears the process down: the structure lives in the block reap() frees, and zero is what dos expects of a process it never gave a CLI to. A poke needs neither dos nor the snippets phase 2 must not ask for.
+        session.amiga.poke32(process + DosLibrary.pr_CLI, 0)
     #On v36+ the exit hook runs BEFORE dos closes NP_Output, so nothing may be read yet: the word goes back and the child is let go to finish in its own context, arming RBF on its way out.
     #Restored by hand rather than through clearbreak, since this session never registered the breakpoint and its own bookkeeping does not know it.
     #The pc has to come back with it where the debugger does not rewind one itself: it sits past the trap, which is the middle of the pad's first instruction, and resuming there runs the operand as code.
