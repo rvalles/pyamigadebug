@@ -61,6 +61,73 @@ class DosUtils(object):
             if bufaddr:
                 self.execlib.FreeMem(bufaddr, bufsize)
         return
+    def launch(self, path, outpath, exitcode, stacksize=8192, priority=0, cli=False):
+        if cli and self.doslib.version < 36:
+            raise NotImplementedError(f"dos.library is v{self.doslib.version}: a CLI structure needs NP_Cli, which is v36+, and building one by hand is not done here. MEASURED on 34.5: without one a stock program's startup code reads pr_CLI zero, takes itself for Workbench-launched and waits forever for a startup message that never comes.")
+        #The output has to be open before the child can be dispatched, or it prints into pr_COS zero. Nothing runs until the caller resumes, so there is no window here to lose.
+        seglist = self.doslib.LoadSeg(self.snip.getaddrstr(path))
+        if not seglist:
+            raise IOError(f"LoadSeg() failed on {path}.")
+        fh = self.doslib.Open(self.snip.getaddrstr(outpath), self.doslib.MODE_NEWFILE)
+        if not fh:
+            self.doslib.UnLoadSeg(seglist)
+            raise IOError(f"Open() failed on {outpath}.")
+        name = path.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+        try:
+            if self.doslib.version >= 36:
+                #NP_FreeSeglist has dos unload the program itself, so this path leaves nothing for reap().
+                return (self._newproc(name, seglist, fh, exitcode, stacksize, priority, cli), fh, None)
+            leftovers = self._oldproc(name, seglist, fh, exitcode, stacksize, priority)
+        except BaseException:
+            self.doslib.Close(fh)
+            self.doslib.UnLoadSeg(seglist)
+            raise
+        return (leftovers[0], fh, leftovers[1:])
+    def _newproc(self, name, seglist, fh, exitcode, stacksize, priority, cli):
+        #NP_CloseOutput is LEFT AT ITS DEFAULT OF TRUE so the child flushes and closes in its own context: MEASURED, the exit hook runs while output is still buffered, and closing that handle from another process writes the buffer at a stale position and scrambles the file.
+        tags = ((self.doslib.NP_Seglist, seglist), (self.doslib.NP_FreeSeglist, self.doslib.DOSTRUE),
+                (self.doslib.NP_Input, 0), (self.doslib.NP_Output, fh),
+                #-1 is what stops dos putting a requester up when something fails: a launched process has no console to put one on, and Intuition takes a deadend alert rather than returning.
+                (self.doslib.NP_WindowPtr, 0xFFFFFFFF), (self.doslib.NP_ConsoleTask, 0),
+                (self.doslib.NP_Cli, self.doslib.DOSTRUE if cli else self.doslib.DOSFALSE),
+                (self.doslib.NP_ExitCode, exitcode), (self.doslib.NP_Name, self.snip.getaddrstr(name)),
+                (self.doslib.NP_StackSize, stacksize), (self.doslib.NP_Priority, priority),
+                (self.doslib.TAG_DONE, 0))
+        packed = b"".join(struct.pack(">II", tag, value) for (tag, value) in tags)
+        process = self.doslib.CreateNewProc(self.snip.getaddr(packed))
+        if not process:
+            raise IOError(f"CreateNewProc() refused to start {name}.")
+        return process
+    def _oldproc(self, name, seglist, fh, exitcode, stacksize, priority):
+        #CreateProc has no exit hook and no way to hand the child a stream, so the program is reached through a seglist of our own and the stream fields are poked once it exists. A running system could not poke them, the child being dispatchable the moment CreateProc returns; here nothing runs until the caller resumes.
+        #jsr the program, jsr the same hook NP_ExitCode gives the other path, rts: the hook sees the d0 the program returned, and the rts goes on into dos's own teardown.
+        code = struct.pack(">HIHIH", 0x4EB9, (seglist << 2) + 4, 0x4EB9, exitcode, 0x4E75)
+        #A seglist is a length, the next segment's BPTR and then the code, and the BPTR names the next-segment longword rather than the block.
+        block = struct.pack(">II", 8 + len(code), 0) + code
+        wrapper = self.execlib.AllocMem(len(block), self.execlib.MEMF_PUBLIC)
+        if not wrapper:
+            raise MemoryError(f"AllocMem() failed for the {len(block)}-byte launch wrapper.")
+        try:
+            self.snip.verifiedwritemem(wrapper, block)
+            msgport = self.doslib.CreateProc(self.snip.getaddrstr(name), priority, (wrapper + 4) >> 2, stacksize)
+            if not msgport:
+                raise IOError(f"CreateProc() refused to start {name}.")
+        except BaseException:
+            self.execlib.FreeMem(wrapper, len(block))
+            raise
+        process = msgport - self.doslib.pr_MsgPort
+        self.amiga.poke32(process + self.doslib.pr_CIS, 0)
+        self.amiga.poke32(process + self.doslib.pr_COS, fh)
+        self.amiga.poke32(process + self.doslib.pr_ConsoleTask, 0)
+        #-1 for the reason NP_WindowPtr gets it above: no console, so a requester is a deadend alert.
+        self.amiga.poke32(process + self.doslib.pr_WindowPtr, 0xFFFFFFFF)
+        return (process, seglist, wrapper, len(block))
+    def reap(self, leftovers):
+        #Only once the child is gone: it returns THROUGH the wrapper, and the seglist is its own code.
+        (seglist, wrapper, wrappersize) = leftovers
+        self.execlib.FreeMem(wrapper, wrappersize)
+        self.doslib.UnLoadSeg(seglist)
+        return
     def sendpacket(self, replyport, handlerport, action, arg1):
         msg = self.execlib.AllocMem(68, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)
         pkt = msg+20

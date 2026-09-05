@@ -5,6 +5,7 @@ class DosLibrary(Library):
     LVOClose = -36
     LVORead = -42
     LVOWrite = -48
+    LVODeleteFile = -72
     LVODelay = -198
     LVOLock = -84
     LVOUnLock = -90
@@ -16,7 +17,29 @@ class DosLibrary(Library):
     LVOUnLoadSeg = -156
     LVODeviceProc = -174
     #v36+
+    LVOCreateNewProc = -498
     LVOInhibit = -726
+    #struct Process, past the embedded Task. CreateProc answers pr_MsgPort, so the Process itself is that less pr_MsgPort.
+    pr_MsgPort = 92
+    pr_CIS = 156
+    pr_COS = 160
+    pr_ConsoleTask = 164
+    pr_WindowPtr = 184
+    #CreateNewProc tags. NP_Dummy is TAG_USER + 1000, and every tag below is an offset from it.
+    TAG_DONE = 0
+    NP_Seglist = 0x800003E9
+    NP_FreeSeglist = 0x800003EA
+    NP_Input = 0x800003EC
+    NP_CloseInput = 0x800003EE
+    NP_CloseOutput = 0x800003EF
+    NP_Output = 0x800003ED
+    NP_StackSize = 0x800003F3
+    NP_Name = 0x800003F4
+    NP_Priority = 0x800003F5
+    NP_ConsoleTask = 0x800003F6
+    NP_Cli = 0x800003FA
+    NP_WindowPtr = 0x800003F7
+    NP_ExitCode = 0x80000400
     #insanity
     DOSTRUE = 0xFFFFFFFF #aka -1
     DOSFALSE = 0
@@ -142,6 +165,13 @@ class DosLibrary(Library):
         #Answers the new Process's MsgPort, not the Process itself. It runs on past the session that started it, because its code is dos's to free rather than the snippet allocator's.
         msgport = self.libcall(lvo=self.LVOCreateProc, d1=name, d2=pri, d3=seglist, d4=stacksize, result="d0")
         return msgport
+    def CreateNewProc(self, tags):
+        #Answers the Process itself, where CreateProc answers its MsgPort.
+        process = self.libcall(lvo=self.LVOCreateNewProc, d1=tags, result="d0")
+        return process
+    def DeleteFile(self, name):
+        success = self.libcall(lvo=self.LVODeleteFile, d1=name, result="d0")
+        return success
     def DeviceProc(self, name):
         process = self.libcall(lvo=self.LVODeviceProc, d1=name, result="d0")
         return process
