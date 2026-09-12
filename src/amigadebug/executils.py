@@ -1,0 +1,78 @@
+#tc_State by value, for the printer; ExecLibrary carries the TS_* constants code tests against.
+TASKSTATES = ("INVALID", "ADDED", "RUN", "READY", "WAIT", "EXCEPT", "REMOVED")
+class ExecUtils(object):
+    def __init__(self, **kwargs):
+        self.amiga = kwargs["debugger"]
+        self.execlib = kwargs["execlib"]
+        return
+    def resarray(self, table):
+        #Bit 31 set marks a LINK to another longword array rather than a RomTag, which is how a tag list grows without moving. Documented in the 1.3 autodocs under SumKickData, and what our own KickTag array uses, so a reader that skips it walks off into $80xxxxxx.
+        #The links are yielded too, since SumKickData sums them as read. This is the raw view; anything that pokes a slot wants romtags().
+        while (entry := self.amiga.peek32(table)):
+            yield (table, entry)
+            table = (entry & 0x7FFFFFFF) if entry & 0x80000000 else table + 4
+    def romtags(self, table):
+        for (slot, entry) in self.resarray(table):
+            if not entry & 0x80000000:
+                yield (slot, entry)
+    def resmodules(self):
+        return self.amiga.peek32(self.execlib.base + self.execlib.ResModules)
+    def resident(self, romtag):
+        idstring = self.amiga.peek32(romtag + self.execlib.rt_IdString)
+        return {"addr": romtag,
+                "name": self.amiga.readstr(self.amiga.peek32(romtag + self.execlib.rt_Name)),
+                "flags": self.amiga.peek8(romtag + self.execlib.rt_Flags),
+                "version": self.amiga.peek8(romtag + self.execlib.rt_Version),
+                "type": self.amiga.peek8(romtag + self.execlib.rt_Type),
+                "pri": self.amiga.speek8(romtag + self.execlib.rt_Pri),
+                "init": self.amiga.peek32(romtag + self.execlib.rt_Init),
+                "idstring": self.amiga.readstr(idstring) if idstring else None,
+                "endskip": self.amiga.peek32(romtag + self.execlib.rt_EndSkip)}
+    def residents(self):
+        for (slot, romtag) in self.romtags(self.resmodules()):
+            yield {"slot": slot, **self.resident(romtag)}
+    def findresident(self, name):
+        wanted = name.encode("ascii")
+        for (slot, romtag) in self.romtags(self.resmodules()):
+            if self.amiga.readstr(self.amiga.peek32(romtag + self.execlib.rt_Name)) == wanted:
+                return (slot, romtag)
+        raise LookupError(f"no resident named {name} in the table at {self.resmodules():#x}.")
+    def replaceresident(self, name, romtag):
+        (slot, old) = self.findresident(name)
+        self.amiga.poke32(slot, romtag)
+        return old
+    def removeresident(self, name):
+        (slot, romtag) = self.findresident(name)
+        #Each following longword is pulled down one slot until the one pulled is the terminator or a link, since either ends this physical segment and the slot it came from is never read again.
+        while True:
+            entry = self.amiga.peek32(slot + 4)
+            self.amiga.poke32(slot, entry)
+            if not entry or entry & 0x80000000:
+                return romtag
+            slot += 4
+    def printresidentlist(self):
+        print(f"ResModules: {self.resmodules():#x}")
+        for res in self.residents():
+            idstring = None if res["idstring"] is None else res["idstring"].decode("latin-1").rstrip()
+            print(f"addr {res['addr']:#x}, name: {res['name'].decode('latin-1').rstrip()}, flags: {res['flags']:#b}, version: {res['version']}, type: {res['type']}, pri: {res['pri']}, init: {res['init']:#x}, IdString: {idstring}, endskip: {res['endskip']:#x}")
+        return
+    def task(self, addr, header, state):
+        (lnsucc, lnpred, lntype, lnpri, lnnameptr, lnname) = self.execlib.nodeheaderwithname(header)
+        return {"addr": addr, "state": state, "type": lntype, "pri": lnpri, "name": lnname, "tcstate": self.amiga.peek8(addr + self.execlib.tc_State)}
+    def tasks(self):
+        #The interrupted task rather than ThisTask, which under a session is our own call task. An idle-loop entry has either no current task or a stale one still sitting on TaskWait, which is what the tc_State column is for.
+        running = self.execlib.calltaskvictim or self.amiga.peek32(self.execlib.base + self.execlib.CurTask)
+        if running:
+            yield self.task(running, self.amiga.readmem(running, 14), "Run")
+        for (state, offset) in (("Ready", self.execlib.TaskReady), ("Wait", self.execlib.TaskWait)):
+            for (addr, header) in self.execlib.nodeheaders(self.execlib.base + offset):
+                yield self.task(addr, header, state)
+    def printtasklist(self):
+        for task in self.tasks():
+            tasktype = "Pr" if task["type"] == self.execlib.NT_PROCESS else "Ta"
+            tcstate = TASKSTATES[task["tcstate"]] if task["tcstate"] < len(TASKSTATES) else str(task["tcstate"])
+            print(f"{task['addr']:0>8x} {task['pri']:3d} {task['state']:5s} {tcstate:7s} {tasktype} {task['name'].decode('latin-1')}")
+        return
+    def availdump(self):
+        print(f"Memory Total: {self.execlib.AvailMem(0):#x} Chip: {self.execlib.AvailMem(self.execlib.MEMF_CHIP):#x} Largest: {self.execlib.AvailMem(self.execlib.MEMF_LARGEST):#x} LargestChip: {self.execlib.AvailMem(self.execlib.MEMF_LARGEST | self.execlib.MEMF_CHIP):#x}")
+        return

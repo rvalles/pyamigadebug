@@ -9,6 +9,7 @@ from .node import Node
 from .crc import Crc
 from .snippets import AmigaSnippets
 from .dosutils import DosUtils
+from .executils import ExecUtils
 from .romutils import RomUtils
 from .floppyutils import FloppyUtils
 from .floppyxferio import FloppyXferIO
@@ -30,6 +31,7 @@ __all__ = [
     "DosLibrary",
     "DosUtils",
     "ExecLibrary",
+    "ExecUtils",
     "FloppyUtils",
     "FloppyXferIO",
     "FloppyXferUtils",

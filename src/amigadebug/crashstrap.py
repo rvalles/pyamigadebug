@@ -2,6 +2,7 @@ import threading
 import time
 import serial
 from .debugger import DebuggerLinkError
+from .executils import ExecUtils
 from .session import DEBUGGERS
 #RawPutChar polls for this while it prints, and calls Debug() when it sees one, which is the only way into a machine that is blinking rather than talking.
 DELCHAR = 0x7F
@@ -81,9 +82,9 @@ def armcoolcapture(session):
 def disablestrap(session):
     #strap takes over the boot and never returns, so exec's cold-start tail, and the endless Debug() loop it ends in, is unreachable while it is in the walk.
     (amiga, execlib) = (session.amiga, session.execlib)
+    executil = ExecUtils(debugger=amiga, execlib=execlib)
     if execlib.version < 36:
-        #strap is last in the table on these, so dropping the final entry is all it takes.
-        execlib.removeresidentstrap()
+        executil.removeresident("strap")
         return None
     #Chip so the address has bit 31 clear: a set one marks a jump to another table rather than a module.
     romtag = execlib.AllocMem(execlib.rt_sizeof, execlib.MEMF_CLEAR | execlib.MEMF_CHIP)
@@ -92,5 +93,5 @@ def disablestrap(session):
     amiga.poke8(romtag + execlib.rt_Flags, 1)
     amiga.poke8(romtag + execlib.rt_Version, execlib.version)
     amiga.poke32(romtag + execlib.rt_Init, amiga.execdebug)
-    execlib.replaceresidentbyname("strap", romtag)
+    executil.replaceresident("strap", romtag)
     return romtag

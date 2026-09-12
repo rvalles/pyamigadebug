@@ -132,8 +132,13 @@ class ExecLibrary(Library):
     tc_SPUpper = 62
     tc_MemEntry = 74
     tc_sizeof = 92
+    TS_INVALID = 0
+    TS_ADDED = 1
     TS_RUN = 2
+    TS_READY = 3
     TS_WAIT = 4
+    TS_EXCEPT = 5
+    TS_REMOVED = 6
     CALLTASKNAME = b"pyamigadebug call\x00"
     CALLTASKSIZE = tc_sizeof + len(CALLTASKNAME)
     #msgport
@@ -280,9 +285,6 @@ class ExecLibrary(Library):
     def ClearCacheU(self):
         self.libcall(lvo=self.LVOCacheClearU)
         return
-    def availdump(self):
-        print(f'Memory Total: {hex(self.AvailMem(0))} Chip: {hex(self.AvailMem(self.MEMF_CHIP))} Largest: {hex(self.AvailMem(self.MEMF_LARGEST))} LargestChip: {hex(self.AvailMem(self.MEMF_LARGEST|self.MEMF_CHIP))}')
-        return
     def createcalltask(self, tcb, stacklower, stackupper):
         #Exec saves the running context into ThisTask's TCB on every switch, so a call long enough to be preempted leaves the interrupted task pointing into our call stack. A TCB of our own takes that save instead.
         #Never AddTask()ed: a task parked on a wait list cannot also be the running one, and a call that blocks would have Wait() enqueue it twice.
@@ -390,76 +392,6 @@ class ExecLibrary(Library):
         #asm/hardreset.S does the same by writing inside the checksummed region without recomputing, which relies on the values it writes differing from what is already there. Writing a checksum that is wrong by construction does not.
         sysvars = self.amiga.readmem(self.base + self.SoftVer, 48)
         self.amiga.poke16(self.base + self.ChkSum, self.execchksum(sysvars) ^ 0xFFFF)
-        return
-    def printtasklist(self):
-        tasks = []
-        curtask = self.amiga.peek32(self.base + self.CurTask)
-        tasks.append((curtask, *self.nodeheaderwithname(self.amiga.readmem(curtask, 14)), 'Run'))
-        lh = self.base + self.TaskReady
-        for (taskaddr, nodeheader) in self.nodeheaders(lh):
-            tasks.append((taskaddr, *self.nodeheaderwithname(nodeheader), 'Ready'))
-        lh = self.base + self.TaskWait
-        for (taskaddr, nodeheader) in self.nodeheaders(lh):
-            tasks.append((taskaddr, *self.nodeheaderwithname(nodeheader), 'Wait'))
-        for (taskaddr, lnsucc, lnpred, lntype, lnpri, lnnameptr, lnname, taskstate) in tasks:
-            tasktype = "Pr" if lntype == 13 else "Ta"
-            print(f'{taskaddr:0>8x} {lnpri:3d} {taskstate:5s} {tasktype} {lnname.decode("ascii")}')
-        return
-    def printresidentlist(self):
-        resmodules = self.amiga.peek32(self.base + self.ResModules)
-        print(f"ResModules: {hex(resmodules)}")
-        curmod = self.amiga.peek32(resmodules)
-        while curmod:
-            nameptr = self.amiga.peek32(curmod+self.rt_Name)
-            name = self.amiga.readstr(nameptr)
-            flags = self.amiga.peek8(curmod+self.rt_Flags)
-            version = self.amiga.peek8(curmod+self.rt_Version)
-            restype = self.amiga.peek8(curmod+self.rt_Type)
-            pri = self.amiga.speek8(curmod+self.rt_Pri)
-            endskip = self.amiga.peek32(curmod+self.rt_EndSkip)
-            init = self.amiga.peek32(curmod+self.rt_Init)
-            idstring = self.amiga.peek32(curmod+self.rt_IdString)
-            if idstring != 0:
-                idstring = self.amiga.readstr(idstring)
-            print(f"addr {hex(curmod)}, name: {name}, flags: {bin(flags)}, version: {version}, type: {restype}, pri: {pri}, init: {hex(init)}, IdString: {idstring}, endskip: {hex(endskip)}")
-            resmodules += 4
-            curmod = self.amiga.peek32(resmodules)
-        return
-    def replaceresidentbyname(self, resname, resaddr):
-        resname = resname.encode("ascii")
-        resmodules = self.amiga.peek32(self.base + self.ResModules)
-        print(f"ResModules: {hex(resmodules)}")
-        curmod = self.amiga.peek32(resmodules)
-        found = False
-        while curmod:
-            nameptr = self.amiga.peek32(curmod+self.rt_Name)
-            name = self.amiga.readstr(nameptr)
-            flags = self.amiga.peek8(curmod+self.rt_Flags)
-            version = self.amiga.peek8(curmod+self.rt_Version)
-            pri = self.amiga.speek8(curmod+self.rt_Pri)
-            print(f"addr {hex(curmod)} name: {name} flags: {bin(flags)} version: {version} pri: {pri}")
-            if name == resname:
-                found = True
-                self.amiga.poke32(resmodules, resaddr)
-                print(f"Replaced resident {resname} with resident @ {hex(resaddr)}.")
-                break
-            resmodules += 4
-            curmod = self.amiga.peek32(resmodules)
-        if not found:
-            print(f"replaceresidentbyname Error: could not find resident {resname}.")
-        return
-    def removeresidentstrap(self):
-        resmodules = self.amiga.peek32(self.base + self.ResModules)
-        print(f"ResModules: {hex(resmodules)}")
-        curmod = self.amiga.peek32(resmodules)
-        if not curmod:
-            print("Resident table is empty. This shouldn't be the case at CoolCapture or later.")
-            raise BufferError()
-        print("Removing last resident (lowest priority) in the table.")
-        while curmod:
-            resmodules += 4
-            curmod = self.amiga.peek32(resmodules)
-        curmod = self.amiga.poke32(resmodules-4, 0)
         return
     def cputype(self):
         attnflags = self.amiga.peek16(self.base + self.AttnFlags)

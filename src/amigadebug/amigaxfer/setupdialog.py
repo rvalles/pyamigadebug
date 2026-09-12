@@ -8,6 +8,7 @@ import wx
 from ..romwack import RomWack
 from ..sad import SAD
 from ..execlibrary import ExecLibrary
+from ..executils import ExecUtils
 from ..snippets import AmigaSnippets
 from ..resources import asmpresent, asmtext
 from ..serialrate import rateforserper, serperforrate, usablerate
@@ -279,20 +280,26 @@ class SetupDialog(wx.Frame):
         if execlib.base != oldbase:
             print(f"ExecBase moved from {oldbase:#x} to {execlib.base:#x}: the reboot rebuilt exec, so this entry is not our CoolCapture.")
             return
-        if execlib.version < 36:
-            print("Patching table of residents to disable strap.")
-            execlib.removeresidentstrap()
-        else:
-            print("Preparing resident module structure with init pointing to Debug().")
-            #Allocate chip just to ensure addr MSB is not set, as that has special meaning in resident table.
-            debugromtag = execlib.AllocMem(execlib.rt_sizeof, execlib.MEMF_CLEAR|execlib.MEMF_CHIP)
-            amiga.poke16(debugromtag+execlib.rt_MatchWord, execlib.RTC_MATCHWORD)
-            amiga.poke32(debugromtag+execlib.rt_MatchTag, debugromtag)
-            amiga.poke8(debugromtag+execlib.rt_Flags, 1)
-            amiga.poke8(debugromtag+execlib.rt_Version, execlib.version) #not actually needed as far as I can tell, but polite.
-            amiga.poke32(debugromtag+execlib.rt_Init, amiga.execdebug)
-            print("Patching table of residents to replace strap with the prepared resident module.")
-            execlib.replaceresidentbyname("strap", debugromtag)
+        executil = ExecUtils(debugger=amiga, execlib=execlib)
+        try:
+            if execlib.version < 36:
+                print("Patching table of residents to disable strap.")
+                executil.removeresident("strap")
+            else:
+                print("Preparing resident module structure with init pointing to Debug().")
+                #Allocate chip just to ensure addr MSB is not set, as that has special meaning in resident table.
+                debugromtag = execlib.AllocMem(execlib.rt_sizeof, execlib.MEMF_CLEAR|execlib.MEMF_CHIP)
+                amiga.poke16(debugromtag+execlib.rt_MatchWord, execlib.RTC_MATCHWORD)
+                amiga.poke32(debugromtag+execlib.rt_MatchTag, debugromtag)
+                amiga.poke8(debugromtag+execlib.rt_Flags, 1)
+                amiga.poke8(debugromtag+execlib.rt_Version, execlib.version) #not actually needed as far as I can tell, but polite.
+                amiga.poke32(debugromtag+execlib.rt_Init, amiga.execdebug)
+                print("Patching table of residents to replace strap with the prepared resident module.")
+                executil.replaceresident("strap", debugromtag)
+        except LookupError as error:
+            #Caught rather than let escape: an exception ends this worker thread and the dialog never gets its callback.
+            print(f"{error} Amiga left halted.")
+            return
         print("Releasing Amiga.")
         if execlib.version < 36:
             print("If all went well, without strap, Amiga will call Debug() after resident initialization.")
