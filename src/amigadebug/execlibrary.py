@@ -23,6 +23,7 @@ class ExecLibrary(Library):
     LVOPermit = -138
     LVOAllocMem = -198
     LVOAllocAbs = -204
+    LVOAddMemList = -618
     LVOFreeMem = -210
     LVOAvailMem = -216
     LVOAllocSignal = -330
@@ -189,6 +190,14 @@ class ExecLibrary(Library):
             print("PANIC: AllocMem failed.")
             raise BufferError()
         return addr
+    def AllocAbs(self, size, location):
+        #Answers zero rather than a substitute when the address is not free, so the caller compares against what it asked for.
+        addr = self.libcall(lvo=self.LVOAllocAbs, d0=size, a1=location, result="d0")
+        return addr
+    def AddMemList(self, size, attributes, pri, base, name):
+        #Builds the MemHeader at base itself, so the usable memory starts one struct further on: a node whose mh_Lower reads $200020 was added with a base of $200000.
+        self.libcall(lvo=self.LVOAddMemList, d0=size, d1=attributes, d2=pri, a0=base, a1=name)
+        return
     def FreeMem(self, addr, size):
         self.libcall(lvo=self.LVOFreeMem, a1=addr, d0=size)
         return
