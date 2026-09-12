@@ -1,3 +1,4 @@
+from ..executils import ExecUtils
 from ..romutils import RomUtils
 from ._common import opensession
 #misc.resource arbitrates the serial and parallel hardware and is only a name table: four owner-name pointers, one per unit, which is what a failed AllocMiscResource hands back.
@@ -13,6 +14,12 @@ def register(subparsers):
     misc = sub.add_parser("misc", help="Say who owns each misc.resource unit, the serial and parallel hardware, allocating nothing and calling nothing.")
     misc.add_argument("--dump", action="store_true", help="Hexdump the resource base as well, for checking the slot offsets against an unfamiliar ROM.")
     misc.set_defaults(run=runmisc)
+    tasks = sub.add_parser("tasks", help="List exec's tasks: the interrupted one, then the ready and waiting lists, with priority, tc_State and type. Peeks only.")
+    tasks.set_defaults(run=runtasks)
+    residents = sub.add_parser("residents", help="List the resident modules exec built the system from, in the order it ran them, following a link to a second table if there is one. Peeks only.")
+    residents.set_defaults(run=runresidents)
+    memory = sub.add_parser("memory", help="Report free memory as exec sees it: total, chip, and the largest block of each. Four calls into exec, so unlike the rest of info this runs code on the machine.")
+    memory.set_defaults(run=runmemory)
     return parser
 def run(args):
     #No snippets: everything here is a handful of peeks, and bootstrapping the transport would allocate memory for nothing. Attaching disables interrupts either way, which the wire needs.
@@ -46,6 +53,20 @@ def run(args):
         session.close()
     print("Amiga left halted, not resumed.")
     return 0
+def _runprinter(args, printer):
+    session = opensession(args, snippets=False)
+    try:
+        printer(ExecUtils(debugger=session.amiga, execlib=session.execlib))
+    finally:
+        session.close()
+    print("Amiga left halted, not resumed.")
+    return 0
+def runtasks(args):
+    return _runprinter(args, ExecUtils.printtasklist)
+def runresidents(args):
+    return _runprinter(args, ExecUtils.printresidentlist)
+def runmemory(args):
+    return _runprinter(args, ExecUtils.availdump)
 def findresource(execlib, wanted):
     for (node, header) in execlib.nodeheaders(execlib.base + execlib.ResourceList):
         (lnsucc, lnpred, lntype, lnpri, nameptr, name) = execlib.nodeheaderwithname(header)
