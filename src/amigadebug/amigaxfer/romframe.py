@@ -262,7 +262,7 @@ class RomFrame(wx.Frame):
         threading.Thread(target=self.RomSetupWorker).start()
         return
     def RomSetupWorker(self):
-        romutil = RomUtils(debugger=self.amiga)
+        romutil = RomUtils(debugger=self.amiga, execlib=self.execlib)
         self.romutil = romutil
         wx.CallAfter(self.RomSetupDone)
         return

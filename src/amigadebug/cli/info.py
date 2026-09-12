@@ -32,7 +32,7 @@ def run(args):
         print(f"cpu:       {execlib.cputype()}")
         print(f"fpu:       {execlib.fputype() or 'none'}")
         print(f"video:     {'PAL' if execlib.is_pal() else 'NTSC'}")
-        romutil = RomUtils(debugger=amiga)
+        romutil = RomUtils(debugger=amiga, execlib=execlib)
         print(f"rom:       {romutil.getaddr():#x} size {romutil.getsize():#x} kickstart {romutil.getversion()}.{romutil.getrevision()}")
         if romutil.hasextrom():
             print(f"extrom:    present")

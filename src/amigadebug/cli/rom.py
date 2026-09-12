@@ -15,8 +15,8 @@ def register(subparsers):
     return parser
 def _romutils(session, args):
     if args.extrom is None:
-        return RomUtils(debugger=session.amiga)
-    return RomUtils(debugger=session.amiga, extrom=args.extrom == "yes")
+        return RomUtils(debugger=session.amiga, execlib=session.execlib)
+    return RomUtils(debugger=session.amiga, execlib=session.execlib, extrom=args.extrom == "yes")
 def runinfo(args):
     #Peeks only, so the snippet transport would be bootstrapped for nothing.
     session = opensession(args, snippets=False)

@@ -1,4 +1,4 @@
-from .execlibrary import ExecLibrary
+from .executils import ExecUtils
 class RomUtils(object):
     ROMSIG512K = 0x11144ef9
     ROMSIG256K = 0x11114ef9
@@ -12,6 +12,7 @@ class RomUtils(object):
     def __init__(self, **kwargs):
         amiga = kwargs["debugger"]
         self.amiga = amiga
+        self.executil = ExecUtils(debugger=amiga, execlib=kwargs["execlib"])
         romaddr = 0xf80000
         romhdr = amiga.peek32(romaddr)
         romver = amiga.peek16(romaddr+12)
@@ -47,19 +48,7 @@ class RomUtils(object):
         #A500Flash board, $E00000 is a flash bank and carries whatever was last flashed there.
         #Only exec having taken resident modules from that range shows the system truly uses it.
         header = self.amiga.peek32(self.EXTROMADDR)
-        execbase = self.amiga.peek32(0x4)
-        resmodules = self.amiga.peek32(execbase + ExecLibrary.ResModules)
-        found = 0
-        while resmodules:
-            curmod = self.amiga.peek32(resmodules)
-            if not curmod:
-                break
-            if curmod & 0x80000000: #entry points at a continuation array rather than a resident
-                resmodules = curmod & 0x7fffffff
-                continue
-            if self.EXTROMADDR <= curmod < (self.EXTROMADDR + self.EXTROMSIZE):
-                found += 1
-            resmodules += 4
+        found = sum(1 for (slot, romtag) in self.executil.romtags(self.executil.resmodules()) if self.EXTROMADDR <= romtag < self.EXTROMADDR + self.EXTROMSIZE)
         print(f"extended rom probe at {hex(self.EXTROMADDR)}: header {hex(header)}, residents in range: {found}")
         return found > 0
     def getaddr(self):
