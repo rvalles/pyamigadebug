@@ -17,8 +17,9 @@ def openlink(port, debuggername):
 def waitfordebugger(link, timeout, poke=False, char=DELCHAR):
     #Any byte at all means the ROM is talking, whether that is an entry banner or the echo of the DEL break-in.
     #Poking is for a machine that is RUNNING and nothing else. Measured on both debuggers: a parked ROM-Wack answers a bare DEL with nothing at all, and poking a parked SAD suppresses the idle banner it would otherwise send every few seconds, since that banner only comes when its serial read times out with nothing pending.
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+    #A timeout of None is no deadline at all, for a program that runs until someone quits it.
+    deadline = None if timeout is None else time.monotonic() + timeout
+    while deadline is None or time.monotonic() < deadline:
         if link.read(1):
             return True
         if poke:

@@ -11,11 +11,16 @@ MAGIC = 0xED
 RTSPAD = b"\x4e\x75"
 #move.w #INTF_SETCLR|INTF_RBF,INTENA then rts. THIS HAS TO RUN ON THE AMIGA, after the resume: every debugger entry disables RBF, ROM-Wack's own restore is a second clear rather than a restore, and setrbf's daemon only re-arms after its OWN Debug() returns, so anything the host writes before resuming is undone and the magic byte stays dead until the next reboot.
 ARMPAD = bytes.fromhex("33fc880000dff09a4e75")
+#A wake has to end whether or not it succeeds: by then the child has already exited, so a machine that has not answered the byte is not going to, and "wait forever" would hang on a dead setrbf rather than say so.
+WAKETIMEOUT = 60.0
+def deadline(text):
+    #"none" rather than 0, since a zero timeout reads as "do not wait" and this means the opposite.
+    return None if text.strip().lower() == "none" else float(text)
 def register(subparsers):
     parser = subparsers.add_parser("run", help="Run an Amiga executable and print what it printed. The machine runs while it does, and comes back on its own when it exits.")
     parser.add_argument("path", help="Amiga-side path of the executable, e.g. C:rbfstatus or DF1:WhichAmiga.")
     parser.add_argument("--output", help=f"Send its output to this Amiga-side path and leave it there, instead of the temporary {DEFAULTOUTPUT} that is deleted once read.")
-    parser.add_argument("--timeout", type=float, default=60.0, help="Seconds to wait for it to exit and hand the machine back. Defaults to 60.")
+    parser.add_argument("--timeout", type=deadline, default=60.0, help="Seconds to wait for it to exit and hand the machine back, or 'none' to wait for as long as it takes, which is what a program you quit yourself needs. Defaults to 60.")
     parser.add_argument("--stack", type=int, default=8192, help="Stack for the new process. Defaults to 8192.")
     parser.add_argument("--cli", action="store_true", help="Give it a CLI structure. Our own tools do not need one, but a program written as a shell command blocks without it, taking itself for Workbench-launched.")
     parser.set_defaults(run=run)
@@ -32,7 +37,7 @@ def _wakeonce(args):
     link = openlink(args.serial, args.debugger)
     try:
         link.write(bytes([MAGIC]))
-        return waitfordebugger(link, args.timeout)
+        return waitfordebugger(link, WAKETIMEOUT if args.timeout is None else args.timeout)
     finally:
         link.close()
 def run(args):
