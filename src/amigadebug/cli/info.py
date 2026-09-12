@@ -18,7 +18,7 @@ def register(subparsers):
     tasks.set_defaults(run=runtasks)
     residents = sub.add_parser("residents", help="List the resident modules exec built the system from, in the order it ran them, following a link to a second table if there is one. Peeks only.")
     residents.set_defaults(run=runresidents)
-    memory = sub.add_parser("memory", help="Report free memory as exec sees it: total, chip, and the largest block of each. Four calls into exec, so unlike the rest of info this runs code on the machine.")
+    memory = sub.add_parser("memory", help="List exec's memory regions with what is free in each, then the totals AvailMem answers. The list is peeks only; the totals are four calls into exec, so unlike the rest of info this runs code on the machine.")
     memory.set_defaults(run=runmemory)
     return parser
 def run(args):
@@ -65,8 +65,12 @@ def runtasks(args):
     return _runprinter(args, ExecUtils.printtasklist)
 def runresidents(args):
     return _runprinter(args, ExecUtils.printresidentlist)
+def _printmemory(executil):
+    executil.printmemheaders()
+    executil.availdump()
+    return
 def runmemory(args):
-    return _runprinter(args, ExecUtils.availdump)
+    return _runprinter(args, _printmemory)
 def findresource(execlib, wanted):
     for (node, header) in execlib.nodeheaders(execlib.base + execlib.ResourceList):
         (lnsucc, lnpred, lntype, lnpri, nameptr, name) = execlib.nodeheaderwithname(header)

@@ -73,6 +73,32 @@ class ExecUtils(object):
             tcstate = TASKSTATES[task["tcstate"]] if task["tcstate"] < len(TASKSTATES) else str(task["tcstate"])
             print(f"{task['addr']:0>8x} {task['pri']:3d} {task['state']:5s} {tcstate:7s} {tasktype} {task['name'].decode('latin-1')}")
         return
+    def memheaders(self):
+        (heads, node) = ([], self.amiga.peek32(self.execlib.base + self.execlib.MemList))
+        while (succ := self.amiga.peek32(node)):
+            name = self.amiga.peek32(node + self.execlib.ln_Name)
+            heads.append({"node": node, "attributes": self.amiga.peek16(node + self.execlib.mh_Attributes),
+                          "lower": self.amiga.peek32(node + self.execlib.mh_Lower),
+                          "upper": self.amiga.peek32(node + self.execlib.mh_Upper),
+                          "free": self.amiga.peek32(node + self.execlib.mh_Free),
+                          #Signed: it is what keeps fast ahead of chip in the allocation order.
+                          "pri": self.amiga.speek8(node + self.execlib.ln_Pri),
+                          "name": self.amiga.readstr(name) if name else None})
+            heads[-1]["type"] = self.memtype(heads[-1])
+            node = succ
+        return heads
+    def memtype(self, head):
+        #From the memory list alone, never from AttnFlags: a region above the 24-bit space is addressable because something put it there, and the 68012, FPGA cores and PiStorm-class implementations all reach one without being a 68020.
+        if head["attributes"] & self.execlib.MEMF_CHIP:
+            return "chip"
+        if head["lower"] >= 0x1000000:
+            return "fast32"
+        return "slow" if 0xC00000 <= head["lower"] < 0xD80000 else "fast"
+    def printmemheaders(self):
+        for head in self.memheaders():
+            name = "" if head["name"] is None else head["name"].decode("latin-1")
+            print(f"{head['lower']:#010x}..{head['upper']:#010x} {head['type']:6s} pri {head['pri']:4d} attributes {head['attributes']:#06x} free {head['free']:#010x} {name}")
+        return
     def availdump(self):
         print(f"Memory Total: {self.execlib.AvailMem(0):#x} Chip: {self.execlib.AvailMem(self.execlib.MEMF_CHIP):#x} Largest: {self.execlib.AvailMem(self.execlib.MEMF_LARGEST):#x} LargestChip: {self.execlib.AvailMem(self.execlib.MEMF_LARGEST | self.execlib.MEMF_CHIP):#x}")
         return

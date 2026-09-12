@@ -152,6 +152,15 @@ class ExecLibrary(Library):
     #message
     mn_ReplyPort = 14
     mn_Length = 18
+    #memheader, past the Node it starts with
+    mh_Attributes = 14
+    mh_First = 16
+    mh_Lower = 20
+    mh_Upper = 24
+    mh_Free = 28
+    #memchunk, the free list's own node: where the next free run starts, and how long this one is
+    mc_Next = 0
+    mc_Bytes = 4
     #signal
     PA_SIGNAL = 0
     PA_SOFTINT = 1
