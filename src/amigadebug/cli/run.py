@@ -21,6 +21,7 @@ def register(subparsers):
     parser.add_argument("path", help="Amiga-side path of the executable, e.g. C:rbfstatus or DF1:WhichAmiga.")
     parser.add_argument("--output", help=f"Send its output to this Amiga-side path and leave it there, instead of the temporary {DEFAULTOUTPUT} that is deleted once read.")
     parser.add_argument("--timeout", type=deadline, default=60.0, help="Seconds to wait for it to exit and hand the machine back, or 'none' to wait for as long as it takes, which is what a program you quit yourself needs. Defaults to 60.")
+    parser.add_argument("--detach", action="store_true", help="Launch it and leave the machine running, instead of waiting for it at all. For something that never exits on its own: a demo, an intro, anything that takes the machine over. Nothing is read back and the Amiga is left running, so getting it back is yours to do.")
     parser.add_argument("--stack", type=int, default=8192, help="Stack for the new process. Defaults to 8192.")
     parser.add_argument("--cli", action="store_true", help="Give it a CLI structure. Our own tools do not need one, but a program written as a shell command blocks without it, taking itself for Workbench-launched.")
     parser.set_defaults(run=run)
@@ -55,9 +56,19 @@ def run(args):
     except BaseException:
         session.close()
         raise
-    print(f"Started {args.path} as process {process:#x}, output to {outpath}. Resuming until it exits.")
+    print(f"Started {args.path} as process {process:#x}, output to {outpath}. "
+          + ("Resuming and letting go." if args.detach else "Resuming until it exits."))
     #free=False keeps the snippet block, and with it the breakpoint the child is going to return through.
     session.close(resume=True, free=False)
+    if args.detach:
+        #Deliberately everything the waiting path would have done, left undone: the handle stays open, the wrapper block stays allocated and the exit hook stays armed, because the child may still reach it.
+        print("Detached. The Amiga is RUNNING and nothing here is waiting for it.")
+        #Two outcomes and they need different answers, so say both rather than offering one that may be dead.
+        print(f"If it exits it stops at the exit hook by itself and you will find the machine halted, with "
+              f"{outpath} still open and the launch block still allocated, since nothing here freed them.")
+        print(f"If it never exits, which is what --detach is for, the pad that arms RBF never runs and "
+              f"{MAGIC:#x} will not wake it: that is the 84berry or a power cycle.")
+        return 0
     if not waitforentry(args.serial, args.timeout, args.debugger):
         raise SystemExit(f"{args.path} did not reach its exit within {args.timeout}s, so the Amiga is STILL RUNNING and this is the one command that leaves it that way. Enter the debugger yourself, by poking {MAGIC:#x} if setrbf is resident or through the 84berry, then read {outpath} with 'file get'.")
     #No snippets, and not just for speed: on SAD they bring the promotion with them, which moves the pc into a debugloop and hides the very entry this is about to read.
