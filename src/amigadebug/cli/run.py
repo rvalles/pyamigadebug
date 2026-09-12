@@ -74,9 +74,13 @@ def run(args):
     #No snippets, and not just for speed: on SAD they bring the promotion with them, which moves the pc into a debugloop and hides the very entry this is about to read.
     session = opensession(args, snippets=False)
     #Our breakpoint means it reached the exit; anywhere else means it did not get that far.
-    pc = session.amiga.getmachinestate()["pc"]
+    state = session.amiga.getmachinestate()
+    pc = state["pc"]
     landed = pc - 2 == pad or pc == pad
     print(f"Came back at pc {pc:#x}: {'the exit hook' if landed else f'NOT the exit hook at {pad:#x}, so it did not reach its exit'}.")
+    #d0 at the hook is what the program returned: NP_ExitCode is handed it there, and the wrapper's jsr to the hook leaves the program's own d0 untouched, so both paths mean the same thing at the same point.
+    if landed:
+        print(f"Return code {state['d'][0] & 0xFFFFFFFF} ({'ok' if not state['d'][0] else 'non-zero'}).")
     if leftovers and landed and args.cli:
         #Ours to take back before dos tears the process down: the structure lives in the block reap() frees, and zero is what dos expects of a process it never gave a CLI to. A poke needs neither dos nor the snippets phase 2 must not ask for.
         session.amiga.poke32(process + DosLibrary.pr_CLI, 0)
