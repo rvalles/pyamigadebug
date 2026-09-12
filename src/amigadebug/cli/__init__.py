@@ -7,7 +7,7 @@ def main(argv=None):
     parser.add_argument("-s", "--serial", default=os.environ.get("AMIGADEBUG_SERIAL", "/dev/ttyUSB0"), help="Serial device. Defaults to $AMIGADEBUG_SERIAL, then /dev/ttyUSB0.")
     parser.add_argument("--debugger", choices=sorted(DEBUGGERS), default="romwack", help="Which debugger is listening. romwack and sad are the Commodore ROMs; arossad is AROS's own, which is unrelated and runs at 115200. Defaults to romwack.")
     parser.add_argument("--sync-timeout", type=float, default=None, help="Seconds to wait for the debugger to answer. Defaults to whatever the chosen debugger asks for.")
-    parser.add_argument("--serper", type=int, default=29, metavar="N", help="SERPER for bulk snippet transfers. The host is set to the bitrate it actually produces, clock/(N+1) for the machine's own PAL or NTSC clock, so the two ends match exactly. Default 29. The debugger link itself stays at its own rate.")
+    parser.add_argument("--serper", type=int, default=int(os.environ.get("AMIGADEBUG_SERPER", 29)), metavar="N", help="SERPER for bulk snippet transfers. The host is set to the bitrate it actually produces, clock/(N+1) for the machine's own PAL or NTSC clock, so the two ends match exactly. Defaults to $AMIGADEBUG_SERPER, then 29. The debugger link itself stays at its own rate.")
     parser.add_argument("--rate", type=int, metavar="BAUD", help="Pick the SERPER closest to this bitrate instead of naming one. Overrides --serper.")
     parser.add_argument("--berry84-url", default=os.environ.get("BERRY84_URL"), help="84berry rig to drive the Amiga's bus lines through, e.g. http://localhost:8084/api/. Defaults to $BERRY84_URL.")
     parser.add_argument("--debug", action="store_true", help="Verbose debugger protocol output.")
