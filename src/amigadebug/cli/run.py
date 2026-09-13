@@ -24,6 +24,7 @@ def register(subparsers):
     parser.add_argument("--detach", action="store_true", help="Launch it and leave the machine running, instead of waiting for it at all. For something that never exits on its own: a demo, an intro, anything that takes the machine over. Nothing is read back and the Amiga is left running, so getting it back is yours to do.")
     parser.add_argument("--stack", type=int, default=8192, help="Stack for the new process. Defaults to 8192.")
     parser.add_argument("--cli", action="store_true", help="Give it a CLI structure. Our own tools do not need one, but a program written as a shell command blocks without it, taking itself for Workbench-launched.")
+    parser.add_argument("--args", default="", help="The command line to hand it, as a shell would, e.g. 'x RAM:file.lha'. Most programs read it only when given --cli.")
     parser.set_defaults(run=run)
     return parser
 def _rbfresident(session):
@@ -51,12 +52,12 @@ def run(args):
         #A registered breakpoint, not a hand-built pad: on SAD the TRAP #15 vector goes back the moment nothing wants it, and being registered is what holds it across the resume.
         pad = session.snip.getaddr(padcode)
         session.amiga.setbreak(pad)
-        (process, fh, leftovers) = dosutil.launch(args.path, outpath, pad, stacksize=args.stack, cli=args.cli)
+        (process, fh, leftovers) = dosutil.launch(args.path, outpath, pad, stacksize=args.stack, cli=args.cli, args=args.args)
         session.execlib.CloseLibrary(dosbase)
     except BaseException:
         session.close()
         raise
-    print(f"Started {args.path} as process {process:#x}, output to {outpath}. "
+    print(f"Started {args.path}{f' with arguments {args.args!r}' if args.args else ''} as process {process:#x}, output to {outpath}. "
           + ("Resuming and letting go." if args.detach else "Resuming until it exits."))
     #free=False keeps the snippet block, and with it the breakpoint the child is going to return through.
     session.close(resume=True, free=False)

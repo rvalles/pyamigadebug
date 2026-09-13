@@ -39,6 +39,7 @@ class DosLibrary(Library):
     NP_Priority = 0x800003F5
     NP_ConsoleTask = 0x800003F6
     NP_Cli = 0x800003FA
+    NP_Arguments = 0x800003FD
     NP_WindowPtr = 0x800003F7
     NP_ExitCode = 0x80000400
     #insanity

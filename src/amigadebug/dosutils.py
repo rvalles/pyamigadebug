@@ -61,7 +61,7 @@ class DosUtils(object):
             if bufaddr:
                 self.execlib.FreeMem(bufaddr, bufsize)
         return
-    def launch(self, path, outpath, exitcode, stacksize=8192, priority=0, cli=False):
+    def launch(self, path, outpath, exitcode, stacksize=8192, priority=0, cli=False, args=""):
         #The output has to be open before the child can be dispatched, or it prints into pr_COS zero. Nothing runs until the caller resumes, so there is no window here to lose.
         seglist = self.doslib.LoadSeg(self.snip.getaddrstr(path))
         if not seglist:
@@ -71,20 +71,25 @@ class DosUtils(object):
             self.doslib.UnLoadSeg(seglist)
             raise IOError(f"Open() failed on {outpath}.")
         name = path.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+        #The shell's own line, arguments then a newline: ReadArgs and every C startup look for that newline, and d0 counts it.
+        line = args + "\n"
         try:
-            if self.doslib.version >= 36:
+            #37, not 36: NP_Arguments is documented as broken in V36, so a 36.x dos takes the wrapper like 34 does.
+            if self.doslib.version >= 37:
                 #NP_FreeSeglist has dos unload the program itself, so this path leaves nothing for reap().
-                return (self._newproc(name, seglist, fh, exitcode, stacksize, priority, cli), fh, None)
-            leftovers = self._oldproc(name, seglist, fh, exitcode, stacksize, priority, cli)
+                return (self._newproc(name, seglist, fh, exitcode, stacksize, priority, cli, line), fh, None)
+            leftovers = self._oldproc(name, seglist, fh, exitcode, stacksize, priority, cli, line)
         except BaseException:
             self.doslib.Close(fh)
             self.doslib.UnLoadSeg(seglist)
             raise
         return (leftovers[0], fh, leftovers[1:])
-    def _newproc(self, name, seglist, fh, exitcode, stacksize, priority, cli):
+    def _newproc(self, name, seglist, fh, exitcode, stacksize, priority, cli, line):
         #NP_CloseOutput is LEFT AT ITS DEFAULT OF TRUE so the child flushes and closes in its own context: MEASURED, the exit hook runs while output is still buffered, and closing that handle from another process writes the buffer at a stale position and scrambles the file.
+        #With arguments, NP_Arguments hands the line over in a0/d0 and stuffs it into pr_CIS's buffer for ReadArgs; the autodoc forbids it with a NULL input, so NP_Input is left unset and dos opens NIL:. Without arguments, an explicit NULL input as before, since a launched tool has no console and nothing should wait on one.
+        inputtag = (self.doslib.NP_Arguments, self.snip.getaddrstr(line)) if line != "\n" else (self.doslib.NP_Input, 0)
         tags = ((self.doslib.NP_Seglist, seglist), (self.doslib.NP_FreeSeglist, self.doslib.DOSTRUE),
-                (self.doslib.NP_Input, 0), (self.doslib.NP_Output, fh),
+                (self.doslib.NP_Output, fh), inputtag,
                 #-1 is what stops dos putting a requester up when something fails: a launched process has no console to put one on, and Intuition takes a deadend alert rather than returning.
                 (self.doslib.NP_WindowPtr, 0xFFFFFFFF), (self.doslib.NP_ConsoleTask, 0),
                 (self.doslib.NP_Cli, self.doslib.DOSTRUE if cli else self.doslib.DOSFALSE),
@@ -96,15 +101,16 @@ class DosUtils(object):
         if not process:
             raise IOError(f"CreateNewProc() refused to start {name}.")
         return process
-    #lea args.l,a0 / moveq #1,d0 / jsr program.l / jsr hook.l / rts.
-    WRAPCODE = ">HIHHIHIH"
-    def _wrapperblock(self, base, name, seglist, fh, exitcode, stacksize):
+    #lea line.l,a0 / move.l #len,d0 / jsr program.l / jsr hook.l / rts.
+    WRAPCODE = ">HIHIHIHIH"
+    def _wrapperblock(self, base, name, seglist, fh, exitcode, stacksize, line):
         #Seglist header, code, command line, then the CLI structure and the BSTRs it points at: one allocation, so reap() has one thing to give back.
         #Every offset is derived rather than fixed, since the block holds absolute pointers into itself and a change to the code's length would otherwise silently move what they name.
         #A BSTR is a length byte then the characters, addressed as a BPTR, so each one starts on a longword.
         namebstr = bytes([len(name)]) + name.encode("ascii")
+        linebytes = line.encode("ascii") + b"\0"
         argsoff = 8 + struct.calcsize(self.WRAPCODE)
-        clioff = (argsoff + 2 + 3) & ~3
+        clioff = (argsoff + len(linebytes) + 3) & ~3
         nameoff = clioff + 64
         emptyoff = nameoff + ((len(namebstr) + 3) & ~3)
         block = bytearray(emptyoff + 4)
@@ -112,9 +118,9 @@ class DosUtils(object):
         block[0:8] = struct.pack(">II", len(block), 0)
         #a0 and d0 are the shell's own entry convention, and a startup taking the CLI branch writes its terminator back over the newline, so that buffer has to be ours and writable.
         #The hook sees the d0 the program returned, exactly as NP_ExitCode does, and the rts goes on into dos's own teardown.
-        block[8:argsoff] = struct.pack(self.WRAPCODE, 0x41F9, base + argsoff, 0x7001,
+        block[8:argsoff] = struct.pack(self.WRAPCODE, 0x41F9, base + argsoff, 0x203C, len(linebytes) - 1,
                                        0x4EB9, (seglist << 2) + 4, 0x4EB9, exitcode, 0x4E75)
-        block[argsoff:argsoff + 2] = b"\n\0"
+        block[argsoff:argsoff + len(linebytes)] = linebytes
         #struct CommandLineInterface in 1.3's own field order: Result2, SetName, CommandDir, ReturnCode, CommandName, FailLevel, Prompt, StandardInput, CurrentInput, CommandFile, Interactive, Background, CurrentOutput, DefaultStack, StandardOutput, Module.
         #Background rather than Interactive, since nothing is going to answer a prompt, and DefaultStack alone is counted in longwords.
         empty = (base + emptyoff) >> 2
@@ -123,15 +129,15 @@ class DosUtils(object):
                                             fh, stacksize // 4, fh, 0)
         block[nameoff:nameoff + len(namebstr)] = namebstr
         return (bytes(block), clioff)
-    def _oldproc(self, name, seglist, fh, exitcode, stacksize, priority, cli):
+    def _oldproc(self, name, seglist, fh, exitcode, stacksize, priority, cli, line):
         #CreateProc has no exit hook and no way to hand the child a stream or a CLI, so the program is reached through a seglist of our own and the fields are poked once it exists. A running system could not poke them, the child being dispatchable the moment CreateProc returns; here nothing runs until the caller resumes.
         #Built once against a base of zero only to learn its size, since the allocation has to exist before the pointers into it can be resolved.
-        (block, clioff) = self._wrapperblock(0, name, seglist, fh, exitcode, stacksize)
+        (block, clioff) = self._wrapperblock(0, name, seglist, fh, exitcode, stacksize, line)
         wrapper = self.execlib.AllocMem(len(block), self.execlib.MEMF_PUBLIC)
         if not wrapper:
             raise MemoryError(f"AllocMem() failed for the {len(block)}-byte launch wrapper.")
         try:
-            (block, clioff) = self._wrapperblock(wrapper, name, seglist, fh, exitcode, stacksize)
+            (block, clioff) = self._wrapperblock(wrapper, name, seglist, fh, exitcode, stacksize, line)
             self.snip.verifiedwritemem(wrapper, block)
             msgport = self.doslib.CreateProc(self.snip.getaddrstr(name), priority, (wrapper + 4) >> 2, stacksize)
             if not msgport:
