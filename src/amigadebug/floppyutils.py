@@ -18,6 +18,21 @@ IBMGAPBYTES = 64
 (IBMIDMARK, IBMDATAMARK) = (0xFE, 0xFB)
 #Not reciprocal: this model is not reflected, and the reciprocal form would bit-reverse every byte on the way in to use the reflected table.
 ibmcrc = Crc(model="CRC-16/IBM-3740", reciprocal=False)
+#A 720K PC disk: nine sectors a track over 80 cylinders and two heads, the Amiga track number being cyl*2+head and the image laid out in that order.
+IBMSECTORSPERTRACK = 9
+IBMTRACKBYTES = IBMSECTORSIZE * IBMSECTORSPERTRACK
+IBMIMAGEBYTES = IBMTRACKBYTES * 160
+IBMSIZECODE = 2 #128 << N bytes a sector, in the ID field
+#The index mark's sync word: 0xC2 with the clock bit between bits 4 and 3 dropped, the same kind of violation as 0x4489.
+IBMIAMWORD = b"\x52\x24"
+IBMIAMMARK = 0xFC
+IBMSYNCBYTES = 12
+#A revolution at 300 RPM is 6334 decoded bytes at the PAL Amiga's 253.35 kbps (6250 at a PC's 250), so a RAWTRACKBYTES write runs about 70 past its own start and its tail lands over its head -- MEASURED 2026-09-13 at 72, the splice one byte wide. The lead is gap enough for that, for the splice, and for a spindle well off speed.
+IBMLEADBYTES = 300
+#After the index mark, between a sector's ID and data fields, and after the data: the 765's own format values for nine DD sectors, so a PC rewriting one sector has the room its formatter would have left.
+(IBMGAP1, IBMGAP2, IBMGAP3) = (50, 22, 80)
+#1.25 revolutions, so every 654-byte sector is whole somewhere in the capture whatever phase the DMA catches; the minimum is a revolution and a sector, 13808 raw bytes.
+IBMCAPTUREBYTES = RAWTRACKBYTES * 5 // 4
 def decodeamigamfm(odd, even):
     mask = 0x55555555
     if len(odd) != len(even):
@@ -272,14 +287,15 @@ def ibmsectors(track):
             body = bytes([0xA1] * 3) + _mfmbytes(track, skipped, 1 + (IBMSECTORSIZE + 2 if mark == IBMDATAMARK else 4 + 2))
             yield (mark, body)
         bit = findsyncbit(track, bit + 16)
-def ibmsectormap(track, cyl):
+def ibmsectormap(track, cyl, head=None):
     #Every sector of the capture in one pass, as {number: data}. ibmfindsector rescans the whole track per sector, which costs 0.36s of Python each time on a 16000-byte capture; a window wants nine of them.
+    #The head is checked when given: a track written to the wrong side carries the right cylinder, and on an image whose sides match it would otherwise verify.
     out = {}
     wanted = None
     for (mark, body) in ibmsectors(track):
         if mark == IBMIDMARK and len(body) >= 10:
-            (idcyl, head, sec, size) = body[4:8]
-            wanted = sec if ibmcrc.crc(body[:8]) == struct.unpack(">H", body[8:10])[0] and idcyl == cyl else None
+            (idcyl, idhead, sec, size) = body[4:8]
+            wanted = sec if ibmcrc.crc(body[:8]) == struct.unpack(">H", body[8:10])[0] and idcyl == cyl and head in (None, idhead) else None
         elif mark == IBMDATAMARK and wanted is not None:
             data = body[4:4 + IBMSECTORSIZE]
             if ibmcrc.crc(body[:4 + IBMSECTORSIZE]) == struct.unpack(">H", body[4 + IBMSECTORSIZE:4 + IBMSECTORSIZE + 2])[0]:
@@ -300,6 +316,39 @@ def ibmfindsector(track, sector, cyl):
                 return data
             wanted = None
     return None
+def ibmfield(mark, payload):
+    #One field of a sector, ID or data by the mark: the sync run raw, then the mark, the payload and the CRC over all of it, encoded from the phase 0xA1 leaves. Returns (mfm, lastbit) like bintomfm.
+    body = bytes([0xA1] * 3 + [mark]) + bytes(payload)
+    (encoded, previous) = bintomfm(body[3:] + ibmcrc.crc(body).to_bytes(2, "big"), previous=1)
+    return (IBMSYNCWORD * 3 + encoded, previous)
+def ibmtrack(cyl, head, data):
+    #One 720K PC track as RAWTRACKBYTES of MFM: the lead, the index mark, nine sectors of an ID field and a data field each, and 4E to the end. The IBM System 34 layout the same drive reads, with the 765's own gaps.
+    out = bytearray()
+    previous = 0
+    def run(byte, count):
+        nonlocal previous
+        (mfm, previous) = bintomfm(bytes([byte]) * count, previous=previous)
+        out.extend(mfm)
+    def field(mark, payload):
+        nonlocal previous
+        (mfm, previous) = ibmfield(mark, payload)
+        out.extend(mfm)
+    run(0x4E, IBMLEADBYTES)
+    run(0x00, IBMSYNCBYTES)
+    out.extend(IBMIAMWORD * 3)
+    #The index mark's last data bit is 0, where a sync run's is 1.
+    (mfm, previous) = bintomfm(bytes([IBMIAMMARK]), previous=0)
+    out.extend(mfm)
+    run(0x4E, IBMGAP1)
+    for sector in range(IBMSECTORSPERTRACK):
+        run(0x00, IBMSYNCBYTES)
+        field(IBMIDMARK, bytes([cyl, head, sector + 1, IBMSIZECODE]))
+        run(0x4E, IBMGAP2)
+        run(0x00, IBMSYNCBYTES)
+        field(IBMDATAMARK, data[sector * IBMSECTORSIZE:(sector + 1) * IBMSECTORSIZE])
+        run(0x4E, IBMGAP3)
+    run(0x4E, (RAWTRACKBYTES - len(out)) // 2)
+    return bytes(out)
 class FloppyUtils(object):
     def __init__(self, **kwargs):
         self.amiga = kwargs["debugger"]

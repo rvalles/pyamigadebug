@@ -1,6 +1,6 @@
 import struct
 from ..floppyxferio import FloppyXferIO
-from ..floppyutils import FloppyUtils, RAWTRACKBYTES, SECTORSPERTRACK, validatedata
+from ..floppyutils import FloppyUtils, IBMCAPTUREBYTES, IBMIMAGEBYTES, RAWTRACKBYTES, SECTORSPERTRACK, validatedata
 from ..floppyxferutils import FloppyXferUtils
 from ..trackdiskdevice import TrackdiskDevice
 from ._common import opensession
@@ -25,6 +25,15 @@ def register(subparsers):
     rescue.add_argument("--max-attempts", type=int, default=20, help="Raw reads of a track before giving up on it. Defaults to 20.")
     rescue.add_argument("--nofloppyxfer", action="store_true", help="Read each raw track through trackdisk.device instead of the resident floppyxfer command loop. Slower, since every attempt costs a library call, but it is a genuinely different path on the Amiga side.")
     rescue.set_defaults(run=runrescue)
+    pcwrite = sub.add_parser("pcwrite", help="Write a 720K PC disk image to the floppy in the drive, as the IBM MFM tracks a PC would have laid down.")
+    pcwrite.add_argument("source", help="Local 737280-byte image to write: 80 cylinders, 2 heads, 9 sectors of 512.")
+    pcwrite.add_argument("--unit", type=int, default=0, help="trackdisk.device unit number. Defaults to 0.")
+    pcwrite.add_argument("--verify", type=int, choices=(0, 1, 2, 3), default=2, help="0 none, 1 CRC each transfer, 2 read every track back and decode it against the image, 3 both. Defaults to 2.")
+    pcwrite.set_defaults(run=runpcwrite)
+    pcread = sub.add_parser("pcread", help="Read the 720K PC floppy in the drive and save it as a raw image.")
+    pcread.add_argument("destination", help="Local path to write the 737280-byte image to.")
+    pcread.add_argument("--unit", type=int, default=0, help="trackdisk.device unit number. Defaults to 0.")
+    pcread.set_defaults(run=runpcread)
     bootblock = sub.add_parser("bootblock", help="Read or write the floppy's 1024-byte bootblock.")
     bootblocksub = bootblock.add_subparsers(dest="bootblockcommand", required=True)
     bootblockread = bootblocksub.add_parser("read", help="Save the floppy's current bootblock to a file.")
@@ -243,3 +252,38 @@ def runwrite(args):
         session.close()
     print(f"Wrote {args.source} to unit {args.unit}. Amiga left halted, not resumed.")
     return 0
+def runpcwrite(args):
+    with open(args.source, "rb") as fh:
+        image = fh.read()
+    if len(image) != IBMIMAGEBYTES:
+        raise SystemExit(f"{args.source} is {len(image)} bytes, not a 720K PC disk image ({IBMIMAGEBYTES}).")
+    session = opensession(args)
+    try:
+        xfer = FloppyXferUtils(session.snip, args.unit, buffersize=IBMCAPTUREBYTES, raw=True)
+        try:
+            bad = xfer.writepc(image, args.verify)
+        finally:
+            xfer.close()
+    finally:
+        session.close()
+    print(f"Wrote {args.source} to unit {args.unit}. Amiga left halted, not resumed.")
+    if bad:
+        print(f"{len(bad)} track(s) did NOT read back as written, even after a second write: {bad}")
+    #Nonzero so a script cannot mistake a disk with bad tracks for a good one.
+    return 1 if bad else 0
+def runpcread(args):
+    session = opensession(args)
+    try:
+        xfer = FloppyXferUtils(session.snip, args.unit, buffersize=IBMCAPTUREBYTES, raw=True)
+        try:
+            (image, missing) = xfer.readpc()
+        finally:
+            xfer.close()
+    finally:
+        session.close()
+    with open(args.destination, "wb") as fh:
+        fh.write(image)
+    print(f"Wrote {len(image)} bytes to {args.destination}. Amiga left halted, not resumed.")
+    if missing:
+        print(f"{len(missing)} sector(s) never decoded and are zero filled: " + ", ".join(f"track {track} sector {sector}" for (track, sector) in missing))
+    return 1 if missing else 0

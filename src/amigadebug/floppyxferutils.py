@@ -1,11 +1,13 @@
 from .doslibrary import DosLibrary
 from .dosutils import DosUtils
 from .floppyxferio import FloppyXferIO
+from .floppyutils import IBMIMAGEBYTES, IBMSECTORSIZE, IBMSECTORSPERTRACK, IBMTRACKBYTES, RAWTRACKBYTES, ibmsectormap, ibmtrack
 class FloppyXferUtils(object):
     tracksize = 512*11
-    def __init__(self, snip, unit=0, buffersize=None):
+    def __init__(self, snip, unit=0, buffersize=None, raw=False):
         self.snip = snip
         self.unit = unit
+        self.raw = raw
         self.buffersize = self.tracksize if buffersize is None else buffersize
         #The snippet is told tracksize below and uses it for both the DMA and the copy. Larger is the point of the argument: raw work needs more than a decoded track.
         if self.buffersize < self.tracksize:
@@ -61,7 +63,9 @@ class FloppyXferUtils(object):
             return None
         return dosbase
     def _bufferflags(self):
-        #Only trackdisk's own decoded reads land here, so chip is needed only where every buffer must be.
+        #Only trackdisk's own decoded reads land here, so chip is needed only where every buffer must be -- unless the raw commands DMA it, which is chip on every exec.
+        if self.raw:
+            return self.snip.execlib.MEMF_CHIP|self.snip.execlib.MEMF_PUBLIC|self.snip.execlib.MEMF_CLEAR
         if self.snip.execlib.version >= 36:
             return self.snip.execlib.MEMF_PUBLIC
         return self.snip.execlib.MEMF_CHIP|self.snip.execlib.MEMF_PUBLIC
@@ -121,3 +125,74 @@ class FloppyXferUtils(object):
         print("Done     ")
         self.fxio.motoroff()
         return
+    def _ioerrwords(self, ioerr):
+        return {self.fxio.TDERR_WriteProt: " (write protected)", self.fxio.TDERR_DiskChanged: " (no disk in the drive)"}.get(ioerr, "")
+    def _writepctrack(self, track, data, verify):
+        self.fxio.settrack(track)
+        #d6 is io_Length and the blast count both, so the length goes in before the transfer, not just before the DoIO.
+        self.fxio.setlength(RAWTRACKBYTES)
+        self.fxio.sendbuffer(ibmtrack(track // 2, track % 2, data), verify=verify % 2)
+        if (ioerr := self.fxio.rawwrite()):
+            raise BufferError(f"TD_RAWWRITE of track {track} failed with io_Error {ioerr}{self._ioerrwords(ioerr)}.")
+    def _readpctrack(self, track, attempts=3):
+        #Every sector the captures of this track decode, by number. A capture holds each sector whole somewhere, so a second attempt is for a marginal read at another rotational phase, not for a straddle.
+        (cyl, head) = divmod(track, 2)
+        self.fxio.settrack(track)
+        self.fxio.setlength(self.buffersize)
+        sectors = {}
+        for attempt in range(attempts):
+            #A failed TD_RAWREAD leaves the previous capture in the buffer.
+            if (ioerr := self.fxio.rawread()):
+                if ioerr == self.fxio.TDERR_DiskChanged:
+                    raise BufferError(f"TD_RAWREAD of track {track} failed with io_Error {ioerr}{self._ioerrwords(ioerr)}.")
+                continue
+            sectors.update(ibmsectormap(self.fxio.recvbuffer(), cyl, head))
+            if len(sectors) == IBMSECTORSPERTRACK:
+                break
+        return sectors
+    def _pctrackmatches(self, track, data):
+        sectors = self._readpctrack(track)
+        return all(sectors.get(n + 1) == data[n * IBMSECTORSIZE:(n + 1) * IBMSECTORSIZE] for n in range(IBMSECTORSPERTRACK))
+    def writepc(self, image, verify):
+        #A 720K PC disk as IBM MFM through TD_RAWWRITE. Verify as writefloppy takes it: 1 CRCs each transfer, 2 reads every track back and decodes it against the image. Returns the tracks that still differed after a second write.
+        if len(image) != IBMIMAGEBYTES:
+            raise ValueError(f"{len(image)} bytes is not a 720K PC disk image ({IBMIMAGEBYTES}).")
+        self.fxio.setflags(0)
+        bad = []
+        #trackdisk's own motor-off timer never fires while the machine is halted, so a failure would leave the drive spinning.
+        try:
+            for track in range(0, 160):
+                print(f'Writing   Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
+                self._writepctrack(track, image[track*IBMTRACKBYTES:(track+1)*IBMTRACKBYTES], verify)
+            if verify&2:
+                for track in range(0, 160):
+                    print(f'Verifying Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
+                    data = image[track*IBMTRACKBYTES:(track+1)*IBMTRACKBYTES]
+                    if self._pctrackmatches(track, data):
+                        continue
+                    #Once more before it is given up on: a marginal spot may take the second write.
+                    self._writepctrack(track, data, verify)
+                    if not self._pctrackmatches(track, data):
+                        bad.append(track)
+            print("Done     ")
+        finally:
+            self.fxio.motoroff()
+        return bad
+    def readpc(self):
+        #Returns the image and every (track, sector) that never decoded, zero filled in the image so the rest keeps its place.
+        self.fxio.setflags(0)
+        image = bytearray()
+        missing = []
+        try:
+            for track in range(0, 160):
+                print(f'Reading   Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
+                sectors = self._readpctrack(track)
+                for n in range(IBMSECTORSPERTRACK):
+                    if (data := sectors.get(n + 1)) is None:
+                        missing.append((track, n + 1))
+                        data = bytes(IBMSECTORSIZE)
+                    image += data
+            print("Done    ")
+        finally:
+            self.fxio.motoroff()
+        return (bytes(image), missing)
