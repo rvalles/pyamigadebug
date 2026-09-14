@@ -316,6 +316,19 @@ def ibmfindsector(track, sector, cyl):
                 return data
             wanted = None
     return None
+def ibmidoffset(track):
+    #Where the first ID address mark sits in the capture, as a bit offset. Captured with IOTDF_INDEXSYNC that
+    #is the track's position relative to the index pulse, which is what says a write landed index aligned
+    #rather than at whatever rotational phase the command happened to fire at.
+    bit = findsyncbit(track, 0)
+    while bit is not None:
+        skipped = bit
+        while skipped + 16 <= len(track) * 8 and mfmtobin(_mfmword(track, skipped)) == 0xA1:
+            skipped += 16
+        if skipped > bit and skipped + 16 <= len(track) * 8 and mfmtobin(_mfmword(track, skipped)) == IBMIDMARK:
+            return bit
+        bit = findsyncbit(track, bit + 16)
+    return None
 def ibmfield(mark, payload):
     #One field of a sector, ID or data by the mark: the sync run raw, then the mark, the payload and the CRC over all of it, encoded from the phase 0xA1 leaves. Returns (mfm, lastbit) like bintomfm.
     body = bytes([0xA1] * 3 + [mark]) + bytes(payload)

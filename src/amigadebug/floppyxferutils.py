@@ -1,7 +1,8 @@
 from .doslibrary import DosLibrary
 from .dosutils import DosUtils
 from .floppyxferio import FloppyXferIO
-from .floppyutils import IBMIMAGEBYTES, IBMSECTORSIZE, IBMSECTORSPERTRACK, IBMTRACKBYTES, RAWTRACKBYTES, ibmsectormap, ibmtrack
+from .floppyutils import IBMIMAGEBYTES, IBMSECTORSIZE, IBMSECTORSPERTRACK, IBMTRACKBYTES, RAWTRACKBYTES, ibmidoffset, ibmsectormap, ibmtrack
+from .trackdiskdevice import TrackdiskDevice
 class FloppyXferUtils(object):
     tracksize = 512*11
     def __init__(self, snip, unit=0, buffersize=None, raw=False):
@@ -135,30 +136,42 @@ class FloppyXferUtils(object):
         if (ioerr := self.fxio.rawwrite()):
             raise BufferError(f"TD_RAWWRITE of track {track} failed with io_Error {ioerr}{self._ioerrwords(ioerr)}.")
     def _readpctrack(self, track, attempts=3):
-        #Every sector the captures of this track decode, by number. A capture holds each sector whole somewhere, so a second attempt is for a marginal read at another rotational phase, not for a straddle.
+        #Every sector the captures of this track decode, by number, and where the first ID address mark sat, which with IOTDF_INDEXSYNC is measured from the index pulse.
+        #A capture holds each sector whole somewhere, so a second attempt is for a marginal read, not for a straddle.
         (cyl, head) = divmod(track, 2)
         self.fxio.settrack(track)
         self.fxio.setlength(self.buffersize)
         sectors = {}
+        firstid = None
         for attempt in range(attempts):
             #A failed TD_RAWREAD leaves the previous capture in the buffer.
             if (ioerr := self.fxio.rawread()):
                 if ioerr == self.fxio.TDERR_DiskChanged:
                     raise BufferError(f"TD_RAWREAD of track {track} failed with io_Error {ioerr}{self._ioerrwords(ioerr)}.")
                 continue
-            sectors.update(ibmsectormap(self.fxio.recvbuffer(), cyl, head))
+            capture = self.fxio.recvbuffer()
+            sectors.update(ibmsectormap(capture, cyl, head))
+            if (at := ibmidoffset(capture)) is not None:
+                firstid = at
             if len(sectors) == IBMSECTORSPERTRACK:
                 break
-        return sectors
+        return (sectors, firstid)
     def _pctrackmatches(self, track, data):
-        sectors = self._readpctrack(track)
-        return all(sectors.get(n + 1) == data[n * IBMSECTORSIZE:(n + 1) * IBMSECTORSIZE] for n in range(IBMSECTORSPERTRACK))
+        (sectors, firstid) = self._readpctrack(track)
+        return (all(sectors.get(n + 1) == data[n * IBMSECTORSIZE:(n + 1) * IBMSECTORSIZE] for n in range(IBMSECTORSPERTRACK)), firstid)
+    def _reportalignment(self, aligns):
+        #Where the first ID mark fell in each capture. The reads are index synced, so this is each track's position relative to the index pulse: one value repeated across the disk means the writes landed aligned, a spread of a revolution means they did not.
+        if not aligns:
+            return
+        print(f"first ID mark {min(aligns):.0f} to {max(aligns):.0f} decoded bytes into the capture over {len(aligns)} track(s)")
     def writepc(self, image, verify):
         #A 720K PC disk as IBM MFM through TD_RAWWRITE. Verify as writefloppy takes it: 1 CRCs each transfer, 2 reads every track back and decodes it against the image. Returns the tracks that still differed after a second write.
         if len(image) != IBMIMAGEBYTES:
             raise ValueError(f"{len(image)} bytes is not a 720K PC disk image ({IBMIMAGEBYTES}).")
-        self.fxio.setflags(0)
+        #The write must start at the index pulse, or the track lands at whatever rotational phase the command fired at and whichever sector straddles the index is unreadable to anything that captures one revolution from it, which is what a PC does. MEASURED: without this, 130 of 160 tracks carried such a sector.
+        self.fxio.setflags(TrackdiskDevice.IOTDB_INDEXSYNC)
         bad = []
+        aligns = []
         #trackdisk's own motor-off timer never fires while the machine is halted, so a failure would leave the drive spinning.
         try:
             for track in range(0, 160):
@@ -168,31 +181,40 @@ class FloppyXferUtils(object):
                 for track in range(0, 160):
                     print(f'Verifying Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
                     data = image[track*IBMTRACKBYTES:(track+1)*IBMTRACKBYTES]
-                    if self._pctrackmatches(track, data):
+                    (ok, firstid) = self._pctrackmatches(track, data)
+                    if firstid is not None:
+                        aligns.append(firstid / 16)
+                    if ok:
                         continue
                     #Once more before it is given up on: a marginal spot may take the second write.
                     self._writepctrack(track, data, verify)
-                    if not self._pctrackmatches(track, data):
+                    (ok, firstid) = self._pctrackmatches(track, data)
+                    if not ok:
                         bad.append(track)
             print("Done     ")
+            self._reportalignment(aligns)
         finally:
             self.fxio.motoroff()
         return bad
     def readpc(self):
         #Returns the image and every (track, sector) that never decoded, zero filled in the image so the rest keeps its place.
-        self.fxio.setflags(0)
+        self.fxio.setflags(TrackdiskDevice.IOTDB_INDEXSYNC)
         image = bytearray()
         missing = []
+        aligns = []
         try:
             for track in range(0, 160):
                 print(f'Reading   Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
-                sectors = self._readpctrack(track)
+                (sectors, firstid) = self._readpctrack(track)
+                if firstid is not None:
+                    aligns.append(firstid / 16)
                 for n in range(IBMSECTORSPERTRACK):
                     if (data := sectors.get(n + 1)) is None:
                         missing.append((track, n + 1))
                         data = bytes(IBMSECTORSIZE)
                     image += data
             print("Done    ")
+            self._reportalignment(aligns)
         finally:
             self.fxio.motoroff()
         return (bytes(image), missing)
