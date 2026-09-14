@@ -40,6 +40,7 @@ class ExecLibrary(Library):
     LVOOpenDevice = -444
     LVOCloseDevice = -450
     LVODoIO = -456
+    LVOWaitIO = -474
     LVOOpenLibrary = -552
     #v36+
     LVOCacheClearU = -636
@@ -242,6 +243,9 @@ class ExecLibrary(Library):
         return
     def DoIO(self, ioreqaddr):
         ioerr = self.libcall(lvo=self.LVODoIO, a1=ioreqaddr, result="d0")
+        return ioerr & 0xFF
+    def WaitIO(self, ioreqaddr):
+        ioerr = self.libcall(lvo=self.LVOWaitIO, a1=ioreqaddr, result="d0")
         return ioerr & 0xFF
     def OpenLibrary(self, name, version):
         libbase = self.libcall(lvo=self.LVOOpenLibrary, a1=name, d0=version, result="d0")

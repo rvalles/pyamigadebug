@@ -62,6 +62,7 @@ FXOPEN_NOPORT equ 1
 FXOPEN_NOSIGNAL equ 2
 FXOPEN_NOIOREQ equ 3
 FXOPEN_DEVERR equ $10000
+io_Device equ $14
 io_Command equ $1c
 io_Flags equ $1e
 io_Error equ $1f
@@ -69,6 +70,9 @@ io_Length equ $24
 io_Data equ $28
 io_Offset equ $2c
 _LVODoIO equ -456
+_LVOWaitIO equ -474
+;The device's own entry, LIBDEF DEV_BEGINIO in exec/io.i, called with a6 = the base at io_Device(a1).
+DEV_BEGINIO equ -30
 TRACKSIZE equ 5632
 ;Bumped whenever a command is added. FX_PROTOCOL is what tells a stale floppyxfer.o apart from a working one: an unknown command answers '!', $21, so anything but this value means the object was not rebuilt.
 FXPROTOCOL equ 2
@@ -493,7 +497,7 @@ cmdrawread:
     move.l d6,io_Length(a1)
 ;A raw offset is the track number and not a byte offset, so d5 goes in as it is: the direct access clamp is trackdisk believing it is on track 0 while the head sits on cylinder 255, and a computed offset would seek for real.
     move.l d5,io_Offset(a1)
-    bra doio
+    bra rawdoio
 cmdrawwrite:
     move.l a4,a1 ;ioreq
     bsr trackclear
@@ -503,7 +507,7 @@ cmdrawwrite:
     move.l a3,io_Data(a1)
     move.l d6,io_Length(a1)
     move.l d5,io_Offset(a1)
-    bra doio
+    bra rawdoio
 cmdmotoroff:
     move.l a4,a1 ;ioreq
     move.w #TD_MOTOR,io_Command(a1)
@@ -511,6 +515,17 @@ cmdmotoroff:
     move.l d5,io_Offset(a1)
 doio:
     jsr _LVODoIO(a6)
+    bsr sendbyte ;ioerr
+    bra mainloop
+;DoIO writes IOF_QUICK over io_Flags before entering the device -- "always set to IOF_QUICK", exec.library/DoIO -- so the raw commands, and only they, go in through the device's own vector instead and are waited for separately.
+;MEASURED 2026-09-14: through DoIO an index-synced read scatters like an unsynced one; through here it lands within 8 bits every time.
+rawdoio:
+    move.l a6,-(sp) ;exec, while a6 names the device for its own call
+    move.l io_Device(a1),a6
+    jsr DEV_BEGINIO(a6)
+    move.l (sp)+,a6
+    move.l a4,a1 ;a1 is scratch across a library call by the ABI
+    jsr _LVOWaitIO(a6)
     bsr sendbyte ;ioerr
     bra mainloop
 ;The stepping and the change-clearing, shared with floppystep.o rather than copied. Last, because the entry above has to stay at offset 0.

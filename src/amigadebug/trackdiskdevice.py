@@ -38,6 +38,8 @@ class TrackdiskDevice(object):
     TD_GETGEOMETRY = 22
     TD_EJECT = 23
     TD_LASTCOMM = 24
+    io_Device = 0x14
+    DEV_BEGINIO = -30
     IOTDB_INDEXSYNC = 1<<4
     IOTDB_WORDSYNC = 1<<5
     TDERR_NotSpecified = 20
@@ -102,19 +104,23 @@ class TrackdiskDevice(object):
         self.amiga.poke16(self.ioreqaddr + self.io_Command, self.TD_MOTOR)
         ioerr = self.execlib.DoIO(self.ioreqaddr)
         return ioerr
+    def beginio(self):
+        #DoIO writes IOF_QUICK over io_Flags before it enters the device -- "always set to IOF_QUICK", exec.library/DoIO -- so IOTDF_INDEXSYNC and IOTDF_WORDSYNC never arrive through it. The device's own vector takes the flags as given, and WaitIO collects the reply since IOF_QUICK is left clear.
+        #MEASURED 2026-09-14: through DoIO an index-synced read scatters like an unsynced one and io_Flags reads back 0; through here it lands within 8 bits every time and io_Flags still reads 0x10.
+        device = self.amiga.peek32(self.ioreqaddr + self.io_Device)
+        self.amiga.libcall(base=device, lvo=self.DEV_BEGINIO, a1=self.ioreqaddr)
+        return self.execlib.WaitIO(self.ioreqaddr)
     def rawread(self, addr, length, track, flags):
         self.amiga.poke32(self.ioreqaddr + self.io_Data, addr)
         self.amiga.poke32(self.ioreqaddr + self.io_Length, length)
         self.amiga.poke32(self.ioreqaddr + self.io_Offset, track)
         self.amiga.poke8(self.ioreqaddr + self.io_Flags, flags)
         self.amiga.poke16(self.ioreqaddr + self.io_Command, self.TD_RAWREAD)
-        ioerr = self.execlib.DoIO(self.ioreqaddr)
-        return ioerr
+        return self.beginio()
     def rawwrite(self, addr, length, track, flags):
         self.amiga.poke32(self.ioreqaddr + self.io_Data, addr)
         self.amiga.poke32(self.ioreqaddr + self.io_Length, length)
         self.amiga.poke32(self.ioreqaddr + self.io_Offset, track)
         self.amiga.poke8(self.ioreqaddr + self.io_Flags, flags)
         self.amiga.poke16(self.ioreqaddr + self.io_Command, self.TD_RAWWRITE)
-        ioerr = self.execlib.DoIO(self.ioreqaddr)
-        return ioerr
+        return self.beginio()
