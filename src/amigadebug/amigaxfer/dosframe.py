@@ -332,6 +332,11 @@ class DosFrame(wx.Frame):
         print("Closing file.")
         wx.CallAfter(self.UpdateStatus, "Close")
         success = self.doslib.Close(dosfh)
+        #Close() empties dos's buffers into the handler, which is not the handler having written them out, and a debugger entry stops the machine for good. writefile() flushes after its own Close() for the same reason.
+        wx.CallAfter(self.UpdateStatus, "Flush")
+        #Reported and not fatal: measured on 34.5, its floppy filesystem answers zero here while answering DOSTRUE to an inhibit, so failing a transfer on a zero would cry wolf on every 1.3 write.
+        if not self.dosutil.flush(f"{vol}:"):
+            print(f"{vol}: did not confirm the flush, so what was written may still be buffered.")
         print("Transfer end.")
         wx.CallAfter(self.UpdateStatus, "Done.")
         self.StopFromWorker()
