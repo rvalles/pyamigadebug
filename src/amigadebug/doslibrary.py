@@ -9,6 +9,7 @@ class DosLibrary(Library):
     LVODelay = -198
     LVOLock = -84
     LVOUnLock = -90
+    LVOIoErr = -132
     LVOExamine = -102
     LVOExNext = -108
     LVOInfo = -114
@@ -74,7 +75,31 @@ class DosLibrary(Library):
     ACTION_INHIBIT = 31
     ACTION_DISK_TYPE = 32
     ACTION_DISK_CHANGE = 33
+    #DosInfo's device list: RootNode at dl_Root, DosInfo at rn_Info, and the DeviceNode chain at di_DevInfo.
+    #dl_Root is a plain pointer and NOT a BPTR, unlike everything inside RootNode; read as one it lands on zeroed memory.
+    dl_Root = 34
+    rn_Info = 24
+    di_DevInfo = 4
+    #DosList. dol_Next and dol_Name are BPTRs; dol_Task and dol_Lock are not.
+    dol_Next = 0
+    dol_Type = 4
+    dol_Task = 8
+    dol_Lock = 12
+    #Offset 16 is a union, and dol_Type is what says which member is there: reading the wrong one prints memory as a string.
+    dol_Handler = 16 #BSTR, devices only
+    dol_AssignName = 16 #C string, the assign's target, on all three kinds of assign
+    dol_VolumeDate = 16 #DateStamp, volumes only
+    dol_Name = 40
+    DLT_DEVICE = 0
+    DLT_DIRECTORY = 1
+    DLT_VOLUME = 2
+    DLT_LATE = 3
+    DLT_NONBINDING = 4
+    DEVICETYPES = {0: "device", 1: "assign", 2: "volume", 3: "late", 4: "nonbinding"}
+    #What ExNext answers IoErr with once a directory is exhausted, as opposed to having failed part way.
+    ERROR_NO_MORE_ENTRIES = 232
     #FileInfoBlock, 260 bytes.
+    FIB_SIZEOF = 260
     fib_DiskKey = 0
     fib_DirEntryType = 4 #0 file 1+ dir.
     fib_FileName = 8
@@ -147,6 +172,8 @@ class DosLibrary(Library):
     def UnLock(self, lock):
         self.libcall(lvo=self.LVOUnLock, d1=lock)
         return
+    def IoErr(self):
+        return self.libcall(lvo=self.LVOIoErr, result="d0")
     def Examine(self, lock, FileInfoBlock):
         success = self.libcall(lvo=self.LVOExamine, d1=lock, d2=FileInfoBlock, result="d0")
         return success

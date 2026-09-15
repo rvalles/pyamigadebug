@@ -32,6 +32,8 @@ A command line tool covers the basic operations:
     python -m amigadebug hxcda identify
     python -m amigadebug floppy read disk.adf
     python -m amigadebug floppy write disk.adf
+    python -m amigadebug file ls
+    python -m amigadebug file ls RAM:
     python -m amigadebug file get RAM:foo ./foo
     python -m amigadebug file put ./foo RAM:
     python -m amigadebug gdbserver
@@ -39,6 +41,10 @@ A command line tool covers the basic operations:
 `peek`, `poke` and `reg` are there for one-offs and crude shell scripts: they
 print one value per line and nothing else, after the session has closed, so the
 value a script wants is the last line whatever the debugger said on the way in.
+
+`file ls` with a path lists a directory; with none it prints what DOS itself
+knows about, its devices, volumes and assigns, which is peeks only and so
+answers even where dos.library cannot be called at all.
 
 `nmi` and `traps` install the entry points the debugger is reached through, so
 getting one in place no longer needs a tool sitting on an Amiga-side disk.

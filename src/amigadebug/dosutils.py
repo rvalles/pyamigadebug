@@ -218,3 +218,90 @@ class DosUtils(object):
         if flag == self.doslib.DOSFALSE and success:
             self.flush(filesystem)
         return success
+    def bstr(self, bptr):
+        #A BCPL string: a length byte at bptr<<2, then that many characters, and no terminator.
+        if not bptr:
+            return ""
+        addr = bptr << 2
+        length = self.amiga.peek8(addr)
+        return self.amiga.readmem(addr + 1, length).decode("latin-1") if length else ""
+    def cstr(self, addr, limit=64):
+        if not addr:
+            return ""
+        return self.amiga.readmem(addr, limit).split(b"\0")[0].decode("latin-1")
+    def _handlername(self, port):
+        #dn_Task is the handler's MsgPort, and mp_SigTask is the Process behind it. A zero means the handler has never been started, which is what DeviceProc on that name would do.
+        if not port:
+            return ""
+        task = self.amiga.peek32(port + self.execlib.mp_SigTask)
+        return self.cstr(self.amiga.peek32(task + self.execlib.ln_Name)) if task else ""
+    def _dosdetail(self, node, kind):
+        #Whichever member of the union at offset 16 this node's type says is there: a handler or assign target as text, a volume's DateStamp as its three counts.
+        if kind == self.doslib.DLT_DEVICE:
+            return (self.bstr(self.amiga.peek32(node + self.doslib.dol_Handler)), None)
+        if kind in (self.doslib.DLT_DIRECTORY, self.doslib.DLT_LATE, self.doslib.DLT_NONBINDING):
+            return (self.cstr(self.amiga.peek32(node + self.doslib.dol_AssignName)), None)
+        if kind == self.doslib.DLT_VOLUME:
+            return ("", struct.unpack(">3l", self.amiga.readmem(node + self.doslib.dol_VolumeDate, 12)))
+        return ("", None)
+    def devicelist(self):
+        #Peeks only, on purpose: this is the one listing that answers on a machine whose interrupted code is not a Process and so cannot call dos.library at all.
+        amiga = self.amiga
+        root = amiga.peek32(self.doslib.base + self.doslib.dl_Root)
+        info = amiga.peek32(root + self.doslib.rn_Info) << 2
+        node = amiga.peek32(info + self.doslib.di_DevInfo) << 2
+        (entries, seen) = ([], set())
+        while node and node not in seen:
+            seen.add(node)
+            kind = amiga.peek32(node + self.doslib.dol_Type)
+            port = amiga.peek32(node + self.doslib.dol_Task)
+            (detail, date) = self._dosdetail(node, kind)
+            entries.append({
+                "node": node,
+                "type": kind,
+                "name": self.bstr(amiga.peek32(node + self.doslib.dol_Name)),
+                "task": port,
+                "process": self._handlername(port),
+                "lock": amiga.peek32(node + self.doslib.dol_Lock),
+                "detail": detail,
+                "date": date,
+            })
+            node = amiga.peek32(node + self.doslib.dol_Next) << 2
+        #A list that points back into itself is memory damage, which is exactly the state this gets pointed at, so say so rather than walking it forever.
+        return (entries, bool(node))
+    def _fibentry(self, fib):
+        #The whole block in one read rather than a peek per field, which is six round trips an entry otherwise.
+        block = self.snip.verifiedreadmem(fib, self.doslib.FIB_SIZEOF)
+        (kind,) = struct.unpack_from(">l", block, self.doslib.fib_DirEntryType)
+        (protection, size) = (struct.unpack_from(">L", block, self.doslib.fib_Protection)[0], struct.unpack_from(">L", block, self.doslib.fib_Size)[0])
+        (days, minute, tick) = struct.unpack_from(">3l", block, self.doslib.fib_Date)
+        name = block[self.doslib.fib_FileName:self.doslib.fib_Protection].split(b"\0")[0].decode("latin-1")
+        comment = block[self.doslib.fib_Comment:self.doslib.fib_Reserved].split(b"\0")[0].decode("latin-1")
+        return {"name": name, "type": kind, "protection": protection, "size": size, "days": days, "minute": minute, "tick": tick, "comment": comment}
+    def listdir(self, path):
+        #Examine fills the block for the lock itself, ExNext walks what is under it; there is no packet that answers a whole listing.
+        #Answers the locked object and its entries, so a lock on a plain file comes back as itself with nothing under it.
+        fib = self.execlib.AllocMem(self.doslib.FIB_SIZEOF, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)
+        if not fib:
+            raise BufferError(f"could not allocate {self.doslib.FIB_SIZEOF} bytes for a FileInfoBlock.")
+        try:
+            lock = self.doslib.Lock(self.snip.getaddrstr(path), self.doslib.ACCESS_READ)
+            if not lock:
+                raise FileNotFoundError(f"could not lock {path}.")
+            try:
+                if not self.doslib.Examine(lock, fib):
+                    raise IOError(f"Examine() failed on {path}.")
+                itself = self._fibentry(fib)
+                if itself["type"] <= 0:
+                    return (itself, [])
+                entries = []
+                while self.doslib.ExNext(lock, fib):
+                    entries.append(self._fibentry(fib))
+                #Running out is the only benign way to end, so anything else means the listing is short and printing it whole would be a lie.
+                if (err := self.doslib.IoErr()) != self.doslib.ERROR_NO_MORE_ENTRIES:
+                    raise IOError(f"ExNext() stopped after {len(entries)} entries with IoErr {err}.")
+                return (itself, entries)
+            finally:
+                self.doslib.UnLock(lock)
+        finally:
+            self.execlib.FreeMem(fib, self.doslib.FIB_SIZEOF)

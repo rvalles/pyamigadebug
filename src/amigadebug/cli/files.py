@@ -1,3 +1,4 @@
+import datetime
 import os
 from ..doslibrary import DosLibrary
 from ..dosutils import DosUtils
@@ -12,13 +13,17 @@ def register(subparsers):
     put = sub.add_parser("put", help="Upload one or more local files to the Amiga.")
     put.add_argument("paths", nargs="+", help="One or more local files, followed by the Amiga-side destination (e.g. RAM: or RAM:blah/foo). With multiple sources the destination must be a volume or directory, ending in ':' or '/', imitating cp.")
     put.set_defaults(run=runput)
+    ls = sub.add_parser("ls", help="List a directory, or with no path what DOS itself knows about: its devices, volumes and assigns.")
+    ls.add_argument("path", nargs="?", help="Amiga-side path, e.g. RAM: or DH0:s. Without it the device list is printed instead, which needs no dos.library call and so answers even when the interrupted code is not a Process.")
+    ls.set_defaults(run=runls)
     flush = sub.add_parser("flush", help="Make a filesystem write out everything it still has buffered, and wait until it says it has.")
     flush.add_argument("volume", nargs="?", default="SYS:", help="Amiga-side volume or device, e.g. SYS: or DF0:. Defaults to SYS:.")
     flush.set_defaults(run=runflush)
     return parser
-def _opendos(session):
+def _opendos(session, needprocess=True):
     #dos.library works through the current process: Open() reaches for pr_MsgPort and friends, so calling it with a plain task, or with none at all, takes an address error and gurus the machine. The GUI greys its DOS tool out on the same test.
-    if not session.execlib.is_process():
+    #Opening the library is an exec call and reading its lists is peeks, so a caller doing only those can say it needs no Process.
+    if needprocess and not session.execlib.is_process():
         raise SystemExit("the interrupted code is not a Process, so dos.library cannot be called; break in from running program code rather than exec's idle loop")
     dosname = session.snip.getaddrstr("dos.library")
     dosbase = session.execlib.OldOpenLibrary(dosname)
@@ -81,4 +86,56 @@ def runput(args):
     finally:
         session.close()
     print("Done. Amiga left halted, not resumed.")
+    return 0
+AMIGA_EPOCH = datetime.datetime(1978, 1, 1)
+def _protection(bits):
+    #The familiar hsparwed. The low four are active low, so a clear bit is a permission granted, while the high four are plain flags.
+    return "".join(letter if bits & (1 << (7 - index)) else "-" for (index, letter) in enumerate("hspa")) + "".join("-" if bits & (1 << (3 - index)) else letter for (index, letter) in enumerate("rwed"))
+def _stamp(days, minute, tick):
+    #A DateStamp counts days from 1978, then minutes into the day, then fiftieths of a second into the minute.
+    try:
+        return (AMIGA_EPOCH + datetime.timedelta(days=days, minutes=minute, seconds=tick / 50)).strftime("%Y-%m-%d %H:%M:%S")
+    except (OverflowError, ValueError):
+        #Real disks carry dates no calendar will hold, and the counts as stored are more use than a stack trace.
+        return f"{days}d {minute}m {tick}t"
+def _printentries(entries):
+    print(f"{'protection':<10}  {'size':>9}  {'date':<19}  name")
+    for entry in entries:
+        size = "<dir>" if entry["type"] > 0 else str(entry["size"])
+        comment = f"  ;{entry['comment']}" if entry["comment"] else ""
+        print(f"{_protection(entry['protection']):<10}  {size:>9}  {_stamp(entry['days'], entry['minute'], entry['tick']):<19}  {entry['name']}{comment}")
+    return
+def _printdevices(entries):
+    #One column for the union at offset 16, since what it holds depends on the type beside it.
+    print(f"{'name':<12}  {'type':<10}  {'node':>8}  {'dol_Task':>8}  {'process':<10}  handler, assign target or volume date")
+    for entry in entries:
+        kind = DosLibrary.DEVICETYPES.get(entry["type"], str(entry["type"]))
+        detail = entry["detail"] if entry["date"] is None else _stamp(*entry["date"])
+        print(f"{entry['name']:<12}  {kind:<10}  {entry['node']:8x}  {entry['task']:8x}  {entry['process']:<10}  {detail}")
+    return
+def runls(args):
+    session = opensession(args)
+    try:
+        #A path is a dos.library call and needs a Process; the device list is peeks, and answers without one.
+        (dosutil, dosbase) = _opendos(session, needprocess=args.path is not None)
+        try:
+            try:
+                listing = dosutil.devicelist() if args.path is None else dosutil.listdir(args.path)
+            except (BufferError, FileNotFoundError, IOError) as error:
+                raise SystemExit(error) from None
+        finally:
+            session.execlib.CloseLibrary(dosbase)
+    finally:
+        session.close()
+    if args.path is None:
+        (entries, looped) = listing
+        _printdevices(entries)
+        if looped:
+            print("The device list points back into itself, so it is damaged and this is only what was reachable.")
+    else:
+        (itself, entries) = listing
+        #A lock on a plain file has nothing under it, so the file itself is the listing.
+        entries = entries if itself["type"] > 0 else [itself]
+        _printentries(entries)
+    print(f"{len(entries)} entries. Amiga left halted, not resumed.")
     return 0
