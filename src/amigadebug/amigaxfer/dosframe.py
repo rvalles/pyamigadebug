@@ -502,6 +502,9 @@ class DosFrame(wx.Frame):
         self.execlib = execlib
         self.snip = snip
         self.wantclose = False
+        #CleanUp can run before DosSetupWorker gets anywhere, and app.py reuses the frame, so everything it gives back has to be current and not the last invocation's.
+        self.dosbase = None
+        self.bufaddr = None
         self.timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.onTimer, self.timer)
         self.Enablement(False)
@@ -510,42 +513,50 @@ class DosFrame(wx.Frame):
         threading.Thread(target=self.DosSetupWorker).start()
         return
     def DosSetupWorker(self):
-        wx.CallAfter(self.UpdateStatus, "DOSOpen")
-        dosname = self.snip.getaddrstr("dos.library")
-        self.dosbase = self.execlib.OldOpenLibrary(dosname)
-        if not self.dosbase:
-            print("dos.library not available, bailing out.")
-            wx.CallAfter(self.UpdateStatus, "NoDOS?!")
-            wx.CallAfter(self.DosSetupFail)
-            return
-        wx.CallAfter(self.UpdateStatus, "Buffer")
-        avail = self.execlib.AvailMem(self.execlib.MEMF_PUBLIC)
-        largest = self.execlib.AvailMem(self.execlib.MEMF_LARGEST | self.execlib.MEMF_PUBLIC)
-        print(f"MEMF_PUBLIC avail: {hex(avail)}, largest: {hex(largest)}")
-        if avail > 1024 * 1024 * 2 and largest >= 256 * 1024:
-            self.bufsize = 256 * 1024
-        elif avail > 1024 * 1024 and largest >= 128 * 1024:
-            self.bufsize = 128 * 1024
-        elif avail > 512 * 1024 and largest >= 64 * 1024:
-            self.bufsize = 64 * 1024
-        elif avail > 256 * 1024 and largest >= 16 * 1024:
-            self.bufsize = 16 * 1024
-        elif largest > 4096:
-            self.bufsize = 4096
-        else:
-            print("RAM is too low, bailing out.")
-            self.execlib.CloseLibrary(self.dosbase)
-            wx.CallAfter(self.DosSetupFail)
-            return
-        print(f"Allocating bufsize {hex(self.bufsize)}")
-        self.bufaddr = self.execlib.AllocMem(self.bufsize, self.execlib.MEMF_PUBLIC)
-        print(f"Allocated buffer @ {hex(self.bufaddr)}")
-        self.doslib = DosLibrary(debugger=self.amiga, base=self.dosbase, execlib=self.execlib)
-        self.dosutil = DosUtils(debugger=self.amiga, execlib=self.execlib, doslib=self.doslib, snippets=self.snip)
-        wx.CallAfter(self.DosSetupDone)
-        return
-    def DosSetupFail(self):
-        wx.CallAfter(self.endcallback)
+        try:
+            wx.CallAfter(self.UpdateStatus, "DOSOpen")
+            dosname = self.snip.getaddrstr("dos.library")
+            self.dosbase = self.execlib.OldOpenLibrary(dosname)
+            if not self.dosbase:
+                print("dos.library not available, bailing out.")
+                wx.CallAfter(self.UpdateStatus, "NoDOS?!")
+                wx.CallAfter(self.CleanUp)
+                return
+            wx.CallAfter(self.UpdateStatus, "Buffer")
+            avail = self.execlib.AvailMem(self.execlib.MEMF_PUBLIC)
+            largest = self.execlib.AvailMem(self.execlib.MEMF_LARGEST | self.execlib.MEMF_PUBLIC)
+            print(f"MEMF_PUBLIC avail: {hex(avail)}, largest: {hex(largest)}")
+            if avail > 1024 * 1024 * 2 and largest >= 256 * 1024:
+                self.bufsize = 256 * 1024
+            elif avail > 1024 * 1024 and largest >= 128 * 1024:
+                self.bufsize = 128 * 1024
+            elif avail > 512 * 1024 and largest >= 64 * 1024:
+                self.bufsize = 64 * 1024
+            elif avail > 256 * 1024 and largest >= 16 * 1024:
+                self.bufsize = 16 * 1024
+            elif largest > 4096:
+                self.bufsize = 4096
+            else:
+                print("RAM is too low, bailing out.")
+                wx.CallAfter(self.UpdateStatus, "NoBuffer")
+                wx.CallAfter(self.CleanUp)
+                return
+            print(f"Allocating bufsize {hex(self.bufsize)}")
+            self.bufaddr = self.execlib.AllocMem(self.bufsize, self.execlib.MEMF_PUBLIC)
+            if not self.bufaddr:
+                print("Couldn't allocate the transfer buffer. Aborting.")
+                wx.CallAfter(self.UpdateStatus, "NoBuffer")
+                wx.CallAfter(self.CleanUp)
+                return
+            print(f"Allocated buffer @ {hex(self.bufaddr)}")
+            self.doslib = DosLibrary(debugger=self.amiga, base=self.dosbase, execlib=self.execlib)
+            self.dosutil = DosUtils(debugger=self.amiga, execlib=self.execlib, doslib=self.doslib, snippets=self.snip)
+            wx.CallAfter(self.DosSetupDone)
+        except BaseException as error:
+            #Without this the thread dies silently, and since the endcallback is what hands control back, the frame stays disabled at its last status and the tool menu never returns. CleanUpWorker gives back only what was reached.
+            print(f"Setup failed: {type(error).__name__}: {error}")
+            wx.CallAfter(self.UpdateStatus, "SetupFail")
+            wx.CallAfter(self.CleanUp)
         return
     def DosSetupDone(self):
         wx.CallAfter(self.UpdateStatus, "Ready.")
@@ -559,8 +570,18 @@ class DosFrame(wx.Frame):
         return
     def CleanUpWorker(self):
         print("CleanUp start.")
-        self.execlib.FreeMem(self.bufaddr, self.bufsize)
-        self.execlib.CloseLibrary(self.dosbase)
-        print("CleanUp done.")
-        wx.CallAfter(self.endcallback)
+        try:
+            #Forgotten as it is given back, so a second CleanUp gives nothing back twice.
+            if self.bufaddr:
+                self.execlib.FreeMem(self.bufaddr, self.bufsize)
+                self.bufaddr = None
+            if self.dosbase:
+                self.execlib.CloseLibrary(self.dosbase)
+                self.dosbase = None
+            print("CleanUp done.")
+        except BaseException as error:
+            print(f"CleanUp failed: {type(error).__name__}: {error}")
+        finally:
+            #Always, even when the machine could not be told: CleanUp has already disabled the frame, so a thread that dies here leaves the window stuck and app.py without its menu.
+            wx.CallAfter(self.endcallback)
         return
