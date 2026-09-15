@@ -31,6 +31,8 @@ class FloppyXferIO(object):
     FX_RAWWRITE = 0x34
     FX_MOTOROFF = 0x40
     FX_DOSPACKET = 0x50
+    #What the snippet answers for a zero dosbase, "NDOS" as a longword. Checked rather than returned, because it is TRUE and every caller tests the result for truth.
+    FXDOS_NOBASE = 0x4e444f53
     TDERR_NotSpecified = 20
     TDERR_NoSecHdr = 21
     TDERR_BadSecPreamble = 22
@@ -222,6 +224,8 @@ class FloppyXferIO(object):
         self.sendlong(arg & 0xffffffff)
         res1 = struct.unpack(">I", self.amiga._read(4, "dospacket result", self.IOTIMEOUT, "floppyxfer"))[0]
         self.sync()
+        if res1 == self.FXDOS_NOBASE:
+            raise ValueError(f"dospacket was handed a zero dosbase and answered NDOS ({res1:#x}); the snippet declined rather than jumping through it.")
         return res1
     def allocbuf(self, size, flags):
         #The flags are the caller's because a raw read is DMAd straight into this and needs chip, where a decoded track does not. Answers the address, or zero.

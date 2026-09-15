@@ -77,6 +77,9 @@ FXOPEN_NOPORT equ 1
 FXOPEN_NOSIGNAL equ 2
 FXOPEN_NOIOREQ equ 3
 FXOPEN_DEVERR equ $10000
+;What FX_DOSPACKET answers when it is handed a zero dosbase: "NDOS" as a longword, chosen to be obvious in a
+;log rather than to be a plausible dp_Res1.
+FXDOS_NOBASE equ $4e444f53
 io_Device equ $14
 io_Command equ $1c
 io_Flags equ $1e
@@ -392,6 +395,13 @@ cmddospacket:
     moveq #0,d7
     moveq #0,d3
     moveq #0,d2
+;Without this a zero dosbase makes the DeviceProc below jsr -174(0), which on a 68000 is $FFFF52, inside the
+;kickstart ROM -- MEASURED in fs-uae: the machine lands in the ROM's alert renderer and needs a reset.
+    tst.l d4
+    bne.b .havedos
+    move.l #FXDOS_NOBASE,d7
+    bra .done
+.havedos
     moveq #mp_sizeof,d0
     move.l #MEMF_CLEAR|MEMF_PUBLIC,d1
     jsr _LVOAllocMem(a6)
