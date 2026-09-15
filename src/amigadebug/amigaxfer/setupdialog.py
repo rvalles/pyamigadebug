@@ -20,6 +20,8 @@ class SetupDialog(wx.Frame):
     def __init__(self, endcallback, version):
         self.endcallback = endcallback
         self.version = version
+        #ConnectFailed reads it, and a failure handler that raises is worse than the failure.
+        self.ser = None
         self.syncabort = threading.Event()
         super().__init__(None, id=wx.ID_ANY, title=f"amigaXfer {version} Setup", pos=wx.DefaultPosition, size=wx.Size(512, 225), style=wx.DEFAULT_FRAME_STYLE | wx.TAB_TRAVERSAL)
         self.SetSizeHints(wx.DefaultSize, wx.DefaultSize)
@@ -105,8 +107,21 @@ class SetupDialog(wx.Frame):
         app = wx.GetApp()
         app.ShowAboutDialog()
         return
-    def DebuggerConnectFail(self):
-        wx.MessageBox("Serial port could not be opened.\n\nWrong serial port or incompatible baudrate\n\nNote the standard PC serial port is limited to 115200. For higher speeds, use USB-serial adapters.", "ERROR", wx.OK|wx.ICON_ERROR)
+    def ConnectFailed(self, text):
+        #The port is the workers' from the moment it opens, so a failure has to give it back: Enablement(True) offers a retry, and an exclusive open would refuse one.
+        print(f"\nCONNECT FAILED: {text}")
+        if self.ser is not None:
+            try:
+                self.ser.close()
+            except BaseException:
+                pass
+            self.ser = None
+        wx.CallAfter(self.DebuggerConnectFail, f"Could not reach the debugger.\n\n{text}")
+        return
+    def DebuggerConnectFail(self, text=None):
+        if text is None:
+            text = "Serial port could not be opened.\n\nWrong serial port or incompatible baudrate\n\nNote the standard PC serial port is limited to 115200. For higher speeds, use USB-serial adapters."
+        wx.MessageBox(text, "ERROR", wx.OK|wx.ICON_ERROR)
         self.Enablement(True)
         return
     def Enablement(self, enable):
@@ -182,6 +197,12 @@ class SetupDialog(wx.Frame):
             threading.Thread(target=self.DebuggerConnectWorker, args=(baudrate, debugger, paranoid, debug, resetfirst, crashstrap)).start()
         return
     def DebuggerConnectWorker(self, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
+        try:
+            self._connect(baudrate, debugger, paranoid, debug, resetfirst, crashstrap)
+        except BaseException as error:
+            self.ConnectFailed(f"{type(error).__name__}: {error}")
+        return
+    def _connect(self, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
         if resetfirst:
             print('Syncing with debugger.')
         else:
@@ -235,6 +256,12 @@ class SetupDialog(wx.Frame):
         wx.CallAfter(self.endcallback, self.ser, self.debugger, self.execlib, self.snip, resetfirst, crashstrap)
         return
     def ResetFirstWorker(self, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
+        try:
+            self._resetfirst(baudrate, debugger, paranoid, debug, resetfirst, crashstrap)
+        except BaseException as error:
+            self.ConnectFailed(f"{type(error).__name__}: {error}")
+        return
+    def _resetfirst(self, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
         ser = self.ser
         if crashstrap:
             print("Waiting for Amiga to enter unrecoverable alert routine (the blink + reboot + guru sort).")
@@ -278,7 +305,7 @@ class SetupDialog(wx.Frame):
         #Every libcall below goes through the debugger the ExecLibrary was built on, and that one's entry context died with the reboot.
         execlib = ExecLibrary(amiga)
         if execlib.base != oldbase:
-            print(f"ExecBase moved from {oldbase:#x} to {execlib.base:#x}: the reboot rebuilt exec, so this entry is not our CoolCapture.")
+            self.ConnectFailed(f"ExecBase moved from {oldbase:#x} to {execlib.base:#x}: the reboot rebuilt exec, so this entry is not our CoolCapture.")
             return
         executil = ExecUtils(debugger=amiga, execlib=execlib)
         try:
@@ -297,8 +324,7 @@ class SetupDialog(wx.Frame):
                 print("Patching table of residents to replace strap with the prepared resident module.")
                 executil.replaceresident("strap", debugromtag)
         except LookupError as error:
-            #Caught rather than let escape: an exception ends this worker thread and the dialog never gets its callback.
-            print(f"{error} Amiga left halted.")
+            self.ConnectFailed(f"{error} Amiga left halted.")
             return
         print("Releasing Amiga.")
         if execlib.version < 36:
