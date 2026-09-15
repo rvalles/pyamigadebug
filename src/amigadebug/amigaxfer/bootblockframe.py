@@ -12,6 +12,9 @@ class BootblockFrame(wx.Frame):
         self.amiga = None
         self.execlib = None
         self.snip = None
+        #CleanUp can run before BootblockSetupWorker gets anywhere, so everything it gives back has to exist first.
+        self._ioreq = []
+        self.trackbuffer = None
         self.wantclose = False
         self.busy = False
         self.installcolor = None
@@ -296,15 +299,26 @@ class BootblockFrame(wx.Frame):
         threading.Thread(target=self.BootblockSetupWorker).start()
         return
     def BootblockSetupWorker(self):
-        wx.CallAfter(self.UpdateStatus, "Buffer")
-        self.trackbuffer = self._getbuffer(self.tracksize)
-        self.drives = self._initdrives(self.drives)
-        if self.drives == 0:
-            print("Couldn't open DF0. Aborting.")
-            wx.CallAfter(self.UpdateStatus, "NoDrives")
+        try:
+            wx.CallAfter(self.UpdateStatus, "Buffer")
+            self.trackbuffer = self._getbuffer(self.tracksize)
+            if not self.trackbuffer:
+                print("Couldn't allocate the track buffer. Aborting.")
+                wx.CallAfter(self.UpdateStatus, "NoBuffer")
+                wx.CallAfter(self.CleanUp)
+                return
+            self.drives = self._initdrives(self.drives)
+            if self.drives == 0:
+                print("Couldn't open DF0. Aborting.")
+                wx.CallAfter(self.UpdateStatus, "NoDrives")
+                wx.CallAfter(self.CleanUp)
+                return
+            wx.CallAfter(self.BootblockSetupDone)
+        except BaseException as error:
+            #Without this the thread dies silently, and onCloseSetup vetoes every close, so the frame cannot even be dismissed. CleanUpWorker gives back only what was reached.
+            print(f"Setup failed: {type(error).__name__}: {error}")
+            wx.CallAfter(self.UpdateStatus, "SetupFail")
             wx.CallAfter(self.CleanUp)
-            return
-        wx.CallAfter(self.BootblockSetupDone)
         return
     def BootblockSetupDone(self):
         wx.CallAfter(self.UpdateDescription)
@@ -318,7 +332,8 @@ class BootblockFrame(wx.Frame):
             bufaddr = self.execlib.AllocMem(size, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)
         else:
             bufaddr = self.execlib.AllocMem(size, self.execlib.MEMF_CHIP | self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)
-        print(f'Allocated {hex(size)} bytes buffer @ {hex(bufaddr)}')
+        if bufaddr:
+            print(f'Allocated {hex(size)} bytes buffer @ {hex(bufaddr)}')
         return bufaddr
     def getioreq(self, unit):
         (ioreq, msgport) = self._ioreq[unit]
@@ -327,12 +342,12 @@ class BootblockFrame(wx.Frame):
         msgport = self.execlib.createmsgport()
         if not msgport:
             print('Failed to obtain msgport.')
-            raise BufferError()
+            return (None, None)
         ioaddr = self.execlib.createiorequest(msgport)
         if not ioaddr:
             print('Failed to obtain ioreq.')
-            raise BufferError()
-        devname = self.snip.getaddrstr("trackdisk.device")
+            self.execlib.deletemsgport(msgport)
+            return (None, None)
         err = self.execlib.OpenDevice(devname, unit, ioaddr, 0)
         if err:
             self.execlib.deleteiorequest(ioaddr)
@@ -372,7 +387,8 @@ class BootblockFrame(wx.Frame):
             self.execlib.CloseDevice(ioaddr)
             self.execlib.deleteiorequest(ioaddr)
             self.execlib.deletemsgport(msgport)
-        self.execlib.FreeMem(self.trackbuffer, self.tracksize)
+        if self.trackbuffer:
+            self.execlib.FreeMem(self.trackbuffer, self.tracksize)
         print("CleanUp done.")
         wx.CallAfter(self.endcallback)
         return
