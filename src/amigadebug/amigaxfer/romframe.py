@@ -273,9 +273,15 @@ class RomFrame(wx.Frame):
         threading.Thread(target=self.RomSetupWorker).start()
         return
     def RomSetupWorker(self):
-        romutil = RomUtils(debugger=self.amiga, execlib=self.execlib)
-        self.romutil = romutil
-        wx.CallAfter(self.RomSetupDone)
+        try:
+            #RomUtils probes the ROM over the wire, so this can fail like any other call.
+            self.romutil = RomUtils(debugger=self.amiga, execlib=self.execlib)
+            wx.CallAfter(self.RomSetupDone)
+        except BaseException as error:
+            #Without this the thread dies silently, and since the endcallback is what hands control back, the frame stays disabled at its last status and the tool menu never returns.
+            print(f"Setup failed: {type(error).__name__}: {error}")
+            wx.CallAfter(self.UpdateStatus, "SetupFail")
+            wx.CallAfter(self.CleanUp)
         return
     def RomSetupDone(self):
         self.m_version.ChangeValue(f"{self.romutil.getversion()}")
