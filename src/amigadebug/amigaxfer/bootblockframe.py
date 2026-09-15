@@ -295,6 +295,9 @@ class BootblockFrame(wx.Frame):
         self.execlib = execlib
         self.snip = snip
         self.wantclose = False
+        #Reset per invocation and not only in __init__: app.py reuses the frame, so a setup that dies early would otherwise give back the last invocation's buffer and iorequests a second time.
+        self._ioreq = []
+        self.trackbuffer = None
         self.Enablement(False)
         threading.Thread(target=self.BootblockSetupWorker).start()
         return
