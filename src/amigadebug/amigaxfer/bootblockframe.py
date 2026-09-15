@@ -88,6 +88,8 @@ class BootblockFrame(wx.Frame):
         if self.busy:
             self.wantclose = True
             return
+        #Set before the teardown, as onExitPressed does: the close is vetoed, so without it a second close request runs CleanUp again.
+        self.wantclose = True
         self.UpdateStatus("UserClose")
         self.CleanUp()
         return

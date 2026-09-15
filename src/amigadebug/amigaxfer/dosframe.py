@@ -96,6 +96,8 @@ class DosFrame(wx.Frame):
             self.wantclose = True
             self.Abort()
             return
+        #Set before the teardown, as onExitPressed does: the close is vetoed, so without it a second close request runs CleanUp again.
+        self.wantclose = True
         self.UpdateStatus("UserClose")
         self.CleanUp()
         return
