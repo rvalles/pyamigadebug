@@ -108,6 +108,9 @@ class SetupDialog(wx.Frame):
         app.ShowAboutDialog()
         return
     def ConnectFailed(self, text):
+        #Cancel reaches the workers as a failed sync, since that wait is deliberately unbounded and the button is its only bound. The app is on its way out, so it wants no error box.
+        if self.syncabort.is_set():
+            return
         #The port is the workers' from the moment it opens, so a failure has to give it back: Enablement(True) offers a retry, and an exclusive open would refuse one.
         print(f"\nCONNECT FAILED: {text}")
         if self.ser is not None:
