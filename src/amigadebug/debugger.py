@@ -423,6 +423,22 @@ class AmigaDebugger(object):
         for (reg, value) in regs:
             self.setreg(reg, value)
         return
+    def setcontextreg(self, reg, value):
+        #setreg() alone does not stick: every call return and close() put the snapshot back over the frame.
+        #A call places its arguments with setreg() precisely so the snapshot does not follow them, which is why wanting it to is a separate ask.
+        self.setreg(reg, value)
+        if self.context is None:
+            return
+        reg = reg.lower()
+        if reg in ("a7", "sp", "usp"):
+            self.context["usp"] = value & 0xFFFFFFFF
+        elif reg == "pc":
+            self.context["pc"] = value & 0xFFFFFFFF
+        elif reg == "sr":
+            self.context["sr"] = value & 0xFFFF
+        else:
+            self.context["d" if reg[0] == "d" else "a"][int(reg[1:])] = value & 0xFFFFFFFF
+        return
     def dumpregs(self):
         regs = self.getregs(["pc", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "sp","d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7"])
         print(regs)
