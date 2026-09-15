@@ -30,6 +30,7 @@ class FloppyXferIO(object):
     FX_RAWREAD = 0x33
     FX_RAWWRITE = 0x34
     FX_MOTOROFF = 0x40
+    FX_DOSPACKET = 0x50
     TDERR_NotSpecified = 20
     TDERR_NoSecHdr = 21
     TDERR_BadSecPreamble = 22
@@ -210,6 +211,18 @@ class FloppyXferIO(object):
     def setunit(self, unit):
         self._setlong(self.FX_SETUNIT, unit)
         return
+    def dospacket(self, dosbase, name, action, arg):
+        #DeviceProc, the reply port and the packet all happen inside the snippet, so this is one round trip where the host needed twenty-one library calls to hand-build the same packet over the 9600 command channel.
+        #dosbase and the name are the host's because opening a library and placing a string both want the wire before the snippet takes it. Answers dp_Res1, zero if anything failed.
+        self.serial.write(struct.pack(">B", self.FX_DOSPACKET))
+        self.serial.flush()
+        self.sendlong(dosbase)
+        self.sendlong(name)
+        self.sendlong(action)
+        self.sendlong(arg & 0xffffffff)
+        res1 = struct.unpack(">I", self.amiga._read(4, "dospacket result", self.IOTIMEOUT, "floppyxfer"))[0]
+        self.sync()
+        return res1
     def allocbuf(self, size, flags):
         #The flags are the caller's because a raw read is DMAd straight into this and needs chip, where a decoded track does not. Answers the address, or zero.
         self.serial.write(struct.pack(">B", self.FX_ALLOCBUF))
