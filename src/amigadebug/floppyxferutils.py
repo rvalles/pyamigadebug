@@ -1,5 +1,4 @@
 from .doslibrary import DosLibrary
-from .dosutils import DosUtils
 from .floppyxferio import FloppyXferIO
 from .floppyutils import IBMIMAGEBYTES, IBMSECTORSIZE, IBMSECTORSPERTRACK, IBMTRACKBYTES, RAWTRACKBYTES, ibmidoffset, ibmsectormap, ibmtrack
 from .trackdiskdevice import TrackdiskDevice
@@ -13,14 +12,16 @@ class FloppyXferUtils(object):
         #The snippet is told tracksize below and uses it for both the DMA and the copy. Larger is the point of the argument: raw work needs more than a decoded track.
         if self.buffersize < self.tracksize:
             raise ValueError(f"buffersize {self.buffersize} is below one track ({self.tracksize}); the snippet would overrun it.")
-        #Inhibiting needs dos.library and so has to happen before the snippet, which owns the wire from the moment it runs.
-        self.dosbase = self._inhibit()
+        #Opening dos.library and placing the device name are host work and have to precede the snippet, which owns the wire from the moment it runs. The packets themselves do not, and that is where the time went.
+        (self.dosbase, self.dosname) = self._opendos()
         #Nothing past here has an owner until __init__ returns, and _unwind gives back only what was reached.
         self.fxio = None
         self.opened = False
+        self.inhibited = False
         self.trackbuffer = None
         try:
             self.fxio = FloppyXferIO(snip) #from here, floppyxfer is running exclusively.
+            self.inhibited = self._inhibit(self.doslib.DOSTRUE) if self.dosbase else False
             self.fxio.setunit(unit)
             if (err := self.fxio.opendev()):
                 raise OSError(self.fxio.openerror(err, unit))
@@ -40,29 +41,37 @@ class FloppyXferUtils(object):
             self.fxio.freebuf(self.buffersize)
         if self.opened:
             self.fxio.closedev()
+        if self.inhibited:
+            self._release()
         if self.fxio is not None:
             self.fxio.exit()
             self.snip.amiga.sync()
         if self.dosbase:
-            self.dosutil.inhibit(f"DF{self.unit}:", self.doslib.DOSFALSE)
             self.snip.execlib.CloseLibrary(self.dosbase)
         return
-    def _inhibit(self):
-        #Raw track writes bypass DOS, which otherwise keeps stale cached blocks and asks to validate a disk it never saw change.
+    def _opendos(self):
+        #Both halves want the wire before floppyxfer takes it: a library to open, and a string to place where the snippet can reach it.
         if not self.snip.execlib.is_process():
             print("DOSInhibit skipped, as current task is not a process.")
-            return None
+            return (None, 0)
         dosbase = self.snip.execlib.OldOpenLibrary(self.snip.getaddrstr("dos.library"))
         if not dosbase:
             print("DOSInhibit skipped, as dos.library could not be opened.")
-            return None
+            return (None, 0)
         self.doslib = DosLibrary(debugger=self.snip.amiga, base=dosbase, execlib=self.snip.execlib)
-        self.dosutil = DosUtils(debugger=self.snip.amiga, execlib=self.snip.execlib, doslib=self.doslib, snippets=self.snip)
-        if not self.dosutil.inhibit(f"DF{self.unit}:", self.doslib.DOSTRUE):
+        return (dosbase, self.snip.getaddrstr(f"DF{self.unit}:"))
+    def _inhibit(self, flag):
+        #Raw track writes bypass DOS, which otherwise keeps stale cached blocks and asks to validate a disk it never saw change.
+        #Through the snippet rather than as host library calls: MEASURED at 40s per inhibit on 1.3, where the pre-v36 arm hand-builds the packet over twenty-one calls on the 9600 command channel.
+        if not self.fxio.dospacket(self.dosbase, self.dosname, self.doslib.ACTION_INHIBIT, flag):
             print(f"DOSInhibit of DF{self.unit}: failed.")
-            self.snip.execlib.CloseLibrary(dosbase)
-            return None
-        return dosbase
+            return False
+        return True
+    def _release(self):
+        #The flush belongs AFTER the release, because releasing is what lets the handler finish, and this is where that lands rather than in whatever stops the machine next.
+        self._inhibit(self.doslib.DOSFALSE)
+        self.fxio.dospacket(self.dosbase, self.dosname, self.doslib.ACTION_FLUSH, 0)
+        return
     def _bufferflags(self):
         #Only trackdisk's own decoded reads land here, so chip is needed only where every buffer must be -- unless the raw commands DMA it, which is chip on every exec.
         if self.raw:
@@ -73,10 +82,11 @@ class FloppyXferUtils(object):
     def close(self):
         self.fxio.freebuf(self.buffersize)
         self.fxio.closedev()
+        if self.inhibited:
+            self._release()
         self.fxio.exit()
         self.snip.amiga.sync()
         if self.dosbase:
-            self.dosutil.inhibit(f"DF{self.unit}:", self.doslib.DOSFALSE)
             self.snip.execlib.CloseLibrary(self.dosbase)
         return
     def readfloppy(self):
