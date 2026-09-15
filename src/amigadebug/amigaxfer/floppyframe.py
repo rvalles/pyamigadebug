@@ -3,7 +3,6 @@ import os
 import time
 import threading
 from ..doslibrary import DosLibrary
-from ..dosutils import DosUtils
 from ..floppyxferio import FloppyXferIO
 from ..debugger import DebuggerLinkError
 class FloppyFrame(wx.Frame):
@@ -233,6 +232,7 @@ class FloppyFrame(wx.Frame):
         self.trackbuffer = None
         self._ioreq = []
         self.dosbase = None
+        self.dosnames = []
         #Counted apart from self.drives, which a drive that inhibits but will not open trims further.
         self.inhibited = 0
         self.timer = wx.Timer(self)
@@ -242,53 +242,63 @@ class FloppyFrame(wx.Frame):
         threading.Thread(target=self.XferSetupWorker).start()
         return
     def XferSetupWorker(self):
-        wx.CallAfter(self.UpdateProgressValue, 0)
-        #Inhibiting needs dos.library and so has to happen before the snippet, which owns the wire from the moment it runs. A drive that is not there fails its inhibit and trims the count, which is how this loop already found the end.
-        wx.CallAfter(self.UpdateStatus, "DOSInhibit")
-        if self.execlib.is_process():
-            dosname = self.snip.getaddrstr("dos.library")
-            self.dosbase = self.execlib.OldOpenLibrary(dosname)
-        else:
-            print("DOSInhibit skipped, as current task is not a process.")
-            self.dosbase = None
-        if self.dosbase:
-            self.doslib = DosLibrary(debugger=self.amiga, base=self.dosbase, execlib=self.execlib)
-            self.dosutil = DosUtils(debugger=self.amiga, execlib=self.execlib, doslib=self.doslib, snippets=self.snip)
-            for drive in range(0, self.drives):
-                if not self.dosutil.inhibit(f"DF{drive}:", self.doslib.DOSTRUE):
-                    self.drives = drive
+        try:
+            wx.CallAfter(self.UpdateProgressValue, 0)
+            #Opening dos.library and placing the drive names are host work and have to precede the snippet, which owns the wire from the moment it runs. The packets themselves do not, and one through the snippet costs 0.06s against the 40s the host needed on 1.3.
+            wx.CallAfter(self.UpdateStatus, "DOSOpen")
+            if self.execlib.is_process():
+                dosname = self.snip.getaddrstr("dos.library")
+                self.dosbase = self.execlib.OldOpenLibrary(dosname)
+            else:
+                print("DOSInhibit skipped, as current task is not a process.")
+                self.dosbase = None
+            if self.dosbase:
+                self.doslib = DosLibrary(debugger=self.amiga, base=self.dosbase, execlib=self.execlib)
+                self.dosnames = [self.snip.getaddrstr(f"DF{drive}:") for drive in range(0, self.drives)]
+            wx.CallAfter(self.UpdateStatus, "Call")
+            self.fxio = FloppyXferIO(self.snip) #from here, floppyxfer is running exclusively.
+            wx.CallAfter(self.UpdateStatus, "Buffer")
+            self.trackbuffer = self.fxio.allocbuf(self.tracksize, self._bufferflags())
+            if not self.trackbuffer:
+                print("Couldn't allocate the track buffer. Aborting.")
+                wx.CallAfter(self.UpdateStatus, "NoDrives")
+                wx.CallAfter(self.CleanUp)
+                return
+            self.drives = self._initdrives(self.drives)
+            #AFTER the drives are known, never before: this loop used to find the end by inhibiting until one failed, which asks DOS about a drive that is not there, and on 1.3 DeviceProc for such a name never returns.
+            #_initdrives already answers the same question with an opendev that fails cleanly.
+            for drive in range(0, self.drives if self.dosbase else 0):
+                wx.CallAfter(self.UpdateStatus, f"Inhibit DF{drive}:")
+                if not self.fxio.dospacket(self.dosbase, self.dosnames[drive], self.doslib.ACTION_INHIBIT, self.doslib.DOSTRUE):
+                    print(f"DOSInhibit of DF{drive}: failed.")
                     break
                 self.inhibited = drive + 1
-        wx.CallAfter(self.UpdateStatus, "Call")
-        self.fxio = FloppyXferIO(self.snip) #from here, floppyxfer is running exclusively.
-        wx.CallAfter(self.UpdateStatus, "Buffer")
-        self.trackbuffer = self.fxio.allocbuf(self.tracksize, self._bufferflags())
-        if not self.trackbuffer:
-            print("Couldn't allocate the track buffer. Aborting.")
-            wx.CallAfter(self.UpdateStatus, "NoDrives")
+            if self.drives == 0:
+                print("Couldn't open DF0. Aborting.")
+                wx.CallAfter(self.UpdateStatus, "NoDrives")
+                wx.CallAfter(self.CleanUp)
+                return
+            wx.CallAfter(self.UpdateStatus, "Test")
+            testdata = b"123456789"
+            self.fxio.setlength(len(testdata))
+            self.fxio.setusr(self.snip.amigacrc)
+            self.fxio.sendbuffer(testdata)
+            amigacrc = self.fxio.callusr()
+            wx.CallAfter(self.UpdateCrc, amigacrc)
+            if amigacrc != self.snip.keysum(testdata):
+                print("CRC Test Failed.")
+                wx.CallAfter(self.UpdateStatus, "TestFail")
+                wx.CallAfter(self.CleanUp)
+                return
+            print("CRC Test Successful.")
+            self.fxio.setlength(self.tracksize)
+            wx.CallAfter(self.XferSetupDone)
+        except BaseException as error:
+            #Without this the thread dies silently: the drives stay inhibited, the snippet keeps owning the wire, and onCloseSetup vetoes every close, so the frame cannot even be dismissed.
+            #CleanUpWorker gives back only what was reached, which is what the guards in XferSetup are there for.
+            print(f"Setup failed: {type(error).__name__}: {error}")
+            wx.CallAfter(self.UpdateStatus, "SetupFail")
             wx.CallAfter(self.CleanUp)
-            return
-        self.drives = self._initdrives(self.drives)
-        if self.drives == 0:
-            print("Couldn't open DF0. Aborting.")
-            wx.CallAfter(self.UpdateStatus, "NoDrives")
-            wx.CallAfter(self.CleanUp)
-            return
-        wx.CallAfter(self.UpdateStatus, "Test")
-        testdata = b"123456789"
-        self.fxio.setlength(len(testdata))
-        self.fxio.setusr(self.snip.amigacrc)
-        self.fxio.sendbuffer(testdata)
-        amigacrc = self.fxio.callusr()
-        wx.CallAfter(self.UpdateCrc, amigacrc)
-        if amigacrc != self.snip.keysum(testdata):
-            print("CRC Test Failed.")
-            wx.CallAfter(self.UpdateStatus, "TestFail")
-            wx.CallAfter(self.CleanUp)
-            return
-        print("CRC Test Successful.")
-        self.fxio.setlength(self.tracksize)
-        wx.CallAfter(self.XferSetupDone)
         return
     def XferSetupDone(self):
         wx.CallAfter(self.UpdateStatus, "Ready.")
@@ -334,10 +344,12 @@ class FloppyFrame(wx.Frame):
                 self.fxio.closedev()
             if self.trackbuffer:
                 self.fxio.freebuf(self.tracksize)
+            #Before exit(), not after, because these go through the snippet now. The flush belongs after the release: releasing is what lets the handler finish.
+            for drive in range(0, self.inhibited):
+                self.fxio.dospacket(self.dosbase, self.dosnames[drive], self.doslib.ACTION_INHIBIT, self.doslib.DOSFALSE)
+                self.fxio.dospacket(self.dosbase, self.dosnames[drive], self.doslib.ACTION_FLUSH, 0)
             self.fxio.exit()
         if self.dosbase:
-            for drive in range(0, self.inhibited):
-                self.dosutil.inhibit(f"DF{drive}:", self.doslib.DOSFALSE)
             self.execlib.CloseLibrary(self.dosbase)
         print("CleanUp done.")
         wx.CallAfter(self.endcallback)
