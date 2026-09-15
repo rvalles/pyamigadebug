@@ -144,6 +144,19 @@ class BootblockFrame(wx.Frame):
         return
     def InstallWorker(self, drive, blockdump, doformat):
         floppy = TrackdiskDevice(debugger=self.amiga, execlib=self.execlib, ioreqaddr=self.getioreq(drive))
+        try:
+            self._install(floppy, blockdump, doformat)
+        except BaseException as error:
+            #InstallCleanup is what ends an install, so without this the frame stays busy and disabled, and the motor keeps turning because only the failure paths stop it.
+            print(f"\nINSTALL FAILED: {type(error).__name__}: {error}")
+            wx.CallAfter(self.UpdateStatus, "InstError.")
+            try:
+                floppy.motoroff()
+            except BaseException:
+                pass
+            wx.CallAfter(self.InstallCleanup)
+        return
+    def _install(self, floppy, blockdump, doformat):
         if len(blockdump) > 1024:
             print("Passed bootblock is above 1024 bytes. Not supported.")
             wx.CallAfter(self.InstallCleanup)

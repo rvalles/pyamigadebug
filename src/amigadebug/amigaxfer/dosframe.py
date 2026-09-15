@@ -175,7 +175,19 @@ class DosFrame(wx.Frame):
         time.sleep(self.delay / 50)
         wx.CallAfter(self.Stop)
         return
+    def XferFailed(self, error):
+        #Every doslib and snippet call can raise, and a worker thread dying on one leaves the frame busy and disabled with no way back, because Stop() is what ends a transfer.
+        print(f"\nTRANSFER FAILED: {type(error).__name__}: {error}")
+        wx.CallAfter(self.UpdateStatus, "XferError.")
+        self.StopFromWorker()
+        return
     def ToAmigaWorker(self, localpath, amigapath, overwrite):
+        try:
+            self._toamiga(localpath, amigapath, overwrite)
+        except BaseException as error:
+            self.XferFailed(error)
+        return
+    def _toamiga(self, localpath, amigapath, overwrite):
         wx.CallAfter(self.UpdateProgressPulse)
         if not amigapath:
             wx.CallAfter(self.UpdateStatus, "DstFile?")
@@ -344,6 +356,12 @@ class DosFrame(wx.Frame):
         self.StopFromWorker()
         return
     def FromAmigaWorker(self, localpath, amigapath, overwrite):
+        try:
+            self._fromamiga(localpath, amigapath, overwrite)
+        except BaseException as error:
+            self.XferFailed(error)
+        return
+    def _fromamiga(self, localpath, amigapath, overwrite):
         wx.CallAfter(self.UpdateProgressPulse)
         if localpath[-1] == '/' or localpath[-1] == '\\':
             localpath = localpath[:-1]

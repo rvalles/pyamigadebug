@@ -206,6 +206,15 @@ class RomFrame(wx.Frame):
         threading.Thread(target=self.DumpWorker, args=(localpath, debug)).start()
         return
     def DumpWorker(self, localpath, debug):
+        try:
+            self._dump(localpath, debug)
+        except BaseException as error:
+            #Stop() is what ends a dump, so a worker thread dying on a link failure leaves the frame busy and disabled with no way back.
+            print(f"\nDUMP FAILED: {type(error).__name__}: {error}")
+            wx.CallAfter(self.UpdateStatus, "DumpFail.")
+            wx.CallAfter(self.Stop)
+        return
+    def _dump(self, localpath, debug):
         romdump = bytearray()
         blocks = self.romutil.getsize() // self.stepsize
         wx.CallAfter(self.UpdateProgressRange, blocks)
