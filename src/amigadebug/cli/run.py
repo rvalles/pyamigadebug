@@ -1,4 +1,5 @@
-from ..crashstrap import alreadyparked, openlink, waitfordebugger, waitforentry
+from ..crashstrap import openlink, waitfordebugger, waitforentry
+from ..debugger import DebuggerLinkError
 from ..doslibrary import DosLibrary
 from ..stublayout import RBFMAGIC, RBF_IVECT, RBF_MAGIC
 from ._common import opensession
@@ -31,11 +32,31 @@ def _rbfresident(session):
     #Arming an interrupt nothing handles would be a storm, since nothing would clear INTREQ, so the pad only arms when setrbf's own magic is behind the vector.
     data = session.amiga.peek32(session.amiga.execbase + RBF_IVECT)
     return bool(data) and not data & 1 and session.amiga.peek32(data + RBF_MAGIC) == RBFMAGIC
+def _attached(args, **kwargs):
+    #Attaching is the only thing that finds a debugger already parked, and every caller here wants a session
+    #anyway, so the attach IS the test. Probing with alreadyparked() first and then opening the real session
+    #is two attaches back to back, and the probe closes its link the moment it syncs, without draining: what
+    #the ROM says after that last read sits in the host's UART and is handed to the NEXT connection, ahead of
+    #its own traffic. MEASURED: the second attach then read an address echo whose newline belonged to the
+    #stale line and stalled. That is #75 in a new place, and one attach cannot race itself.
+    try:
+        return opensession(args, **kwargs)
+    except (DebuggerLinkError, TimeoutError):
+        return None
+def _cameback(args, **kwargs):
+    #A child that exits at once parks BEFORE a listening link can be opened, and its entry banner goes into a
+    #connection nobody is holding; a parked debugger then says nothing further, so listening alone waits out
+    #the whole timeout for a byte that has already been and gone.
+    #MEASURED: harmless at LAN latency, fatal at 130ms, where the gap is long enough to lose every fast exit.
+    session = _attached(args, **kwargs)
+    if session is not None:
+        return session
+    if not waitforentry(args.serial, args.timeout, args.debugger):
+        return None
+    return _attached(args, **kwargs)
 def _wakeonce(args):
     #Exactly one byte: setrbf triggers on the first, and waitforentry's poke loop would send thousands more that land in the debugger's own input once it has parked.
-    #Ask before poking: a parked SAD sends its idle banner only when its serial read times out, so a poke SUPPRESSES the very byte this would be waiting for.
-    if alreadyparked(args.serial, args.debugger):
-        return True
+    #Only ever reached with the machine running, since the caller has already tried attaching: that is what keeps a poke away from a parked SAD, whose idle banner only comes when its serial read times out and which a poke would suppress.
     link = openlink(args.serial, args.debugger)
     try:
         link.write(bytes([MAGIC]))
@@ -70,10 +91,10 @@ def run(args):
         print(f"If it never exits, which is what --detach is for, the pad that arms RBF never runs and "
               f"{MAGIC:#x} will not wake it: that is the 84berry or a power cycle.")
         return 0
-    if not waitforentry(args.serial, args.timeout, args.debugger):
-        raise SystemExit(f"{args.path} did not reach its exit within {args.timeout}s, so the Amiga is STILL RUNNING and this is the one command that leaves it that way. Enter the debugger yourself, by poking {MAGIC:#x} if setrbf is resident or through the 84berry, then read {outpath} with 'file get'.")
     #No snippets, and not just for speed: on SAD they bring the promotion with them, which moves the pc into a debugloop and hides the very entry this is about to read.
-    session = opensession(args, snippets=False)
+    session = _cameback(args, snippets=False)
+    if session is None:
+        raise SystemExit(f"{args.path} did not reach its exit within {args.timeout}s, so the Amiga is STILL RUNNING and this is the one command that leaves it that way. Enter the debugger yourself, by poking {MAGIC:#x} if setrbf is resident or through the 84berry, then read {outpath} with 'file get'.")
     #Our breakpoint means it reached the exit; anywhere else means it did not get that far.
     state = session.amiga.getmachinestate()
     pc = state["pc"]
@@ -95,9 +116,13 @@ def run(args):
     session.close(resume=True, free=False)
     if not resident:
         raise SystemExit(f"{args.path} reached its exit, but setrbf is not resident so there is no way to ask the machine back. It is STILL RUNNING and its output is in {outpath}; read it with 'file get' once you are back in the debugger.")
-    if not _wakeonce(args):
-        raise SystemExit(f"{args.path} finished, but the machine did not answer the {MAGIC:#x} byte, so it is STILL RUNNING. Its output is in {outpath}; read it with 'file get' once you are back in the debugger.")
-    session = opensession(args)
+    session = _attached(args)
+    if session is None:
+        if not _wakeonce(args):
+            raise SystemExit(f"{args.path} finished, but the machine did not answer the {MAGIC:#x} byte, so it is STILL RUNNING. Its output is in {outpath}; read it with 'file get' once you are back in the debugger.")
+        session = _attached(args)
+    if session is None:
+        raise SystemExit(f"{args.path} finished and the machine answered {MAGIC:#x}, but attaching to it failed. Its output is in {outpath}; read it with 'file get' once you are back in the debugger.")
     try:
         (dosutil, dosbase) = _opendos(session)
         try:
