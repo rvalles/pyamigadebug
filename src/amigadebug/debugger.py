@@ -177,7 +177,9 @@ class AmigaDebugger(object):
         #The interrupted context, captured at attach and refreshed at every stop that is not a call return.
         #resume() hands it back, and a call reads both its pad's stack and its restore values from here, so neither costs a round trip.
         if state is None:
-            state = self.getmachinestate()
+            #The one read in an attach that had no retry, while every peek and poke around it has one: the stale byte that peek32(0x4) resyncs through was killing the whole session a line later, answering "unknown symbol" to regs.
+            #A link error rather than the call error _insist raises by default, since a caller asking whether a machine is parked at all catches that and nothing else, and would otherwise get an exception instead of an answer.
+            state = self._insist("read the machine", self.getmachinestate, fatal=DebuggerLinkError)
         self.context = {"d": list(state["d"]), "a": list(state["a"]), "usp": state["usp"], "pc": state["pc"], "sr": state["sr"], "xcpt": state["xcpt"]}
         return
     def _readnestcounts(self):
@@ -315,7 +317,7 @@ class AmigaDebugger(object):
                 self._callpad = None
             raise
         return
-    def _insist(self, what, fn):
+    def _insist(self, what, fn, fatal=DebuggerCallError):
         #Whether the call reached its pad, and putting the context back, are about the machine rather than the link.
         #Giving up on a garbled read here strands it on the pad with the context unrestored, and no later session can recover that, so a bad exchange is worth another look.
         problem = None
@@ -327,7 +329,7 @@ class AmigaDebugger(object):
                 #Said out loud: a retry here means the wire lost something, and a silent recovery would hide a fault that is worth knowing about.
                 print(f"NOTE: {self.debugger}: {what} came back garbled, resyncing and retrying ({attempt + 1} of {self.callretries}): {e}")
                 self.sync()
-        raise DebuggerCallError(f"{self.debugger}: could not {what} in {self.callretries} tries: {problem}")
+        raise fatal(f"{self.debugger}: could not {what} in {self.callretries} tries: {problem}")
     def _restoreresume(self):
         self.setreg("pc", self.context["pc"])
         self.setreg("sr", self.context["sr"])
