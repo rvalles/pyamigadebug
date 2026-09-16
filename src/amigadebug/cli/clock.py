@@ -42,30 +42,35 @@ def run(args):
     session = opensession(args)
     execlib = session.execlib
     devname = session.snip.getaddrstr("timer.device")
-    msgport = execlib.createmsgport()
-    ioreq = execlib.createiorequest(msgport)
     try:
-        if err := execlib.OpenDevice(devname, UNIT_VBLANK, ioreq, 0):
-            raise SystemExit(f"OpenDevice timer.device failed: {err:#x}")
+        #Pre-v36 these are hand-built out of AllocMem and AllocSignal, so both can fail, and a request built on a port that is not there is poked through address zero.
+        if not (msgport := execlib.createmsgport()):
+            raise SystemExit("createmsgport() failed.")
         try:
+            if not (ioreq := execlib.createiorequest(msgport)):
+                raise SystemExit("createiorequest() failed.")
             try:
-                (getcmd, secs, micro) = _findgetsystime(session, ioreq)
-                print(f"Amiga clock: {_stamp(secs, micro)} ({'UTC' if args.utc else 'local'} wall clock, TR_GETSYSTIME={getcmd})")
-                if when is not None:
-                    delta = when - AMIGA_EPOCH
-                    session.amiga.poke32(ioreq + io_Actual, int(delta.total_seconds()))
-                    session.amiga.poke32(ioreq + io_Length, when.microsecond)
-                    session.amiga.poke16(ioreq + io_Command, getcmd + 1)
-                    session.amiga.poke8(ioreq + io_Flags, IOF_QUICK)
-                    if ioerr := execlib.DoIO(ioreq):
-                        raise SystemExit(f"TR_SETSYSTIME failed: {ioerr:#x}")
-                    (ioerr, secs, micro) = _getsystime(session, ioreq, getcmd)
-                    print(f"Set to:      {when}, reads back as {_stamp(secs, micro)}")
+                if err := execlib.OpenDevice(devname, UNIT_VBLANK, ioreq, 0):
+                    raise SystemExit(f"OpenDevice timer.device failed: {err:#x}")
+                try:
+                    (getcmd, secs, micro) = _findgetsystime(session, ioreq)
+                    print(f"Amiga clock: {_stamp(secs, micro)} ({'UTC' if args.utc else 'local'} wall clock, TR_GETSYSTIME={getcmd})")
+                    if when is not None:
+                        delta = when - AMIGA_EPOCH
+                        session.amiga.poke32(ioreq + io_Actual, int(delta.total_seconds()))
+                        session.amiga.poke32(ioreq + io_Length, when.microsecond)
+                        session.amiga.poke16(ioreq + io_Command, getcmd + 1)
+                        session.amiga.poke8(ioreq + io_Flags, IOF_QUICK)
+                        if ioerr := execlib.DoIO(ioreq):
+                            raise SystemExit(f"TR_SETSYSTIME failed: {ioerr:#x}")
+                        (ioerr, secs, micro) = _getsystime(session, ioreq, getcmd)
+                        print(f"Set to:      {when}, reads back as {_stamp(secs, micro)}")
+                finally:
+                    #Deleting a request the device still holds corrupts its device list.
+                    execlib.CloseDevice(ioreq)
             finally:
-                #Deleting a request the device still holds corrupts its device list.
-                execlib.CloseDevice(ioreq)
+                execlib.deleteiorequest(ioreq)
         finally:
-            execlib.deleteiorequest(ioreq)
             execlib.deletemsgport(msgport)
     finally:
         session.close()
