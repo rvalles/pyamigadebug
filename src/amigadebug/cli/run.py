@@ -24,6 +24,7 @@ def register(subparsers):
     parser.add_argument("--timeout", type=deadline, default=60.0, help="Seconds to wait for it to exit and hand the machine back, or 'none' to wait for as long as it takes, which is what a program you quit yourself needs. Defaults to 60.")
     parser.add_argument("--detach", action="store_true", help="Launch it and leave the machine running, instead of waiting for it at all. For something that never exits on its own: a demo, an intro, anything that takes the machine over. Nothing is read back and the Amiga is left running, so getting it back is yours to do.")
     parser.add_argument("--stack", type=int, default=8192, help="Stack for the new process. Defaults to 8192.")
+    parser.add_argument("--resident", action="store_true", help="Take the path as the NAME of a resident command rather than a file to load, which is what the shell does before it looks at the path. LoadSeg never consults that list, so a ROM command has no file to load.")
     parser.add_argument("--cli", action="store_true", help="Give it a CLI structure. Our own tools do not need one, but a program written as a shell command blocks without it, taking itself for Workbench-launched.")
     parser.add_argument("--args", default="", help="The command line to hand it, as a shell would, e.g. 'x RAM:file.lha'. Most programs read it only when given --cli.")
     parser.set_defaults(run=run)
@@ -68,17 +69,23 @@ def run(args):
     session = opensession(args)
     try:
         (dosutil, dosbase) = _opendos(session)
-        resident = _rbfresident(session)
-        padcode = ARMPAD if resident else RTSPAD
+        seglist = None
+        if args.resident:
+            entry = dosutil.findresident(args.path)
+            if not entry:
+                raise SystemExit(f"{args.path} is not in the resident list; 'resident list' shows what is.")
+            seglist = entry["seg"]
+        wakeable = _rbfresident(session)
+        padcode = ARMPAD if wakeable else RTSPAD
         #A registered breakpoint, not a hand-built pad: on SAD the TRAP #15 vector goes back the moment nothing wants it, and being registered is what holds it across the resume.
         pad = session.snip.getaddr(padcode)
         session.amiga.setbreak(pad)
-        (process, fh, leftovers) = dosutil.launch(args.path, outpath, pad, stacksize=args.stack, cli=args.cli, args=args.args)
+        (process, fh, leftovers) = dosutil.launch(args.path, outpath, pad, stacksize=args.stack, cli=args.cli, args=args.args, seglist=seglist)
         session.execlib.CloseLibrary(dosbase)
     except BaseException:
         session.close()
         raise
-    print(f"Started {args.path}{f' with arguments {args.args!r}' if args.args else ''} as process {process:#x}, output to {outpath}. "
+    print(f"Started {'resident ' if args.resident else ''}{args.path}{f' with arguments {args.args!r}' if args.args else ''} as process {process:#x}, output to {outpath}. "
           + ("Resuming and letting go." if args.detach else "Resuming until it exits."))
     #free=False keeps the snippet block, and with it the breakpoint the child is going to return through.
     session.close(resume=True, free=False)
@@ -114,7 +121,7 @@ def run(args):
         session.amiga.context["pc"] = pad
     session.amiga.poke16(pad, int.from_bytes(padcode[:2], "big"))
     session.close(resume=True, free=False)
-    if not resident:
+    if not wakeable:
         raise SystemExit(f"{args.path} reached its exit, but setrbf is not resident so there is no way to ask the machine back. It is STILL RUNNING and its output is in {outpath}; read it with 'file get' once you are back in the debugger.")
     session = _attached(args)
     if session is None:

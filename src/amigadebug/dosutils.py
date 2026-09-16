@@ -61,14 +61,20 @@ class DosUtils(object):
             if bufaddr:
                 self.execlib.FreeMem(bufaddr, bufsize)
         return
-    def launch(self, path, outpath, exitcode, stacksize=8192, priority=0, cli=False, args=""):
+    def launch(self, path, outpath, exitcode, stacksize=8192, priority=0, cli=False, args="", seglist=None):
+        #A resident command arrives as a seglist already: it is shared and usually in ROM, so this must neither load it nor let dos unload it afterwards.
+        ours = seglist is None
+        if not ours and self.doslib.version < 37:
+            raise ValueError("running a resident command needs a dos that takes NP_Seglist, which is v37 and up.")
         #The output has to be open before the child can be dispatched, or it prints into pr_COS zero. Nothing runs until the caller resumes, so there is no window here to lose.
-        seglist = self.doslib.LoadSeg(self.snip.getaddrstr(path))
-        if not seglist:
-            raise IOError(f"LoadSeg() failed on {path}.")
+        if ours:
+            seglist = self.doslib.LoadSeg(self.snip.getaddrstr(path))
+            if not seglist:
+                raise IOError(f"LoadSeg() failed on {path}.")
         fh = self.doslib.Open(self.snip.getaddrstr(outpath), self.doslib.MODE_NEWFILE)
         if not fh:
-            self.doslib.UnLoadSeg(seglist)
+            if ours:
+                self.doslib.UnLoadSeg(seglist)
             raise IOError(f"Open() failed on {outpath}.")
         name = path.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
         #The shell's own line, arguments then a newline: ReadArgs and every C startup look for that newline, and d0 counts it.
@@ -77,18 +83,19 @@ class DosUtils(object):
             #37, not 36: NP_Arguments is documented as broken in V36, so a 36.x dos takes the wrapper like 34 does.
             if self.doslib.version >= 37:
                 #NP_FreeSeglist has dos unload the program itself, so this path leaves nothing for reap().
-                return (self._newproc(name, seglist, fh, exitcode, stacksize, priority, cli, line), fh, None)
+                return (self._newproc(name, seglist, fh, exitcode, stacksize, priority, cli, line, ours), fh, None)
             leftovers = self._oldproc(name, seglist, fh, exitcode, stacksize, priority, cli, line)
         except BaseException:
             self.doslib.Close(fh)
-            self.doslib.UnLoadSeg(seglist)
+            if ours:
+                self.doslib.UnLoadSeg(seglist)
             raise
         return (leftovers[0], fh, leftovers[1:])
-    def _newproc(self, name, seglist, fh, exitcode, stacksize, priority, cli, line):
+    def _newproc(self, name, seglist, fh, exitcode, stacksize, priority, cli, line, freeseglist=True):
         #NP_CloseOutput is LEFT AT ITS DEFAULT OF TRUE so the child flushes and closes in its own context: MEASURED, the exit hook runs while output is still buffered, and closing that handle from another process writes the buffer at a stale position and scrambles the file.
         #With arguments, NP_Arguments hands the line over in a0/d0 and stuffs it into pr_CIS's buffer for ReadArgs; the autodoc forbids it with a NULL input, so NP_Input is left unset and dos opens NIL:. Without arguments, an explicit NULL input as before, since a launched tool has no console and nothing should wait on one.
         inputtag = (self.doslib.NP_Arguments, self.snip.getaddrstr(line)) if line != "\n" else (self.doslib.NP_Input, 0)
-        tags = ((self.doslib.NP_Seglist, seglist), (self.doslib.NP_FreeSeglist, self.doslib.DOSTRUE),
+        tags = ((self.doslib.NP_Seglist, seglist), (self.doslib.NP_FreeSeglist, self.doslib.DOSTRUE if freeseglist else self.doslib.DOSFALSE),
                 (self.doslib.NP_Output, fh), inputtag,
                 #-1 is what stops dos putting a requester up when something fails: a launched process has no console to put one on, and Intuition takes a deadend alert rather than returning.
                 (self.doslib.NP_WindowPtr, 0xFFFFFFFF), (self.doslib.NP_ConsoleTask, 0),
