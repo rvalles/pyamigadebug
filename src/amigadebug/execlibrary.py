@@ -26,6 +26,7 @@ class ExecLibrary(Library):
     LVOAddMemList = -618
     LVOFreeMem = -210
     LVOAvailMem = -216
+    LVOSignal = -324
     LVOAllocSignal = -330
     LVOFreeSignal = -336
     LVOAddPort = -354
@@ -273,6 +274,9 @@ class ExecLibrary(Library):
         return err
     def CloseDevice(self, ioreq):
         self.libcall(lvo=self.LVOCloseDevice, a1=ioreq)
+        return
+    def Signal(self, task, signals):
+        self.libcall(lvo=self.LVOSignal, a1=task, d0=signals)
         return
     def AllocSignal(self, signalnum):
         signalnum = self.libcall(lvo=self.LVOAllocSignal, d0=signalnum, result="d0")

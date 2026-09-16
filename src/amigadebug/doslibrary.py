@@ -10,6 +10,8 @@ class DosLibrary(Library):
     LVOLock = -84
     LVOUnLock = -90
     LVOIoErr = -132
+    #From amitools' own dos_lib.fd rather than memory: two guesses at LVOs in this range landed on NewLoadSeg and ParsePattern.
+    LVOFindCliProc = -546
     LVOExamine = -102
     LVOExNext = -108
     LVOInfo = -114
@@ -80,6 +82,11 @@ class DosLibrary(Library):
     dl_Root = 34
     rn_Info = 24
     di_DevInfo = 4
+    #The bits a user's break sets, from dos/dos.h: SIGBREAKB_CTRL_C..F are 12 to 15. C stops the running command, D aborts a script, which is what a Ctrl-D at the keyboard does to a startup-sequence.
+    SIGBREAKF_CTRL_C = 1 << 12
+    SIGBREAKF_CTRL_D = 1 << 13
+    SIGBREAKF_CTRL_E = 1 << 14
+    SIGBREAKF_CTRL_F = 1 << 15
     #DosList. dol_Next and dol_Name are BPTRs; dol_Task and dol_Lock are not.
     dol_Next = 0
     dol_Type = 4
@@ -172,6 +179,8 @@ class DosLibrary(Library):
     def UnLock(self, lock):
         self.libcall(lvo=self.LVOUnLock, d1=lock)
         return
+    def FindCliProc(self, num):
+        return self.libcall(lvo=self.LVOFindCliProc, d1=num, result="d0")
     def IoErr(self):
         return self.libcall(lvo=self.LVOIoErr, result="d0")
     def Examine(self, lock, FileInfoBlock):
