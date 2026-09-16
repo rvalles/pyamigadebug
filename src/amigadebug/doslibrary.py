@@ -10,8 +10,10 @@ class DosLibrary(Library):
     LVOLock = -84
     LVOUnLock = -90
     LVOIoErr = -132
-    #From amitools' own dos_lib.fd rather than memory: two guesses at LVOs in this range landed on NewLoadSeg and ParsePattern.
+    #From amitools' own dos_lib.fd rather than memory: two guesses at these landed on NewLoadSeg and ParsePattern.
     LVOFindCliProc = -546
+    LVOAddSegment = -774
+    LVOFindSegment = -780
     LVOExamine = -102
     LVOExNext = -108
     LVOInfo = -114
@@ -87,6 +89,22 @@ class DosLibrary(Library):
     SIGBREAKF_CTRL_D = 1 << 13
     SIGBREAKF_CTRL_E = 1 << 14
     SIGBREAKF_CTRL_F = 1 << 15
+    #DosInfo's resident-command list. 1.x keeps the head at DosInfo+0 as di_ResList; 2.x reads zero there and keeps it at +16, which dosextens calls di_NetHand -- a misnomer, since the list has nothing to do with networking (Thomas Richter, ShellInternals 2.0, section I).
+    #MEASURED at +16 on exec 37.132 before that document turned up, by testing every longword of DosInfo against the shape of a Segment. The 1.x offset is the documented layout and is NOT tested here.
+    di_ResList = 0
+    di_NetHand = 16
+    #struct Segment. seg_Name is a BSTR inline at the end, not a pointer to one.
+    seg_Next = 0
+    seg_UC = 4
+    seg_Seg = 8
+    seg_Name = 12
+    #seg_UC is a use count, except for these. INTERNAL is a ROM command the shell itself put there, such as Run or Set; the shell SKIPS the SYSTEM ones when searching for a command, and DISABLED is excluded too.
+    CMD_SYSTEM = 0xFFFFFFFF
+    CMD_INTERNAL = 0xFFFFFFFE
+    CMD_DISABLED = 0xFFFFFC19
+    SEGTYPES = {CMD_SYSTEM: "system", CMD_INTERNAL: "internal", CMD_DISABLED: "disabled"}
+    #A command may only be made resident if it is re-entrant, which is what the pure bit claims. Active high, unlike rwed.
+    FIBF_PURE = 1 << 5
     #DosList. dol_Next and dol_Name are BPTRs; dol_Task and dol_Lock are not.
     dol_Next = 0
     dol_Type = 4
@@ -181,6 +199,8 @@ class DosLibrary(Library):
         return
     def FindCliProc(self, num):
         return self.libcall(lvo=self.LVOFindCliProc, d1=num, result="d0")
+    def AddSegment(self, name, seg, type):
+        return self.libcall(lvo=self.LVOAddSegment, d1=name, d2=seg, d3=type, result="d0")
     def IoErr(self):
         return self.libcall(lvo=self.LVOIoErr, result="d0")
     def Examine(self, lock, FileInfoBlock):

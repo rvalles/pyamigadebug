@@ -269,6 +269,52 @@ class DosUtils(object):
             node = amiga.peek32(node + self.doslib.dol_Next) << 2
         #A list that points back into itself is memory damage, which is exactly the state this gets pointed at, so say so rather than walking it forever.
         return (entries, bool(node))
+    def residentlist(self):
+        #Peeks only, like devicelist(): the shell finds a command here before it looks at the path, and this
+        #is the only way to see that from outside, since nothing answers a "list them all" call.
+        amiga = self.amiga
+        root = amiga.peek32(self.doslib.base + self.doslib.dl_Root)
+        info = amiga.peek32(root + self.doslib.rn_Info) << 2
+        offset = self.doslib.di_NetHand if self.doslib.version >= 36 else self.doslib.di_ResList
+        node = amiga.peek32(info + offset) << 2
+        (entries, seen) = ([], set())
+        while node and node not in seen:
+            seen.add(node)
+            #One read a node rather than a peek a field, which is what makes this bearable on a slow link.
+            head = amiga.readmem(node, self.doslib.seg_Name + 32)
+            (nxt, uc, seg) = struct.unpack_from(">3L", head, self.doslib.seg_Next)
+            length = head[self.doslib.seg_Name]
+            name = head[self.doslib.seg_Name + 1:self.doslib.seg_Name + 1 + length].decode("latin-1") if 1 <= length <= 30 else ""
+            entries.append({"node": node, "uc": uc, "seg": seg, "name": name})
+            node = nxt << 2
+        return (entries, bool(node))
+    def findresident(self, name):
+        #Walked rather than asked through FindSegment: a walk is one round trip a node where a library call
+        #is one whole call, and on a distant link that is seconds against tens of seconds.
+        for entry in self.residentlist()[0]:
+            if entry["name"].lower() == name.lower():
+                return entry
+        return None
+    def addresident(self, path, name=None, force=False):
+        #The pure bit is the file's own claim to be re-entrant, and making a non-re-entrant command resident
+        #is how a system corrupts itself on its second invocation, so it is checked before anything is loaded.
+        #force SKIPS the Examine rather than ignoring its answer: it is five library calls, which is nothing
+        #at home and the better part of a minute over a distant link, and the answer is not used once the gate is gone.
+        #None therefore means unchecked, which is not the same as checked and found pure, and the caller says so.
+        pure = None
+        if not force:
+            (itself, _) = self.listdir(path)
+            pure = bool(itself["protection"] & self.doslib.FIBF_PURE)
+            if not pure:
+                raise ValueError(f"{path} is not marked pure, so making it resident would break on its second use; pass --force to do it anyway.")
+        name = name or path.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+        seglist = self.doslib.LoadSeg(self.snip.getaddrstr(path))
+        if not seglist:
+            raise IOError(f"LoadSeg() failed on {path}.")
+        if not self.doslib.AddSegment(self.snip.getaddrstr(name), seglist, 0):
+            self.doslib.UnLoadSeg(seglist)
+            raise IOError(f"AddSegment() refused {name}.")
+        return (name, seglist, pure)
     def _fibentry(self, fib):
         #The whole block in one read rather than a peek per field, which is six round trips an entry otherwise.
         block = self.snip.verifiedreadmem(fib, self.doslib.FIB_SIZEOF)
