@@ -28,6 +28,8 @@ class DosUtils(object):
                         break
             finally:
                 self.doslib.Close(fh)
+            #A read spins the drive too, and DOS only stops it while the machine runs, which a debugger entry ends for good.
+            self.flush(filepath.split(":", 1)[0] + ":" if ":" in filepath else "SYS:")
         finally:
             self.execlib.FreeMem(bufaddr, self.bufsize)
         return bytes(data)
@@ -356,5 +358,7 @@ class DosUtils(object):
                 return (itself, entries)
             finally:
                 self.doslib.UnLock(lock)
+                #In the finally, not after it: every answer here returns from inside the try, and the drive spun either way.
+                self.flush(path.split(":", 1)[0] + ":" if ":" in path else "SYS:")
         finally:
             self.execlib.FreeMem(fib, self.doslib.FIB_SIZEOF)
