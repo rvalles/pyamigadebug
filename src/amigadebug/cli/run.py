@@ -1,6 +1,7 @@
 from ..crashstrap import openlink, waitfordebugger, waitforentry
 from ..debugger import DebuggerLinkError
 from ..doslibrary import DosLibrary
+from ..execlibrary import ExecLibrary
 from ..stublayout import RBFMAGIC, RBF_IVECT, RBF_MAGIC
 from ._common import opensession
 from .files import _opendos
@@ -107,6 +108,11 @@ def run(args):
     pc = state["pc"]
     landed = pc - 2 == pad or pc == pad
     print(f"Came back at pc {pc:#x}: {'the exit hook' if landed else f'NOT the exit hook at {pad:#x}, so it did not reach its exit'}.")
+    if not landed:
+        #Never dispatched is a different failure from ran-and-went-astray, and the two need different next steps: still READY means the machine came back before the child had the CPU at all.
+        taskstate = session.amiga.peek8(process + ExecLibrary.tc_State)
+        if taskstate == ExecLibrary.TS_READY:
+            print(f"The child at {process:#x} is still READY, so it never ran: the machine re-entered the debugger before exec dispatched it, and {outpath} will be empty.")
     #d0 at the hook is what the program returned: NP_ExitCode is handed it there, and the wrapper's jsr to the hook leaves the program's own d0 untouched, so both paths mean the same thing at the same point.
     if landed:
         print(f"Return code {state['d'][0] & 0xFFFFFFFF} ({'ok' if not state['d'][0] else 'non-zero'}).")
