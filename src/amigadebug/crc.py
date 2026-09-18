@@ -68,7 +68,8 @@ class Crc(object):
         self.selftest()
     def reflect(self, value, width):
         fmt = "{:0" + str(width) + "b}"
-        return int(fmt.format(value)[::-1], 2)
+        #reversed() rather than [::-1]: MicroPython slices only with a step of 1, and this is the tree's only extended slice.
+        return int("".join(reversed(fmt.format(value))), 2)
     #works with 8 to 82 width
     def __crclut(self, data, lut, width, init, refin, refout, xorout):
         crc = init

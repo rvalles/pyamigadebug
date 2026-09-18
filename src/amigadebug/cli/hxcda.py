@@ -111,7 +111,8 @@ NOWAYUP = ("..", "\\", "/")
 def runselect(args):
     if args.path is not None and args.path.strip() in NOWAYUP:
         raise SystemExit("HxC Direct Access cannot leave a directory: a selection only ever names something in the one the device is already showing. Use the device's buttons, or power it off and on.")
-    for value in (args.name, *(parts(args.path) if args.path else ())):
+    #Concatenated rather than unpacked into the tuple: * inside a display is the other half of what MicroPython lacks.
+    for value in (args.name,) + tuple(parts(args.path) if args.path else ()):
         if value is not None and not 0 < len(value.encode()) <= MAXNAME:
             raise SystemExit(f"A name has to be between 1 and {MAXNAME} bytes.")
     session = _open(args)

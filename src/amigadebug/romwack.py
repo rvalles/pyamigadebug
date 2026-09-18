@@ -16,7 +16,8 @@ class RomWack(AmigaDebugger):
     FRAME_USP = 0x06
     FRAME_REGS = 0x16
     #Index into that movem area, which is D0-D7 then A0-A6 in order.
-    REGINDEX = {**{f"d{n}": n for n in range(8)}, **{f"a{n}": 8 + n for n in range(7)}}
+    #Built from a list of pairs rather than merged displays: MicroPython does not implement ** inside a display, and this tree is kept portable to it (#84).
+    REGINDEX = dict([(f"d{n}", n) for n in range(8)] + [(f"a{n}", 8 + n) for n in range(7)])
     #Bootstrapping a stack means calling exec for it, so the constants that needs live here, as SAD's MEMF_PUBLIC does.
     MEMF_PUBLIC = 1
     LVOALLOCMEM = -198
@@ -78,7 +79,8 @@ class RomWack(AmigaDebugger):
         self.frameptroff = None
         self.syncescape = None
         self.linkrtt = 0.0
-        self.rttwindow = collections.deque(maxlen=self.SYNCRTTSAMPLES)
+        #Positional, because MicroPython's deque rejects maxlen as a keyword and this spelling is valid on both.
+        self.rttwindow = collections.deque((), self.SYNCRTTSAMPLES)
         self._ssp = None
         self._verifiedssp = None
         self._verifiedbase = None
@@ -191,7 +193,8 @@ class RomWack(AmigaDebugger):
         self.serial.write(b'regs\r')
         self._readline("regs echo")
         match = self._matchregs(self.regsre1, "header")
-        (machinestate["pc"], machinestate["sr"], machinestate["usp"], machinestate["ssp"], machinestate["xcpt"], machinestate["task"]) = [int(x, 16) for x in match.group(1, 2, 3, 4, 6, 7)]
+        #One index per group() call: MicroPython's takes a single index and silently ignores the rest.
+        (machinestate["pc"], machinestate["sr"], machinestate["usp"], machinestate["ssp"], machinestate["xcpt"], machinestate["task"]) = [int(match.group(n), 16) for n in (1, 2, 3, 4, 6, 7)]
         machinestate["d"] = [int(x, 16) for x in self._matchregs(self.regsre2, "DR", exact=True).group(1).split(' ')[1:]]
         machinestate["a"] = [int(x, 16) for x in self._matchregs(self.regsre3, "AR", exact=True).group(1).split(' ')[1:]]
         self._readline("regs SF")

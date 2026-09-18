@@ -30,7 +30,8 @@ class ExecUtils(object):
                 "endskip": self.amiga.peek32(romtag + self.execlib.rt_EndSkip)}
     def residents(self):
         for (slot, romtag) in self.romtags(self.resmodules()):
-            yield {"slot": slot, **self.resident(romtag)}
+            #Pairs rather than a ** merge, for the same portability reason as RomWack's REGINDEX.
+            yield dict([("slot", slot)] + list(self.resident(romtag).items()))
     def findresident(self, name):
         wanted = name.encode("ascii")
         for (slot, romtag) in self.romtags(self.resmodules()):
