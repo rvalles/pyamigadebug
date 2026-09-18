@@ -82,6 +82,13 @@ class DosUtils(object):
                 self.execlib.FreeMem(bufaddr, bufsize)
         return
     @norequesters
+    def deletefile(self, filepath):
+        if not self.doslib.DeleteFile(self.snip.getaddrstr(filepath)):
+            raise IOError(f"DeleteFile() refused {filepath}, IoErr {self.doslib.IoErr()}.")
+        #The freed blocks and the directory update sit in the handler's buffers, and a halted machine never writes them out by itself.
+        self.flush(filepath.split(":", 1)[0] + ":" if ":" in filepath else "SYS:")
+        return
+    @norequesters
     def launch(self, path, outpath, exitcode, stacksize=8192, priority=0, cli=False, args="", seglist=None):
         #A resident command arrives as a seglist already: it is shared and usually in ROM, so this must neither load it nor let dos unload it afterwards.
         ours = seglist is None

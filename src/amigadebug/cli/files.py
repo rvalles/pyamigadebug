@@ -13,6 +13,9 @@ def register(subparsers):
     put = sub.add_parser("put", help="Upload one or more local files to the Amiga.")
     put.add_argument("paths", nargs="+", help="One or more local files, followed by the Amiga-side destination (e.g. RAM: or RAM:blah/foo). With multiple sources the destination must be a volume or directory, ending in ':' or '/', imitating cp.")
     put.set_defaults(run=runput)
+    delete = sub.add_parser("delete", help="Delete files or empty directories on the Amiga.")
+    delete.add_argument("paths", nargs="+", help="One or more Amiga-side paths, e.g. RAM:foo or DH0:t/scratch. A directory must already be empty, and a file whose d bit is clear is refused, just as the Amiga's own Delete refuses them without its FORCE keyword.")
+    delete.set_defaults(run=rundelete)
     ls = sub.add_parser("ls", help="List a directory, or with no path what DOS itself knows about: its devices, volumes and assigns.")
     ls.add_argument("path", nargs="?", help="Amiga-side path, e.g. RAM: or DH0:s. Without it the device list is printed instead, which needs no dos.library call and so answers even when ThisTask is not a Process.")
     ls.set_defaults(run=runls)
@@ -86,6 +89,23 @@ def runput(args):
     finally:
         session.close()
     print("Done. Amiga left halted, not resumed.")
+    return 0
+def rundelete(args):
+    session = opensession(args)
+    try:
+        (dosutil, dosbase) = _opendos(session)
+        try:
+            for path in args.paths:
+                print(f"Deleting {path}")
+                try:
+                    dosutil.deletefile(path)
+                except IOError as error:
+                    raise SystemExit(error) from None
+        finally:
+            session.execlib.CloseLibrary(dosbase)
+    finally:
+        session.close()
+    print(f"Done. {len(args.paths)} deleted. Amiga left halted, not resumed.")
     return 0
 AMIGA_EPOCH = datetime.datetime(1978, 1, 1)
 def _protection(bits):
