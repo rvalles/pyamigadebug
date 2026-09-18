@@ -4,7 +4,7 @@ from .files import _opendos
 def register(subparsers):
     parser = subparsers.add_parser("resident", help="The commands DOS finds before it looks at the path: the shell's ROM built-ins, the handlers, and whatever has been made resident since boot.")
     sub = parser.add_subparsers(dest="residentcommand", required=True)
-    listing = sub.add_parser("list", help="List them. Peeks only, so it answers even when the interrupted code is not a Process.")
+    listing = sub.add_parser("list", help="List them. Peeks only, so it answers even when ThisTask is not a Process.")
     listing.set_defaults(run=runlist)
     add = sub.add_parser("add", help="Load a command and make it resident, as the shell's own 'resident' does.")
     add.add_argument("path", help="Amiga-side path of the command, e.g. C:list.")

@@ -432,8 +432,9 @@ class ExecLibrary(Library):
                 return name
         return None
     def is_process(self):
-        #The interrupted code, not ThisTask: once a call task exists it IS ThisTask, and it is built as an NT_TASK, so asking exec would answer about us and never about what was interrupted.
-        curtask = self.calltaskvictim if self.calltaskvictim else self.amiga.peek32(self.base + self.CurTask)
+        #ThisTask, because that is what dos reads: pr_MsgPort is a MsgPort EMBEDDED at offset 92, so dos uses ThisTask+92 as the reply port itself rather than following a pointer.
+        #A call task standing in ThisTask's place is therefore the answer even though it is not what was interrupted: it is 110 bytes, so that port straddles its name string and runs off its end, and PutMsg would link a packet into "pyamigadebug call" and Signal whatever follows. MEASURED, #129.
+        curtask = self.amiga.peek32(self.base + self.CurTask)
         if not curtask:
             #An NMI taken in exec's idle loop lands with no current task at all, and reading ln_Type off address zero would answer from the vector table.
             return False

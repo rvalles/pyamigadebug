@@ -252,7 +252,7 @@ class FloppyFrame(wx.Frame):
                 dosname = self.snip.getaddrstr("dos.library")
                 self.dosbase = self.execlib.OldOpenLibrary(dosname)
             else:
-                print("DOSInhibit skipped, as current task is not a process.")
+                print("DOSInhibit skipped, as ThisTask is not a Process.")
                 self.dosbase = None
             if self.dosbase:
                 self.doslib = DosLibrary(debugger=self.amiga, base=self.dosbase, execlib=self.execlib)

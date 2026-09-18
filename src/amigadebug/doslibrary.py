@@ -162,12 +162,15 @@ class DosLibrary(Library):
         return
     def requireprocess(self):
         #Every entry point here works through the current process, reaching for pr_MsgPort and friends, so a plain task takes an address error and gurus the machine. Lock() and Delay() both hung the rig this way before it was checked.
-        #Re-asked only when the interrupted context changes, since the answer costs two round trips and every dos call would otherwise pay it.
+        #Keyed on the call task's victim, since ThisTask changes exactly when one is installed or released; the answer costs two round trips and every dos call would otherwise pay it.
         victim = self.execlib.calltaskvictim
         if self.isprocess is None or victim != self.processcheckedfor:
             (self.isprocess, self.processcheckedfor) = (self.execlib.is_process(), victim)
         if not self.isprocess:
-            raise DebuggerCallError("dos.library: the interrupted code is not a Process, so calling it would guru the machine. Break in from running program code rather than from exec's idle loop or a plain task.")
+            #Two different states, and the way out of each is different, so they get different messages.
+            if victim:
+                raise DebuggerCallError(f"dos.library: this session installed a call task at a supervisor entry, so ThisTask is a 110-byte Task and dos would use its name string as a message port. Re-enter in user mode, where calls borrow the interrupted Process at {hex(victim)} instead.")
+            raise DebuggerCallError("dos.library: ThisTask is not a Process, so calling it would guru the machine. Break in from running program code rather than from exec's idle loop or a plain task.")
         return
     def libcall(self, **kwargs):
         self.requireprocess()

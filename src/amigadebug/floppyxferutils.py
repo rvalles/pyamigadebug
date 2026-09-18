@@ -52,7 +52,7 @@ class FloppyXferUtils(object):
     def _opendos(self):
         #Both halves want the wire before floppyxfer takes it: a library to open, and a string to place where the snippet can reach it.
         if not self.snip.execlib.is_process():
-            print("DOSInhibit skipped, as current task is not a process.")
+            print("DOSInhibit skipped, as ThisTask is not a Process.")
             return (None, 0)
         dosbase = self.snip.execlib.OldOpenLibrary(self.snip.getaddrstr("dos.library"))
         if not dosbase:

@@ -14,7 +14,7 @@ def register(subparsers):
     put.add_argument("paths", nargs="+", help="One or more local files, followed by the Amiga-side destination (e.g. RAM: or RAM:blah/foo). With multiple sources the destination must be a volume or directory, ending in ':' or '/', imitating cp.")
     put.set_defaults(run=runput)
     ls = sub.add_parser("ls", help="List a directory, or with no path what DOS itself knows about: its devices, volumes and assigns.")
-    ls.add_argument("path", nargs="?", help="Amiga-side path, e.g. RAM: or DH0:s. Without it the device list is printed instead, which needs no dos.library call and so answers even when the interrupted code is not a Process.")
+    ls.add_argument("path", nargs="?", help="Amiga-side path, e.g. RAM: or DH0:s. Without it the device list is printed instead, which needs no dos.library call and so answers even when ThisTask is not a Process.")
     ls.set_defaults(run=runls)
     flush = sub.add_parser("flush", help="Make a filesystem write out everything it still has buffered, and wait until it says it has.")
     flush.add_argument("volume", nargs="?", default="SYS:", help="Amiga-side volume or device, e.g. SYS: or DF0:. Defaults to SYS:.")
@@ -24,7 +24,7 @@ def _opendos(session, needprocess=True):
     #dos.library works through the current process: Open() reaches for pr_MsgPort and friends, so calling it with a plain task, or with none at all, takes an address error and gurus the machine. The GUI greys its DOS tool out on the same test.
     #Opening the library is an exec call and reading its lists is peeks, so a caller doing only those can say it needs no Process.
     if needprocess and not session.execlib.is_process():
-        raise SystemExit("the interrupted code is not a Process, so dos.library cannot be called; break in from running program code rather than exec's idle loop")
+        raise SystemExit("ThisTask is not a Process, so dos.library cannot be called; break in from running program code in user mode, rather than from exec's idle loop, a device task, or a supervisor entry where a call task stands in ThisTask's place")
     dosname = session.snip.getaddrstr("dos.library")
     dosbase = session.execlib.OldOpenLibrary(dosname)
     if not dosbase:

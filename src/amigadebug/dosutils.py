@@ -4,8 +4,9 @@ def norequesters(fn):
     #Around the operation rather than each dos call, since two pokes cost a round trip apiece and a listing makes dozens of calls.
     @functools.wraps(fn)
     def wrapper(self, *args, **kwargs):
-        #The same process is_process() answers about: a call task IS ThisTask while a session runs, and it is a bare 110-byte TCB with nothing at pr_WindowPtr to write.
-        process = self.execlib.calltaskvictim or self.amiga.peek32(self.execlib.base + self.execlib.CurTask)
+        #Refused here rather than at the first dos call, because the poke below writes 184 bytes into ThisTask and a call task has only 110.
+        self.doslib.requireprocess()
+        process = self.amiga.peek32(self.execlib.base + self.execlib.CurTask)
         saved = self.amiga.peek32(process + self.doslib.pr_WindowPtr)
         self.amiga.poke32(process + self.doslib.pr_WindowPtr, 0xFFFFFFFF)
         try:
