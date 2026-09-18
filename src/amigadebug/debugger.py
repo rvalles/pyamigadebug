@@ -19,6 +19,8 @@ class AmigaDebugger(object):
     BREAKOPCODE = 0x4E4F
     #Return address plus the TRAP #15 pair it points at, see startcall().
     CALLPADSIZE = 8
+    #How far below usp an abandoned pad can hide and how far past it the pc can have walked, which is four bytes per attach that made a call and two per resume that missed the strand.
+    PADWINDOW = 16
     #Cause the debugger reports when the return pad traps.
     CALLPADCAUSE = None
     #Top of a stack the debugger owns, or None to build the pad on the interrupted task's.
@@ -190,16 +192,39 @@ class AmigaDebugger(object):
         if self.nestcounts != (-1, -1):
             print(f"NOTE: {self.debugger}: attached with IDNestCnt {self.nestcounts[0]}, TDNestCnt {self.nestcounts[1]}; the interrupted code was inside a Disable() or Forbid().")
         return
-    def _checkstrandedpad(self):
-        #An abandoned pad is three coincidences at once: the pc sitting exactly on the stack pointer, our TRAP #15 pair at that address, and the return longword still below it pointing back at itself.
-        pad = self.context["usp"]
+    def _padhit(self):
         #ROM-Wack backs the pc onto the trap; SAD reports the instruction after it.
-        if (self.context["pc"] if self.autoclears else self.context["pc"] - 2) != pad or pad & 1 or pad < 8:
-            return
-        if self.peek32(pad) != (self.BREAKOPCODE << 16 | self.BREAKOPCODE) or self.peek32(pad - 4) != pad:
+        return self.context["pc"] if self.autoclears else self.context["pc"] - 2
+    def _findstrandedpad(self):
+        #An abandoned pad is a run of TRAP #15 words on the stack, a return longword just below the run pointing at its first word, and a pc somewhere inside it.
+        #usp IS the pad only for the first session to look. Every later attach borrows that usp as its own call top and lays a pad four bytes lower, whose TRAP pair overwrites the return longword that proved the old one; and every resume that misses the strand re-executes a trap and walks the pc on by a word. So neither usp nor the pc names the pad after the first look, which is what #120 measured.
+        (hit, usp) = (self._padhit(), self.context["usp"])
+        #Free, and it is what keeps the reads below off every ordinary attach: an interrupted program's pc is nowhere near its own stack pointer.
+        if usp & 1 or hit & 1 or usp < self.PADWINDOW + 8 or not -self.PADWINDOW <= hit - usp <= self.PADWINDOW:
+            return None
+        words = {}
+        def word(addr):
+            if addr not in words:
+                words[addr] = self.peek16(addr)
+            return words[addr]
+        if word(hit) != self.BREAKOPCODE:
+            return None
+        #Nearest the stack pointer first, so the newest pad wins over an older one further down the same run.
+        for pad in range(usp, usp - self.PADWINDOW - 2, -2):
+            if pad > hit or (word(pad - 4) << 16 | word(pad - 2)) != pad:
+                continue
+            #Both memory conditions kept for specificity: a longword pointing at the longword after itself, followed by a TRAP pair, is not something ordinary stack data does.
+            if word(pad) != self.BREAKOPCODE or word(pad + 2) != self.BREAKOPCODE:
+                continue
+            #The pc must sit inside the unbroken run the pad starts, or it is on data that merely looks like one.
+            if all(word(addr) == self.BREAKOPCODE for addr in range(pad, hit + 2, 2)):
+                return pad
+        return None
+    def _checkstrandedpad(self):
+        if (pad := self._findstrandedpad()) is None:
             return
         self.strandedpad = True
-        print(f"WARNING: {self.debugger}: parked on an abandoned call pad at {hex(pad)}.")
+        print(f"WARNING: {self.debugger}: parked on an abandoned call pad at {hex(pad)}, with the pc on the trap at {hex(self._padhit())}.")
         print("WARNING: a previous session left a call unfinished, so the interrupted context is lost and resume() is refused.")
         return
     def _capturedtask(self):
