@@ -1,4 +1,19 @@
-import struct
+import functools, struct
+def norequesters(fn):
+    #A volume DOS believes in but cannot find puts up a modal requester, and nothing under the debugger can answer one, so the call never returns. -1 in pr_WindowPtr is AmigaDOS's own "do not ask, return the error".
+    #Around the operation rather than each dos call, since two pokes cost a round trip apiece and a listing makes dozens of calls.
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        #The same process is_process() answers about: a call task IS ThisTask while a session runs, and it is a bare 110-byte TCB with nothing at pr_WindowPtr to write.
+        process = self.execlib.calltaskvictim or self.amiga.peek32(self.execlib.base + self.execlib.CurTask)
+        saved = self.amiga.peek32(process + self.doslib.pr_WindowPtr)
+        self.amiga.poke32(process + self.doslib.pr_WindowPtr, 0xFFFFFFFF)
+        try:
+            return fn(self, *args, **kwargs)
+        finally:
+            #Put back what was there rather than cleared: the field belongs to whatever process the call borrowed.
+            self.amiga.poke32(process + self.doslib.pr_WindowPtr, saved)
+    return wrapper
 class DosUtils(object):
     def __init__(self, **kwargs):
         self.amiga = kwargs["debugger"]
@@ -7,6 +22,7 @@ class DosUtils(object):
         self.snip = kwargs["snippets"]
         self.bufsize = 0x10000
         return
+    @norequesters
     def readfile(self, filepath):
         bufaddr = self.execlib.AllocMem(self.bufsize, self.execlib.MEMF_PUBLIC)
         try:
@@ -33,6 +49,7 @@ class DosUtils(object):
         finally:
             self.execlib.FreeMem(bufaddr, self.bufsize)
         return bytes(data)
+    @norequesters
     def writefile(self, filepath, data):
         bufsize = min(self.bufsize, len(data))
         #AllocMem(0) answers NULL, and Open and Close alone are what make the empty file.
@@ -63,6 +80,7 @@ class DosUtils(object):
             if bufaddr:
                 self.execlib.FreeMem(bufaddr, bufsize)
         return
+    @norequesters
     def launch(self, path, outpath, exitcode, stacksize=8192, priority=0, cli=False, args="", seglist=None):
         #A resident command arrives as a seglist already: it is shared and usually in ROM, so this must neither load it nor let dos unload it afterwards.
         ours = seglist is None
@@ -189,7 +207,7 @@ class DosUtils(object):
         #There is no dos.library veneer for this in any version, so the packet is the only route, and it is the same one on v33 as on v40 and AROS.
         #The reply is the handler saying it has finished: settlement cannot be observed from outside, since the motor is latched inside the drive and the CIA only reports the last commanded level.
         if not self.execlib.is_process():
-            print("flush skipped, as current task is not a process.")
+            print("flush skipped, as ThisTask is not a Process.")
             return self.doslib.DOSFALSE
         handlerport = self.doslib.DeviceProc(self.snip.getaddrstr(filesystem))
         if not handlerport:
@@ -206,7 +224,7 @@ class DosUtils(object):
     def inhibit(self, filesystem, flag):
         #Both branches end in a packet, and a packet is replied to a Process's own port.
         if not self.execlib.is_process():
-            print("DOSInhibit skipped, as current task is not a process.")
+            print("DOSInhibit skipped, as ThisTask is not a Process.")
             return self.doslib.DOSFALSE
         filesystemaddr = self.snip.getaddrstr(filesystem)
         if self.execlib.version >= 36:
@@ -254,7 +272,7 @@ class DosUtils(object):
             return ("", struct.unpack(">3l", self.amiga.readmem(node + self.doslib.dol_VolumeDate, 12)))
         return ("", None)
     def devicelist(self):
-        #Peeks only, on purpose: this is the one listing that answers on a machine whose interrupted code is not a Process and so cannot call dos.library at all.
+        #Peeks only, on purpose: this is the one listing that answers on a machine whose ThisTask is not a Process and so cannot call dos.library at all.
         amiga = self.amiga
         root = amiga.peek32(self.doslib.base + self.doslib.dl_Root)
         info = amiga.peek32(root + self.doslib.rn_Info) << 2
@@ -333,6 +351,7 @@ class DosUtils(object):
         name = block[self.doslib.fib_FileName:self.doslib.fib_Protection].split(b"\0")[0].decode("latin-1")
         comment = block[self.doslib.fib_Comment:self.doslib.fib_Reserved].split(b"\0")[0].decode("latin-1")
         return {"name": name, "type": kind, "protection": protection, "size": size, "days": days, "minute": minute, "tick": tick, "comment": comment}
+    @norequesters
     def listdir(self, path):
         #Examine fills the block for the lock itself, ExNext walks what is under it; there is no packet that answers a whole listing.
         #Answers the locked object and its entries, so a lock on a plain file comes back as itself with nothing under it.
