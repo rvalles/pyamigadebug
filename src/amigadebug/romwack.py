@@ -247,6 +247,8 @@ class RomWack(AmigaDebugger):
     def poke32(self, addr, value):
         if addr & 1:
             raise ValueError(f"poke32 needs an even address, not {hex(addr)}. Use poke8 or writemem to write across an odd one.")
+        return self._insist(f"poke32 {hex(addr)}", lambda: self._poke32once(addr, value), fatal=DebuggerLinkError)
+    def _poke32once(self, addr, value):
         self._ready()
         self.serial.write(b':0\r')
         self._readline("poke32 framesize echo")
@@ -270,6 +272,8 @@ class RomWack(AmigaDebugger):
             value = self.peek16(addr) >> 8
         return value
     def poke8(self, addr, value):
+        return self._insist(f"poke8 {hex(addr)}", lambda: self._poke8once(addr, value), fatal=DebuggerLinkError)
+    def _poke8once(self, addr, value):
         self._ready()
         self.serial.write(b':4\r')
         self._readline("poke8 framesize echo")
@@ -331,7 +335,11 @@ class RomWack(AmigaDebugger):
         if len(buf) == (size + 1):
             buf = buf[:-1]
         return buf
+    #The whole exchange retries rather than the read inside it, because a garble leaves ROM-Wack mid-alter and only _synconce's ^X gets it back to a prompt; writing the same bytes twice is harmless.
+    #A link error rather than _insist's default call error, since sessiondisable writes during Session.__init__ and cli/run.py's _attached decides whether a machine is parked at all by catching that and nothing else.
     def _writemem(self, addr, buf):
+        return self._insist(f"writemem {hex(addr)} {hex(len(buf))}", lambda: self._writememonce(addr, buf), fatal=DebuggerLinkError)
+    def _writememonce(self, addr, buf):
         self._ready()
         size = len(buf)
         endaddr = addr + size
