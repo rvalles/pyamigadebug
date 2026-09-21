@@ -509,7 +509,8 @@ class AmigaDebugger(object):
             self._stopscanwait = False
         return
     def _stopped(self, expectstep=False):
-        state = self.getmachinestate()
+        #The same gap _snapshot had before its retry: a garble here killed a whole rig trace mid-run on 2026-09-21, answering "unknown symbol" to regs at a breakpoint stop rather than at an attach.
+        state = self._insist("read the machine at a stop", self.getmachinestate, fatal=DebuggerLinkError)
         pc = state["pc"]
         (reason, cause) = self._stopcause(state)
         #SAD reports one reason byte for a Debug() call, a trace and our own TRAP #15 alike, and the wire carries nothing else to separate them.
