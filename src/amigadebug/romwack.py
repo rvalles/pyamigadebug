@@ -29,6 +29,9 @@ class RomWack(AmigaDebugger):
     #The private area holds the context frame pointer at +$7E on 0.7, +$84 on 34.5 and +$86 on 37.175. Probe them all and let the match identify the ROM, which needs no version table.
     WACKBASE = 0x200
     FRAMEPTROFFSETS = (0x7e, 0x84, 0x86)
+    #Where each ROM keeps INTENAR & $8801 from its entry, keyed like the frame pointer: 34.5 fc23f0, 37.175 f82dd6. 0.7 is unread, so it keeps ROM-Wack's own behaviour.
+    INTENASAVEOFFSETS = {0x84: 0xea, 0x86: 0xec}
+    INTENA_SET = 0x8000
     #The character whose break-in leaves the stale D0 that _resumefixups() has to clear.
     DELCHAR = 0x7F
     #34.5 and later cancel the typed line with ^X, which also backs out of a value prompt or alter mode without answering it.
@@ -77,6 +80,8 @@ class RomWack(AmigaDebugger):
         self.serial.baudrate = self.baudrate
         self.needsync = False
         self.frameptroff = None
+        self._intena = None
+        self._intenadirty = False
         self.syncescape = None
         self.linkrtt = 0.0
         #Positional, because MicroPython's deque rejects maxlen as a keyword and this spelling is valid on both.
@@ -422,8 +427,20 @@ class RomWack(AmigaDebugger):
             raise ValueError(f"Unknown register {reg!r}.")
         self.poke32(self._framebase() + self.FRAME_REGS + index * 4, value)
         return
+    def _intenaslot(self):
+        self._framebase()
+        off = self.INTENASAVEOFFSETS.get(self.frameptroff)
+        return None if off is None else self.WACKBASE + off
+    def _captureintena(self):
+        #Before any exit: the entry that follows it saves INTENAR again, with RBF and TBE already off, and the original is gone.
+        if self._intena is None:
+            slot = self._intenaslot()
+            self._intena = self.peek16(slot) if slot is not None else 0
+        return
     def go(self, addr):
         self._ready()
+        self._captureintena()
+        self._intenadirty = True
         self.serial.write(b':0\r')
         self._readline("go framesize echo")
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
@@ -437,6 +454,12 @@ class RomWack(AmigaDebugger):
         return
     def _resume(self):
         self._ready()
+        #ROM-Wack saves INTENAR, whose bit 15 reads 0, and writes it back to INTENA on exit, which CLEARS the RBF and TBE it found on rather than restoring them; with SET added its own exit restores them, each only if it was on.
+        self._captureintena()
+        if self._intena:
+            self.poke16(self._intenaslot(), self._intena | self.INTENA_SET)
+        #The machine runs as it was found, so the next entry's saved word is the true one again.
+        (self._intena, self._intenadirty) = (None, False)
         self.serial.write(b'resume\r')
         self._read(6, "resume echo")
         #A resume that lands back in the debugger, on a nested entry or a breakpoint, leaves the same unread banner behind as a call does.
@@ -517,6 +540,12 @@ class RomWack(AmigaDebugger):
         finally:
             (self.callstackbase, self.callstack) = (None, None)
         return
+    def restorecontext(self):
+        #A session left halted must hand the next one the word as this entry saved it, not the zero a call's re-entry wrote over it.
+        if self._intenadirty and self._intena:
+            self.poke16(self._intenaslot(), self._intena)
+        self._intenadirty = False
+        return super().restorecontext()
     def _writecontext(self, ctx):
         base = self._framebase()
         self._writemem(base + self.FRAME_REGS, struct.pack(">15I", *ctx["d"], *ctx["a"]))
@@ -587,6 +616,8 @@ class RomWack(AmigaDebugger):
         return
     def _stepraw(self, timeout=None):
         self._ready()
+        self._captureintena()
+        self._intenadirty = True
         self.serial.write(self.STEPCHARS.get(self.syncescape, b'\t'))
         self.serial.flush()
         self._ssp = None
