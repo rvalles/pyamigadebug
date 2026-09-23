@@ -1,163 +1,181 @@
 as = vasmm68k_mot
-asflags = -Fbin -phxass #-quiet
-hunkflags = -Fhunkexe -kick1hunks -phxass
+out = out
+#Sources are grouped by what the thing IS; every build product lands in one directory, which is what the package ships and what clean removes.
+#$(out) is on the include path because setnmi incbins the built arossad.o, which used to sit beside it.
+asflags = -Fbin -phxass -Iinclude -I$(out) #-quiet
+hunkflags = -Fhunkexe -kick1hunks -phxass -Iinclude -I$(out)
 prepbb = ../../../helpers/bootblock_prepare.py
 checkpic = ../../../helpers/checkpic.py
 checkstublayout = ../../../helpers/checkstublayout.py
+vpath %.S snippet boot exe
+vpath %.i include
+$(shell mkdir -p $(out))
+blobs = arossad debug orange debugloop crc16 crc16_xmodem crc32 crc32c crc32_nolut crc32c_nolut memrecv memsend memsend_bne floppyxfer floppystep flashid flashprog flasherase
+commands = debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus
+bootblocks = dos debug optdebug debugstrap strapexit warmdos noboot
+#The .desc sidecars and nativeobjs.list are read through the same resources shim as the artifacts, so they are copied in rather than looked up at their source.
+descs = $(patsubst boot/%,$(out)/%,$(wildcard boot/*.desc))
+artifacts = $(addsuffix .o,$(addprefix $(out)/,$(blobs))) $(addprefix $(out)/,$(commands)) $(addsuffix .dd,$(addprefix $(out)/bootblock_,$(bootblocks))) $(descs) $(out)/nativeobjs.list
 #All the -Fbin; they get copied/run at arbitrary addr w/o relocation. The hunk tools are relocated by the loader.
-picsources = arossad.S debug.S orange.S debugloop.S crc16.S crc16_xmodem.S crc32_nolut.S crc32.S memrecv.S memsend.S memsend_bne.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S
-.PHONY: all piccheck layoutcheck
+picsources = $(addprefix snippet/,arossad.S orange.S debugloop.S crc16.S crc16_xmodem.S crc32_nolut.S crc32.S memrecv.S memsend.S memsend_bne.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
+.PHONY: all piccheck layoutcheck clean
 #all leads because the first target is what a bare make builds: with piccheck first, make ran the checks and built nothing.
-all: piccheck arossad.o debug.o debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus orange.o debugloop.o crc16.o crc16_xmodem.o crc32_nolut.o crc32c_nolut.o crc32.o crc32c.o memrecv.o memsend.o memsend_bne.o bootblock_dos.dd bootblock_debug.dd bootblock_optdebug.dd bootblock_debugstrap.dd bootblock_strapexit.dd bootblock_warmdos.dd bootblock_noboot.dd floppyxfer.o flashid.o flashprog.o flasherase.o floppystep.o
+all: piccheck $(artifacts)
 	@$(MAKE) --no-print-directory layoutcheck
 piccheck:
 	@echo "* checking every -Fbin source is position independent..."
 	@python3 $(checkpic) --as $(as) --flags "$(asflags)" $(picsources)
-	@python3 $(checkpic) --as $(as) --flags "$(asflags) -Dcrc32c" crc32.S crc32_nolut.S
-layoutcheck: stublayout.i bootblock_optdebug.dd arossad.o
+	@python3 $(checkpic) --as $(as) --flags "$(asflags) -Dcrc32c" snippet/crc32.S snippet/crc32_nolut.S
+layoutcheck: include/stublayout.i $(out)/bootblock_optdebug.dd $(out)/arossad.o
 	@echo "* checking the stub layouts agree with the host's and with the assembled stubs..."
-	@python3 $(checkstublayout) --include stublayout.i --module ../stublayout.py --artifact bootblock_optdebug.dd --arossad arossad.o
-arossad.o: arossad.S stublayout.i
+	@python3 $(checkstublayout) --include include/stublayout.i --module ../stublayout.py --artifact $(out)/bootblock_optdebug.dd --arossad $(out)/arossad.o
+$(out)/%.desc: boot/%.desc
+	@echo "* copying $* bootblock description..."
+	@cp $< $@
+$(out)/nativeobjs.list: nativeobjs.list
+	@echo "* copying the GUI's native object list..."
+	@cp $< $@
+$(out)/arossad.o: arossad.S stublayout.i
 	@echo "* assembling arossad (entry stub for AROS's own debugger, which builds the frame AROS will not give us)..."
 	$(as) $(asflags) $< -o $@
-debug.o: debug.S
+$(out)/debug.o: debug.S
 	@echo "* assembling debug (snippet to re-enter the debugger after a call)..."
 	$(as) $(asflags) $< -o $@
-debug: debug.S
+$(out)/debug: debug.S
 	@echo "* assembling debug (cli/wb tool to just enter the debugger)..."
 	$(as) $(hunkflags) $< -o $@
-maybedebug: maybedebug.S
+$(out)/maybedebug: maybedebug.S
 	@echo "* assembling maybedebug (cli tool for s:startup-sequence: enters the debugger only if address 0 was armed)..."
 	$(as) $(hunkflags) $< -o $@
-setrbf: setrbf.S stublayout.i
+$(out)/setrbf: setrbf.S stublayout.i
 	@echo "* assembling setrbf (cli tool to install a serial-triggered debugger entry, then exit)..."
 	$(as) $(hunkflags) $< -o $@
-unsetrbf: unsetrbf.S stublayout.i
+$(out)/unsetrbf: unsetrbf.S stublayout.i
 	@echo "* assembling unsetrbf (cli tool to undo setrbf, restoring the vector and freeing everything it took)..."
 	$(as) $(hunkflags) $< -o $@
-checkrbf: checkrbf.S stublayout.i
+$(out)/checkrbf: checkrbf.S stublayout.i
 	@echo "* assembling checkrbf (cli tool to report whether the RBF vector holds a setrbf entry)..."
 	$(as) $(hunkflags) $< -o $@
-rbfstatus: rbfstatus.S
+$(out)/rbfstatus: rbfstatus.S
 	@echo "* assembling rbfstatus (cli tool to print who owns the serial port, as misc.resource records it)..."
 	$(as) $(hunkflags) $< -o $@
-softreset: softreset.S
+$(out)/softreset: softreset.S
 	@echo "* assembling softreset (cli/wb tool to reset like the Ctrl-Amiga-Amiga combo)..."
 	$(as) $(hunkflags) $< -o $@
-hardreset: hardreset.S
+$(out)/hardreset: hardreset.S
 	@echo "* assembling hardreset (cli/wb tool to force a cold reboot via corrupting execbase)..."
 	$(as) $(hunkflags) $< -o $@
-setnmi: setnmi.S stublayout.i arosdetect.i arossad.o
+$(out)/setnmi: setnmi.S stublayout.i arosdetect.i $(out)/arossad.o
 	@echo "* assembling setnmi (cli/wb tool to point the level-7 vector at this ROMs debugger NMI entry, RomWack stub or SADs own)..."
 	$(as) $(hunkflags) $< -o $@
-settrap: settrap.S stublayout.i arosdetect.i
+$(out)/settrap: settrap.S stublayout.i arosdetect.i
 	@echo "* assembling settrap (cli/wb tool to point the fault vectors at the debugger, so a crash keeps its frame)..."
 	$(as) $(hunkflags) $< -o $@
-unsettrap: unsettrap.S stublayout.i
+$(out)/unsettrap: unsettrap.S stublayout.i
 	@echo "* assembling unsettrap (cli tool to undo settrap, restoring each vector and freeing its stub)..."
 	$(as) $(hunkflags) $< -o $@
-checktrap: checktrap.S stublayout.i
+$(out)/checktrap: checktrap.S stublayout.i
 	@echo "* assembling checktrap (cli tool to report whether the fault vectors hold a debugger entry)..."
 	$(as) $(hunkflags) $< -o $@
-trapstatus: trapstatus.S stublayout.i
+$(out)/trapstatus: trapstatus.S stublayout.i
 	@echo "* assembling trapstatus (cli tool to print each fault vector and whether it is a settrap stub)..."
 	$(as) $(hunkflags) $< -o $@
-unsetnmi: unsetnmi.S stublayout.i
+$(out)/unsetnmi: unsetnmi.S stublayout.i
 	@echo "* assembling unsetnmi (cli/wb tool to undo setnmi, freeing a RomWack stub or pointing back at SADs RTE)..."
 	$(as) $(hunkflags) $< -o $@
-checknmi: checknmi.S stublayout.i
+$(out)/checknmi: checknmi.S stublayout.i
 	@echo "* assembling checknmi (cli/wb tool to report whether the level-7 vector holds a debugger NMI entry)..."
 	$(as) $(hunkflags) $< -o $@
-nmistatus: nmistatus.S stublayout.i
+$(out)/nmistatus: nmistatus.S stublayout.i
 	@echo "* assembling nmistatus (cli tool to print the level-7 vector and which debugger NMI entry it holds)..."
 	$(as) $(hunkflags) $< -o $@
-floppystep.o: floppystep.S floppystep.i
+$(out)/floppystep.o: floppystep.S floppystep.i
 	@echo "* assembling floppystep (snippet to step a drive's head, for reaching a Gotek's direct access cylinder)..."
 	$(as) $(asflags) $< -o $@
-orange.o: orange.S
+$(out)/orange.o: orange.S
 	@echo "* assembling orange (set COLOR0 infinite loop)..."
 	$(as) $(asflags) $< -o $@
-debugloop.o: debugloop.S
+$(out)/debugloop.o: debugloop.S
 	@echo "* assembling debugloop (SAD timeout workaround)..."
 	$(as) $(asflags) $< -o $@
-crc16.o: crc16.S
+$(out)/crc16.o: crc16.S
 	@echo "* assembling crc16 (CRC-16/KERMIT)..."
 	$(as) $(asflags) $< -o $@
-crc16_xmodem.o: crc16_xmodem.S
+$(out)/crc16_xmodem.o: crc16_xmodem.S
 	@echo "* assembling crc16_xmodem (CRC-16/XMODEM)..."
 	$(as) $(asflags) $< -o $@
-crc32.o: crc32.S
+$(out)/crc32.o: crc32.S
 	@echo "* assembling crc32 (CRC-32/ISO-HDLC)..."
 	$(as) $(asflags) $< -o $@
-crc32c.o: crc32.S
+$(out)/crc32c.o: crc32.S
 	@echo "* assembling crc32c (CRC-32/ISCSI)..."
 	$(as) $(asflags) $< -Dcrc32c -o $@
-crc32_nolut.o: crc32_nolut.S
+$(out)/crc32_nolut.o: crc32_nolut.S
 	@echo "* assembling crc32 w/o lut (CRC-32/ISO-HDLC)..."
 	$(as) $(asflags) $< -o $@
-crc32c_nolut.o: crc32_nolut.S
+$(out)/crc32c_nolut.o: crc32_nolut.S
 	@echo "* assembling crc32c w/o lut (CRC-32/ISCSI)..."
 	$(as) $(asflags) $< -Dcrc32c -o $@
-memsend.o: memsend.S
+$(out)/memsend.o: memsend.S
 	@echo "* assembling memory send w/dbra loop..."
 	$(as) $(asflags) $< -o $@
-memsend_bne.o: memsend_bne.S
+$(out)/memsend_bne.o: memsend_bne.S
 	@echo "* assembling memory send w/movl+bne loop..."
 	$(as) $(asflags) $< -o $@
-memrecv.o: memrecv.S
+$(out)/memrecv.o: memrecv.S
 	@echo "* assembling memory receive..."
 	$(as) $(asflags) $< -o $@
-bootblock_dos.o: bootblock_dos.S
+$(out)/bootblock_dos.o: bootblock_dos.S
 	@echo "* assembling bootblock that returns with d0=0 a0=dos_init..."
 	$(as) $(asflags) $< -o $@
-bootblock_dos.dd: bootblock_dos.o
+$(out)/bootblock_dos.dd: $(out)/bootblock_dos.o
 	@echo "* preparing bootblock that returns with d0=0 a0=dos_init..."
 	$(prepbb) $< $@
-bootblock_debug.o: bootblock_debug.S
+$(out)/bootblock_debug.o: bootblock_debug.S
 	@echo "* assembling bootblock that calls debug..."
 	$(as) $(asflags) $< -o $@
-bootblock_debug.dd: bootblock_debug.o
+$(out)/bootblock_debug.dd: $(out)/bootblock_debug.o
 	@echo "* preparing bootblock that calls debug..."
 	$(prepbb) $< $@
-bootblock_optdebug.o: bootblock_optdebug.S stublayout.i
+$(out)/bootblock_optdebug.o: bootblock_optdebug.S stublayout.i
 	@echo "* assembling bootblock that optionally calls debug..."
 	$(as) $(asflags) $< -o $@
-bootblock_optdebug.dd: bootblock_optdebug.o
+$(out)/bootblock_optdebug.dd: $(out)/bootblock_optdebug.o
 	@echo "* preparing bootblock that optionally calls debug..."
 	$(prepbb) $< $@
-bootblock_debugstrap.o: bootblock_debugstrap.S
+$(out)/bootblock_debugstrap.o: bootblock_debugstrap.S
 	@echo "* assembling bootblock that calls debug and lets it steer the strap..."
 	$(as) $(asflags) $< -o $@
-bootblock_debugstrap.dd: bootblock_debugstrap.o
+$(out)/bootblock_debugstrap.dd: $(out)/bootblock_debugstrap.o
 	@echo "* preparing bootblock that calls debug and lets it steer the strap..."
 	$(prepbb) $< $@
-bootblock_strapexit.o: bootblock_strapexit.S
+$(out)/bootblock_strapexit.o: bootblock_strapexit.S
 	@echo "* assembling bootblock that causes strap to actually return..."
 	$(as) $(asflags) $< -o $@
-bootblock_strapexit.dd: bootblock_strapexit.o
+$(out)/bootblock_strapexit.dd: $(out)/bootblock_strapexit.o
 	@echo "* preparing bootblock that causes strap to actually return..."
 	$(prepbb) $< $@
-bootblock_warmdos.o: bootblock_warmdos.S
+$(out)/bootblock_warmdos.o: bootblock_warmdos.S
 	@echo "* assembling bootblock that causes strap to actually return and start dos via WarmCapture()..."
 	$(as) $(asflags) $< -o $@
-bootblock_warmdos.dd: bootblock_warmdos.o
+$(out)/bootblock_warmdos.dd: $(out)/bootblock_warmdos.o
 	@echo "* preparing bootblock that causes strap to actually return and start dos via WarmCapture()..."
 	$(prepbb) $< $@
-bootblock_noboot.dd: bootblock_noboot.S
+$(out)/bootblock_noboot.dd: bootblock_noboot.S
 	@echo "* assembling bootblock that AmigaOS won't recognize as bootable..."
 	$(as) $(asflags) $< -o $@
-floppyxfer.o: floppyxfer.S floppystep.i
+$(out)/floppyxfer.o: floppyxfer.S floppystep.i
 	@echo "* assembling floppy xfer..."
 	$(as) $(asflags) $< -o $@
-flashid.o: flashid.S
+$(out)/flashid.o: flashid.S
 	@echo "* assembling flash autoselect identification..."
 	$(as) $(asflags) $< -o $@
-flasherase.o: flasherase.S
+$(out)/flasherase.o: flasherase.S
 	@echo "* assembling flash sector erase command sequence..."
 	$(as) $(asflags) $< -o $@
-flashprog.o: flashprog.S
+$(out)/flashprog.o: flashprog.S
 	@echo "* assembling flash word programming loop..."
 	$(as) $(asflags) $< -o $@
 clean:
 	@echo "* Removing build artifacts..."
-	rm -f debug softreset hardreset setnmi unsetnmi checknmi nmistatus settrap trapstatus *.o *.dd
+	rm -rf $(out)

@@ -1,9 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
 import glob
 import os
-#The m68k objects are package data now, found through importlib.resources, so they have to land under amigadebug/asm/ in the bundle rather than beside the executable.
-ASMSRC = os.path.join('src', 'amigadebug', 'asm')
-ASMDST = os.path.join('amigadebug', 'asm')
+#The m68k objects are package data now, found through importlib.resources, so they have to land under amigadebug/asm/out/ in the bundle rather than beside the executable.
+ASMSRC = os.path.join('src', 'amigadebug', 'asm', 'out')
+ASMDST = os.path.join('amigadebug', 'asm', 'out')
 asmfiles = open(os.path.join(ASMSRC, 'nativeobjs.list')).read().split()
 files = [(os.path.join(ASMSRC, name), ASMDST) for name in asmfiles]
 for pattern in ('bootblock*.desc', 'bootblock*.dd'):

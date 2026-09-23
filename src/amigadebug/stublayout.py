@@ -1,4 +1,4 @@
-#The one place the two stub layouts live on the host side, mirroring src/amigadebug/asm/stublayout.i.
+#The one place the two stub layouts live on the host side, mirroring src/amigadebug/asm/include/stublayout.i.
 #helpers/checkstublayout.py fails the asm build when the two disagree, and pins the template against the assembled artifact rather than against the other source.
 #A stale size here is not cosmetic: removenmi() and unhooktraps() both hand one to FreeMem.
 #MAGIC leads the data in both stubs, so a field added later appends at the end and no tool's identity check moves.

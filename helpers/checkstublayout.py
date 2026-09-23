@@ -34,7 +34,7 @@ def readmodule(path):
     exec(compile(open(path).read(), path, "exec"), namespace)
     return namespace
 parser = argparse.ArgumentParser(description="Check the asm and host copies of the stub layouts against each other and against the assembled stub.")
-parser.add_argument("--include", required=True, help="asm/stublayout.i")
+parser.add_argument("--include", required=True, help="asm/include/stublayout.i")
 parser.add_argument("--module", required=True, help="the stublayout.py mirroring it")
 parser.add_argument("--artifact", required=True, help="an assembled binary carrying the NMI template, e.g. bootblock_optdebug.dd")
 parser.add_argument("--arossad", required=True, help="the assembled arossad.o, whose offsets are checked directly")

@@ -69,7 +69,7 @@ and hands back a clean session. Pass `--berry84-url`, or set `$BERRY84_URL`, and
 the 84berry rig makes the contact instead of a human. From that session a debug
 bootblock can go onto a blank disk, after which none of this is needed again:
 
-    python -m amigadebug floppy bootblock write --format src/amigadebug/asm/bootblock_debug.dd
+    python -m amigadebug floppy bootblock write --format src/amigadebug/asm/out/bootblock_debug.dd
 
 `berry` drives an 84berry rig, an ATtiny84A wired into the A500's side expansion
 connector that can assert and read the bus lines: reset, NMI, BERR, halt, int6,
@@ -130,7 +130,8 @@ The GUI is `python -m amigadebug.amigaxfer`, and needs wxPython, which the
 `gui` extra pulls in.
 
 The m68k objects the Amiga side runs are built with `make` in
-`src/amigadebug/asm/`, and are loaded from there as package data.
+`src/amigadebug/asm/`, land in its `out/` directory, and are loaded from there
+as package data.
 
 # amigaXfer
 

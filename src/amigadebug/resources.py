@@ -1,6 +1,7 @@
 from importlib import resources
 def _asm():
-    return resources.files(__package__) / "asm"
+    #Every build product lands in asm/out, sources and includes stay beside it, so one root serves every lookup here.
+    return resources.files(__package__) / "asm" / "out"
 def asmdata(name):
     return (_asm() / name).read_bytes()
 def asmtext(name):

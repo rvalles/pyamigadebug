@@ -30,17 +30,6 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 amigadebug = [
-    "asm/*.o",
-    "asm/*.dd",
-    "asm/*.desc",
-    "asm/nativeobjs.list",
-    "asm/checknmi",
-    "asm/debug",
-    "asm/hardreset",
-    "asm/nmistatus",
-    "asm/settrap",
-    "asm/trapstatus",
-    "asm/setnmi",
-    "asm/softreset",
-    "asm/unsetnmi",
+    #One entry, because the Makefile now sends every artifact to asm/out and nothing else lives there.
+    "asm/out/*",
 ]

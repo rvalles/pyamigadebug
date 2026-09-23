@@ -3,8 +3,11 @@
 *
 !.gitignore
 !Makefile
+!*/
 !*.S
 !*.i
 !*.x68
 !*.desc
 !nativeobjs.list
+#Re-excluded after the whitelist, because out/ holds copies of .desc and nativeobjs.list that the rules above would otherwise let back in.
+out/
