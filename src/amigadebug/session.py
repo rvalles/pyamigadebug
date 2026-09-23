@@ -42,9 +42,11 @@ class Session(object):
         self.victimsigwait = None
         #serial_for_url so a device path and an rfc2217:// or socket:// URL are both accepted; exclusive is ignored by the URL backends rather than rejected.
         self.serial = serial.serial_for_url(port, baudrate=9600, timeout=None, exclusive=True)
-        self.amiga = self._sync(synctimeout)
         #Nothing below has an owner until __init__ returns: a caller that never receives the object cannot close() it.
+        #The sync is INSIDE this, not before it, because a failed attach is the common case rather than the rare one: whoever is probing whether a machine is parked reaches it every time the machine is running.
+        #Leaving it outside kept the port locked for the rest of the process. The traceback holds the frame that holds the half-built session that holds the serial object, and that cycle outlives refcounting, so the fd survived until a gc pass. MEASURED 2026-09-19 on a pty: reopening failed straight after the failure and succeeded after gc.collect(). Over rfc2217 the exclusive open protects nothing and none of this showed.
         try:
+            self.amiga = self._sync(synctimeout)
             if self.wantexeclib:
                 self.execlib = ExecLibrary(self.amiga)
                 #Asked of the CPU rather than assumed, since #39 and #40 were both this assumption made statically: an accelerated machine has RAM well above 24 bits and its frames are honest.
