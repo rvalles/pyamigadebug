@@ -12,7 +12,7 @@ NMI_OFF_ORIG equ 42
 NMI_OFF_COUNT equ 46
 NMI_OFF_STACK equ 50
 NMI_OFF_STACKSIZE equ 54
-CALLSTACKSIZE equ 1024 ;ten times the measured high-water for a session of exec calls
+CALLSTACKSIZE equ 4096 ;1.3's dos veneer frames each call at sp-1500, MEASURED 1552 bytes deep
 TRAP_MAGIC equ $54524150 ;TRAP
 TRAP_STUBSIZE equ 20
 TRAP_OFF_CAUSE equ 2 ;the pushed vector number, since a plain 68000 puts none in its frame
