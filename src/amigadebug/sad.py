@@ -9,6 +9,11 @@ class SAD(AmigaDebugger):
     WAKECHAR = 0x11
     #Every entry stub reports $3F, our borrowed TRAP #15 included.
     CALLPADCAUSE = 0x3F
+    #SAD drops a command short of a byte after one receive wait, two when the byte was the command's own: 6 and 12 s on the rig, 7.6 and 15.2 s under fs-uae.
+    abortwait = 30.0
+    #An idle prompt that crosses a command arrives at once; a drop's banner comes only a receive wait later.
+    idlewait = 2.0
+    cmdretries = 3
     sadcmdbook = [("ALLOCATE_MEMORY", 0x0A),
                 ("CALL_ADDRESS", 0x07),
                 ("FREE_MEMORY", 0x0B),
@@ -104,26 +109,51 @@ class SAD(AmigaDebugger):
         self._sync()
         return
     def _banner(self, what):
-        got = self._read(4, f"{what} banner")
+        got = self._read(4, f"{what} banner", self.abortwait)
         if got[0:3] != b'SAD' or got[3] not in self.BANNERS:
             raise DebuggerLinkError(f"SAD: {what} should be followed by a banner, got {got.hex()}")
         self.entry = self.BANNERS[got[3]]
         return
+    def _ackorbanner(self, acks, what, sent):
+        #Every handler reads all its arguments before it acknowledges and drops the command after a receive wait without them, so its banner in the acknowledge's place means nothing ran.
+        #Nothing may go out meanwhile: SAD still short of an argument takes the next bytes for it, which is how a WRITE_LONG once landed with the following READ_LONG's first byte in it.
+        old = self._bounded(0.1)
+        seen = b''
+        try:
+            while time.monotonic() < sent + self.abortwait:
+                if not (c := self.serial.read(1)):
+                    continue
+                seen += c
+                if seen in acks:
+                    return seen
+                if len(seen) == 4 and seen[:3] == b'SAD' and seen[3] in self.BANNERS:
+                    if time.monotonic() - sent >= self.idlewait:
+                        return None
+                    seen = b''
+                elif not (b'SAD'.startswith(seen) or any(ack.startswith(seen) for ack in acks)):
+                    raise DebuggerLinkError(f"SAD: {what} should be {' or '.join(ack.hex() for ack in acks)}, got {seen.hex()}")
+        finally:
+            self._settimeout(old)
+        raise DebuggerLinkError(f"SAD: neither {what} nor a banner in {self.abortwait}s{', only ' + seen.hex() if seen else ''}. The machine is not parked in the debugger.")
+    def _send(self, frame, acks, what):
+        #Sent again only on SAD's own word that it dropped the command, so nothing can run twice.
+        for attempt in range(self.cmdretries):
+            self._flush()
+            self.serial.write(frame)
+            self.serial.flush()
+            if (ack := self._ackorbanner(acks, f"{what} acknowledge", time.monotonic())) is not None:
+                return ack
+            print(f"NOTE: SAD: dropped {what} short of a byte, sending it again ({attempt + 1} of {self.cmdretries}).")
+        raise DebuggerLinkError(f"SAD: dropped {what} {self.cmdretries} times running.")
     def checksadbug(self):
         #Command $05 is READ_WORD on V40, acknowledging $0005; V39 walks one entry further onto READ_LONG, which acknowledges $0006 and sends four data bytes not two.
-        self.serial.write(b"\xAF\x05\x00\xFC\x00\x00")
-        self.serial.flush()
-        ack = self._read(2, "sadbug probe acknowledge")
+        ack = self._send(b"\xAF\x05\x00\xFC\x00\x00", (b"\x00\x05", b"\x00\x06"), "the sadbug probe")
         if self.debug:
             print(f"SAD test response: {ack.hex()}")
-        if ack == b"\x00\x05":
-            (bugged, datalen) = (False, 2)
-        elif ack == b"\x00\x06":
-            (bugged, datalen) = (True, 4)
-        else:
-            raise DebuggerLinkError(f"SAD: sadbug probe acknowledged {ack.hex()}, neither 0005 nor 0006.")
-        self._expect(b'\x1f' + ack[1:], "sadbug probe status")
-        self._read(datalen, "sadbug probe data")
+        (bugged, datalen) = (False, 2) if ack == b"\x00\x05" else (True, 4)
+        if (status := self._read(2, "sadbug probe status", self.abortwait)) != b'\x1f' + ack[1:]:
+            raise DebuggerLinkError(f"SAD: sadbug probe status should be 1f{ack[1:].hex()}, got {status.hex()}")
+        self._read(datalen, "sadbug probe data", self.abortwait)
         self._banner("sadbug probe")
         return bugged
     def _flush(self):
@@ -140,19 +170,25 @@ class SAD(AmigaDebugger):
                 raise DebuggerLinkError(f"SAD: {len(residue)} bytes before a command are not idle banners: {residue.hex()}")
         return
     def _cmd(self, name, payload=b'', datalen=0, postack=None):
-        self._flush()
         reply = self.sadreply[name]
-        self.serial.write(b'\xAF' + self.sadcmd[name] + payload)
-        self.serial.flush()
-        #An unknown or mangled command gets neither pair, only a banner, so a corrupted command byte is caught here instead of reading what follows as its data.
-        self._expect(b'\x00' + reply, f"{name} acknowledge")
-        if postack is not None:
-            self.serial.write(postack)
-            self.serial.flush()
-        self._expect(b'\x1f' + reply, f"{name} status")
-        data = self._read(datalen, f"{name} data") if datalen else b''
-        self._banner(name)
-        return data
+        for attempt in range(self.cmdretries):
+            #A mangled command gets no acknowledge, only a banner, so it goes again instead of what follows being read as its data.
+            self._send(b'\xAF' + self.sadcmd[name] + payload, (b'\x00' + reply,), name)
+            if postack is not None:
+                self.serial.write(postack)
+                self.serial.flush()
+            status = self._read(2, f"{name} status", self.abortwait)
+            if postack is not None and status == b'SA':
+                #WRITE_ARRAY's data follows its acknowledge, so a byte lost there drops it part written, with the banner where the status was due; writing it all again is harmless.
+                self._read(2, f"{name} drop banner", self.abortwait)
+                print(f"NOTE: SAD: dropped the data of {name} short of a byte, sending it again ({attempt + 1} of {self.cmdretries}).")
+                continue
+            if status != b'\x1f' + reply:
+                raise DebuggerLinkError(f"SAD: {name} status should be 1f{reply.hex()}, got {status.hex()}")
+            data = self._read(datalen, f"{name} data", self.abortwait) if datalen else b''
+            self._banner(name)
+            return data
+        raise DebuggerLinkError(f"SAD: dropped the data of {name} {self.cmdretries} times running.")
     def peek32(self, addr):
         return struct.unpack(">I", self._cmd('READ_LONG', struct.pack(">I", addr), 4))[0]
     def peek16(self, addr):
@@ -187,9 +223,7 @@ class SAD(AmigaDebugger):
         return
     def _resume(self):
         self._flush()
-        self.serial.write(b'\xAF' + self.sadcmd['RETURN_TO_SYSTEM'] + b'\0\0\0\0')
-        self.serial.flush()
-        self._expect(b'\x00' + self.sadreply['RETURN_TO_SYSTEM'], "RETURN_TO_SYSTEM acknowledge")
+        self._send(b'\xAF' + self.sadcmd['RETURN_TO_SYSTEM'] + b'\0\0\0\0', (b'\x00' + self.sadreply['RETURN_TO_SYSTEM'],), "RETURN_TO_SYSTEM")
         #No banner here unlike every other command: the machine is running, and one only arrives if something re-enters the debugger. Owe it instead.
         self.needsync = True
         self._endstopscan()
