@@ -2,6 +2,7 @@ from ..debugentry import AROS_BOUNCE, AROS_COUNT, AROS_ORIGNMI, AROS_STACK, AROS
 from ._common import opensession
 DESCRIPTIONS = {"unset": "unset", "ours": "our own stub", "sadnmi": "SAD's own NMI entry in ROM",
                 "sadcrash": "SAD's crash entry in ROM", "default": "this kickstart's default handler",
+                "rte": "a bare RTE in this kickstart, so NMI does nothing (3.x's default, or SetPatch's NMI patch on 2.0x)",
                 "foreign": "something we do not recognise"}
 def register(subparsers):
     parser = subparsers.add_parser("nmi", help="Install the level-7 entry an NMI reaches the debugger through.")

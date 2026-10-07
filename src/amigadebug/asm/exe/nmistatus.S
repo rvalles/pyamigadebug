@@ -112,6 +112,11 @@ start:
     bne .notset
     lea.l rommsg(pc),a2
     move.l #rommsglen,d3
+    cmpi.w #$4e73,(a1)
+    bne.b .handler
+    lea.l rtemsg(pc),a2
+    move.l #rtemsglen,d3
+.handler
     bsr writestr
     bra .done
 .notset
@@ -177,6 +182,10 @@ notsetmsglen equ *-notsetmsg
 rommsg:
     dc.b "  points into the running kickstart (default handler)",10
 rommsglen equ *-rommsg
+rtemsg:
+    dc.b "  is a bare RTE in the running kickstart, so NMI does nothing",10
+    dc.b "  (3.x's default, or SetPatch's NMI patch on 2.0x)",10
+rtemsglen equ *-rtemsg
 targetmsg:
     dc.b "  stub target: "
 targetmsglen equ *-targetmsg

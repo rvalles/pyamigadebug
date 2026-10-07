@@ -6,6 +6,7 @@ import struct
 ROMWACKENTRY = bytes.fromhex("2f3cf1e2d3c4")
 SADNMI = bytes.fromhex("2f3c534144bf")
 SADCRASH = bytes.fromhex("2f3c53414421")
+RTE = bytes.fromhex("4e73")
 #The distance back from exec's own rt_EndSkip, which tracks the end of the module far more stably than its start; setnmi.S walks the same $1000 words.
 SCANBYTES = 0x2000
 NMIVECTOR = 0x7C
@@ -24,6 +25,9 @@ def classify(amiga, target, magic, magicoffset, region):
             return "sadnmi"
         if head == SADCRASH:
             return "sadcrash"
+        #3.x's own level-7 default, and where SetPatch's NMI patch aims 2.0x's: still the kickstart's, but NMI does nothing there.
+        if head.startswith(RTE) and target & KICKMASK == region:
+            return "rte"
     if target & KICKMASK == region:
         return "default"
     return "foreign"
@@ -51,7 +55,7 @@ def installarosnmi(session):
     (state, old) = arosnmistate(amiga, execlib)
     if state == "ours":
         return (state, old, False)
-    if state not in ("unset", "default"):
+    if state not in ("unset", "default", "rte"):
         raise SystemExit(f"the level-7 vector holds {old:#x}, which is {state}; refusing to overwrite a handler that is not a default")
     #AM, not a call: an entry that arrived without a register frame cannot make one, and installing the stub is what gives later entries a frame at all.
     stub = amiga.allocatememory(AROSSTUBSIZE)
@@ -103,7 +107,7 @@ def installnmi(session):
     (state, old) = nmistate(amiga, execlib)
     if state in ("ours", "sadnmi"):
         return (state, old, False)
-    if state not in ("unset", "default"):
+    if state not in ("unset", "default", "rte"):
         raise SystemExit(f"the level-7 vector holds {old:#x}, which is {state}; refusing to overwrite a handler that is not a default")
     (kind, entry) = findentry(session, SADNMI)
     if kind == "sad":
