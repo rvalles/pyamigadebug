@@ -540,12 +540,12 @@ class RomWack(AmigaDebugger):
         finally:
             (self.callstackbase, self.callstack) = (None, None)
         return
-    def restorecontext(self):
+    def restorecontext(self, registers=True):
         #A session left halted must hand the next one the word as this entry saved it, not the zero a call's re-entry wrote over it.
         if self._intenadirty and self._intena:
             self.poke16(self._intenaslot(), self._intena)
         self._intenadirty = False
-        return super().restorecontext()
+        return super().restorecontext(registers)
     def _writecontext(self, ctx):
         base = self._framebase()
         self._writemem(base + self.FRAME_REGS, struct.pack(">15I", *ctx["d"], *ctx["a"]))

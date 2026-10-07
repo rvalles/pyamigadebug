@@ -110,6 +110,11 @@ class SAD(AmigaDebugger):
             self.poke16(self.INTENA, self.INTENA_SET | self.INTEN)
             self._intenheld = False
         return
+    def reholdinterrupts(self):
+        #The session's Enable() switches INTEN back on behind the hold, with the hand-back still to send.
+        if self._intenheld:
+            self.poke16(self.INTENA, self.INTEN)
+        return
     def _sync(self, timeout=None):
         #Scanning rather than framed, so only for joining mid-flight: attach, a re-entry owed by resume(), and _waitstop(). Everything else uses _banner().
         #Nothing is put back until the banner is whole: a polled caller comes back after a TimeoutError, and pyserial reconfiguring the port between slices would eventually drop a byte of what it is waiting for.
@@ -270,8 +275,8 @@ class SAD(AmigaDebugger):
         #A call or the debug loop is ours and comes back to talk, so interrupts stay held.
         self._resume(release=False)
         return
-    def restorecontext(self):
-        super().restorecontext()
+    def restorecontext(self, registers=True):
+        super().restorecontext(registers)
         #Left parked, the next attach has to find INTEN as this one did, or it never switches them back on.
         self.releaseinterrupts()
         return

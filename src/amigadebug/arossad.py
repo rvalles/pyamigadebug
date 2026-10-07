@@ -471,9 +471,9 @@ class AROSSAD(AmigaDebugger):
         #Deliberately nothing. The vector is borrowed for the session rather than per call, since hooking and unhooking it costs five commands, a fifth of a call, and between calls the machine is parked and executing nothing at all, so holding it open exposes no window that was not already open while our own called code ran.
         #restorecontext() is what gives it back, and both ways out of a session pass through there.
         return
-    def restorecontext(self):
+    def restorecontext(self, registers=True):
         self._trap15unhook()
-        return super().restorecontext()
+        return super().restorecontext(registers)
     def _resume(self):
         #QT compares its argument with strcmp against "00000000", so the zeros are not decoration and a bare QT is simply not the quit command.
         self._sendline("QT 00000000")

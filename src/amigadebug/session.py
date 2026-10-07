@@ -158,17 +158,25 @@ class Session(object):
             free = resume
         if self.snip and free:
             self.snip.freeall()
-        if self.execlib:
-            #Never conditional on the snippets, since execlib tracks the Disable itself and is a no-op when there was none: one left standing stops the machine running even when it is told to, so DOS never finishes and a floppy write leaves the motor spinning.
-            self.execlib.sessionenable()
         if self.indebugloop:
-            #Restores the entry context wholesale, so it must come after the partial register restore above rather than before it.
             self.execlib.exitdebugloop()
             self.indebugloop = False
         #While calls still work, and whether or not the snippets are being kept: unlike a snippet these carry no key for a later session to find them by.
         for (addr, size) in self.strings:
             self.execlib.FreeMem(addr, size)
         self.strings = []
+        #Enable() is the last call, so interrupts come back on with only the hand-back left to send.
+        if self.execlib:
+            if resume:
+                self.amiga._resumefixups()
+            #Calls clobber the interrupted code's scratch registers, which a machine left halted needs back too, or the next session snapshots them as its context.
+            #Before Enable(), which keeps every register but the a6 it is called with.
+            self.amiga.writecontext()
+            #Never conditional on the snippets, since execlib tracks the Disable itself and is a no-op when there was none: one left standing stops the machine running even when it is told to, so DOS never finishes and a floppy write leaves the motor spinning.
+            self.execlib.sessionenable()
+            self.amiga.reholdinterrupts()
+            if (a6 := self.amiga.context["a"][6]) != self.execlib.base:
+                self.amiga.setreg("a6", a6)
         #Always, even when the machine is left halted: ThisTask must name the interrupted task again before anything dispatches it.
         if self.calltask:
             self.execlib.releasecalltask(self.calltask, self.victimtask, self.victimsigwait)
@@ -177,11 +185,11 @@ class Session(object):
         self.amiga.checkcapturedtask()
         #After the last call, since a call is what needs it, and before any resume, since the debugger stops answering once the machine runs.
         self.amiga.releasecallstack()
+        #Without the registers when they went back before Enable().
         if resume:
-            self.amiga.resume()
+            self.amiga.resume(registers=not self.execlib)
         else:
-            #resume() is what normally puts the whole context back, and a call clobbers the interrupted code's scratch registers. Leaving the machine halted has to put them back too, or the next session snapshots the clobbered values as the context to return to.
-            self.amiga.restorecontext()
+            self.amiga.restorecontext(registers=not self.execlib)
         self.serial.close()
         return
     def __enter__(self):

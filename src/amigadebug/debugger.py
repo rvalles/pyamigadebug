@@ -267,12 +267,19 @@ class AmigaDebugger(object):
     def _resumefixups(self):
         #Anything the context needs bending before it goes back, which only ROM-Wack has.
         return
-    def restorecontext(self):
+    def writecontext(self):
+        #Without the hand-back that restorecontext() and resume() add, so the registers can go back before a session's last call.
         if self.context:
             self._writecontext(self.context)
         return
+    def restorecontext(self, registers=True):
+        if registers:
+            self.writecontext()
+        return
     def releaseinterrupts(self):
         #Only SAD switches interrupts off at its attach, so only SAD has them to give back.
+        return
+    def reholdinterrupts(self):
         return
     def _borrowedstacktop(self):
         #The interrupted code's own stack, usable for a pad only where it was in user mode: a supervisor entry's USP is not a high-water mark.
@@ -387,7 +394,7 @@ class AmigaDebugger(object):
         self.endcall()
         print(f'Call took {time.monotonic()-start}s')
         return
-    def resume(self, **regs):
+    def resume(self, registers=True, **regs):
         if self.nestcounts is not None and (now := self._readnestcounts()) != self.nestcounts:
             #Not fatal on the spot, which is why it goes unnoticed: the machine runs on and misbehaves later, and ROM-Wack restoring INTENA at every exit hides the hardware half entirely.
             print(f"WARNING: {self.debugger}: IDNestCnt {self.nestcounts[0]} -> {now[0]}, TDNestCnt {self.nestcounts[1]} -> {now[1]} since attach.")
@@ -397,7 +404,7 @@ class AmigaDebugger(object):
         if self.strandedpad:
             raise DebuggerCallError(f"{self.debugger}: refusing to resume onto the abandoned call pad at {hex(self.context['pc'])}. A previous session left a call unfinished, so the interrupted context is gone and this would only re-execute the pad. Reboot, or clear strandedpad to insist.")
         #Overrides go on top of the restore, since the point of one is to differ from the context that was found.
-        self.restorecontext()
+        self.restorecontext(registers)
         self.setregs(list(regs.items()))
         self._resume()
         return
