@@ -19,6 +19,7 @@ TD_MOTOR equ 9
 ;Exec's pending-alert flag ("HELP") is the one other user, and a guru that has been shown or dismissed has already cleared it.
 STRAPCELL equ 0
 STRAPBOOT equ -1
+STRAPQUIET equ -3
 header:
     dc.b "DOS"
     dc.b 0 ;fs flags
@@ -56,9 +57,13 @@ dodebug:
     beq.b .again
     cmp.l #STRAPBOOT,d3
     beq.b .boot
+    cmp.l #STRAPQUIET,d3
+    beq.b .quietboot
     move.l d3,d4 ;anything else is where the strap should jump instead of into dos.library
     move.w #$0FAF,COLOR00 ;pastel magenta: handing the strap the host's own address
     bra normalboot
+.quietboot
+    clr.l STRAPCELL ;maybedebug arms on STRAPBOOT alone and nothing later clears the cell, while a running system reads 0 here through every NULL pointer
 .boot
     move.w #$0FFA,COLOR00 ;pastel yellow: carry on into an ordinary boot
     bra normalboot
@@ -124,7 +129,8 @@ banner:
     dc.b "LMB: normal boot, debugger never called.",10
     dc.b "Else: Debug() now, then reads the longword at 0.",10
     dc.b "  0: call Debug() again.",10
-    dc.b "  $FFFFFFFF: carry on into a normal boot.",10
+    dc.b "  $FFFFFFFF: carry on into a normal boot, leaving it for maybedebug.",10
+    dc.b "  $FFFFFFFD: carry on, clearing it so maybedebug does not stop.",10
     dc.b "  anything else: strap jumps there instead of into dos.library.",10
     dc.b "Always disables the audio filter, dimming the power LED.",10
     dc.b "*** Bundled with amigaXfer.",10

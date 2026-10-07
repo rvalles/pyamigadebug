@@ -2,8 +2,9 @@ This is a "debug first, boot on request" bootblock.
 
 Calls execlib->Debug() straight away, then reads the longword at address 0 to decide what happens when you resume:
 * 0: calls Debug() again, so you can re-enter as often as you like without a reset. Useful where the debugger gives up on its own.
-* $FFFFFFFF: carries on into an ordinary AmigaDOS boot.
-* Anything else: hands that address to the strap in place of dos.library's rt_Init, so the machine jumps there instead of starting DOS. Autoconfig has run and DOS has not, which is what a foreign payload wants.
+* $FFFFFFFF: carries on into an ordinary AmigaDOS boot, and leaves the value in place for maybedebug, which stops the boot again in s:startup-sequence, with DOS up and a Process to work from.
+* $FFFFFFFD: carries on into the same boot, but clears address 0 first, so maybedebug does not stop and the startup-sequence runs through.
+* Anything else: hands that address to the strap in place of dos.library's rt_Init, so the machine jumps there instead of starting DOS. Autoconfig has run and DOS has not, which is what a foreign payload wants. A jump target is even, so the two odd values above can never be mistaken for one.
 
 Address 0 is free to use once the OS is up: it is the reset initial-SSP slot, which the CPU only ever fetches under the ROM overlay. That is the same reason SysBase lives at 4. Exec's pending-alert flag is the one other user, and a guru that has been shown or dismissed has already cleared it.
 
@@ -15,5 +16,5 @@ The screen background colour reports which path was taken, useful without a seri
 * Blue-white: LMB held, debugger never called.
 * Blue-green: the first Debug() entry.
 * Pastel red: re-entered, because address 0 was still 0 on resume. It stays up for as long as the re-entry lasts, so the colour tells a re-entry from a first entry.
-* Pastel yellow: carrying on into a normal boot.
+* Pastel yellow: carrying on into a normal boot, either way.
 * Pastel magenta: handing the strap an address of your own. The copper is deliberately left off on this path, so the colour survives to the handover and the payload gets a quiesced machine.
