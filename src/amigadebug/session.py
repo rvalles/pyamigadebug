@@ -31,6 +31,7 @@ class Session(object):
         self.memflags = memflags
         self.wantexeclib = execlib or snippets
         self.wantsnippets = snippets
+        self.amiga = None
         self.execlib = None
         self.snip = None
         #What getaddrstr() allocated when there is no snippet transport to key it against, so close() can give it back.
@@ -62,7 +63,7 @@ class Session(object):
         return
     def _unwind(self):
         #Each step guarded so one failure hides neither the rest nor the exception on its way out.
-        for step in (self._unwinddebugloop, self._unwindcalltask, self._unwindenable, self.serial.close):
+        for step in (self._unwinddebugloop, self._unwindcalltask, self._unwindenable, self._unwindinterrupts, self.serial.close):
             try:
                 step()
             except Exception as error:
@@ -81,6 +82,10 @@ class Session(object):
     def _unwindenable(self):
         if self.execlib:
             self.execlib.sessionenable()
+        return
+    def _unwindinterrupts(self):
+        if self.amiga:
+            self.amiga.releaseinterrupts()
         return
     def _sync(self, synctimeout):
         cls = DEBUGGERS[self.debuggername]

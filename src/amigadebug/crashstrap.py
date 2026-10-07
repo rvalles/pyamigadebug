@@ -46,10 +46,13 @@ def alreadyparked(port, debuggername, timeout=None):
     timer = threading.Timer(timeout, abort.set)
     timer.start()
     try:
-        DEBUGGERS[debuggername](serial=link, Debug=False, syncabort=abort)
+        try:
+            probe = DEBUGGERS[debuggername](serial=link, Debug=False, syncabort=abort)
+        except (DebuggerLinkError, TimeoutError):
+            return False
+        #Outside the absent case: a parked machine whose release failed is still parked.
+        probe.releaseinterrupts()
         return True
-    except (DebuggerLinkError, TimeoutError):
-        return False
     finally:
         timer.cancel()
         link.close()

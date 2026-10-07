@@ -45,6 +45,10 @@ class SAD(AmigaDebugger):
     VEC_TRACE = 0x24
     VEC_TRAP15 = 0xBC
     MEMF_PUBLIC = 1
+    INTENAR = 0xDFF01C
+    INTENA = 0xDFF09A
+    INTEN = 0x4000
+    INTENA_SET = 0x8000
     def __init__(self, **kwargs):
         super().__init__()
         self.debugger = "SAD"
@@ -64,6 +68,7 @@ class SAD(AmigaDebugger):
         self.entry = None
         self._oldtrap15 = None
         self._sadstub = None
+        self._intenheld = False
         self.serial.baudrate = self.baudrate
         #self.serial.stopbits = 1
         self.needsync = False
@@ -76,12 +81,34 @@ class SAD(AmigaDebugger):
         self.sadcmd = {name: struct.pack(">B", value - (1 if (self.sadbug and value) else 0)) for (name, value) in self.sadcmdbook}
         #Handlers report themselves one higher than their table index and the V39 shift is applied to the byte sent, so the reply carries the V40 number either way.
         self.sadreply = {name: struct.pack(">B", value) for (name, value) in self.sadcmdbook}
-        self.execbase = self.peek32(0x4)
-        self.execdebug = self.execbase - 114
-        self._ctxframe = self._get_context_frame()
-        self._snapshot()
-        self._checknestcounts()
-        self._checkstrandedpad()
+        #SAD polls Paula's one-byte receive buffer at the entry's own mask, 0 for a task's Debug(), so an interrupt server outlasting a byte time loses the host's next byte.
+        self._holdinterrupts()
+        try:
+            self.execbase = self.peek32(0x4)
+            self.execdebug = self.execbase - 114
+            self._ctxframe = self._get_context_frame()
+            self._snapshot()
+            self._checknestcounts()
+            self._checkstrandedpad()
+        except BaseException:
+            #No object reaches the caller to release them through.
+            try:
+                self.releaseinterrupts()
+            except Exception as error:
+                print(f"NOTE: SAD: the attach failed and so did switching interrupts back on: {error}")
+            raise
+        return
+    def _holdinterrupts(self):
+        #INTEN, since the mask SAD runs at is the entry's own SR and nothing on the wire can raise it.
+        if self.peek16(self.INTENAR) & self.INTEN:
+            #Flagged first: a write whose acknowledge is lost has still landed.
+            self._intenheld = True
+            self.poke16(self.INTENA, self.INTEN)
+        return
+    def releaseinterrupts(self):
+        if self._intenheld:
+            self.poke16(self.INTENA, self.INTENA_SET | self.INTEN)
+            self._intenheld = False
         return
     def _sync(self, timeout=None):
         #Scanning rather than framed, so only for joining mid-flight: attach, a re-entry owed by resume(), and _waitstop(). Everything else uses _banner().
@@ -221,8 +248,10 @@ class SAD(AmigaDebugger):
         self.serial.write(b'\xAF' + self.sadcmd['NOP'])
         self.serial.flush()
         return
-    def _resume(self):
+    def _resume(self, release=True):
         self._flush()
+        if release:
+            self.releaseinterrupts()
         self._send(b'\xAF' + self.sadcmd['RETURN_TO_SYSTEM'] + b'\0\0\0\0', (b'\x00' + self.sadreply['RETURN_TO_SYSTEM'],), "RETURN_TO_SYSTEM")
         #No banner here unlike every other command: the machine is running, and one only arrives if something re-enters the debugger. Owe it instead.
         self.needsync = True
@@ -238,7 +267,13 @@ class SAD(AmigaDebugger):
     def go(self, addr):
         ctx = self._ctxframe
         self.poke32(ctx + self.SAD_PC, addr)
-        self._resume()
+        #A call or the debug loop is ours and comes back to talk, so interrupts stay held.
+        self._resume(release=False)
+        return
+    def restorecontext(self):
+        super().restorecontext()
+        #Left parked, the next attach has to find INTEN as this one did, or it never switches them back on.
+        self.releaseinterrupts()
         return
     def _writecontext(self, ctx):
         frame = self._ctxframe

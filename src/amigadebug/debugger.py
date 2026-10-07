@@ -271,6 +271,9 @@ class AmigaDebugger(object):
         if self.context:
             self._writecontext(self.context)
         return
+    def releaseinterrupts(self):
+        #Only SAD switches interrupts off at its attach, so only SAD has them to give back.
+        return
     def _borrowedstacktop(self):
         #The interrupted code's own stack, usable for a pad only where it was in user mode: a supervisor entry's USP is not a high-water mark.
         if not self.context["sr"] & 0x2000:
