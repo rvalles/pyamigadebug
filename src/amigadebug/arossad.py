@@ -90,10 +90,12 @@ class AROSSAD(AmigaDebugger):
         self.serial.write(b'\r')
         self.serial.flush()
         return True
-    def _sendline(self, text):
+    def _sendline(self, text, at=None):
         #One character at a time, each waiting for its own echo. GetK polls RawMayGetChar with no buffering and the receive register holds a single byte, so anything sent while the debugger echoes the previous character is dropped.
+        #With at, a time.time(), the CR that makes the line act is held until half the last echo's round trip before it, and how late it went is answered.
         accepted = 0
         for char in text.encode("ascii"):
+            sent = time.monotonic()
             self.serial.write(bytes([char]))
             self.serial.flush()
             try:
@@ -106,10 +108,16 @@ class AROSSAD(AmigaDebugger):
                 self._backout(accepted)
                 raise DebuggerLinkError(f"AROSSAD: sent {bytes([char])!r} in {text!r} and got {back!r} back, so the line editor is not where we think it is.")
             accepted += 1
+        late = None
+        if at is not None:
+            due = at - (time.monotonic() - sent) / 2
+            if (wait := due - time.time()) > 0:
+                time.sleep(wait)
+            late = time.time() - due
         #The terminating CR is never echoed: the reader breaks out of its loop before echoing, and answers with CR LF instead.
         self.serial.write(b'\r')
         self.serial.flush()
-        return
+        return late
     def _readprompt(self, what, timeout=None):
         old = self._bounded(timeout)
         buf = b''
@@ -167,12 +175,14 @@ class AROSSAD(AmigaDebugger):
         if got != addr:
             raise DebuggerLinkError(f"Unparseable {what}: asked for {addr:08X} and the reply names {got:08X}")
         return value
-    def _writeat(self, command, addr, value, what, width):
-        reply = self._command(f"{command} {addr:X} {value:X}", what)
+    def _writeat(self, command, addr, value, what, width, at=None):
+        self._ready()
+        late = self._sendline(f"{command} {addr:X} {value:X}", at)
+        reply = self._readprompt(what).decode("ascii", "replace")
         (got, back) = self._value(reply, what, width)
         if got != addr or back != value:
             raise DebuggerLinkError(f"Unparseable {what}: wrote {value:0{width * 2}X} to {addr:08X} and the reply names {back:X} at {got:08X}")
-        return
+        return late
     def peek8(self, addr):
         return self._insist(f"peek8 {hex(addr)}", lambda: self._readat("RB", addr, "peek8", 1))
     def peek16(self, addr):
@@ -186,6 +196,9 @@ class AROSSAD(AmigaDebugger):
         return self._insist(f"peek32 {hex(addr)}", lambda: self._readat("RL", addr, "peek32", 4))
     def poke8(self, addr, value):
         return self._insist(f"poke8 {hex(addr)}", lambda: self._writeat("WB", addr, value & 0xFF, "poke8", 1))
+    def poke8at(self, addr, value, at):
+        #As poke8, landing as near at, a time.time(), as the link allows: AROS SAD writes when the command line's CR arrives. Answers how late the CR went, in seconds.
+        return self._insist(f"poke8 {hex(addr)}", lambda: self._writeat("WB", addr, value & 0xFF, "poke8", 1, at))
     def poke16(self, addr, value):
         if addr & 1:
             return self._writemem(addr, struct.pack(">H", value & 0xFFFF))

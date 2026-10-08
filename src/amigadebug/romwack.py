@@ -174,6 +174,27 @@ class RomWack(AmigaDebugger):
             return int(b"".join(fields), 16)
         except ValueError:
             raise DebuggerLinkError(f"Unparseable {what}: {line!r}") from None
+    def _typed(self, text, what, at=None):
+        #With at, a time.time(), the CR that makes the line act is held until half the echo's round trip before it, and how late it went is answered; a bad echo sends it at once, as it would have gone with the line.
+        late = None
+        if at is None:
+            self.serial.write(text + b'\r')
+        else:
+            sent = time.monotonic()
+            self.serial.write(text)
+            self.serial.flush()
+            try:
+                echo = self._read(len(text), what)
+            except DebuggerLinkError:
+                self.serial.write(b'\r')
+                raise
+            due = at - (time.monotonic() - sent) / 2
+            if echo == text and (wait := due - time.time()) > 0:
+                time.sleep(wait)
+            late = time.time() - due
+            self.serial.write(b'\r')
+        self._readline(what)
+        return late
     def _dumpfields(self, line, addr, what):
         #The dump repeats the address it was given, so this is what tells a reply to the current request apart from one an earlier command left behind. Only even addresses reach here, since peek16 and peek32 split an odd one first.
         #Compared as a value rather than as text: 34.5 prints six digits where 37 and later print eight, and a prefix test would let 00000400 pass for 000004.
@@ -278,7 +299,10 @@ class RomWack(AmigaDebugger):
         return value
     def poke8(self, addr, value):
         return self._insist(f"poke8 {hex(addr)}", lambda: self._poke8once(addr, value), fatal=DebuggerLinkError)
-    def _poke8once(self, addr, value):
+    def poke8at(self, addr, value, at):
+        #As poke8, landing as near at, a time.time(), as the link allows: ROM-Wack writes the word when the value line's CR arrives. Answers how late the CR went, in seconds.
+        return self._insist(f"poke8 {hex(addr)}", lambda: self._poke8once(addr, value, at), fatal=DebuggerLinkError)
+    def _poke8once(self, addr, value, at=None):
         self._ready()
         self.serial.write(b':4\r')
         self._readline("poke8 framesize echo")
@@ -296,10 +320,9 @@ class RomWack(AmigaDebugger):
         self.serial.write(b'=')
         self.serial.flush()
         self._readuntil(b'=', "poke8 value prompt")
-        self.serial.write(new + b'\r')
-        self._readline("poke8 value echo")
+        late = self._typed(new, "poke8 value echo", at)
         self._readline("poke8 dump after")
-        return
+        return late
     def _readmem(self, addr, size):
         return self._insist(f"readmem {hex(addr)} {hex(size)}", lambda: self._readmemonce(addr, size))
     def _readmemonce(self, addr, size):

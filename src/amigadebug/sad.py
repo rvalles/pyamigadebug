@@ -14,6 +14,8 @@ class SAD(AmigaDebugger):
     #An idle prompt that crosses a command arrives at once; a drop's banner comes only a receive wait later.
     idlewait = 2.0
     cmdretries = 3
+    #The last acknowledge's round trip, half of which is how long a byte takes to reach SAD.
+    rtt = 0.0
     sadcmdbook = [("ALLOCATE_MEMORY", 0x0A),
                 ("CALL_ADDRESS", 0x07),
                 ("FREE_MEMORY", 0x0B),
@@ -167,13 +169,20 @@ class SAD(AmigaDebugger):
         finally:
             self._settimeout(old)
         raise DebuggerLinkError(f"SAD: neither {what} nor a banner in {self.abortwait}s{', only ' + seen.hex() if seen else ''}. The machine is not parked in the debugger.")
-    def _send(self, frame, acks, what):
+    def _send(self, frame, acks, what, hold=None):
         #Sent again only on SAD's own word that it dropped the command, so nothing can run twice.
+        #With hold, the last byte, the one a command acts on, waits for it to return.
         for attempt in range(self.cmdretries):
             self._flush()
-            self.serial.write(frame)
+            if hold:
+                self.serial.write(frame[:-1])
+                self.serial.flush()
+                hold()
+            self.serial.write(frame[-1:] if hold else frame)
             self.serial.flush()
-            if (ack := self._ackorbanner(acks, f"{what} acknowledge", time.monotonic())) is not None:
+            sent = time.monotonic()
+            if (ack := self._ackorbanner(acks, f"{what} acknowledge", sent)) is not None:
+                self.rtt = time.monotonic() - sent
                 return ack
             print(f"NOTE: SAD: dropped {what} short of a byte, sending it again ({attempt + 1} of {self.cmdretries}).")
         raise DebuggerLinkError(f"SAD: dropped {what} {self.cmdretries} times running.")
@@ -201,12 +210,14 @@ class SAD(AmigaDebugger):
             if len(chunk) != 4 or chunk[0:3] != b'SAD' or chunk[3] not in self.BANNERS:
                 raise DebuggerLinkError(f"SAD: {len(residue)} bytes before a command are not idle banners: {residue.hex()}")
         return
-    def _cmd(self, name, payload=b'', datalen=0, postack=None):
+    def _cmd(self, name, payload=b'', datalen=0, postack=None, hold=None):
         reply = self.sadreply[name]
         for attempt in range(self.cmdretries):
             #A mangled command gets no acknowledge, only a banner, so it goes again instead of what follows being read as its data.
-            self._send(b'\xAF' + self.sadcmd[name] + payload, (b'\x00' + reply,), name)
+            self._send(b'\xAF' + self.sadcmd[name] + payload, (b'\x00' + reply,), name, None if postack else hold)
             if postack is not None:
+                if hold:
+                    hold()
                 self.serial.write(postack)
                 self.serial.flush()
             status = self._read(2, f"{name} status", self.abortwait)
@@ -241,6 +252,20 @@ class SAD(AmigaDebugger):
             return
         self._cmd('WRITE_BYTE', struct.pack(">IB", addr, value))
         return
+    def poke8at(self, addr, value, at):
+        #As poke8, landing as near at, a time.time(), as the link allows: SAD writes once the byte arrives that completes the command, WRITE_ARRAY's data after its acknowledge. Answers how late that byte went, in seconds.
+        due = at - self.rtt / 2
+        sent = []
+        def hold():
+            if (wait := due - time.time()) > 0:
+                time.sleep(wait)
+            sent.append(time.time())
+            return
+        if self.sadbug:
+            self._cmd('WRITE_ARRAY', struct.pack(">II", addr, 1), postack=struct.pack(">B", value), hold=hold)
+        else:
+            self._cmd('WRITE_BYTE', struct.pack(">IB", addr, value), hold=hold)
+        return sent[-1] - due
     def _readmem(self, addr, size):
         return self._cmd('READ_ARRAY', struct.pack(">II", addr, size), size)
     def _writemem(self, addr, buf):
