@@ -49,4 +49,3 @@ start:
     rts
 miscname:
     dc.b "misc.resource",0
-    even

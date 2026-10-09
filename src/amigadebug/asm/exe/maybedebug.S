@@ -90,4 +90,3 @@ dosname:
     dc.b "dos.library",0
 sysname:
     dc.b "SYS:",0
-    even

@@ -123,4 +123,3 @@ nlmsg:
     even
 hexbuf:
     dcb.b 9,0
-    even
