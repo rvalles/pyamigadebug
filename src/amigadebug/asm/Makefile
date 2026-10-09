@@ -11,7 +11,7 @@ vpath %.S snippet boot exe
 vpath %.i include
 $(shell mkdir -p $(out))
 blobs = arossad debug orange debugloop crc16 crc16_xmodem crc32 crc32c crc32_nolut crc32c_nolut memrecv memsend memsend_bne floppyxfer floppystep flashid flashprog flasherase
-commands = debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus
+commands = debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus wbdepth wbmono
 bootblocks = dos debug optdebug debugstrap strapexit warmdos noboot
 #The .desc sidecars and nativeobjs.list are read through the same resources shim as the artifacts, so they are copied in rather than looked up at their source.
 descs = $(patsubst boot/%,$(out)/%,$(wildcard boot/*.desc))
@@ -89,6 +89,12 @@ $(out)/checknmi: checknmi.S stublayout.i
 $(out)/nmistatus: nmistatus.S stublayout.i
 	@echo "* assembling nmistatus (cli tool to print the level-7 vector and which debugger NMI entry it holds)..."
 	$(as) $(hunkflags) $< -o $@
+$(out)/wbdepth: wbdepth.S
+	@echo "* assembling wbdepth (cli tool to set the Workbench screen's depth, freeing or adding its planes)..."
+	$(as) $(hunkflags) $< -o $@
+$(out)/wbmono: wbdepth.S
+	@echo "* assembling wbmono (wbdepth fixed at one plane, silent)..."
+	$(as) $(hunkflags) -Dmono $< -o $@
 $(out)/floppystep.o: floppystep.S floppystep.i
 	@echo "* assembling floppystep (snippet to step a drive's head, for reaching a Gotek's direct access cylinder)..."
 	$(as) $(asflags) $< -o $@
