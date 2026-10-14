@@ -9,6 +9,8 @@ class SAD(AmigaDebugger):
     WAKECHAR = 0x11
     #Every entry stub reports $3F, our borrowed TRAP #15 included.
     CALLPADCAUSE = 0x3F
+    #Its write commands call CacheClearU between their acknowledge and their status (confirmed on the wire on 40.63).
+    clearsonwrite = True
     #SAD drops a command short of a byte after one receive wait, two when the byte was the command's own: 6 and 12 s on the rig, 7.6 and 15.2 s under fs-uae.
     abortwait = 30.0
     #An idle prompt that crosses a command arrives at once; a drop's banner comes only a receive wait later.

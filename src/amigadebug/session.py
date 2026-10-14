@@ -50,6 +50,9 @@ class Session(object):
             self.amiga = self._sync(synctimeout)
             if self.wantexeclib:
                 self.execlib = ExecLibrary(self.amiga)
+                #A breakpoint moves code, which only a CPU with a cache has to be told about.
+                if self.execlib.cputype() not in ("68000", "68010"):
+                    self.amiga.cacheclear = self.execlib.ClearCacheU
                 #Asked of the CPU rather than assumed, since #39 and #40 were both this assumption made statically: an accelerated machine has RAM well above 24 bits and its frames are honest.
                 self.amiga.maxpc = 0xFFFFFF if self.execlib.cputype() in ("68000", "68010") else None
                 self._startcalltask()
@@ -156,6 +159,8 @@ class Session(object):
         #Freeing is worth the time only when the machine keeps running afterwards; a session that leaves it halted can reuse the snippets next time.
         if free is None:
             free = resume
+        #While calls still work, and even when the machine stays halted: the next session to resume it knows nothing of the breakpoints this one moved.
+        self.amiga.flushcode()
         if self.snip and free:
             self.snip.freeall()
         if self.indebugloop:

@@ -126,6 +126,8 @@ def run(args):
         #The SNAPSHOT is what has to be corrected, not just the register: resume() restores the context it took at attach over the frame, so a setreg here would simply be written back over.
         session.amiga.context["pc"] = pad
     session.amiga.poke16(pad, int.from_bytes(padcode[:2], "big"))
+    #The child resumes on the word the trap was just fetched from, so close() clears the cache first.
+    session.amiga.codedirty = True
     session.close(resume=True, free=False)
     if not wakeable:
         raise SystemExit(f"{args.path} reached its exit, but setrbf is not resident so there is no way to ask the machine back. It is STILL RUNNING and its output is in {outpath}; read it with 'file get' once you are back in the debugger.")

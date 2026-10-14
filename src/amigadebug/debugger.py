@@ -47,12 +47,17 @@ class AmigaDebugger(object):
     nestcounts = None
     #True when the debugger itself restores the opcode and backs the PC up before we see the stop.
     autoclears = False
+    #True when the debugger's own writes already clear the CPU caches, so a planted breakpoint needs nothing more.
+    clearsonwrite = False
     maxbreaks = None
     def __init__(self):
         self.readmem = self._fallbackreadmem
         self.writemem = self._fallbackwritemem
         self.readstr = self._fallbackreadstr
         self.breakpoints = {}
+        #Exec's cache clear, set by the session, and whether a breakpoint has been planted or restored since it last ran: a 68020's instruction cache does not see our writes.
+        self.cacheclear = None
+        self.codedirty = False
         self.context = None
         #The highest pc the CPU could have been executing at, once something knows which CPU it is. A 68000 or 68010 drives 24 address lines, so anything above that in a context frame is not a pc at all.
         self.maxpc = None
@@ -416,6 +421,8 @@ class AmigaDebugger(object):
         self._resume()
         return
     def callargs(self, **kwargs):
+        #Before any register is set, since the clear is a call of its own.
+        self.flushcode()
         addr = kwargs["addr"]
         if "result" in kwargs:
             resultreg = kwargs["result"]
@@ -495,6 +502,7 @@ class AmigaDebugger(object):
         if self.maxbreaks is not None and len(self.breakpoints) >= self.maxbreaks:
             raise ValueError(f"Out of breakpoint slots ({self.maxbreaks}).")
         saved = self._armbreak(addr)
+        self.codedirty = True
         self.breakpoints[addr] = (saved, sticky)
         return
     def clearbreak(self, addr):
@@ -502,8 +510,19 @@ class AmigaDebugger(object):
             raise ValueError(f"No breakpoint at {hex(addr)}.")
         (saved, sticky) = self.breakpoints.pop(addr)
         self._disarmbreak(addr, saved)
+        self.codedirty = True
         if not self.breakpoints:
             self._breakteardown()
+        return
+    def flushcode(self):
+        #Once before the CPU runs again rather than per write: a breakpoint hit, restored and stepped over would otherwise run the TRAP the cache still holds.
+        if self.codedirty:
+            self.codedirty = False
+            if not self.clearsonwrite and self.cacheclear is not None:
+                #The clear is a call, which puts back only pc, sr and sp, so the whole live frame goes back after it: not the snapshot, which a continue's own step has already left behind.
+                state = self._insist("read the machine before a cache clear", self.getmachinestate)
+                self.cacheclear()
+                self._writecontext(state)
         return
     def clearallbreaks(self):
         for addr in list(self.breakpoints):
@@ -551,6 +570,8 @@ class AmigaDebugger(object):
             else:
                 pc = bpaddr
                 (saved, sticky) = self.breakpoints[pc]
+                #Restored by the debugger itself or just below, and the cache still holds the TRAP either way.
+                self.codedirty = True
                 if not self.autoclears:
                     self.setreg("pc", pc)
                     self._disarmbreak(pc, saved)
@@ -572,18 +593,22 @@ class AmigaDebugger(object):
         if not sticky:
             return False
         #The real instruction has to execute before the trap can go back over it.
+        self.flushcode()
         self._stepraw(timeout)
         self._armbreak(pc)
+        self.codedirty = True
         return True
     def step(self, timeout=None):
         #One request, one instruction: the rearm's step is this one, when it happened.
         if not self._rearmpending(timeout):
+            self.flushcode()
             self._stepraw(timeout)
         return self._stopped(expectstep=True)
     def stepn(self, count, timeout=None):
         return [self.step(timeout) for i in range(count)]
     def startcont(self):
         self._rearmpending()
+        self.flushcode()
         self._resume()
         return
     def cont(self, timeout=None):
