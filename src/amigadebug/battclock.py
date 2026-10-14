@@ -106,7 +106,7 @@ class BattClock(object):
             if late < self.LATE:
                 return target
             took = (time.monotonic() - began) * 1.2
-        raise RuntimeError(f"The {self.chip}'s start went {late:.2f} s late {self.LANDINGS} times running.")
+        raise RuntimeError(f"The {self.chip}'s start went {late:.2f}s late {self.LANDINGS} times running.")
     def _fields(self, when):
         #The time's writes, the chip stopped. An RP5C01's 24 hours and leap-year counter go in first, as a change of mode leaves its hours unknown; then two a field, and the weekday, Sunday 0 as exec's ClockData counts.
         writes = [(11, when.year & 3), (13, 0)] if self.chip == self.RP5C01 else []
