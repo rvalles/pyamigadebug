@@ -3,7 +3,8 @@ out = out
 #Sources are grouped by what the thing IS; every build product lands in one directory, which is what the package ships and what clean removes.
 #$(out) is on the include path because setnmi incbins the built arossad.o, which used to sit beside it.
 asflags = -Fbin -phxass -Iinclude -I$(out) #-quiet
-hunkflags = -Fhunkexe -kick1hunks -phxass -Iinclude -I$(out)
+#-nosym because vasm puts a symbol table in every hunk executable by default, and nothing on either side of the wire reads it.
+hunkflags = -Fhunkexe -kick1hunks -phxass -nosym -Iinclude -I$(out)
 prepbb = ../../../helpers/bootblock_prepare.py
 checkpic = ../../../helpers/checkpic.py
 checkstublayout = ../../../helpers/checkstublayout.py
