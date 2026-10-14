@@ -285,15 +285,18 @@ class AmigaSnippets(object):
         self.amiga.callargs(addr=self.memrecv, a0=addr, d0=len(data), d1=serper, wait=False)
         resting = ser.timeout
         ended = False
+        #Both recoveries below can still end in memrecv's A with the data landed one byte off, so either makes the write suspect until the Amiga's CRC clears it.
+        suspect = False
         try:
             ser.baudrate = self.writemembaudrate
             self.amiga._settimeout(self.amiga.iotimeout)
-            #memrecv answers S once ready to store, so a lost prompt only means it is still waiting and pinging again costs nothing.
+            #memrecv answers S once ready to store. A lost prompt means it is still waiting, but a late or garbled one means it took the first S and stores the next as data.
             for attempt in range(self.retries):
                 ser.write(b"S")
                 ser.flush()
                 try:
                     self.amiga._readuntil(b'S', "ready", who="memrecv")
+                    suspect = attempt > 0
                     break
                 except DebuggerLinkError:
                     continue
@@ -301,12 +304,13 @@ class AmigaSnippets(object):
                 raise DebuggerLinkError(f"memrecv never answered S in {self.retries} tries.")
             self.amiga._writeall(data)
             #memrecv answers A once its count reaches zero and only then restores SERPER, so a lost byte leaves it mid-loop with the Amiga still at the transfer rate.
-            #Feeding it another whole length gets it out: it stops storing at zero, so an overfeed cannot run past the buffer we are about to rewrite.
+            #Feeding it another whole length gets it out: it stops storing at zero, so an overfeed cannot run past the buffer we are about to rewrite. What it stored is the data one place early with a NUL last.
             for attempt in range(self.retries):
                 try:
                     self.amiga._readuntil(b'A', "acknowledge", who="memrecv")
                     break
                 except DebuggerLinkError:
+                    suspect = True
                     self.amiga._writeall(bytes(len(data)))
             else:
                 #A memrecv past its count is at the debugger's own rate, waiting for exactly the byte _endsnippet sends.
@@ -322,6 +326,11 @@ class AmigaSnippets(object):
             #Leaving the port at the transfer rate is deliberate once stuck: that is what the Amiga still listens at, and endcall() would raise over the real error.
             if not self.amiga.strandedsnippet and not ended:
                 self._endsnippet()
+        if suspect:
+            #Only on these paths, as it costs a call: a500flash programs its buffer and gdbserver answers OK without reading back. Without the CRC snippet nothing can tell, so the write fails rather than upload one mid-recovery.
+            if not hasattr(self, "amigacrc") or self.amigakeysum(addr, len(data)) != self.keysum(data):
+                raise DebuggerLinkError(f"memrecv needed a second S or a refill, and the {hex(len(data))} bytes at {hex(addr)} cannot be shown to have landed as sent: that is the data one byte off. The snippet ended, so this is worth retrying.")
+            print(f"NOTE: memrecv needed a second S or a refill for {hex(len(data))} bytes at {hex(addr)}; the Amiga's CRC says they landed as sent.")
         return
     def writemem(self, addr, data):
         size = len(data)
