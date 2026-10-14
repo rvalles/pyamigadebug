@@ -1,3 +1,4 @@
+from .node import Node
 from .resources import asmdata
 from .stublayout import AROSMAGIC, AROSSTUBSIZE, AROS_BOUNCE, AROS_COUNT, AROS_MAGIC, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, KICKMASK, NMIMAGIC, NMISTUBSIZE, NMITEMPLATE, NMI_COUNT, NMI_COUNTOP, NMI_ENTRYOP, NMI_MAGIC, NMI_ORIG, NMI_STACK, NMI_STACKSIZE, TRAPMAGIC, TRAPSTUBSIZE, TRAP_MAGIC, TRAP_ORIG
 import struct
@@ -47,12 +48,13 @@ def findentry(session, sadsignature):
 #AROS is its own case throughout: findentry() scans a kickstart for the two Commodore debuggers' entry instructions and correctly finds neither, and the stub it installs is written verbatim rather than patched.
 #m68k_exception.c leaves vector 31 unset, commented "for debuggers", but a booted AROS holds a real handler there: measured 2026-09-02, an interrupt prologue inside AROS's own image rather than the bare RTE a Commodore ROM leaves.
 #The same region test still tells it from anything else, since AROS is soft-kicked into RAM 512K aligned exactly like a kickstart and exec's own name string lands inside it.
-def arosnmistate(amiga, execlib):
+def arosnmistate(amiga):
     target = amiga.peek32(NMIVECTOR)
-    return (classify(amiga, target, AROSMAGIC, AROS_MAGIC, kickregion(amiga, execlib)), target)
+    #From the base the backend read at attach, since a frameless entry has no ExecLibrary: building one calls, and the stub is what makes calls possible.
+    return (classify(amiga, target, AROSMAGIC, AROS_MAGIC, amiga.peek32(amiga.execbase + Node.ln_Name) & KICKMASK), target)
 def installarosnmi(session):
-    (amiga, execlib) = (session.amiga, session.execlib)
-    (state, old) = arosnmistate(amiga, execlib)
+    amiga = session.amiga
+    (state, old) = arosnmistate(amiga)
     if state == "ours":
         return (state, old, False)
     if state not in ("unset", "default", "rte"):
@@ -77,8 +79,8 @@ def installarosnmi(session):
     amiga.poke32(NMIVECTOR, stub)
     return ("ours", stub, True)
 def removearosnmi(session):
-    (amiga, execlib) = (session.amiga, session.execlib)
-    (state, target) = arosnmistate(amiga, execlib)
+    amiga = session.amiga
+    (state, target) = arosnmistate(amiga)
     if state != "ours":
         raise SystemExit(f"the level-7 vector holds {target:#x}, which is {state}; nothing of ours to remove")
     #The ROM-Wack stub jumps into the debugger and never comes back, so freeing it under a parked machine costs nothing. This one is what the machine returns THROUGH: Debug() returns into it, and its own code restores USP and rte's from there.
@@ -97,7 +99,7 @@ def removearosnmi(session):
     return (state, stack)
 def nmistate(amiga, execlib):
     if amiga.debugger == "AROSSAD":
-        return arosnmistate(amiga, execlib)
+        return arosnmistate(amiga)
     target = amiga.peek32(NMIVECTOR)
     return (classify(amiga, target, NMIMAGIC, NMI_MAGIC, kickregion(amiga, execlib)), target)
 def installnmi(session):

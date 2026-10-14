@@ -49,6 +49,9 @@ class Session(object):
         try:
             self.amiga = self._sync(synctimeout)
             if self.wantexeclib:
+                #A plain Debug() entry under AROS has no frame to call from, and an installed stub can give it one before the first call, which is the Disable() below.
+                if self.amiga.debugger == "AROSSAD" and self.amiga.frame is None and self.amiga.stub is not None:
+                    self.amiga.promote()
                 self.execlib = ExecLibrary(self.amiga)
                 #A breakpoint moves code, which only a CPU with a cache has to be told about.
                 if self.execlib.cputype() not in ("68000", "68010"):

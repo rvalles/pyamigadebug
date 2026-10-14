@@ -282,7 +282,7 @@ class AROSSAD(AmigaDebugger):
         self.stub = vector
         #Zero means the stub is installed but we did not come in through it, and the longword below a frame of ours is the jsr's return address, which tells a live frame from a stale pointer.
         if not frame or self.peek32(frame - 4) != vector + AROS_RETURN:
-            print(f"NOTE: {self.debugger}: the entry stub is installed at {vector:#x} but this entry did not come in through it, so it carries no register frame. Registers read zero and calls are refused.")
+            print(f"NOTE: {self.debugger}: the entry stub is installed at {vector:#x} but this entry did not come in through it, so it carries no register frame until a session that calls promotes it.")
             return None
         self.frame = frame
         self.cause = cause

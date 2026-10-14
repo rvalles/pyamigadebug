@@ -16,7 +16,8 @@ def register(subparsers):
     return parser
 def runstatus(args):
     #No snippets: this is a handful of peeks, and bootstrapping the transport would allocate memory for nothing. Attaching disables interrupts either way, which the wire needs.
-    session = opensession(args, snippets=False)
+    #No exec on AROS either: every AROS stub helper is peeks, pokes and SAD's own AM and FM, and a plain Debug() entry, which has no frame, refuses calls.
+    session = opensession(args, execlib=args.debugger != "arossad", snippets=False)
     try:
         (amiga, execlib) = (session.amiga, session.execlib)
         (state, target) = nmistate(amiga, execlib)
@@ -41,7 +42,7 @@ def runstatus(args):
     return 0
 def runinstall(args):
     #AROS needs no snippets here: its stub is written verbatim and AM allocates inside the debugger's own handler, so there is no ROM scan and nothing to call.
-    session = opensession(args, snippets=args.debugger != "arossad")
+    session = opensession(args, execlib=args.debugger != "arossad", snippets=args.debugger != "arossad")
     try:
         (state, addr, changed) = installnmi(session)
         if not changed:
@@ -56,7 +57,7 @@ def runinstall(args):
     return 0
 def runremove(args):
     #No snippets: peeks, two FreeMem calls, and no ROM scan, so the transport would be bootstrapped for nothing.
-    session = opensession(args, snippets=False)
+    session = opensession(args, execlib=args.debugger != "arossad", snippets=False)
     try:
         (state, leaked) = removenmi(session)
         print("Freed our stub and restored the level-7 vector." if state == "ours" else "Pointed the level-7 vector back at the RTE in front of SAD's entry.")
