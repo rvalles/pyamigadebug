@@ -121,6 +121,12 @@ class Crc(object):
                     value |= (1 << self.width)
                 value >>= 1
             yield value
+    def sliced(self):
+        #crc32sliced.i's four tables for a reflected 32-bit model: table k is the CRC of a byte and k zero bytes, each entry byte-reversed as the 68000 keeps the CRC
+        tables = [self.lut]
+        for k in range(1, 4):
+            tables.append([(value >> 8) ^ self.lut[value & 0xFF] for value in tables[k - 1]])
+        return [[int.from_bytes(value.to_bytes(4, "big"), "little") for value in table] for table in tables]
     def crcmakelut(self):
         return self.__crcmakelut(self.poly, self.width)
     def crcmakelutref(self):

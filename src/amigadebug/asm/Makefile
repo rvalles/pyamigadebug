@@ -10,14 +10,14 @@ checkstublayout = ../../../helpers/checkstublayout.py
 vpath %.S snippet boot exe
 vpath %.i include
 $(shell mkdir -p $(out))
-blobs = arossad debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc32 crc32c crc32_nolut crc32c_nolut memrecv memsend memsend_bne floppyxfer floppystep flashid flashprog flasherase
+blobs = arossad debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc32 crc32c crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut memrecv memsend memsend_bne floppyxfer floppystep flashid flashprog flasherase
 commands = debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus wbdepth wbmono
 bootblocks = dos debug optdebug debugstrap strapexit warmdos noboot
 #The .desc sidecars and nativeobjs.list are read through the same resources shim as the artifacts, so they are copied in rather than looked up at their source.
 descs = $(patsubst boot/%,$(out)/%,$(wildcard boot/*.desc))
 artifacts = $(addsuffix .o,$(addprefix $(out)/,$(blobs))) $(addprefix $(out)/,$(commands)) $(addsuffix .dd,$(addprefix $(out)/bootblock_,$(bootblocks))) $(descs) $(out)/nativeobjs.list
 #All the -Fbin; they get copied/run at arbitrary addr w/o relocation. The hunk tools are relocated by the loader.
-picsources = $(addprefix snippet/,arossad.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc32_nolut.S crc32.S memrecv.S memsend.S memsend_bne.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
+picsources = $(addprefix snippet/,arossad.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc32_nolut.S crc32.S crc32_1lut.S memrecv.S memsend.S memsend_bne.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
 .PHONY: all piccheck layoutcheck clean
 #all leads because the first target is what a bare make builds: with piccheck first, make ran the checks and built nothing.
 all: piccheck $(artifacts)
@@ -25,7 +25,7 @@ all: piccheck $(artifacts)
 piccheck:
 	@echo "* checking every -Fbin source is position independent..."
 	@python3 $(checkpic) --as $(as) --flags "$(asflags)" $(picsources)
-	@python3 $(checkpic) --as $(as) --flags "$(asflags) -Dcrc32c" snippet/crc32.S snippet/crc32_nolut.S
+	@python3 $(checkpic) --as $(as) --flags "$(asflags) -Dcrc32c" snippet/crc32.S snippet/crc32_1lut.S snippet/crc32_nolut.S
 layoutcheck: include/stublayout.i $(out)/bootblock_optdebug.dd $(out)/arossad.o
 	@echo "* checking the stub layouts agree with the host's and with the assembled stubs..."
 	@python3 $(checkstublayout) --include include/stublayout.i --module ../stublayout.py --artifact $(out)/bootblock_optdebug.dd --arossad $(out)/arossad.o
@@ -116,11 +116,17 @@ $(out)/crc16_1lut.o: crc16_1lut.S
 $(out)/crc16_xmodem_1lut.o: crc16_xmodem_1lut.S
 	@echo "* assembling crc16_xmodem_1lut (CRC-16/XMODEM, one table)..."
 	$(as) $(asflags) $< -o $@
-$(out)/crc32.o: crc32.S
+$(out)/crc32.o: crc32.S crc32sliced.i
 	@echo "* assembling crc32 (CRC-32/ISO-HDLC)..."
 	$(as) $(asflags) $< -o $@
-$(out)/crc32c.o: crc32.S
+$(out)/crc32c.o: crc32.S crc32sliced.i
 	@echo "* assembling crc32c (CRC-32/ISCSI)..."
+	$(as) $(asflags) $< -Dcrc32c -o $@
+$(out)/crc32_1lut.o: crc32_1lut.S
+	@echo "* assembling crc32_1lut (CRC-32/ISO-HDLC, one table)..."
+	$(as) $(asflags) $< -o $@
+$(out)/crc32c_1lut.o: crc32_1lut.S
+	@echo "* assembling crc32c_1lut (CRC-32/ISCSI, one table)..."
 	$(as) $(asflags) $< -Dcrc32c -o $@
 $(out)/crc32_nolut.o: crc32_nolut.S
 	@echo "* assembling crc32 w/o lut (CRC-32/ISO-HDLC)..."
