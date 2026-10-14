@@ -174,6 +174,8 @@ class DosUtils(object):
         try:
             (block, clioff) = self._wrapperblock(wrapper, name, seglist, fh, exitcode, stacksize, line)
             self.snip.verifiedwritemem(wrapper, block)
+            #The wrapper is the first code the new process runs.
+            self.execlib.ClearCacheU()
             msgport = self.doslib.CreateProc(self.snip.getaddrstr(name), priority, (wrapper + 4) >> 2, stacksize)
             if not msgport:
                 raise IOError(f"CreateProc() refused to start {name}.")

@@ -157,8 +157,7 @@ class AmigaSnippets(object):
     def upload(self, data):
         addr = self.allocmem(len(data), 0)
         self.amiga.writemem(addr, data)
-        if self.execlib.version >= 37:
-            self.execlib.ClearCacheU()
+        self.execlib.ClearCacheU()
         return addr
     def _dirfind(self):
         #The name has to exist on the Amiga before FindPort can be asked, and no snippet is available yet to put it there, so it is written the plain way and freed again.

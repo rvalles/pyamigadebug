@@ -12,7 +12,10 @@ NTSCV8 = 6 / 262
 #A scanline is 227 colour clocks on both standards, so the horizontal rate follows the crystal.
 COLOURCLOCKSPERLINE = 227
 (CIABTODHI, CIABTODMID, CIABTODLOW) = (0xbfda00, 0xbfd900, 0xbfd800)
+#movec cacr,d0 / ori.w #$0808,d0 / movec d0,cacr / rte: CI and CD, as 2.04's own exec clears a 68020's or 68030's caches.
+CACHECLEAR = bytes.fromhex("4e7a0002004008084e7b00024e73")
 class ExecLibrary(Library):
+    LVOSupervisor = -30
     LVOInitCode = -72
     LVOFindResident = -96
     LVOInitResident = -102
@@ -309,7 +312,21 @@ class ExecLibrary(Library):
         message = self.libcall(lvo=self.LVOWaitPort, a0=port, result="d0")
         return message
     def ClearCacheU(self):
-        self.libcall(lvo=self.LVOCacheClearU)
+        #A 68000 or 68010 has no cache, and asking exec anyway costs a whole call.
+        if not self.amiga.peek16(self.base + self.AttnFlags) & self.AFF_68020:
+            return
+        if self.version >= 37:
+            self.libcall(lvo=self.LVOCacheClearU)
+            return
+        #Below 37 there is no call, yet 1.3's own CPU test turns the instruction cache on and nothing ever clears it.
+        #The bottom of the system stack, which nothing reaches at an entry.
+        addr = self.amiga.peek32(self.base + self.SysStkLower)
+        #The debugger's own reads and writes, never the snippet transport's, whose uploads are what call this.
+        if self.amiga._readmem(addr, len(CACHECLEAR)) != CACHECLEAR:
+            self.amiga._writemem(addr, CACHECLEAR)
+            if self.amiga._readmem(addr, len(CACHECLEAR)) != CACHECLEAR:
+                raise BufferError(f"The cache-clearing routine did not land intact at {addr:#x}; refusing to run it in supervisor mode.")
+        self.libcall(lvo=self.LVOSupervisor, a5=addr)
         return
     def createcalltask(self, tcb, stacklower, stackupper):
         #Exec saves the running context into ThisTask's TCB on every switch, so a call long enough to be preempted leaves the interrupted task pointing into our call stack. A TCB of our own takes that save instead.
