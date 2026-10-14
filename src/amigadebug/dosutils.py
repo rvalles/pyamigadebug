@@ -1,4 +1,5 @@
 import functools, struct
+from .executils import ExecUtils
 def norequesters(fn):
     #A volume DOS believes in but cannot find puts up a modal requester, and nothing under the debugger can answer one, so the call never returns. -1 in pr_WindowPtr is AmigaDOS's own "do not ask, return the error".
     #Around the operation rather than each dos call, since two pokes cost a round trip apiece and a listing makes dozens of calls.
@@ -21,6 +22,8 @@ class DosUtils(object):
         self.execlib = kwargs["execlib"]
         self.doslib = kwargs["doslib"]
         self.snip = kwargs["snippets"]
+        #Relocating a hunk file never needed dos, so it lives in ExecUtils where a caller without dos can reach it too.
+        self.executil = ExecUtils(debugger=self.amiga, execlib=self.execlib, snippets=self.snip)
         self.bufsize = 0x10000
         return
     @norequesters
@@ -88,15 +91,18 @@ class DosUtils(object):
         #The freed blocks and the directory update sit in the handler's buffers, and a halted machine never writes them out by itself.
         self.flush(filepath.split(":", 1)[0] + ":" if ":" in filepath else "SYS:")
         return
+    def loadhunk(self, data):
+        #LoadSeg, but from a hunk file on THIS machine, so a program need not reach an Amiga disk first.
+        return self.executil.loadsegment(data) >> 2
     @norequesters
-    def launch(self, path, outpath, exitcode, stacksize=8192, priority=0, cli=False, args="", seglist=None):
+    def launch(self, path, outpath, exitcode, stacksize=8192, priority=0, cli=False, args="", seglist=None, hostdata=None):
         #A resident command arrives as a seglist already: it is shared and usually in ROM, so this must neither load it nor let dos unload it afterwards.
         ours = seglist is None
         if not ours and self.doslib.version < 37:
             raise ValueError("running a resident command needs a dos that takes NP_Seglist, which is v37 and up.")
         #The output has to be open before the child can be dispatched, or it prints into pr_COS zero. Nothing runs until the caller resumes, so there is no window here to lose.
         if ours:
-            seglist = self.doslib.LoadSeg(self.snip.getaddrstr(path))
+            seglist = self.loadhunk(hostdata) if hostdata is not None else self.doslib.LoadSeg(self.snip.getaddrstr(path))
             if not seglist:
                 raise IOError(f"LoadSeg() failed on {path}.")
         fh = self.doslib.Open(self.snip.getaddrstr(outpath), self.doslib.MODE_NEWFILE)

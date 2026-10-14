@@ -27,6 +27,7 @@ def register(subparsers):
     parser.add_argument("--stack", type=int, default=8192, help="Stack for the new process. Defaults to 8192.")
     parser.add_argument("--resident", action="store_true", help="Take the path as the NAME of a resident command rather than a file to load, which is what the shell does before it looks at the path. LoadSeg never consults that list, so a ROM command has no file to load.")
     parser.add_argument("--cli", action="store_true", help="Give it a CLI structure. Our own tools do not need one, but a program written as a shell command blocks without it, taking itself for Workbench-launched.")
+    parser.add_argument("--host", action="store_true", help="Take the path as a file on THIS machine: a hunk executable the debugger relocates and writes into Amiga memory itself, instead of LoadSeg on an Amiga path. For running something that is not on any Amiga disk.")
     parser.add_argument("--args", default="", help="The command line to hand it, as a shell would, e.g. 'x RAM:file.lha'. Most programs read it only when given --cli.")
     parser.set_defaults(run=run)
     return parser
@@ -71,6 +72,9 @@ def run(args):
     try:
         (dosutil, dosbase) = _opendos(session)
         seglist = None
+        if args.resident and args.host:
+            raise SystemExit("--resident names something already in the machine and --host something on this one, so only one of them can say where the code comes from.")
+        hostdata = open(args.path, "rb").read() if args.host else None
         if args.resident:
             entry = dosutil.findresident(args.path)
             if not entry:
@@ -81,12 +85,12 @@ def run(args):
         #A registered breakpoint, not a hand-built pad: on SAD the TRAP #15 vector goes back the moment nothing wants it, and being registered is what holds it across the resume.
         pad = session.snip.getaddr(padcode)
         session.amiga.setbreak(pad)
-        (process, fh, leftovers) = dosutil.launch(args.path, outpath, pad, stacksize=args.stack, cli=args.cli, args=args.args, seglist=seglist)
+        (process, fh, leftovers) = dosutil.launch(args.path, outpath, pad, stacksize=args.stack, cli=args.cli, args=args.args, seglist=seglist, hostdata=hostdata)
         session.execlib.CloseLibrary(dosbase)
     except BaseException:
         session.close()
         raise
-    print(f"Started {'resident ' if args.resident else ''}{args.path}{f' with arguments {args.args!r}' if args.args else ''} as process {process:#x}, output to {outpath}. "
+    print(f"Started {'resident ' if args.resident else ''}{'host-loaded ' if args.host else ''}{args.path}{f' with arguments {args.args!r}' if args.args else ''} as process {process:#x}, output to {outpath}. "
           + ("Resuming and letting go." if args.detach else "Resuming until it exits."))
     #free=False keeps the snippet block, and with it the breakpoint the child is going to return through.
     session.close(resume=True, free=False)

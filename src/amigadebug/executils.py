@@ -1,10 +1,29 @@
+import struct
+from . import hunkfile
 #tc_State by value, for the printer; ExecLibrary carries the TS_* constants code tests against.
 TASKSTATES = ("INVALID", "ADDED", "RUN", "READY", "WAIT", "EXCEPT", "REMOVED")
 class ExecUtils(object):
     def __init__(self, **kwargs):
         self.amiga = kwargs["debugger"]
         self.execlib = kwargs["execlib"]
+        #Only loadsegment wants it, and most callers have no transport to give, so it is optional here rather than required.
+        self.snip = kwargs.get("snippets")
         return
+    def loadsegment(self, data):
+        #LoadSeg's work without LoadSeg, and without dos at all: parse and relocate a hunk executable on THIS machine and write it into Amiga memory shaped exactly as a seglist.
+        #The allocation size at +0, a null next-segment BPTR at +4, code from +8, which is what UnLoadSeg and NP_FreeSeglist expect to be handed back.
+        #Answers the address of that null longword; dosutils.loadhunk shifts it into the BPTR LoadSeg answers.
+        if self.snip is None:
+            raise ValueError("relocating a segment needs the snippet transport, because the write has to be verified: code written wrong does not fail here, it crashes when run.")
+        hunks = hunkfile.parse(data)
+        size = len(hunkfile.flatten(hunks, 0)[0]) + 8
+        block = self.execlib.AllocMem(size, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)
+        if not block:
+            raise MemoryError(f"AllocMem() refused {size} bytes for the segment.")
+        (flat, addresses) = hunkfile.flatten(hunks, block + 8)
+        self.snip.verifiedwritemem(block, struct.pack(">II", size, 0) + flat)
+        self.execlib.ClearCacheU()
+        return block + 4
     def resarray(self, table):
         #Bit 31 set marks a LINK to another longword array rather than a RomTag, which is how a tag list grows without moving. Documented in the 1.3 autodocs under SumKickData, and what our own KickTag array uses, so a reader that skips it walks off into $80xxxxxx.
         #The links are yielded too, since SumKickData sums them as read. This is the raw view; anything that pokes a slot wants romtags().
