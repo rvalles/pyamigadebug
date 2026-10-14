@@ -12,7 +12,7 @@ vpath %.S snippet boot exe
 vpath %.i include
 $(shell mkdir -p $(out))
 blobs = arossad debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc32 crc32c crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w adler32 memrecv memsend memsend_bne floppyxfer floppystep flashid flashprog flasherase
-commands = debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus wbdepth wbmono checkcpu
+commands = debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus wbdepth wbmono checkcpu setvbr unsetvbr checkvbr vbrstatus
 bootblocks = dos debug optdebug debugstrap strapexit warmdos noboot
 #The .desc sidecars and nativeobjs.list are read through the same resources shim as the artifacts, so they are copied in rather than looked up at their source.
 descs = $(patsubst boot/%,$(out)/%,$(wildcard boot/*.desc))
@@ -98,6 +98,18 @@ $(out)/wbmono: wbdepth.S
 	$(as) $(hunkflags) -Dmono $< -o $@
 $(out)/checkcpu: checkcpu.S
 	@echo "* assembling checkcpu (cli tool to answer whether the CPU is at least a 68000, 68010 or 68020, as CPU CHECK does)..."
+	$(as) $(hunkflags) $< -o $@
+$(out)/setvbr: setvbr.S vbr.i
+	@echo "* assembling setvbr (cli tool to move the 68010+ vector table into fast RAM)..."
+	$(as) $(hunkflags) $< -o $@
+$(out)/unsetvbr: unsetvbr.S vbr.i
+	@echo "* assembling unsetvbr (cli tool to put the vector table back at 0 and free setvbr's table)..."
+	$(as) $(hunkflags) $< -o $@
+$(out)/checkvbr: checkvbr.S vbr.i
+	@echo "* assembling checkvbr (cli tool to report whether the vector table has been moved from 0)..."
+	$(as) $(hunkflags) $< -o $@
+$(out)/vbrstatus: vbrstatus.S vbr.i
+	@echo "* assembling vbrstatus (cli tool to print where the vector table is and how it differs from the table at 0)..."
 	$(as) $(hunkflags) $< -o $@
 $(out)/floppystep.o: floppystep.S floppystep.i
 	@echo "* assembling floppystep (snippet to step a drive's head, for reaching a Gotek's direct access cylinder)..."
