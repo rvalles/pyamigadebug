@@ -58,6 +58,12 @@ class RomWack(AmigaDebugger):
     SYNCSETTLERTT = 1.5
     #Held over a window: one slow sample would otherwise set the floor for every drain left in the session.
     SYNCRTTSAMPLES = 8
+    #Silence after a go that means no banner is coming soon: a recovery already read it, or the call runs long. Only then does pinging take over.
+    CALLQUIET = 3.0
+    CALLQUIETRTT = 10.0
+    #An entry banner is the rom-wack line, on 37.175 a blank line, then the dump's PC:, DR:, AR: and SF: lines.
+    BANNERLINES = 8
+    BANNERSTARTS = (b'PC:', b'DR:', b'AR:', b'SF:')
     def __init__(self, **kwargs):
         super().__init__()
         if not "serial" in kwargs:
@@ -123,6 +129,10 @@ class RomWack(AmigaDebugger):
                     except DebuggerLinkError:
                         #No answer means the machine is running, not that the link is bad, so this is a poll interval and not a deadline.
                         continue
+                    if self._isbanner(echoed):
+                        #The machine re-entered while pinging: nothing more goes out until its banner is over, and this escape stays outstanding, so its answer is drained rather than timed.
+                        self._finishbanner(echoed + b'\n')
+                        continue
                     if outstanding > 1:
                         #A timed-out escape was late, not lost, and still owes an echo: returning with one in flight lands the caller's next command inside the ROM's printing window, where RawPutChar discards it.
                         self._drain(self._syncsettle())
@@ -150,10 +160,41 @@ class RomWack(AmigaDebugger):
         raise DebuggerLinkError(f"RomWack: sync could not get a clean pair of pings in {tries} tries. The machine may not be at a prompt.")
     def _pingtimeout(self):
         return max(self.PINGTIMEOUT, self.PINGTIMEOUTRTT * self.linkrtt)
+    def _isbanner(self, line):
+        return b'rom-wack' in line or line.strip(b'\r\n ').startswith(self.BANNERSTARTS)
+    def _readbanner(self, seen=b''):
+        #Nothing may be sent until an entry banner is over: RawPutChar discards what it polls while printing, so an escape can lose its second byte there and leave a lone ^X at the prompt.
+        #It ends with the line after AR:, which getmachinestate reads as the dump's last and which is SF: on 34.5 and 37.175. seen is whatever of it has already been read, a partial last line included.
+        lines = seen.split(b'\n')
+        (partial, after) = (lines.pop(), False)
+        for line in lines:
+            if after or line.strip(b'\r ').startswith(b'SF:'):
+                return
+            after = line.strip(b'\r ').startswith(b'AR:')
+        for _ in range(self.BANNERLINES):
+            line = partial + self._readline("entry banner")
+            if after or line.strip(b'\r\n ').startswith(b'SF:'):
+                return
+            (partial, after) = (b'', line.strip(b'\r\n ').startswith(b'AR:'))
+        raise DebuggerLinkError(f"RomWack: no end to an entry banner within {self.BANNERLINES} lines, the last {line!r}")
+    def _finishbanner(self, buf):
+        #From the last rom-wack line, or else the first dump line: a drain can hold the end of one banner and the start of the next.
+        lines = buf.split(b'\n')
+        marks = [n for (n, line) in enumerate(lines) if b'rom-wack' in line]
+        dumps = [n for (n, line) in enumerate(lines) if self._isbanner(line)]
+        if not dumps:
+            return
+        try:
+            self._readbanner(b'\n'.join(lines[marks[-1] if marks else dumps[0]:]))
+        except DebuggerLinkError:
+            #Not a banner after all, or one of a shape not seen before: the pings sort it out as they always have.
+            pass
+        return
     def _syncsettle(self):
         return max(self.SYNCSETTLE, self.SYNCSETTLERTT * self.linkrtt)
     def _synconce(self):
-        self._drain(self._syncsettle())
+        #The drain can end inside a banner, as an attach that lands while one prints does.
+        self._finishbanner(self._drain(self._syncsettle()))
         #^X also cancels a value prompt or alter mode at the cost of a second CR LF, so the first exchange only gets us back to the main prompt, where the second one's reply length is known exactly.
         #0.7's CR escape cannot: catching that ROM mid-prompt answers the prompt instead of escaping it.
         #The drain must wait for silence rather than sample in_waiting: those leftover bytes have not started arriving when the first exchange returns.
@@ -647,9 +688,13 @@ class RomWack(AmigaDebugger):
         self._waitstop(timeout)
         return
     def _waitcall(self):
-        #A call is over once the line editor answers, which sync() establishes by pinging.
-        #Scanning for the entry banner instead hangs whenever a stalled snippet's recovery has already consumed it.
-        self.sync()
+        #A call is over once its re-entry banner is. Pinging instead sends escapes into that banner while it prints, which on 2026-09-24 was 85% of call returns.
+        #A banner a stalled snippet's recovery already consumed never comes, so after a quiet spell pinging takes over, and _ping stops short of any banner that turns up meanwhile.
+        try:
+            self._waitstop(max(self.CALLQUIET, self.CALLQUIETRTT * self.linkrtt))
+        except TimeoutError:
+            self._endstopscan()
+            self.sync()
         return
     def _waitstop(self, timeout=None):
         #Waiting for the machine to re-enter, not for a reply, so a timeout of None genuinely means as long as the called code runs.
@@ -660,8 +705,12 @@ class RomWack(AmigaDebugger):
                 raise TimeoutError("Timed out waiting for RomWack to stop.")
             self._stopscan = (self._stopscan + c)[-8:]
         self._endstopscan()
-        #The banner is followed by an unsolicited register dump; sync eats it.
-        self.sync()
+        #The register dump follows the marker. Read to its end, it leaves the prompt quiet with nothing sent into it; the next command's own sync is then a formality.
+        try:
+            self._readbanner()
+            self.needsync = False
+        except DebuggerLinkError:
+            self.sync()
         return
     def _stopcause(self, state):
         cause = state["xcpt"]
