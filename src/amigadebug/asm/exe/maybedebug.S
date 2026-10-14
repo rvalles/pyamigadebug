@@ -16,6 +16,10 @@ _LVOGetMsg equ -372
 _LVOWaitPort equ -384
 _LVOCloseLibrary equ -414
 _LVOOpenLibrary equ -552
+INTENAR equ $dff01c
+INTENA equ $dff09a
+INTF_SETCLR equ $8000
+INTF_RBF equ $0800
 STRAPCELL equ 0
 STRAPARM equ -1
 ln_Name equ 10
@@ -81,7 +85,14 @@ start:
 .noflush
     lea.l PKTSIZE(sp),sp
     movea.l $4,a6
+    move.w INTENAR,-(sp) ;receive interrupt off for the stop, back on only if it was: AROS's SAD polls the port from this task, and setrbf's handler would take its bytes
+    move.w #INTF_RBF,INTENA
     jsr _LVODebug(a6)
+    move.w (sp)+,d1
+    andi.w #INTF_RBF,d1
+    beq.b .rbfoff
+    move.w #INTF_SETCLR|INTF_RBF,INTENA
+.rbfoff
     rts
 .notarmed
     moveq.l #0,d0

@@ -150,6 +150,7 @@ payload:
     move.w #INTF_SETRBF,INTENA
     move.l d6,d0
     jsr _LVOWait(a6)
+    move.w #INTF_RBF,INTENA ;AROS's SAD polls the port from this task at IPL 0, and an armed handler would take its bytes
     move.w #INTF_RBF,INTREQ ;#74: a byte still pending makes the ROM's RawPutChar treat it as a break-in and re-enter from inside its own banner
     jsr _LVODebug(a6)
     bra.b .arm
