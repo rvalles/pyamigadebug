@@ -96,9 +96,6 @@ class AmigaSnippets(object):
                 self.writemem_threshold = 128
             self.memrecv = self.getaddrasm("memrecv.o")
             self.amiga.writemem = self.writemem
-            self.memsend = self.getaddrasm("memsend.o")
-            #self.memsend = self.getaddrasm("memsend_bne.o")
-            self.amiga.readmem = self.readmem
         needcrc = False
         if "verifyupload" in kwargs:
             if kwargs["verifyupload"]:
@@ -112,6 +109,11 @@ class AmigaSnippets(object):
             self.verifyupload = kwargs["verifyupload"]
         if "verifyuse" in kwargs:
             self.verifyuse = kwargs["verifyuse"]
+        #After the CRC snippet, so its upload is checked: a bad memsend would hand back wrong reads unnoticed.
+        if readwritemem:
+            self.memsend = self.getaddrasm("memsend.o")
+            #self.memsend = self.getaddrasm("memsend_bne.o")
+            self.amiga.readmem = self.readmem
         self.amiga.execdebug = self.getaddrasm("debug.o")
         print(f"snip execdebug @ {hex(self.amiga.execdebug)}")
         return
