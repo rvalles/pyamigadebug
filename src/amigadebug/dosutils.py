@@ -1,5 +1,6 @@
-import functools, struct
+import functools, re, struct
 from .executils import ExecUtils
+from .expansionlibrary import ExpansionLibrary
 def norequesters(fn):
     #A volume DOS believes in but cannot find puts up a modal requester, and nothing under the debugger can answer one, so the call never returns. -1 in pr_WindowPtr is AmigaDOS's own "do not ask, return the error".
     #Around the operation rather than each dos call, since two pokes cost a round trip apiece and a listing makes dozens of calls.
@@ -16,6 +17,24 @@ def norequesters(fn):
             #Put back what was there rather than cleared: the field belongs to whatever process the call borrowed.
             self.amiga.poke32(process + self.doslib.pr_WindowPtr, saved)
     return wrapper
+def parsemountlist(text):
+    #As 1.3's and 2.04's Mount read a MountList: NAME: then KEYWORD = value pairs split by newlines or semicolons, each entry ended by #, and C comments anywhere.
+    #Answers (name as written, {keyword in lower case: value text}) in file order.
+    tokens = [token for token in re.findall(r'/\*.*?\*/|"[^"]*"|[=;#]|[^\s=;#"]+', text, flags=re.S) if not token.startswith("/*")]
+    (entries, name, fields, i) = ([], None, {}, 0)
+    while i < len(tokens):
+        token = tokens[i]
+        if name is None:
+            if token.endswith(":"):
+                (name, fields) = (token[:-1], {})
+        elif token == "#":
+            entries.append((name, fields))
+            name = None
+        elif i + 2 < len(tokens) and tokens[i + 1] == "=":
+            fields[token.lower()] = tokens[i + 2].strip('"')
+            i += 2
+        i += 1
+    return entries
 class DosUtils(object):
     def __init__(self, **kwargs):
         self.amiga = kwargs["debugger"]
@@ -476,6 +495,79 @@ class DosUtils(object):
         if namebptr:
             self._freevec(namebptr << 2)
         self._freevec(node)
+    #A MountList keyword's DosEnvec slot, and what both ROMs' own Mount fill in for a keyword an entry leaves out, MEASURED 2026-09-25. 17 and 18 are 2.x's Baud and Control, which 1.3's filesystem never reads.
+    ENVECSLOTS = {"surfaces": 3, "blockspertrack": 5, "reserved": 6, "interleave": 8, "lowcyl": 9, "highcyl": 10, "buffers": 11, "bufmemtype": 12, "maxtransfer": 13, "mask": 14, "bootpri": 15, "dostype": 16, "baud": 17}
+    ENVECDEFAULTS = (18, 128, 0, 0, 1, 0, 2, 0, 0, 0, 0, 5, 3, 0x7FFFFFFF, 0xFFFFFFFE, 0, 0x444F5300, 1200, 0)
+    NODEKEYWORDS = ("device", "unit", "flags", "handler", "filesystem", "stacksize", "priority", "globvec", "mount")
+    @norequesters
+    def mount(self, name, entry):
+        #entry is a parsemountlist() entry's keywords. A Device entry is a filesystem, built by MakeDosNode as an autoboot driver builds one; a Handler entry has no exec device to name, so its node is built here.
+        #Upper case, as every ROM's C:Mount names the node; bytes.upper() folds ASCII only, as 1.3's and 2.04's do.
+        name = name.rstrip(":").encode("latin-1").upper().decode("latin-1")
+        if self._findentry(name, (self.doslib.DLT_DEVICE, self.doslib.DLT_DIRECTORY, self.doslib.DLT_LATE, self.doslib.DLT_NONBINDING)):
+            raise ValueError(f"{name}: is already in DOS's list.")
+        unknown = sorted(set(entry) - set(self.ENVECSLOTS) - set(self.NODEKEYWORDS))
+        if unknown:
+            raise ValueError(f"{name}:'s entry has {', '.join(unknown)}, which this does not handle.")
+        if "device" not in entry and "handler" not in entry:
+            raise ValueError(f"{name}:'s entry names neither a Device nor a Handler.")
+        #What C:Mount gives such a node's GlobVec is unmeasured, so it is refused rather than guessed.
+        if "device" in entry and "handler" in entry:
+            raise ValueError(f"{name}:'s entry names both a Device and a Handler, which this does not handle.")
+        missing = [key for key in ("surfaces", "blockspertrack", "lowcyl", "highcyl") if key not in entry] if "device" in entry else []
+        if missing:
+            raise ValueError(f"{name}:'s entry has no {', '.join(missing)}, which a filesystem cannot do without.")
+        def number(key, default=0):
+            text = entry.get(key)
+            return default if text is None else int(text, 16) if text.lower().startswith("0x") else int(text)
+        def bstrvec(text):
+            bstr = bytes([len(text)]) + text.encode("latin-1")
+            vec = self._getvec(len(bstr) // 4)
+            self.snip.verifiedwritemem(vec, bstr)
+            return vec >> 2
+        #Loaded first, so a failure leaves nothing behind to give back.
+        seglist = 0
+        if "filesystem" in entry:
+            seglist = self.doslib.LoadSeg(self.snip.getaddrstr(entry["filesystem"]))
+            if not seglist:
+                raise IOError(f"LoadSeg() failed on {entry['filesystem']}.")
+        base = self.execlib.OldOpenLibrary(self.snip.getaddrstr("expansion.library"))
+        expansion = ExpansionLibrary(debugger=self.amiga, base=base, execlib=self.execlib)
+        try:
+            if "device" in entry:
+                envec = list(self.ENVECDEFAULTS)
+                for (key, slot) in self.ENVECSLOTS.items():
+                    envec[slot] = number(key, envec[slot]) & 0xFFFFFFFF
+                #Mount leaves a missing Unit at -2, which no device opens, so this takes 0 instead.
+                packet = struct.pack(f">4I{len(envec)}I", self.snip.getaddrstr(name), self.snip.getaddrstr(entry["device"]), number("unit"), number("flags"), *envec)
+                block = self.execlib.AllocMem(len(packet), self.execlib.MEMF_PUBLIC)
+                try:
+                    self.snip.verifiedwritemem(block, packet)
+                    node = expansion.MakeDosNode(block)
+                finally:
+                    self.execlib.FreeMem(block, len(packet))
+                if not node:
+                    if seglist:
+                        self.doslib.UnLoadSeg(seglist)
+                    raise IOError("MakeDosNode() failed, which only running out of memory does.")
+            else:
+                node = self._getvec(10)
+                self.amiga.poke32(node + self.doslib.dol_Name, bstrvec(name))
+                self.amiga.poke32(node + self.doslib.dol_Handler, bstrvec(entry["handler"]))
+                #C:Mount's defaults for a handler, MEASURED on both ROMs: a BCPL handler that names no GlobVec shares dos's own, as a BPTR.
+                self.amiga.poke32(node + self.doslib.dn_StackSize, 600)
+                self.amiga.poke32(node + self.doslib.dn_Priority, 10)
+                self.amiga.poke32(node + self.doslib.dn_GlobalVec, self.amiga.peek32(self.doslib.base + self.doslib.dl_GV) >> 2)
+            if seglist:
+                self.amiga.poke32(node + self.doslib.dn_SegList, seglist)
+            for (key, field) in (("stacksize", self.doslib.dn_StackSize), ("priority", self.doslib.dn_Priority), ("globvec", self.doslib.dn_GlobalVec)):
+                if key in entry:
+                    self.amiga.poke32(node + field, number(key) & 0xFFFFFFFF)
+            if not expansion.AddDosNode(number("bootpri"), expansion.ADNF_STARTPROC if number("mount") else 0, node):
+                raise IOError("AddDosNode() failed, which only a missing dos.library does.")
+        finally:
+            self.execlib.CloseLibrary(base)
+        return node
     def _fibentry(self, fib):
         #The whole block in one read rather than a peek per field, which is six round trips an entry otherwise.
         block = self.snip.verifiedreadmem(fib, self.doslib.FIB_SIZEOF)

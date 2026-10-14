@@ -88,6 +88,8 @@ class DosLibrary(Library):
     #DosInfo's device list: RootNode at dl_Root, DosInfo at rn_Info, and the DeviceNode chain at di_DevInfo.
     #dl_Root is a plain pointer and NOT a BPTR, unlike everything inside RootNode; read as one it lands on zeroed memory.
     dl_Root = 34
+    #The BCPL global vector dos shares, a plain pointer too. MEASURED equal to the boot CLI's pr_GlobVec on 34.5 and 37.175.
+    dl_GV = 38
     #A BPTR to the CLI table: [0] is its length and [n] the MsgPort, not the Process, of CLI number n. MEASURED on 34.5.
     rn_TaskArray = 0
     rn_Info = 24
@@ -124,6 +126,11 @@ class DosLibrary(Library):
     dol_Name = 40
     #struct FileLock, which a lock BPTR names. fl_Task is the port of the handler that owns it, and a 1.3 assign's dol_Task is that same port.
     fl_Task = 12
+    #DeviceNode, the DLT_DEVICE shape of the same node; its dn_Handler is dol_Handler.
+    dn_StackSize = 20
+    dn_Priority = 24
+    dn_SegList = 32
+    dn_GlobalVec = 36
     DLT_DEVICE = 0
     DLT_DIRECTORY = 1
     DLT_VOLUME = 2
