@@ -312,8 +312,7 @@ class DosUtils(object):
         amiga = self.amiga
         root = amiga.peek32(self.doslib.base + self.doslib.dl_Root)
         info = amiga.peek32(root + self.doslib.rn_Info) << 2
-        offset = self.doslib.di_NetHand if self.doslib.version >= 36 else self.doslib.di_ResList
-        node = amiga.peek32(info + offset) << 2
+        node = amiga.peek32(info + self.doslib.di_NetHand) << 2
         (entries, seen) = ([], set())
         while node and node not in seen:
             seen.add(node)

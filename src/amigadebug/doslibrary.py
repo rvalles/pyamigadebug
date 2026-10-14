@@ -89,9 +89,8 @@ class DosLibrary(Library):
     SIGBREAKF_CTRL_D = 1 << 13
     SIGBREAKF_CTRL_E = 1 << 14
     SIGBREAKF_CTRL_F = 1 << 15
-    #DosInfo's resident-command list. 1.x keeps the head at DosInfo+0 as di_ResList; 2.x reads zero there and keeps it at +16, which dosextens calls di_NetHand -- a misnomer, since the list has nothing to do with networking (Thomas Richter, ShellInternals 2.0, section I).
-    #MEASURED at +16 on exec 37.132 before that document turned up, by testing every longword of DosInfo against the shape of a Segment. The 1.x offset is the documented layout and is NOT tested here.
-    di_ResList = 0
+    #DosInfo's resident-command list, at +16 on 1.x and 2.x alike, which dosextens calls di_NetHand -- a misnomer, since the list has nothing to do with networking (Thomas Richter, ShellInternals 2.0, section I).
+    #MEASURED at +16 on exec 37.132 by testing every longword of DosInfo against the shape of a Segment, and on dos 34, where +0, the slot 1.x was thought to use, reads zero with two residents installed.
     di_NetHand = 16
     #struct Segment. seg_Name is a BSTR inline at the end, not a pointer to one.
     seg_Next = 0
