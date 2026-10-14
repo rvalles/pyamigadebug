@@ -5,6 +5,9 @@ from ._common import opensession
 #Reading it needs no allocation and no call, so it works on a parked machine that cannot safely be made to run anything.
 #THE SLOT OFFSET COMES FROM A ROM DISASSEMBLY, NOT AN INCLUDE FILE, so the raw pointers print beside the names and --dump shows the base: a wrong guess has to look wrong rather than mislead later.
 MISCSLOTS = 0x22
+#AROS's MiscBase is a Node and a SignalSemaphore before them (rom/misc/misc_intern.h); exec 50 and up on a 68k is AROS's.
+AROSMISCSLOTS = 0x3C
+AROSEXEC = 50
 MISCUNITS = ("MR_SERIALPORT", "MR_SERIALBITS", "MR_PARALLELPORT", "MR_PARALLELBITS")
 NAMEMAX = 64
 def register(subparsers):
@@ -96,8 +99,9 @@ def runmisc(args):
             raise SystemExit("misc.resource is not in exec's resource list, so nothing here can be answered.")
         mismatch = "" if lntype == execlib.NT_RESOURCE else f"  *** ln_Type {lntype}, not NT_RESOURCE {execlib.NT_RESOURCE}"
         print(f"misc.resource: {base:#x}{mismatch}")
+        slots = base + (AROSMISCSLOTS if execlib.version >= AROSEXEC else MISCSLOTS)
         for (unit, unitname) in enumerate(MISCUNITS):
-            slot = base + MISCSLOTS + unit*4
+            slot = slots + unit*4
             ptr = amiga.peek32(slot)
             owner = ownername(amiga, ptr)
             print(f"  {unit} {unitname:16s} {slot:#010x} -> {ptr:#010x}  {owner if owner else 'free'}")

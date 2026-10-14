@@ -20,7 +20,7 @@ _LVOAllocSignal equ -330
 _LVOCloseLibrary equ -414
 _LVOOpenResource equ -498
 _LVOOpenLibrary equ -552
-_LVOAllocMiscResource equ -6 ;misc.resource, not exec: d0 = unit, a1 = our name
+_LVOAllocMiscResource equ -6 ;misc.resource, not exec: d0 = unit, a1 = our name (a0 under AROS)
 _LVOFreeMiscResource equ -12
 _LVOCreateProc equ -138 ;dos.library: d1 name, d2 priority, d3 seglist BPTR, d4 stack
 MR_SERIALPORT equ 0 ;Paula's registers. MR_SERIALBITS is the CIA side and we never touch it.
@@ -63,6 +63,7 @@ start:
     movea.l a5,a6
     moveq.l #MR_SERIALPORT,d0
     lea.l SEGOFF+OWNEROFF(a3),a1 ;the copy, not ours: misc.resource keeps this pointer for as long as it is claimed
+    movea.l a1,a0 ;AROS's misc.resource takes the name in a0, Commodore's in a1
     jsr _LVOAllocMiscResource(a6)
     movea.l $4.w,a6
     tst.l d0

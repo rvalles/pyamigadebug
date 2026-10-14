@@ -9,6 +9,9 @@ _LVOCloseLibrary equ -414
 _LVOOpenResource equ -498
 _LVOOpenLibrary equ -552
 MISCSLOTS equ $22 ;four longword owner-name pointers, MR_SERIALPORT first
+AROSMISCSLOTS equ $3C ;AROS's MiscBase is a Node and a SignalSemaphore before them (rom/misc/misc_intern.h)
+AROSEXEC equ 50 ;no Commodore exec reaches it, and on a 68k nothing else does either
+LIB_VERSION equ 20
 NAMEMAX equ 64 ;the scan is bounded because the pointer comes from an offset we did not get from an include file
 start:
     movea.l $4,a6
@@ -27,7 +30,12 @@ start:
     tst.l d0
     beq .nores
     movea.l d0,a3
-    move.l MISCSLOTS(a3),d6
+    moveq.l #MISCSLOTS,d0
+    cmpi.w #AROSEXEC,LIB_VERSION(a6)
+    blo.b .slots
+    moveq.l #AROSMISCSLOTS,d0
+.slots
+    move.l (a3,d0.w),d6
     lea.l portmsg(pc),a2
     move.l #portmsglen,d3
     bsr writestr
