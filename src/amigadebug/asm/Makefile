@@ -10,14 +10,14 @@ checkstublayout = ../../../helpers/checkstublayout.py
 vpath %.S snippet boot exe
 vpath %.i include
 $(shell mkdir -p $(out))
-blobs = arossad debug orange debugloop crc16 crc16_xmodem crc32 crc32c crc32_nolut crc32c_nolut memrecv memsend memsend_bne floppyxfer floppystep flashid flashprog flasherase
+blobs = arossad debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc32 crc32c crc32_nolut crc32c_nolut memrecv memsend memsend_bne floppyxfer floppystep flashid flashprog flasherase
 commands = debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus wbdepth wbmono
 bootblocks = dos debug optdebug debugstrap strapexit warmdos noboot
 #The .desc sidecars and nativeobjs.list are read through the same resources shim as the artifacts, so they are copied in rather than looked up at their source.
 descs = $(patsubst boot/%,$(out)/%,$(wildcard boot/*.desc))
 artifacts = $(addsuffix .o,$(addprefix $(out)/,$(blobs))) $(addprefix $(out)/,$(commands)) $(addsuffix .dd,$(addprefix $(out)/bootblock_,$(bootblocks))) $(descs) $(out)/nativeobjs.list
 #All the -Fbin; they get copied/run at arbitrary addr w/o relocation. The hunk tools are relocated by the loader.
-picsources = $(addprefix snippet/,arossad.S orange.S debugloop.S crc16.S crc16_xmodem.S crc32_nolut.S crc32.S memrecv.S memsend.S memsend_bne.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
+picsources = $(addprefix snippet/,arossad.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc32_nolut.S crc32.S memrecv.S memsend.S memsend_bne.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
 .PHONY: all piccheck layoutcheck clean
 #all leads because the first target is what a bare make builds: with piccheck first, make ran the checks and built nothing.
 all: piccheck $(artifacts)
@@ -109,6 +109,12 @@ $(out)/crc16.o: crc16.S
 	$(as) $(asflags) $< -o $@
 $(out)/crc16_xmodem.o: crc16_xmodem.S
 	@echo "* assembling crc16_xmodem (CRC-16/XMODEM)..."
+	$(as) $(asflags) $< -o $@
+$(out)/crc16_1lut.o: crc16_1lut.S
+	@echo "* assembling crc16_1lut (CRC-16/KERMIT, one table)..."
+	$(as) $(asflags) $< -o $@
+$(out)/crc16_xmodem_1lut.o: crc16_xmodem_1lut.S
+	@echo "* assembling crc16_xmodem_1lut (CRC-16/XMODEM, one table)..."
 	$(as) $(asflags) $< -o $@
 $(out)/crc32.o: crc32.S
 	@echo "* assembling crc32 (CRC-32/ISO-HDLC)..."
