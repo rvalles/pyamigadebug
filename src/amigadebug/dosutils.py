@@ -136,43 +136,46 @@ class DosUtils(object):
         if not process:
             raise IOError(f"CreateNewProc() refused to start {name}.")
         return process
-    #lea line.l,a0 / move.l #len,d0 / jsr program.l / jsr hook.l / rts.
-    WRAPCODE = ">HIHIHIHIH"
-    def _wrapperblock(self, base, name, seglist, fh, exitcode, stacksize, line):
+    #Each gets a buffer of its own: 1.3's Prompt, CD and Execute copy into cli_Prompt, cli_SetName and cli_CommandFile where they stand.
+    CLIBSTRSIZE = 256
+    def _wrapperblock(self, base, name, seglist, fh, exitcode, stacksize, line, slot):
         #Seglist header, code, command line, then the CLI structure and the BSTRs it points at: one allocation, so reap() has one thing to give back.
         #Every offset is derived rather than fixed, since the block holds absolute pointers into itself and a change to the code's length would otherwise silently move what they name.
         #A BSTR is a length byte then the characters, addressed as a BPTR, so each one starts on a longword.
-        namebstr = bytes([len(name)]) + name.encode("ascii")
         linebytes = line.encode("ascii") + b"\0"
-        argsoff = 8 + struct.calcsize(self.WRAPCODE)
+        #lea line.l,a0 / move.l #len,d0 / jsr program.l / clr.l slot.l when there is a CLI number to give back / jsr hook.l / rts: an opcode word and a long each, bar the rts.
+        argsoff = 8 + 6 * (5 if slot else 4) + 2
         clioff = (argsoff + len(linebytes) + 3) & ~3
-        nameoff = clioff + 64
-        emptyoff = nameoff + ((len(namebstr) + 3) & ~3)
-        block = bytearray(emptyoff + 4)
+        (setnameoff, nameoff, promptoff, fileoff) = (clioff + 64 + n * self.CLIBSTRSIZE for n in range(4))
+        block = bytearray(fileoff + self.CLIBSTRSIZE)
         #A seglist is a length, the next segment's BPTR and then the code, and the BPTR names the next-segment longword rather than the block.
         block[0:8] = struct.pack(">II", len(block), 0)
         #a0 and d0 are the shell's own entry convention, and a startup taking the CLI branch writes its terminator back over the newline, so that buffer has to be ours and writable.
         #The hook sees the d0 the program returned, exactly as NP_ExitCode does, and the rts goes on into dos's own teardown.
-        block[8:argsoff] = struct.pack(self.WRAPCODE, 0x41F9, base + argsoff, 0x203C, len(linebytes) - 1,
-                                       0x4EB9, (seglist << 2) + 4, 0x4EB9, exitcode, 0x4E75)
+        #The number goes back before the hook, which a detached child may never get past, as 34.5's own G_START gives its number back just before its teardown.
+        code = [(0x41F9, base + argsoff), (0x203C, len(linebytes) - 1), (0x4EB9, (seglist << 2) + 4)] + ([(0x42B9, slot)] if slot else []) + [(0x4EB9, exitcode)]
+        block[8:argsoff] = b"".join(struct.pack(">HI", op, value) for (op, value) in code) + b"\x4e\x75"
         block[argsoff:argsoff + len(linebytes)] = linebytes
         #struct CommandLineInterface in 1.3's own field order: Result2, SetName, CommandDir, ReturnCode, CommandName, FailLevel, Prompt, StandardInput, CurrentInput, CommandFile, Interactive, Background, CurrentOutput, DefaultStack, StandardOutput, Module.
         #Background rather than Interactive, since nothing is going to answer a prompt, and DefaultStack alone is counted in longwords.
-        empty = (base + emptyoff) >> 2
-        block[clioff:nameoff] = struct.pack(">16I", 0, empty, 0, 0, (base + nameoff) >> 2, 10, empty,
-                                            0, 0, empty, self.doslib.DOSFALSE, self.doslib.DOSTRUE,
-                                            fh, stacksize // 4, fh, 0)
-        block[nameoff:nameoff + len(namebstr)] = namebstr
+        block[clioff:setnameoff] = struct.pack(">16I", 0, (base + setnameoff) >> 2, 0, 0, (base + nameoff) >> 2, 10, (base + promptoff) >> 2,
+                                               0, 0, (base + fileoff) >> 2, self.doslib.DOSFALSE, self.doslib.DOSTRUE,
+                                               fh, stacksize // 4, fh, 0)
+        block[nameoff:nameoff + len(name) + 1] = bytes([len(name)]) + name.encode("ascii")
+        #The prompt 1.3's own CLIs start with, so a shell run in this one numbers its prompt as theirs do.
+        block[promptoff:promptoff + 5] = b"\x04%N> "
         return (bytes(block), clioff)
     def _oldproc(self, name, seglist, fh, exitcode, stacksize, priority, cli, line):
         #CreateProc has no exit hook and no way to hand the child a stream or a CLI, so the program is reached through a seglist of our own and the fields are poked once it exists. A running system could not poke them, the child being dispatchable the moment CreateProc returns; here nothing runs until the caller resumes.
+        #The CLI number is chosen before the process exists, so a full table fails the launch instead of leaving a child that has none.
+        (number, slot) = self._freecli() if cli else (0, 0)
         #Built once against a base of zero only to learn its size, since the allocation has to exist before the pointers into it can be resolved.
-        (block, clioff) = self._wrapperblock(0, name, seglist, fh, exitcode, stacksize, line)
+        (block, clioff) = self._wrapperblock(0, name, seglist, fh, exitcode, stacksize, line, slot)
         wrapper = self.execlib.AllocMem(len(block), self.execlib.MEMF_PUBLIC)
         if not wrapper:
             raise MemoryError(f"AllocMem() failed for the {len(block)}-byte launch wrapper.")
         try:
-            (block, clioff) = self._wrapperblock(wrapper, name, seglist, fh, exitcode, stacksize, line)
+            (block, clioff) = self._wrapperblock(wrapper, name, seglist, fh, exitcode, stacksize, line, slot)
             self.snip.verifiedwritemem(wrapper, block)
             #The wrapper is the first code the new process runs.
             self.execlib.ClearCacheU()
@@ -191,7 +194,18 @@ class DosUtils(object):
         #Only when asked, matching NP_Cli rather than going further: a startup reads pr_CLI to decide it was not launched from Workbench, and MEASURED on 34.5 that test is a tst.l, never a dereference.
         if cli:
             self.amiga.poke32(process + self.doslib.pr_CLI, (wrapper + clioff) >> 2)
+            self.amiga.poke32(process + self.doslib.pr_TaskNum, number)
+            self.amiga.poke32(slot, msgport)
         return (process, seglist, wrapper, len(block))
+    def _freecli(self):
+        #The first free slot of the CLI table. It stays free until the caller fills it, since none of the calls in between waits and so no other task runs.
+        root = self.amiga.peek32(self.doslib.base + self.doslib.dl_Root)
+        table = self.amiga.peek32(root + self.doslib.rn_TaskArray) << 2
+        size = self.amiga.peek32(table)
+        for (number, port) in enumerate(struct.unpack(f">{size}I", self.amiga.readmem(table + 4, 4 * size)), 1):
+            if not port:
+                return (number, table + 4 * number)
+        raise IOError(f"All {size} CLI numbers are taken.")
     def reap(self, leftovers):
         #Only once the child is gone: it returns THROUGH the wrapper, and the seglist is its own code.
         (seglist, wrapper, wrappersize) = leftovers

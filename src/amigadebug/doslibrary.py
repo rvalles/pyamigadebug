@@ -26,6 +26,7 @@ class DosLibrary(Library):
     LVOInhibit = -726
     #struct Process, past the embedded Task. CreateProc answers pr_MsgPort, so the Process itself is that less pr_MsgPort.
     pr_MsgPort = 92
+    pr_TaskNum = 140
     pr_CIS = 156
     pr_COS = 160
     pr_ConsoleTask = 164
@@ -82,6 +83,8 @@ class DosLibrary(Library):
     #DosInfo's device list: RootNode at dl_Root, DosInfo at rn_Info, and the DeviceNode chain at di_DevInfo.
     #dl_Root is a plain pointer and NOT a BPTR, unlike everything inside RootNode; read as one it lands on zeroed memory.
     dl_Root = 34
+    #A BPTR to the CLI table: [0] is its length and [n] the MsgPort, not the Process, of CLI number n. MEASURED on 34.5.
+    rn_TaskArray = 0
     rn_Info = 24
     di_DevInfo = 4
     #The bits a user's break sets, from dos/dos.h: SIGBREAKB_CTRL_C..F are 12 to 15. C stops the running command, D aborts a script, which is what a Ctrl-D at the keyboard does to a startup-sequence.
