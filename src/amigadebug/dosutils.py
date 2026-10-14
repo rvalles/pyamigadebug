@@ -374,6 +374,108 @@ class DosUtils(object):
             self.doslib.UnLoadSeg(seglist)
             raise IOError(f"AddSegment() refused {name}.")
         return (name, seglist, pure)
+    #1.3 has none of dos's assign calls, and builds these nodes with BCPL's getvec: upb+1 longs after a longword holding the whole allocation's size.
+    #MEASURED 2026-09-25: C:Assign's node is getvec(10), 48 with its header, and 2.x's AllocVec lays out the same, so either side frees the other's.
+    def _getvec(self, upb):
+        size = (upb + 2) * 4
+        block = self.execlib.AllocMem(size, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)
+        self.amiga.poke32(block, size)
+        return block + 4
+    def _freevec(self, vec):
+        self.execlib.FreeMem(vec - 4, self.amiga.peek32(vec - 4))
+    def _findentry(self, name, kinds=None):
+        #The first node of that name, of one of those types if given, with the longword naming it so it can be unlinked, and its type. DOS compares names without regard to case.
+        root = self.amiga.peek32(self.doslib.base + self.doslib.dl_Root)
+        link = (self.amiga.peek32(root + self.doslib.rn_Info) << 2) + self.doslib.di_DevInfo
+        node = self.amiga.peek32(link) << 2
+        while node:
+            if self.bstr(self.amiga.peek32(node + self.doslib.dol_Name)).lower() == name.lower():
+                kind = self.amiga.peek32(node + self.doslib.dol_Type)
+                if kinds is None or kind in kinds:
+                    return (node, link, kind)
+            link = node + self.doslib.dol_Next
+            node = self.amiga.peek32(link) << 2
+        return None
+    def _findassign(self, name):
+        found = self._findentry(name)
+        if found and found[2] not in (self.doslib.DLT_DIRECTORY, self.doslib.DLT_LATE, self.doslib.DLT_NONBINDING):
+            raise ValueError(f"{name}: is a {self.doslib.DEVICETYPES.get(found[2], found[2])}, not an assign.")
+        return found[:2] if found else None
+    def _lock(self, path):
+        lock = self.doslib.Lock(self.snip.getaddrstr(path), self.doslib.ACCESS_READ)
+        if not lock:
+            raise FileNotFoundError(f"could not lock {path}.")
+        return lock
+    @norequesters
+    def assign(self, name, target, kind="directory"):
+        #kind is directory, late, path or add, which are Assign's own plain, DEFER, PATH and ADD.
+        name = name.rstrip(":")
+        if self.doslib.version >= 36:
+            if kind in ("late", "path"):
+                call = self.doslib.AssignLate if kind == "late" else self.doslib.AssignPath
+                if not call(self.snip.getaddrstr(name), self.snip.getaddrstr(target)):
+                    raise IOError(f"dos refused to assign {name}: to {target}, IoErr {self.doslib.IoErr()}.")
+                return
+            lock = self._lock(target)
+            call = self.doslib.AssignLock if kind == "directory" else self.doslib.AssignAdd
+            if not call(self.snip.getaddrstr(name), lock):
+                self.doslib.UnLock(lock)
+                raise IOError(f"dos refused to assign {name}: to {target}, IoErr {self.doslib.IoErr()}.")
+            return
+        if kind != "directory":
+            raise ValueError(f"dos v{self.doslib.version} has directory assigns only; LATE, PATH and ADD came with dos 36.")
+        lock = self._lock(target)
+        task = self.amiga.peek32((lock << 2) + self.doslib.fl_Task)
+        #Found after the Lock, which is a packet the rest of the machine runs during, and nothing below is a call, so the list cannot change under the pokes.
+        found = self._findassign(name)
+        if found:
+            #Replaced where it stands, as 1.3's own Assign does to a name already assigned.
+            (node, _) = found
+            old = self.amiga.peek32(node + self.doslib.dol_Lock)
+            self.amiga.poke32(node + self.doslib.dol_Task, task)
+            self.amiga.poke32(node + self.doslib.dol_Lock, lock)
+            if old:
+                self.doslib.UnLock(old)
+            return
+        bstr = bytes([len(name)]) + name.encode("latin-1")
+        namevec = self._getvec(len(bstr) // 4)
+        node = self._getvec(10)
+        self.snip.verifiedwritemem(namevec, bstr)
+        root = self.amiga.peek32(self.doslib.base + self.doslib.dl_Root)
+        head = (self.amiga.peek32(root + self.doslib.rn_Info) << 2) + self.doslib.di_DevInfo
+        self.snip.verifiedwritemem(node, struct.pack(">IIII", self.amiga.peek32(head), self.doslib.DLT_DIRECTORY, task, lock))
+        self.amiga.poke32(node + self.doslib.dol_Name, namevec >> 2)
+        #Linked last, at the head as C:Assign links, so nothing can reach the node before it is whole.
+        self.amiga.poke32(head, node >> 2)
+    @norequesters
+    def unassign(self, name, target=None):
+        #With a target, only that directory comes out of a multi-directory assign, which is dos 36's RemAssignList and has no 1.3 form.
+        name = name.rstrip(":")
+        found = self._findassign(name)
+        if not found:
+            raise FileNotFoundError(f"{name}: is not assigned.")
+        if self.doslib.version >= 36:
+            if target is None:
+                ok = self.doslib.AssignLock(self.snip.getaddrstr(name), 0)
+            else:
+                lock = self._lock(target)
+                ok = self.doslib.RemAssignList(self.snip.getaddrstr(name), lock)
+                self.doslib.UnLock(lock)
+            if not ok:
+                raise IOError(f"dos refused to remove {name}:{f' {target}' if target else ''}, IoErr {self.doslib.IoErr()}.")
+            return
+        if target is not None:
+            raise ValueError(f"dos v{self.doslib.version} has no multi-directory assigns to take one directory out of.")
+        (node, link) = found
+        #Unlinked before anything is given back, so nothing reaches a node that is being freed.
+        self.amiga.poke32(link, self.amiga.peek32(node + self.doslib.dol_Next))
+        lock = self.amiga.peek32(node + self.doslib.dol_Lock)
+        if lock:
+            self.doslib.UnLock(lock)
+        namebptr = self.amiga.peek32(node + self.doslib.dol_Name)
+        if namebptr:
+            self._freevec(namebptr << 2)
+        self._freevec(node)
     def _fibentry(self, fib):
         #The whole block in one read rather than a peek per field, which is six round trips an entry otherwise.
         block = self.snip.verifiedreadmem(fib, self.doslib.FIB_SIZEOF)

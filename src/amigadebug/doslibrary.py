@@ -23,6 +23,11 @@ class DosLibrary(Library):
     LVODeviceProc = -174
     #v36+
     LVOCreateNewProc = -498
+    LVOAssignLock = -612
+    LVOAssignLate = -618
+    LVOAssignPath = -624
+    LVOAssignAdd = -630
+    LVORemAssignList = -636
     LVOInhibit = -726
     #struct Process, past the embedded Task. CreateProc answers pr_MsgPort, so the Process itself is that less pr_MsgPort.
     pr_MsgPort = 92
@@ -117,6 +122,8 @@ class DosLibrary(Library):
     dol_AssignName = 16 #C string, the assign's target, on all three kinds of assign
     dol_VolumeDate = 16 #DateStamp, volumes only
     dol_Name = 40
+    #struct FileLock, which a lock BPTR names. fl_Task is the port of the handler that owns it, and a 1.3 assign's dol_Task is that same port.
+    fl_Task = 12
     DLT_DEVICE = 0
     DLT_DIRECTORY = 1
     DLT_VOLUME = 2
@@ -206,6 +213,18 @@ class DosLibrary(Library):
         return self.libcall(lvo=self.LVOFindCliProc, d1=num, result="d0")
     def AddSegment(self, name, seg, type):
         return self.libcall(lvo=self.LVOAddSegment, d1=name, d2=seg, d3=type, result="d0")
+    #All five take the name without its colon. A lock handed to AssignLock or AssignAdd is dos's once the call succeeds, and still the caller's when it fails.
+    def AssignLock(self, name, lock):
+        return self.libcall(lvo=self.LVOAssignLock, d1=name, d2=lock, result="d0")
+    def AssignLate(self, name, path):
+        return self.libcall(lvo=self.LVOAssignLate, d1=name, d2=path, result="d0")
+    def AssignPath(self, name, path):
+        return self.libcall(lvo=self.LVOAssignPath, d1=name, d2=path, result="d0")
+    def AssignAdd(self, name, lock):
+        return self.libcall(lvo=self.LVOAssignAdd, d1=name, d2=lock, result="d0")
+    #Unlocks the entry's own lock, not the one passed in, which stays the caller's to give back.
+    def RemAssignList(self, name, lock):
+        return self.libcall(lvo=self.LVORemAssignList, d1=name, d2=lock, result="d0")
     def IoErr(self):
         return self.libcall(lvo=self.LVOIoErr, result="d0")
     def Examine(self, lock, FileInfoBlock):
