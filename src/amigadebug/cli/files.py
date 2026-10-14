@@ -1,14 +1,14 @@
 import datetime
 import os
+import re
 from ..doslibrary import DosLibrary
 from ..dosutils import DosUtils
 from ._common import opensession
 def register(subparsers):
     parser = subparsers.add_parser("file", help="Move files to and from the Amiga's filesystem.")
     sub = parser.add_subparsers(dest="filecommand", required=True)
-    get = sub.add_parser("get", help="Download a file from the Amiga.")
-    get.add_argument("source", help="Amiga-side path, e.g. RAM:foo or DH0:s/startup-sequence.")
-    get.add_argument("destination", help="Local path to write to.")
+    get = sub.add_parser("get", help="Download one or more files from the Amiga.")
+    get.add_argument("paths", nargs="+", help="One or more Amiga-side paths (e.g. RAM:foo or DH0:s/startup-sequence), followed by the local destination. With several sources the destination must be an existing directory, imitating cp; a file lands in a directory under its Amiga name. A source that will not open is reported and skipped.")
     get.set_defaults(run=runget)
     put = sub.add_parser("put", help="Upload one or more local files to the Amiga.")
     put.add_argument("paths", nargs="+", help="One or more local files, followed by the Amiga-side destination (e.g. RAM: or RAM:blah/foo). With multiple sources the destination must be a volume or directory, ending in ':' or '/', imitating cp.")
@@ -49,19 +49,40 @@ def runflush(args):
     print(f"{'Done' if result else 'The handler refused the flush'}. Amiga left halted, not resumed.")
     return 0
 def runget(args):
+    if len(args.paths) < 2:
+        raise SystemExit("at least one source file and a destination are required")
+    sources = args.paths[:-1]
+    destination = args.paths[-1]
+    destisdir = os.path.isdir(destination)
+    if len(sources) > 1 and not destisdir:
+        raise SystemExit(f"destination must be an existing directory when downloading multiple files: {destination}")
+    missed = []
     session = opensession(args)
     try:
         (dosutil, dosbase) = _opendos(session)
         try:
-            print(f"Downloading {args.source} -> {args.destination}")
-            data = dosutil.readfile(args.source)
+            for source in sources:
+                #An Amiga name is what follows the path's last ':' or '/'.
+                dest = os.path.join(destination, re.split("[:/]", source)[-1]) if destisdir else destination
+                print(f"Downloading {source} -> {dest}")
+                try:
+                    data = dosutil.readfile(source)
+                except ValueError:
+                    print(f"Cannot open {source}, IoErr {dosutil.doslib.IoErr()}: skipped.")
+                    missed.append(source)
+                    continue
+                #As each arrives, so a batch cut short keeps what it already fetched.
+                with open(dest, "wb") as fh:
+                    fh.write(data)
+                print(f"{len(data)} bytes written.")
         finally:
             session.execlib.CloseLibrary(dosbase)
     finally:
         session.close()
-    with open(args.destination, "wb") as fh:
-        fh.write(data)
-    print(f"Done. {len(data)} bytes written. Amiga left halted, not resumed.")
+    if missed:
+        print(f"{len(missed)} of {len(sources)} not fetched: {' '.join(missed)}. Amiga left halted, not resumed.")
+        return 1
+    print("Done. Amiga left halted, not resumed.")
     return 0
 def runput(args):
     if len(args.paths) < 2:
