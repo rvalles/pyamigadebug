@@ -300,6 +300,12 @@ class AmigaDebugger(object):
         return
     def _callteardown(self):
         return
+    #The part of starting a call that can still fail before the callee runs, which only ROM-Wack has: typing the address and checking its echo.
+    def _aimcall(self, addr):
+        return
+    def _gocall(self, addr):
+        self.go(addr)
+        return
     def _callmask(self, wait, ipl):
         #Per call rather than per session, because no one mask suits both halves: a start nobody waits for is the opposite case, floppyxfer blocking in DoIO on trackdisk, which completes through DSKBLK at level 1.
         if ipl is None:
@@ -341,9 +347,10 @@ class AmigaDebugger(object):
             self.setreg("sp", sp)
             #User mode on a stack we control is what makes this work from a supervisor entry.
             self.setreg("sr", self._callmask(wait, ipl))
-            #go() sends its resume and then reads, so a failure inside it has already let the callee run.
+            self._aimcall(addr)
+            #_gocall() sends its resume and then reads, so a failure inside it has already let the callee run.
             resumed = True
-            self.go(addr)
+            self._gocall(addr)
         except Exception:
             #Leaving SAD's TRAP #15 stolen sends every later one into the debugger instead of exec.
             self._callteardown()

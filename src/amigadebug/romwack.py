@@ -216,10 +216,12 @@ class RomWack(AmigaDebugger):
         except ValueError:
             raise DebuggerLinkError(f"Unparseable {what}: {line!r}") from None
     def _typed(self, text, what, at=None):
+        #The line editor echoes a line as it took it, CR CR LF on 37.175 and CR LF on 47.111, so a character lost on the way in shows here before anything acts on the line: an address short of a digit has only moved the current location.
         #With at, a time.time(), the CR that makes the line act is held until half the echo's round trip before it, and how late it went is answered; a bad echo sends it at once, as it would have gone with the line.
         late = None
         if at is None:
             self.serial.write(text + b'\r')
+            line = self._readline(what)
         else:
             sent = time.monotonic()
             self.serial.write(text)
@@ -234,8 +236,20 @@ class RomWack(AmigaDebugger):
                 time.sleep(wait)
             late = time.time() - due
             self.serial.write(b'\r')
-        self._readline(what)
+            line = echo + self._readline(what)
+        if line.rstrip(b'\r\n') != text or not line.endswith(b'\r\n'):
+            raise DebuggerLinkError(f"RomWack: {what}: typed {text!r}, the line editor took {line!r}")
         return late
+    def _prompt(self, addr, what):
+        #A value prompt names the word it will write, 0020310C xxxx =, so a wrong location shows before any value is typed. Compared as a value: 34.5 prints six digits.
+        fields = self._readuntil(b'=', what).split(b'\n')[-1].split()
+        try:
+            here = int(fields[0], 16)
+        except (IndexError, ValueError):
+            raise DebuggerLinkError(f"RomWack: {what}: unparseable value prompt {fields!r}") from None
+        if here != addr:
+            raise DebuggerLinkError(f"RomWack: {what}: the value prompt is at {here:#x}, not {addr:#x}")
+        return
     def _dumpfields(self, line, addr, what):
         #The dump repeats the address it was given, so this is what tells a reply to the current request apart from one an earlier command left behind. Only even addresses reach here, since peek16 and peek32 split an odd one first.
         #Compared as a value rather than as text: 34.5 prints six digits where 37 and later print eight, and a prefix test would let 00000400 pass for 000004.
@@ -286,16 +300,13 @@ class RomWack(AmigaDebugger):
         if addr & 1:
             #ROM-Wack alters whole words from an even address, so rounding an odd one here would overwrite the word below it instead. poke8 and writemem both take odd addresses.
             raise ValueError(f"poke16 needs an even address, not {hex(addr)}. Use poke8 or writemem to write across an odd one.")
-        self._ready()
-        self.serial.write(b':0\r')
-        self._readline("poke16 framesize echo")
-        self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self._readline("poke16 address echo")
+        return self._insist(f"poke16 {hex(addr)}", lambda: self._poke16once(addr, value), fatal=DebuggerLinkError)
+    def _poke16once(self, addr, value):
+        self._setcurrent(addr)
         self.serial.write(b'=')
         self.serial.flush()
-        self._readuntil(b'=', "poke16 value prompt")
-        self.serial.write(f'{value:0>4x}\r'.encode("ascii"))
-        self._readline("poke16 value echo")
+        self._prompt(addr, "poke16 value prompt")
+        self._typed(f'{value:0>4x}'.encode("ascii"), "poke16 value echo")
         return
     def peek32(self, addr):
         if addr & 1:
@@ -316,19 +327,13 @@ class RomWack(AmigaDebugger):
             raise ValueError(f"poke32 needs an even address, not {hex(addr)}. Use poke8 or writemem to write across an odd one.")
         return self._insist(f"poke32 {hex(addr)}", lambda: self._poke32once(addr, value), fatal=DebuggerLinkError)
     def _poke32once(self, addr, value):
-        self._ready()
-        self.serial.write(b':0\r')
-        self._readline("poke32 framesize echo")
-        self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self._readline("poke32 address echo")
-        self.serial.write(b'alter\r')
-        self._readuntil(b'=', "poke32 alter prompt")
-        word = value >> 16
-        self.serial.write(f'{word:0>4x}\r'.encode("ascii"))
-        self._readuntil(b'=', "poke32 high word prompt")
-        word = value & 0xFFFF
-        self.serial.write(f'{word:0>4x}\r'.encode("ascii"))
-        self._readuntil(b'=', "poke32 low word prompt")
+        self._setcurrent(addr)
+        self._typed(b'alter', "poke32 alter echo")
+        self._prompt(addr, "poke32 high word prompt")
+        self._typed(f'{value >> 16:0>4x}'.encode("ascii"), "poke32 high word echo")
+        self._prompt(addr + 2, "poke32 low word prompt")
+        self._typed(f'{value & 0xFFFF:0>4x}'.encode("ascii"), "poke32 low word echo")
+        self._prompt(addr + 4, "poke32 closing prompt")
         self.serial.write(b'\r')
         self._readline("poke32 alter exit")
         return
@@ -345,30 +350,24 @@ class RomWack(AmigaDebugger):
         return self._insist(f"poke8 {hex(addr)}", lambda: self._poke8once(addr, value, at), fatal=DebuggerLinkError)
     def _poke8once(self, addr, value, at=None):
         self._ready()
-        self.serial.write(b':4\r')
-        self._readline("poke8 framesize echo")
+        aligned = addr & 0xFFFFFFFE
+        self._typed(b':4', "poke8 framesize echo")
         self._readline("poke8 framesize dump")
-        if addr & 1:
-            self.serial.write(f'{hex(addr&0xFFFFFFFE)[2:]}\r'.encode("ascii"))
-        else:
-            self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self._readline("poke8 address echo")
-        old = self._readline("poke8 dump").split(b' ')[1]
-        if addr & 1:
-            new = old[:2] + "{0:0>2x}".format(value).encode("ascii")
-        else:
-            new = "{0:0>2x}".format(value).encode("ascii") + old[2:]
+        self._typed(hex(aligned)[2:].encode("ascii"), "poke8 address echo")
+        #The other byte of the word is written back as read, so the dump it comes from is checked for its address and its digits first.
+        line = self._readline("poke8 dump")
+        old = self._hex(self._dumpfields(line, aligned, "poke8 dump")[1:2], line, "poke8 dump", 1)
+        new = (old & 0xFF00) | (value & 0xFF) if addr & 1 else ((value & 0xFF) << 8) | (old & 0xFF)
         self.serial.write(b'=')
         self.serial.flush()
-        self._readuntil(b'=', "poke8 value prompt")
-        late = self._typed(new, "poke8 value echo", at)
+        self._prompt(aligned, "poke8 value prompt")
+        late = self._typed(f'{new:0>4x}'.encode("ascii"), "poke8 value echo", at)
         self._readline("poke8 dump after")
         return late
     def _readmem(self, addr, size):
         return self._insist(f"readmem {hex(addr)} {hex(size)}", lambda: self._readmemonce(addr, size))
     def _readmemonce(self, addr, size):
         self._ready()
-        words = 0
         start = addr & ~1
         end = addr + size
         end += end & 1
@@ -377,28 +376,21 @@ class RomWack(AmigaDebugger):
             workaround = 1
         else:
             workaround = 0
-        self.serial.write(b':0\r')
-        self._readline("readmem framesize echo")
-        self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self._readline("readmem address echo")
+        self._setcurrent(addr)
         buf = b''
-        self.serial.write(f':{hex(size+workaround)[2:]}\r'.encode("ascii"))
-        self._readline("readmem framesize echo")
-        for i in range(0, totalwords // 8):
-            line = self._readline(f"readmem dump line {i}", 1)
-            words = line.split(b' ')[1:]
-            for j in range(0, 8):
-                value = self._hex(words[j:j + 1], line, f"readmem dump line {i}", 1)
+        self._typed(f':{hex(size+workaround)[2:]}'.encode("ascii"), "readmem framesize echo")
+        #Each dump line repeats its address, 16 bytes past the one before, so a line lost or merged shows as a wrong address; the first is the location as typed or the word below it.
+        first = None
+        for i in range(0, (totalwords + 7) // 8):
+            what = f"readmem dump line {i}"
+            line = self._readline(what, 1)
+            if first is None:
+                first = start if self._hex(line.split(b' ')[:1], line, what, 1) == start else addr
+            words = self._dumpfields(line, first + 16 * i, what)[1:]
+            for j in range(0, min(8, totalwords - 8 * i)):
+                value = self._hex(words[j:j + 1], line, what, 1)
                 buf += struct.pack(">H", value)
-        remainingwords = totalwords % 8
-        if remainingwords:
-            line = self._readline("readmem dump tail", 1)
-            words = line.split(b' ')[1:]
-            for j in range(0, remainingwords):
-                value = self._hex(words[j:j + 1], line, "readmem dump tail", 1)
-                buf += struct.pack(">H", value)
-        self.serial.write(b':0\r')
-        self._readline("readmem framesize reset echo")
+        self._typed(b':0', "readmem framesize reset echo")
         if start != addr:
             buf = buf[1:]
         if len(buf) == (size + 1):
@@ -418,19 +410,14 @@ class RomWack(AmigaDebugger):
             self.poke8(addr, buf[0])
             buf = buf[1:]
             addr += 1
-        self.serial.write(b':0\r')
-        self._readline("writemem framesize echo")
-        self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self._readline("writemem address echo")
-        self.serial.write(b'alter\r')
-        self._readline("writemem alter echo")
+        self._setcurrent(addr)
+        self._typed(b'alter', "writemem alter echo")
         for word in [buf[i:i + 2] for i in range(0, len(buf) - 1, 2)]:
             word = struct.unpack(">H", word)[0]
-            self._readuntil(b'=', f"writemem word prompt at {hex(addr)}")
-            self.serial.write(f'{word:0>4x}\r'.encode("ascii"))
+            self._prompt(addr, f"writemem word prompt at {hex(addr)}")
+            self._typed(f'{word:0>4x}'.encode("ascii"), f"writemem word echo at {hex(addr)}")
             addr += 2
-            self._readline(f"writemem word echo at {hex(addr)}")
-        self._readuntil(b'=', "writemem final prompt")
+        self._prompt(addr, "writemem final prompt")
         self.serial.write(b'\r')
         self._readline("writemem alter exit")
         if addr != endaddr:
@@ -502,13 +489,17 @@ class RomWack(AmigaDebugger):
             self._intena = self.peek16(slot) if slot is not None else 0
         return
     def go(self, addr):
+        self._aimcall(addr)
+        self._gocall(addr)
+        return
+    def _aimcall(self, addr):
+        #Only an address the line editor echoed back whole is jumped to: one short of a digit is a jump into whatever that names.
         self._ready()
         self._captureintena()
+        self._insist(f"aim a call at {hex(addr)}", lambda: self._setcurrent(addr), fatal=DebuggerLinkError)
+        return
+    def _gocall(self, addr):
         self._intenadirty = True
-        self.serial.write(b':0\r')
-        self._readline("go framesize echo")
-        self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self._readline("go address echo")
         self.serial.write(b'go\r')
         self._readuntil(b'o', "go echo")
         #Whatever runs now re-enters printing an unread banner and register dump, and anything sent before that is out gets eaten, so owe a sync.
@@ -654,15 +645,15 @@ class RomWack(AmigaDebugger):
         self._verifiedbase = base
         return base
     def _setcurrent(self, addr):
+        #Everything that writes or jumps goes through here. Typing an address only moves the current location, so its echo is checked before any command acts on it.
         self._ready()
-        self.serial.write(b':0\r')
-        self._readline("setcurrent framesize echo")
-        self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self._readline("setcurrent address echo")
+        self._typed(b':0', "setcurrent framesize echo")
+        self._typed(hex(addr)[2:].encode("ascii"), "setcurrent address echo")
         return
     def _armbreak(self, addr):
         saved = self.peek16(addr)
-        self._setcurrent(addr)
+        #set plants its TRAP at the current location, so a wrong one plants it in some other word.
+        self._insist(f"aim a breakpoint at {hex(addr)}", lambda: self._setcurrent(addr), fatal=DebuggerLinkError)
         self.serial.write(b'set\r')
         self.sync()
         #set writes over the target word, so it silently does nothing on ROM. The slot is taken
@@ -672,7 +663,7 @@ class RomWack(AmigaDebugger):
             raise RuntimeError(f"Breakpoint at {hex(addr)} did not take; not writable RAM?")
         return saved
     def _disarmbreak(self, addr, saved):
-        self._setcurrent(addr)
+        self._insist(f"aim at the breakpoint at {hex(addr)}", lambda: self._setcurrent(addr), fatal=DebuggerLinkError)
         self.serial.write(b'clear\r')
         self.sync()
         if self.peek16(addr) != saved:
