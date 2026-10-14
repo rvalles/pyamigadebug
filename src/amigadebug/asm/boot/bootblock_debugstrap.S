@@ -16,7 +16,7 @@ io_Command equ $1c
 io_Length equ $24
 TD_MOTOR equ 9
 ;Where the host leaves its answer while we sit in Debug(). Address 0 is the reset initial-SSP slot, which the CPU only ever fetches under the ROM overlay, so it is free once the OS is up -- the same reason SysBase can live at 4.
-;Exec's pending-alert flag ("HELP") is the one other user, and a guru that has been shown or dismissed has already cleared it.
+;Exec's alert path is the one other user: it leaves 'HELP' here for the next boot, which has taken it back before any bootblock runs.
 STRAPCELL equ 0
 STRAPBOOT equ -1
 STRAPQUIET equ -3
