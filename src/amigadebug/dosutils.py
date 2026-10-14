@@ -337,6 +337,9 @@ class DosUtils(object):
         #force SKIPS the Examine rather than ignoring its answer: it is five library calls, which is nothing
         #at home and the better part of a minute over a distant link, and the answer is not used once the gate is gone.
         #None therefore means unchecked, which is not the same as checked and found pure, and the caller says so.
+        #AddSegment is dos 36; 1.3's jump table ends at Execute (-222), so on 1.3 the call would run off it rather than refuse.
+        if self.doslib.version < 36:
+            raise ValueError(f"dos v{self.doslib.version} has no AddSegment; make it resident with the Amiga's own C:Resident.")
         pure = None
         if not force:
             (itself, _) = self.listdir(path)
