@@ -12,6 +12,7 @@ def main(argv=None):
     parser.add_argument("--rate", type=int, metavar="BAUD", help="Pick the SERPER closest to this bitrate instead of naming one. Overrides --serper.")
     parser.add_argument("--berry84-url", default=os.environ.get("BERRY84_URL"), help="84berry rig to drive the Amiga's bus lines through, e.g. http://localhost:8084/api/. Defaults to $BERRY84_URL.")
     parser.add_argument("--noproxy", dest="proxy", action="store_false", help="Make each library call and memory access a debugger round trip, instead of a frame to callproxy.o at the snippet rate, which is the default. Verbs that take no snippets never use the proxy.")
+    parser.add_argument("--wake", action="store_true", help="The Amiga is running with setrbf resident: send its magic byte to take the machine for this command, and leave it running afterwards. Once a session with the proxy has run, setrbf hands the byte straight to the proxy and no debugger is attached at all.")
     parser.add_argument("--debug", action="store_true", help="Verbose debugger protocol output.")
     subparsers = parser.add_subparsers(dest="command", required=True)
     for module in (info, memory, regs, resident, assign, mount, breakcmd, inputcmd, power, crashstrap, nmi, traps, floppy, hxcda, files, rom, run, clock, gdb, a500flash, berry):

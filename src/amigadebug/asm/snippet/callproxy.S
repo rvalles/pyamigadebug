@@ -1,5 +1,6 @@
 ;Library calls and memory access for the host by framed requests over Paula, so a session pays a few milliseconds a request instead of a debugger round trip.
-;Entered as a call: d0.w its SERPER, d0.hw the debugger's; d1 the payload limit; a0 crc32.o; a1 the workspace, WS_FRAME+8 plus the limit.
+;Entered as a call: d0.w its SERPER, d0.hw the debugger's; d1 the payload limit; a0 crc32.o; a1 the workspace, W_FRAME+8 plus the limit.
+;Or by setrbf at wake, with a1 a workspace a call has filled in: it greets with a WAKE frame at the debugger's rate and stays there until RATE; EXIT or DEBUG go back to setrbf, DEBUG with d0 set so setrbf calls Debug().
 ;Frames both ways: SYNC, SEQ, CODE, LEN.w, LEN bytes, then CRC-32 (crc32.o's) of SEQ through the payload. EXIT returns through the call's pad at the debugger's rate.
 SYNCREQ equ $A5
 SYNCREP equ $5A
@@ -12,11 +13,14 @@ CMD_WRITE8 equ 5
 CMD_WRITE16 equ 6
 CMD_WRITE32 equ 7
 CMD_EXIT equ 8
+CMD_DEBUG equ 9
+CMD_RATE equ 10
 REP_OK equ 0
 REP_ACCEPTED equ 1
 REP_NAK equ 2
 REP_BADCMD equ 3
-PROTOCOL equ 1
+REP_WAKE equ 4
+PROTOCOL equ 2
 ;VHPOSR bit-7 flips allowed between two bytes of a frame: two a frame, so about a second on PAL and 0.8 on NTSC, whatever the CPU.
 DEADLINE equ 100
 W_SERPER equ 0
@@ -24,17 +28,43 @@ W_LASTSEQ equ 2
 W_LIMIT equ 4
 W_CRC equ 8
 W_REGS equ 12
-W_FRAME equ 72
+W_WOKEN equ 72
+W_FRAME equ 74
+_LVODisable equ -120
+_LVOEnable equ -126
 ;Offsets from a6 = SERDATR, $DFF018.
 SERDAT equ 24
 SERPER equ 26
 INTREQ equ 132
 VHPOSR equ -18
 callproxy:
+    bra.s call
+;setrbf's entry, 2 bytes in as callproxy.py's WAKEOFF has it. Disabled here as a session's attach Disables, so the frames keep up at the snippet rate.
+wake:
+    movem.l d2-d7/a2-a6,-(sp)
+    movea.l a1,a5
+    movea.l $4.w,a6
+    jsr _LVODisable(a6)
+    lea.l $DFF018,a6
+    clr.w W_LASTSEQ(a5)
+    st W_WOKEN(a5)
+.tsre
+    btst #12,(a6)
+    beq.s .tsre
+    move.w W_SERPER(a5),SERPER(a6)
+    clr.b W_FRAME(a5)
+    move.w #PROTOCOL,W_FRAME+4(a5)
+    move.l W_LIMIT(a5),W_FRAME+6(a5)
+    move.l a5,W_FRAME+10(a5)
+    moveq #REP_WAKE,d0
+    moveq #10,d2
+    bra answer
+call:
     movea.l a1,a5
     move.l a0,W_CRC(a5)
     move.l d1,W_LIMIT(a5)
     clr.w W_LASTSEQ(a5)
+    sf W_WOKEN(a5)
     move.l d0,d7
     swap d7
     move.w d7,W_SERPER(a5)
@@ -74,7 +104,7 @@ hunt:
     dbra d2,.crc
     moveq #0,d0
     move.b W_FRAME+1(a5),d0
-    cmp.b #CMD_EXIT,d0
+    cmp.b #CMD_RATE,d0
     bhi.s badcmd
 ;Every request run moves the number on, so a new one 255 requests later cannot pass for a retry.
     move.b W_LASTSEQ(a5),d3
@@ -83,7 +113,7 @@ hunt:
     move.w .table(pc,d0.w),d0
     jmp .table(pc,d0.w)
 .table
-    dc.w doping-.table,docall-.table,doread8-.table,doread16-.table,doread32-.table,dowrite8-.table,dowrite16-.table,dowrite32-.table,doexit-.table
+    dc.w doping-.table,docall-.table,doread8-.table,doread16-.table,doread32-.table,dowrite8-.table,dowrite16-.table,dowrite32-.table,doexit-.table,dodebug-.table,dorate-.table
 nak:
     moveq #REP_NAK,d0
     bra.s empty
@@ -260,9 +290,42 @@ docall:
     moveq #REP_OK,d0
     moveq #60,d2
     bra answer
+doexit:
+    bsr.s handback
+    tst.b W_WOKEN(a5)
+    bne.s .woken
+    rts
+;Woken, the F is answered, since no debugger speaks to say the exit is done.
+.woken
+    move.w #$0100|'F',d1
+    bsr sendbyte
+    moveq #0,d7
+    bra.s leave
+;Woken only. setrbf makes the Debug() call, not us, so a session that frees callproxy.o in the debugger is not returned into.
+dodebug:
+    tst.b W_WOKEN(a5)
+    beq badcmd
+    bsr.s handback
+    moveq #1,d7
+leave:
+    movea.l $4.w,a6
+    jsr _LVOEnable(a6)
+    move.l d7,d0
+    movem.l (sp)+,d2-d7/a2-a6
+    rts
+;The answer at the old rate, then the new one once TSRE says it has left. A retry whose answer was lost arrives at the old rate and never parses.
+dorate:
+    moveq #REP_OK,d0
+    moveq #0,d2
+    bsr reply
+.tsre
+    btst #12,(a6)
+    beq.s .tsre
+    move.w W_FRAME+4(a5),SERPER(a6)
+    bra hunt
 ;The answer goes out at our rate, then the debugger's comes back once TSRE says it has left, and an F at that rate ends it, as memsend's does.
 ;Only an F, so an EXIT retried after its answer was lost stays here rather than spilling into the debugger.
-doexit:
+handback:
     moveq #REP_OK,d0
     moveq #0,d2
     bsr reply

@@ -300,7 +300,7 @@ class ExecLibrary(Library):
         self.libcall(lvo=self.LVORemPort, a1=port)
         return
     def FindPort(self, name):
-        #A name given as bytes rides on the call's own stack, for a caller with no memory of its own on the Amiga yet.
+        #A name given as bytes rides with the call itself, for a caller with no memory of its own on the Amiga yet.
         if isinstance(name, bytes):
             return self.libcall(lvo=self.LVOFindPort, carry={"a1": name}, result="d0")
         port = self.libcall(lvo=self.LVOFindPort, a1=name, result="d0")

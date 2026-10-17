@@ -3,13 +3,23 @@ import time
 from .crc import Crc
 from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
 from .resources import asmdata
+from .stublayout import RBFDATASIZE, RBFMAGIC, RBF_BLOCK, RBF_ENTRY, RBF_IVECT, RBF_MAGIC, RBF_SIZE
 #Mirrors callproxy.S, as floppyxferio.py mirrors floppyxfer.S.
 (SYNCREQ, SYNCREP) = (0xA5, 0x5A)
-(PING, CALL, READ8, READ16, READ32, WRITE8, WRITE16, WRITE32, EXIT) = range(9)
-(OK, ACCEPTED, NAK, BADCMD) = range(4)
-PROTOCOL = 1
+(PING, CALL, READ8, READ16, READ32, WRITE8, WRITE16, WRITE32, EXIT, DEBUG, RATE) = range(11)
+(OK, ACCEPTED, NAK, BADCMD, WAKE) = range(5)
+PROTOCOL = 2
 #The workspace up to its frame buffer, plus that buffer's header and CRC around the payload.
-WSHEAD = 72 + 8
+WFRAME = 74
+WSHEAD = WFRAME + 8
+#setrbf's way in, past the call entry's bra.s.
+WAKEOFF = 2
+#What a CALL carries rides in its own frame past the target and registers, which the proxy leaves alone until the call returns.
+CARRYOFF = WFRAME + 4 + 64
+#The greeting's payload: PROTOCOL, the limit and the workspace.
+GREETING = 10
+#The magic byte setrbf answers.
+MAGIC = 0xED
 REGS = ("d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "a0", "a1", "a2", "a3", "a4", "a5", "a6")
 #What a read of the port waits before the deadlines kept here look again; set once for the proxy's life, since a reconfigure while bytes are in flight loses them.
 PORTTIMEOUT = 0.1
@@ -22,18 +32,33 @@ NOISE = 16
 MARKS = (b"SAD", b"rom-wack")
 class _Talking(Exception):
     pass
+class Woken(AmigaDebugger):
+    #In the debugger's place while a session woken into the proxy has none: the port and the rates of the debugger that DEBUG hands over to.
+    def __init__(self, serial, cls):
+        super().__init__()
+        self.serial = serial
+        (self.debugger, self.baudrate, self.serper) = (cls.__name__, cls.baudrate, cls.serper)
+        self.execbase = None
+        return
 class CallProxy(object):
     #Session's debugger while --proxy is on: memory access and synchronous calls go to callproxy.o while it runs, anything else exits it first and goes to the debugger, whose own internals never see the proxy.
-    OWN = frozenset(("_debugger", "live", "snip", "serial", "limit", "seq", "regs", "resting", "crc", "retries", "retried", "exits", "noise", "heard", "noisecap"))
-    def __init__(self, debugger):
+    OWN = frozenset(("_debugger", "live", "snip", "serial", "limit", "seq", "regs", "resting", "crc", "retries", "retried", "exits", "noise", "heard", "noisecap", "proxy", "work", "woken", "attach"))
+    #What a session sets on its debugger, carried to the one a woken session is handed over to.
+    CARRIED = ("readmem", "writemem", "execdebug", "maxpc", "cacheclear")
+    def __init__(self, debugger, attach=None):
         object.__setattr__(self, "_debugger", debugger)
         self.live = False
         self.crc = Crc(model="CRC-32/ISO-HDLC", reciprocal=True)
         (self.seq, self.retried, self.exits) = (0, 0, [])
+        #Woken by setrbf rather than launched from a debugger; attach is the session's, which binds the debugger DEBUG hands over to.
+        (self.proxy, self.work, self.woken, self.attach) = (None, None, False, attach)
         return
     def __getattr__(self, name):
         if name == "_debugger":
             raise AttributeError(name)
+        #A woken session's stand-in has none of a debugger's own, so anything it lacks is asked of the debugger DEBUG hands over to.
+        if self.live and self.woken and not hasattr(self._debugger, name):
+            self._leave(name)
         attr = getattr(self._debugger, name)
         if not self.live or not callable(attr):
             return attr
@@ -57,7 +82,7 @@ class CallProxy(object):
         return
     def startpinned(self, snip, limit=4096):
         #From the directory's head, before its table is read, so the table comes through the proxy (#339).
-        if [(key, size) for (key, addr, size) in snip.pinned] != self._needs(snip, limit):
+        if self.live or [(key, size) for (key, addr, size) in snip.pinned] != self._needs(snip, limit):
             return
         self._launch(snip, limit, *(addr for (key, addr, size) in snip.pinned))
         return
@@ -83,8 +108,69 @@ class CallProxy(object):
             self.stop()
             raise DebuggerCallError(f"callproxy: protocol {protocol} with limit {answered}, where {PROTOCOL} with {limit} was asked for; callproxy.o is stale, so run make.")
         self.regs = list(debugger.context["d"][:8]) + list(debugger.context["a"][:7])
+        #Launched from a debugger, even in a woken session that has handed over to one.
+        (self.proxy, self.work, self.woken) = (proxy, work, False)
+        #Through the proxy just started, so setrbf's next magic byte comes here instead of to Debug(), and only a boot's first session pays the debugger's way in.
+        self.retarget(proxy + WAKEOFF, work)
+        return
+    def wake(self, retries=5, timeout=60.0):
+        #The magic byte at the debugger's rate, then setrbf's answer: the proxy's checked WAKE frame, or anything else, a debugger's banner, which its attach drains.
+        (serial, debugger) = (self._debugger.serial, self._debugger)
+        (self.serial, self.retries, self.resting) = (serial, retries, serial.timeout)
+        serial.baudrate = debugger.baudrate
+        debugger._settimeout(PORTTIMEOUT)
+        serial.write(bytes([MAGIC]))
+        serial.flush()
+        first = self._get(1, time.monotonic() + timeout)
+        frame = self._get(4 + GREETING + 4, time.monotonic() + REPLYWAIT + 30 * (GREETING + 8) / serial.baudrate) if first == bytes([SYNCREP]) else None
+        if frame is None or frame[:4] != struct.pack(">BBH", 0, WAKE, GREETING) or self.crc.crc(frame[:4 + GREETING]) != struct.unpack(">I", frame[4 + GREETING:])[0]:
+            debugger._settimeout(self.resting)
+            if first is None:
+                raise DebuggerLinkError(f"callproxy: nothing answered the magic byte {MAGIC:#x} in {timeout}s; setrbf is not resident, or the machine is not running.")
+            return False
+        (protocol, self.limit, self.work) = struct.unpack(">HII", frame[4:4 + GREETING])
+        (self.live, self.woken, self.regs) = (True, True, [0] * len(REGS))
+        if protocol != PROTOCOL:
+            self.handover(attach=False)
+            raise DebuggerCallError(f"callproxy: setrbf woke a proxy of protocol {protocol}, where this is {PROTOCOL}, and it was sent to the debugger; a session attached there starts the current one.")
+        return True
+    def rate(self, serper, baudrate):
+        #A woken proxy greets at the debugger's rate, and is moved to the snippets' once the host knows the clock that rate depends on.
+        try:
+            self._transact(RATE, struct.pack(">H", serper), 0)
+        except DebuggerLinkError:
+            #The answer can be what was lost, the proxy having moved; the PING below settles it either way.
+            pass
+        self.serial.baudrate = baudrate
+        self._transact(PING, b"", 6)
+        return
+    def _setrbf(self):
+        #setrbf's data area as one read, or None where none is resident or its block ends before the entry fields, as one installed before them does.
+        data = self.peek32(self.peek32(4) + RBF_IVECT)
+        if not data or data & 1:
+            return None
+        area = self.readmem(data, RBFDATASIZE)
+        (magic, block, size) = (struct.unpack_from(">I", area, at)[0] for at in (RBF_MAGIC, RBF_BLOCK, RBF_SIZE))
+        if magic != RBFMAGIC or data + RBFDATASIZE > block + size:
+            return None
+        return (data, area)
+    def retarget(self, entry, work):
+        if (found := self._setrbf()) is None:
+            return
+        (data, area) = found
+        if area[RBF_ENTRY:RBF_ENTRY + 8] != struct.pack(">II", entry, work):
+            self.writemem(data + RBF_ENTRY, struct.pack(">II", entry, work))
+        return
+    def untarget(self):
+        #Before the proxy's code is freed, so the next magic byte reaches Debug() and not freed memory; only where setrbf points at this proxy's workspace.
+        if not self.live or self.work is None or (found := self._setrbf()) is None:
+            return
+        (data, area) = found
+        if area[RBF_ENTRY + 4:RBF_ENTRY + 8] == struct.pack(">I", self.work):
+            self.writemem(data + RBF_ENTRY, bytes(8))
         return
     def stop(self):
+        #A woken proxy's EXIT goes back to setrbf, and the machine runs on.
         if not self.live:
             return
         self.live = False
@@ -99,31 +185,63 @@ class CallProxy(object):
             pass
         self._todebugger()
         return
-    def _todebugger(self, byte=True):
+    def handover(self, attach=True):
+        #Woken only: DEBUG takes setrbf to Debug(), as the magic byte did before the retarget; attach=False leaves the machine there for whoever attaches next.
+        self.live = False
+        try:
+            self._transact(DEBUG, b"", 0)
+        except _Talking:
+            self._todebugger(byte=False, attach=attach)
+            return
+        except DebuggerLinkError:
+            pass
+        self._todebugger(attach=attach)
+        return
+    def _todebugger(self, byte=True, attach=False):
         #EXIT's answer proves it arrived, so the rate changes at once; then an F at the debugger's rate takes the proxy to its pad, unless the debugger has the line already.
         self.live = False
         debugger = self._debugger
         debugger._settimeout(self.resting)
         self.serial.baudrate = debugger.baudrate
         #Again while nothing comes back, since every debugger speaks on entering through the pad and a lost F would leave the machine in the proxy for good; what it says is left for endcall().
+        #A woken EXIT has no debugger to speak, so the proxy answers the F itself.
+        answered = False
         for attempt in range(self.retries if byte else 0):
             self.serial.write(b"F")
             self.serial.flush()
             until = time.monotonic() + REPLYWAIT
             while not self.serial.in_waiting and time.monotonic() < until:
                 time.sleep(0.01)
-            if self.serial.in_waiting:
+            if (answered := bool(self.serial.in_waiting)):
                 break
+        if self.woken:
+            if byte and not answered:
+                raise DebuggerLinkError(f"callproxy: nothing answered the F that ends the woken proxy in {self.retries} tries, so it may still hold the machine.")
+            if attach:
+                self.attach()
+            return
         try:
             debugger.endcall()
         except DebuggerLinkError:
             debugger.strandedsnippet = True
             raise
         return
+    def bind(self, debugger):
+        #What the session set on the stand-in goes with it, but not the stand-in's own fallbacks, which would read through the wrong object.
+        stand = self._debugger
+        for name in self.CARRIED:
+            value = stand.__dict__.get(name)
+            if value is not None and getattr(value, "__self__", None) is not stand:
+                setattr(debugger, name, value)
+        object.__setattr__(self, "_debugger", debugger)
+        return
     def _leave(self, why):
         if self.live:
             self.exits.append(why)
-            self.stop()
+            if self.woken:
+                self.handover()
+            else:
+                self.stop()
         return
     def _get(self, n, until):
         buf = b""
@@ -173,8 +291,8 @@ class CallProxy(object):
             self.seq = self.seq % 255 + 1
             body = struct.pack(">BBH", self.seq, code, len(payload)) + payload
             frame = bytes([SYNCREQ]) + body + struct.pack(">I", self.crc.crc(body))
-            #An F ends EXIT's wait at the debugger's rate, so an EXIT retried after its answer was lost must carry none.
-            if code != EXIT or b"F" not in frame:
+            #An F ends EXIT's and DEBUG's wait at the debugger's rate, so one retried after its answer was lost must carry none.
+            if code not in (EXIT, DEBUG) or b"F" not in frame:
                 break
         wire = (len(frame) + replysize + 9) * 10 / self.serial.baudrate
         #Counted over every try, since SAD's banner comes back only every few seconds; a call answers twice, ACCEPTED and its result.
@@ -197,7 +315,7 @@ class CallProxy(object):
                     return answer[1]
         except _Talking:
             #EXIT's own answer can be the one lost, leaving the proxy gone and the debugger talking, and stop() hands the machine back either way.
-            if code == EXIT:
+            if code in (EXIT, DEBUG):
                 raise
             #A crash in a call, or a bus error in a read, took the machine into the debugger; endcall() reports it as a call that did not come back through its pad.
             self._todebugger(byte=False)
@@ -291,14 +409,19 @@ class CallProxy(object):
         return self._debugger.getreg(reg)
     def callargs(self, **kwargs):
         regs = {key.lower(): value for (key, value) in kwargs.items() if self._debugger.isreg(key)}
-        if self.live and (kwargs.get("wait") is False or kwargs.get("ipl") is not None or kwargs.get("carry") or self._debugger.codedirty or not set(regs) <= set(REGS)):
+        carry = kwargs.get("carry") or {}
+        carried = b"".join(data + bytes(len(data) & 1) for data in carry.values())
+        if self.live and (kwargs.get("wait") is False or kwargs.get("ipl") is not None or 64 + len(carried) > self.limit or self._debugger.codedirty or not set(regs) <= set(REGS)):
             self._leave("callargs")
         if not self.live:
             return self._debugger.callargs(**kwargs)
+        at = self.work + CARRYOFF
+        for (reg, data) in carry.items():
+            (regs[reg.lower()], at) = (at, at + ((len(data) + 1) & ~1))
         #A register the caller does not name keeps the previous call's result, as the frame does today.
         image = [regs.get(reg, self.regs[n]) & 0xFFFFFFFF for (n, reg) in enumerate(REGS)]
         began = time.monotonic()
-        self.regs = list(struct.unpack(">15I", self._transact(CALL, struct.pack(">16I", kwargs["addr"], *image), 60)))
+        self.regs = list(struct.unpack(">15I", self._transact(CALL, struct.pack(">16I", kwargs["addr"], *image) + carried, 60)))
         if kwargs.get("time"):
             print(f'Call took {time.monotonic() - began}s')
         if kwargs.get("result"):

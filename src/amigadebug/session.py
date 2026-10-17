@@ -5,14 +5,14 @@ from .sad import SAD
 from .arossad import AROSSAD
 from .execlibrary import ExecLibrary
 from .snippets import AmigaSnippets
-from .callproxy import CallProxy
+from .callproxy import CallProxy, Woken
 from .serialrate import rateforserper, serperforrate, usablerate
 #A registry rather than a chain of comparisons: the old form fell back to RomWack for any name it did not know, so a typo attached the wrong protocol to a live machine.
 #Each class carries its own synctimeout, so adding a backend needs nothing here but the entry.
 DEBUGGERS = {"romwack": RomWack, "sad": SAD, "arossad": AROSSAD}
 class Session(object):
     #Everything a script needs before it can do anything: the serial port, a synced debugger, exec.library, and the snippet transport.
-    def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False):
+    def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False, wake=False):
         if proxy and not snippets:
             raise ValueError("The call proxy is uploaded and spoken to through the snippet transport, so it needs snippets.")
         #The rate arithmetic these feed runs inside _startsnippets, by which point exec is Disabled and a raise leaves no object to close.
@@ -35,6 +35,8 @@ class Session(object):
         self.wantexeclib = execlib or snippets
         self.wantsnippets = snippets
         self.proxy = proxy
+        #Found running and woken by setrbf's magic byte, so by default it is left running again.
+        self.woke = wake
         self.amiga = None
         self.execlib = None
         self.snip = None
@@ -51,23 +53,27 @@ class Session(object):
         #The sync is INSIDE this, not before it, because a failed attach is the common case rather than the rare one: whoever is probing whether a machine is parked reaches it every time the machine is running.
         #Leaving it outside kept the port locked for the rest of the process. The traceback holds the frame that holds the half-built session that holds the serial object, and that cycle outlives refcounting, so the fd survived until a gc pass. MEASURED 2026-09-19 on a pty: reopening failed straight after the failure and succeeded after gc.collect(). Over rfc2217 the exclusive open protects nothing and none of this showed.
         try:
-            self.amiga = self._sync(synctimeout)
+            self.amiga = self._wake(synctimeout) if wake else self._sync(synctimeout)
             #Wrapped before ExecLibrary and the snippets take hold of it, so they reach the proxy while it runs; the debugger's own code never does.
-            if proxy:
+            if proxy and not isinstance(self.amiga, CallProxy):
                 self.amiga = CallProxy(self.amiga)
+            woken = proxy and self.amiga.woken
             if self.wantexeclib:
-                #A plain Debug() entry under AROS has no frame to call from, and an installed stub can give it one before the first call, which is the Disable() below.
-                if self.amiga.debugger == "AROSSAD" and self.amiga.frame is None and self.amiga.stub is not None:
-                    self.amiga.promote()
                 self.execlib = ExecLibrary(self.amiga)
+                if woken:
+                    self.amiga.execbase = self.execlib.base
+                else:
+                    self._promote()
                 #A breakpoint moves code, which only a CPU with a cache has to be told about.
                 if self.execlib.cputype() not in ("68000", "68010"):
                     self.amiga.cacheclear = self.execlib.ClearCacheU
                 #Asked of the CPU rather than assumed, since #39 and #40 were both this assumption made statically: an accelerated machine has RAM well above 24 bits and its frames are honest.
                 self.amiga.maxpc = 0xFFFFFF if self.execlib.cputype() in ("68000", "68010") else None
-                self._startcalltask()
-                #Disabled from attaching rather than from whenever the transport starts: every backend is unreliable at wire speed with interrupts on, on a 7MHz 000/010, and a peek-only session runs the same wire.
-                self.execlib.sessiondisable()
+                #The woken proxy runs in setrbf's own Process and Disables itself; a debugger's attach starts here instead.
+                if not woken:
+                    self._startcalltask()
+                    #Disabled from attaching rather than from whenever the transport starts: every backend is unreliable at wire speed with interrupts on, on a 7MHz 000/010, and a peek-only session runs the same wire.
+                    self.execlib.sessiondisable()
             if self.wantsnippets:
                 self._startsnippets()
             if proxy:
@@ -106,6 +112,30 @@ class Session(object):
         if self.amiga:
             self.amiga.releaseinterrupts()
         return
+    def _promote(self):
+        #A plain Debug() entry under AROS has no frame to call from, and an installed stub can give it one before the first call, which is the Disable() below.
+        if self.amiga.debugger == "AROSSAD" and self.amiga.frame is None and self.amiga.stub is not None:
+            self.amiga.promote()
+        return
+    def _wake(self, synctimeout):
+        #The magic byte answered by the proxy, once a session has pointed setrbf at it, or by the debugger, until one has.
+        cls = DEBUGGERS[self.debuggername]
+        woken = CallProxy(Woken(self.serial, cls), attach=self._handedover)
+        if woken.wake(timeout=cls.synctimeout if synctimeout is None else synctimeout):
+            if self.proxy:
+                return woken
+            woken.handover(attach=False)
+        return self._sync(synctimeout)
+    def _handedover(self):
+        #A woken session that needs the debugger goes on as one that attached to setrbf's Debug(), set up as such an attach would have been.
+        self.amiga.bind(self._sync(None))
+        self._promote()
+        self._startcalltask()
+        self.execlib.sessiondisable()
+        if self.snip and self.amiga.debugger == "SAD":
+            self.execlib.enterdebugloop()
+            self.indebugloop = True
+        return
     def _sync(self, synctimeout):
         cls = DEBUGGERS[self.debuggername]
         if synctimeout is None:
@@ -132,8 +162,9 @@ class Session(object):
         (self.calltask, self.victimtask, self.victimsigwait) = self.execlib.createcalltask(tcb, *self.amiga.ownedcallstack())
         return
     def _startsnippets(self):
+        woken = self.proxy and self.amiga.woken
         #AROS has no debug-loop equivalent and must not be sent into one; the rest of the bootstrap is the same for all three.
-        if self.amiga.debugger == "SAD":
+        if self.amiga.debugger == "SAD" and not woken:
             self.execlib.enterdebugloop()
             self.indebugloop = True
         pal = self.execlib.is_pal()
@@ -147,6 +178,8 @@ class Session(object):
                 rates[each] = usablerate(self.serial, rateforserper(each, pal))
         (baudrate, readbaudrate, writebaudrate) = (rates[serper], rates[readserper], rates[writeserper])
         print(f"{'PAL' if pal else 'NTSC'} clock, serper {serper} -> {baudrate} baud")
+        if woken:
+            self.amiga.rate(serper, baudrate)
         self.snip = AmigaSnippets(
             debugger=self.amiga,
             serial=self.serial,
@@ -173,10 +206,27 @@ class Session(object):
         self.amiga.writemem(addr, data)
         self.strings.append((addr, len(data)))
         return addr
-    def close(self, resume=False, free=None):
-        #Freeing is worth the time only when the machine keeps running afterwards; a session that leaves it halted can reuse the snippets next time.
+    def close(self, resume=None, free=None):
+        #Left as found: running if this session woke it, halted if it found it halted.
+        if resume is None:
+            resume = self.woke
+        #Freeing is worth the time only when the machine keeps running afterwards; a session that leaves it halted can reuse the snippets next time, and a woken one keeps them for the next wake.
         if free is None:
-            free = resume
+            free = resume and not self.woke
+        #While the proxy still answers, so the next magic byte goes to Debug() rather than into freed code.
+        if self.proxy and free:
+            self.amiga.untarget()
+        if self.proxy and self.amiga.woken and self.amiga.live:
+            if not free:
+                #Nothing of a debugger's to put back: EXIT lets setrbf's Process carry on, DEBUG leaves it in Debug() for the next attach.
+                if resume:
+                    self.amiga.stop()
+                else:
+                    self.amiga.handover(attach=False)
+                self.serial.close()
+                return
+            #freeall takes callproxy.o, which setrbf's Process must be out of, and does it from Debug() as any freeing session does.
+            self.amiga.handover()
         #First, so freeall and #265's order run on the debugger exactly as without the proxy; freeall would also take callproxy.o from under itself.
         if self.proxy:
             self.amiga.stop()

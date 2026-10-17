@@ -1,7 +1,9 @@
-from ..crashstrap import openlink, waitfordebugger, waitforentry
+from ..callproxy import CallProxy, Woken
+from ..crashstrap import openlink, waitforentry
 from ..debugger import DebuggerLinkError
 from ..doslibrary import DosLibrary
 from ..execlibrary import ExecLibrary
+from ..session import DEBUGGERS
 from ..stublayout import RBFMAGIC, RBF_IVECT, RBF_MAGIC
 from ._common import opensession
 from .files import _opendos
@@ -51,19 +53,25 @@ def _cameback(args, **kwargs):
     #connection nobody is holding; a parked debugger then says nothing further, so listening alone waits out
     #the whole timeout for a byte that has already been and gone.
     #MEASURED: harmless at LAN latency, fatal at 130ms, where the gap is long enough to lose every fast exit.
-    session = _attached(args, **kwargs)
+    #The child parks at its exit hook in the debugger, which a magic byte must never reach.
+    session = _attached(args, wake=False, **kwargs)
     if session is not None:
         return session
     if not waitforentry(args.serial, args.timeout, args.debugger):
         return None
-    return _attached(args, **kwargs)
+    return _attached(args, wake=False, **kwargs)
 def _wakeonce(args):
     #Exactly one byte: setrbf triggers on the first, and waitforentry's poke loop would send thousands more that land in the debugger's own input once it has parked.
     #Only ever reached with the machine running, since the caller has already tried attaching: that is what keeps a poke away from a parked SAD, whose idle banner only comes when its serial read times out and which a poke would suppress.
+    #A proxy setrbf now points at greets instead of a debugger, and is sent on to Debug(), so the attach that follows finds the debugger as before.
     link = openlink(args.serial, args.debugger)
     try:
-        link.write(bytes([MAGIC]))
-        return waitfordebugger(link, WAKETIMEOUT if args.timeout is None else args.timeout)
+        woken = CallProxy(Woken(link, DEBUGGERS[args.debugger]))
+        if woken.wake(timeout=WAKETIMEOUT if args.timeout is None else args.timeout):
+            woken.handover(attach=False)
+        return True
+    except DebuggerLinkError:
+        return False
     finally:
         link.close()
 def run(args):
@@ -135,9 +143,9 @@ def run(args):
     session.close(resume=True, free=False)
     if not wakeable:
         raise SystemExit(f"{args.path} reached its exit, but setrbf is not resident so there is no way to ask the machine back. It is STILL RUNNING and its output is in {outpath}; read it with 'file get' once you are back in the debugger.")
-    session = _attached(args)
+    session = _attached(args, wake=False)
     if session is None:
-        if not _wakeonce(args):
+        if not args.wake and not _wakeonce(args):
             raise SystemExit(f"{args.path} finished, but the machine did not answer the {MAGIC:#x} byte, so it is STILL RUNNING. Its output is in {outpath}; read it with 'file get' once you are back in the debugger.")
         session = _attached(args)
     if session is None:
