@@ -10,6 +10,7 @@ def main(argv=None):
     parser.add_argument("--serper", type=int, default=int(os.environ.get("AMIGADEBUG_SERPER", 29)), metavar="N", help="SERPER for bulk snippet transfers. The host is set to the bitrate it actually produces, clock/(N+1) for the machine's own PAL or NTSC clock, so the two ends match exactly. Defaults to $AMIGADEBUG_SERPER, then 29. The debugger link itself stays at its own rate.")
     parser.add_argument("--rate", type=int, metavar="BAUD", help="Pick the SERPER closest to this bitrate instead of naming one. Overrides --serper.")
     parser.add_argument("--berry84-url", default=os.environ.get("BERRY84_URL"), help="84berry rig to drive the Amiga's bus lines through, e.g. http://localhost:8084/api/. Defaults to $BERRY84_URL.")
+    parser.add_argument("--noproxy", dest="proxy", action="store_false", help="Make each library call and memory access a debugger round trip, instead of a frame to callproxy.o at the snippet rate, which is the default. Verbs that take no snippets never use the proxy.")
     parser.add_argument("--debug", action="store_true", help="Verbose debugger protocol output.")
     subparsers = parser.add_subparsers(dest="command", required=True)
     for module in (info, memory, regs, resident, assign, mount, breakcmd, inputcmd, power, crashstrap, nmi, traps, floppy, hxcda, files, rom, run, clock, gdb, a500flash, berry):

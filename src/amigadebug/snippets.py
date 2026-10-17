@@ -215,6 +215,17 @@ class AmigaSnippets(object):
         self.amiga._writemem(self.dirport + DIRENTRYOFF + count * DIRENTRYSIZE, struct.pack(">III", keysum, addr, size))
         self.amiga.poke32(self.dirport + DIRHEADOFF + 4, count + 1)
         return
+    def getbuffer(self, name, size):
+        #Scratch memory kept in the directory as a snippet is, but found by its name and size, since its content changes with every use and is never checked.
+        keysum = self.keysum(f"{name}:{size}".encode("ascii"))
+        if str(keysum) in self.snips:
+            return self.snips[str(keysum)][0]
+        addr = self.allocmem(size, 0)
+        if not addr:
+            raise BufferError(f"no {size} bytes of memory for {name}")
+        self.snips[str(keysum)] = (addr, size)
+        self._dirrecord(keysum, addr, size)
+        return addr
     def getaddrasm(self, name):
         addr = self.getaddr(asmdata(name))
         if self.debug:

@@ -1,0 +1,280 @@
+;Library calls and memory access for the host by framed requests over Paula, so a session pays a few milliseconds a request instead of a debugger round trip.
+;Entered as a call: d0.w its SERPER, d0.hw the debugger's; d1 the payload limit; a0 crc32.o; a1 the workspace, WS_FRAME+8 plus the limit.
+;Frames both ways: SYNC, SEQ, CODE, LEN.w, LEN bytes, then CRC-32 (crc32.o's) of SEQ through the payload. EXIT returns through the call's pad at the debugger's rate.
+SYNCREQ equ $A5
+SYNCREP equ $5A
+CMD_PING equ 0
+CMD_CALL equ 1
+CMD_READ8 equ 2
+CMD_READ16 equ 3
+CMD_READ32 equ 4
+CMD_WRITE8 equ 5
+CMD_WRITE16 equ 6
+CMD_WRITE32 equ 7
+CMD_EXIT equ 8
+REP_OK equ 0
+REP_ACCEPTED equ 1
+REP_NAK equ 2
+REP_BADCMD equ 3
+PROTOCOL equ 1
+;VHPOSR bit-7 flips allowed between two bytes of a frame: two a frame, so about a second on PAL and 0.8 on NTSC, whatever the CPU.
+DEADLINE equ 100
+W_SERPER equ 0
+W_LASTSEQ equ 2
+W_LIMIT equ 4
+W_CRC equ 8
+W_REGS equ 12
+W_FRAME equ 72
+;Offsets from a6 = SERDATR, $DFF018.
+SERDAT equ 24
+SERPER equ 26
+INTREQ equ 132
+VHPOSR equ -18
+callproxy:
+    movea.l a1,a5
+    move.l a0,W_CRC(a5)
+    move.l d1,W_LIMIT(a5)
+    clr.w W_LASTSEQ(a5)
+    move.l d0,d7
+    swap d7
+    move.w d7,W_SERPER(a5)
+    lea.l $DFF018,a6
+.tsre
+    btst #12,(a6) ;SERDATR TSRE, as we change serper
+    beq.s .tsre
+    move.w d0,SERPER(a6)
+;Any byte, as floppyxfer's start: one sent before the rate changed arrives garbled and still counts.
+.start
+    btst #14,(a6) ;SERDATR RBF
+    beq.s .start
+    move.w #$0800,INTREQ(a6)
+    move.w #$0100|SYNCREP,d1
+    bsr sendbyte
+hunt:
+    move.w (a6),d1
+    btst #14,d1
+    beq.s hunt
+    move.w #$0800,INTREQ(a6)
+    cmp.b #SYNCREQ,d1
+    bne.s hunt
+    lea.l W_FRAME(a5),a0
+    bsr recvframe
+    bne.s hunt
+    moveq #0,d0
+    move.w W_FRAME+2(a5),d0
+    lea.l W_FRAME(a5),a0
+    addq.l #4,d0
+    movea.l W_CRC(a5),a2
+    jsr (a2)
+    moveq #3,d2
+.crc
+    rol.l #8,d0
+    cmp.b (a0)+,d0
+    bne.s nak
+    dbra d2,.crc
+    moveq #0,d0
+    move.b W_FRAME+1(a5),d0
+    cmp.b #CMD_EXIT,d0
+    bhi.s badcmd
+;Every request run moves the number on, so a new one 255 requests later cannot pass for a retry.
+    move.b W_LASTSEQ(a5),d3
+    move.b W_FRAME(a5),W_LASTSEQ(a5)
+    add.w d0,d0
+    move.w .table(pc,d0.w),d0
+    jmp .table(pc,d0.w)
+.table
+    dc.w doping-.table,docall-.table,doread8-.table,doread16-.table,doread32-.table,dowrite8-.table,dowrite16-.table,dowrite32-.table,doexit-.table
+nak:
+    moveq #REP_NAK,d0
+    bra.s empty
+badcmd:
+    moveq #REP_BADCMD,d0
+    bra.s empty
+done:
+    moveq #REP_OK,d0
+empty:
+    moveq #0,d2
+answer:
+    bsr reply
+    bra.s hunt
+;a0 = W_FRAME: the header, then LEN+4 more bytes for the payload and its CRC. Z clear when the line went quiet first or LEN is over the limit. Uses d1-d6.
+;Reading SERDATR and clearing RBF has to fit a byte time at serper 6, 140 cycles of a 7 MHz 68000: about 120 at worst here, the header-to-payload turn included, which a second bsr would push past it.
+recvframe:
+    move.w #DEADLINE,d3
+    move.b VHPOSR(a6),d4
+    moveq #4,d2
+    moveq #0,d6
+.loop
+    move.w (a6),d1
+    btst #14,d1
+    bne.s .got
+    move.b VHPOSR(a6),d5
+    eor.b d5,d4
+    bpl.s .same
+    subq.w #1,d3
+    beq.s .late
+.same
+    move.b d5,d4
+    bra.s .loop
+.got
+    move.w #$0800,INTREQ(a6)
+    move.b d1,(a0)+
+    move.w #DEADLINE,d3
+    subq.w #1,d2
+    bne.s .loop
+    not.b d6
+    beq.s .whole
+    move.w -2(a0),d2
+    cmp.w W_LIMIT+2(a5),d2
+    bhi.s .late
+    addq.w #4,d2
+    bra.s .loop
+.whole
+    rts
+.late
+    moveq #-1,d3
+    rts
+;d1.w = $0100|byte.
+sendbyte:
+    btst #13,(a6) ;SERDATR TBE
+    beq.s sendbyte
+    move.w d1,SERDAT(a6)
+    rts
+;d0.b = the code, d2.w = the payload's length, the payload already at W_FRAME+4 and the request's SEQ still at W_FRAME.
+reply:
+    move.b d0,W_FRAME+1(a5)
+    move.w d2,W_FRAME+2(a5)
+    lea.l W_FRAME(a5),a0
+    moveq #0,d0
+    move.w d2,d0
+    addq.l #4,d0
+    movea.l W_CRC(a5),a2
+    jsr (a2)
+    move.l d0,d6
+    move.w #$0100|SYNCREP,d1
+    bsr.s sendbyte
+    lea.l W_FRAME(a5),a0
+    move.w W_FRAME+2(a5),d2
+    addq.w #3,d2
+.out
+    move.w #$0100,d1
+    move.b (a0)+,d1
+    bsr.s sendbyte
+    dbra d2,.out
+    moveq #3,d2
+.crc
+    rol.l #8,d6
+    move.w #$0100,d1
+    move.b d6,d1
+    bsr.s sendbyte
+    dbra d2,.crc
+    rts
+doping:
+    move.w #PROTOCOL,W_FRAME+4(a5)
+    move.l W_LIMIT(a5),W_FRAME+6(a5)
+    moveq #REP_OK,d0
+    moveq #6,d2
+    bra.s answer
+doread8:
+    movea.l W_FRAME+4(a5),a1
+    moveq #0,d2
+    move.w W_FRAME+8(a5),d2
+    lea.l W_FRAME+4(a5),a0
+    move.w d2,d1
+    bra.s .next
+.copy
+    move.b (a1)+,(a0)+
+.next
+    dbra d1,.copy
+    moveq #REP_OK,d0
+    bra.s answer
+doread16:
+    movea.l W_FRAME+4(a5),a1
+    move.w (a1),W_FRAME+4(a5)
+    moveq #REP_OK,d0
+    moveq #2,d2
+    bra.s answer
+doread32:
+    movea.l W_FRAME+4(a5),a1
+    move.l (a1),W_FRAME+4(a5)
+    moveq #REP_OK,d0
+    moveq #4,d2
+    bra.s answer
+;A write or a call with the number of the request before it is a retry of one whose answer went missing: answered again, never run twice.
+dowrite8:
+    bsr.s again
+    beq.s done
+    movea.l W_FRAME+4(a5),a1
+    lea.l W_FRAME+8(a5),a0
+    move.w W_FRAME+2(a5),d1
+    subq.w #4,d1
+    bra.s .next
+.copy
+    move.b (a0)+,(a1)+
+.next
+    dbra d1,.copy
+    bra.s done
+dowrite16:
+    bsr.s again
+    beq.s done
+    movea.l W_FRAME+4(a5),a1
+    move.w W_FRAME+8(a5),(a1)
+    bra.s done
+dowrite32:
+    bsr.s again
+    beq.s done
+    movea.l W_FRAME+4(a5),a1
+    move.l W_FRAME+8(a5),(a1)
+    bra.s done
+;Z set when this request's number is the one before it, which the dispatch left in d3.
+again:
+    cmp.b W_FRAME(a5),d3
+    rts
+docall:
+    bsr.s again
+    beq.s .result
+    moveq #REP_ACCEPTED,d0
+    moveq #0,d2
+    bsr reply
+;The workspace pointer rides the stack, since the callee may hand back any register; 8 bytes past the pad, as 1.3's Initial CLI has only 1600.
+    move.l a5,-(sp)
+    pea.l .back(pc)
+    move.l W_FRAME+4(a5),-(sp)
+    movem.l W_FRAME+8(a5),d0-d7/a0-a6
+    rts
+.back
+    move.l a5,-(sp)
+    movea.l 4(sp),a5
+    movem.l d0-d7/a0-a4,W_REGS(a5)
+    move.l (sp)+,W_REGS+52(a5)
+    move.l a6,W_REGS+56(a5)
+    addq.l #4,sp
+    lea.l $DFF018,a6
+.result
+    lea.l W_REGS(a5),a0
+    lea.l W_FRAME+4(a5),a1
+    moveq #14,d0
+.copy
+    move.l (a0)+,(a1)+
+    dbra d0,.copy
+    moveq #REP_OK,d0
+    moveq #60,d2
+    bra answer
+;The answer goes out at our rate, then the debugger's comes back once TSRE says it has left, and an F at that rate ends it, as memsend's does.
+;Only an F, so an EXIT retried after its answer was lost stays here rather than spilling into the debugger.
+doexit:
+    moveq #REP_OK,d0
+    moveq #0,d2
+    bsr reply
+.tsre
+    btst #12,(a6)
+    beq.s .tsre
+    move.w W_SERPER(a5),SERPER(a6)
+.end
+    move.w (a6),d1
+    btst #14,d1
+    beq.s .end
+    move.w #$0800,INTREQ(a6)
+    cmp.b #'F',d1
+    bne.s .end
+    rts

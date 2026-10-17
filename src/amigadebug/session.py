@@ -5,13 +5,16 @@ from .sad import SAD
 from .arossad import AROSSAD
 from .execlibrary import ExecLibrary
 from .snippets import AmigaSnippets
+from .callproxy import CallProxy
 from .serialrate import rateforserper, serperforrate, usablerate
 #A registry rather than a chain of comparisons: the old form fell back to RomWack for any name it did not know, so a typo attached the wrong protocol to a live machine.
 #Each class carries its own synctimeout, so adding a backend needs nothing here but the entry.
 DEBUGGERS = {"romwack": RomWack, "sad": SAD, "arossad": AROSSAD}
 class Session(object):
     #Everything a script needs before it can do anything: the serial port, a synced debugger, exec.library, and the snippet transport.
-    def __init__(self, port="/dev/ttyUSB0", debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0):
+    def __init__(self, port="/dev/ttyUSB0", debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False):
+        if proxy and not snippets:
+            raise ValueError("The call proxy is uploaded and spoken to through the snippet transport, so it needs snippets.")
         #The rate arithmetic these feed runs inside _startsnippets, by which point exec is Disabled and a raise leaves no object to close.
         for (name, value) in (("serper", serper), ("readserper", readserper), ("writeserper", writeserper)):
             if value is not None and not 0 <= value <= 0xFFFF:
@@ -31,6 +34,7 @@ class Session(object):
         self.memflags = memflags
         self.wantexeclib = execlib or snippets
         self.wantsnippets = snippets
+        self.proxy = proxy
         self.amiga = None
         self.execlib = None
         self.snip = None
@@ -48,6 +52,9 @@ class Session(object):
         #Leaving it outside kept the port locked for the rest of the process. The traceback holds the frame that holds the half-built session that holds the serial object, and that cycle outlives refcounting, so the fd survived until a gc pass. MEASURED 2026-09-19 on a pty: reopening failed straight after the failure and succeeded after gc.collect(). Over rfc2217 the exclusive open protects nothing and none of this showed.
         try:
             self.amiga = self._sync(synctimeout)
+            #Wrapped before ExecLibrary and the snippets take hold of it, so they reach the proxy while it runs; the debugger's own code never does.
+            if proxy:
+                self.amiga = CallProxy(self.amiga)
             if self.wantexeclib:
                 #A plain Debug() entry under AROS has no frame to call from, and an installed stub can give it one before the first call, which is the Disable() below.
                 if self.amiga.debugger == "AROSSAD" and self.amiga.frame is None and self.amiga.stub is not None:
@@ -63,17 +70,23 @@ class Session(object):
                 self.execlib.sessiondisable()
             if self.wantsnippets:
                 self._startsnippets()
+            if proxy:
+                self.amiga.start(self.snip)
         except BaseException:
             self._unwind()
             raise
         return
     def _unwind(self):
         #Each step guarded so one failure hides neither the rest nor the exception on its way out.
-        for step in (self._unwinddebugloop, self._unwindcalltask, self._unwindenable, self._unwindinterrupts, self.serial.close):
+        for step in (self._unwindproxy, self._unwinddebugloop, self._unwindcalltask, self._unwindenable, self._unwindinterrupts, self.serial.close):
             try:
                 step()
             except Exception as error:
                 print(f"NOTE: session setup failed and so did part of undoing it: {error}")
+        return
+    def _unwindproxy(self):
+        if self.proxy and self.amiga is not None:
+            self.amiga.stop()
         return
     def _unwinddebugloop(self):
         if self.execlib and self.amiga.debugger == "SAD" and self.indebugloop:
@@ -162,6 +175,9 @@ class Session(object):
         #Freeing is worth the time only when the machine keeps running afterwards; a session that leaves it halted can reuse the snippets next time.
         if free is None:
             free = resume
+        #First, so freeall and #265's order run on the debugger exactly as without the proxy; freeall would also take callproxy.o from under itself.
+        if self.proxy:
+            self.amiga.stop()
         #While calls still work, and even when the machine stays halted: the next session to resume it knows nothing of the breakpoints this one moved.
         self.amiga.flushcode()
         if self.snip and free:
