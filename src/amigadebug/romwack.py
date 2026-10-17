@@ -383,11 +383,13 @@ class RomWack(AmigaDebugger):
             value = self.peek16(addr) >> 8
         return value
     def poke8(self, addr, value):
-        return self._insist(f"poke8 {hex(addr)}", lambda: self._poke8once(addr, value), fatal=DebuggerLinkError)
+        first = []
+        return self._insist(f"poke8 {hex(addr)}", lambda: self._poke8once(addr, value, first), fatal=DebuggerLinkError)
     def poke8at(self, addr, value, at):
         #As poke8, landing as near at, a time.time(), as the link allows: ROM-Wack writes the word when the value line's CR arrives. Answers how late the CR went, in seconds.
-        return self._insist(f"poke8 {hex(addr)}", lambda: self._poke8once(addr, value, at), fatal=DebuggerLinkError)
-    def _poke8once(self, addr, value, at=None):
+        first = []
+        return self._insist(f"poke8 {hex(addr)}", lambda: self._poke8once(addr, value, first, at), fatal=DebuggerLinkError)
+    def _poke8once(self, addr, value, first, at=None):
         self._ready()
         aligned = addr & 0xFFFFFFFE
         self._framesize(4, "poke8 framesize echo")
@@ -396,6 +398,10 @@ class RomWack(AmigaDebugger):
         #The other byte of the word is written back as read, so the dump it comes from is checked for its address and its digits first.
         line = self._readline("poke8 dump")
         old = self._hex(self._dumpfields(line, aligned, "poke8 dump")[1:2], line, "poke8 dump", 1)
+        #As the first attempt read it: a value line that lost a digit on the way in has already written a different word, and a retry would keep that word's other byte.
+        if not first:
+            first.append(old)
+        old = first[0]
         new = (old & 0xFF00) | (value & 0xFF) if addr & 1 else ((value & 0xFF) << 8) | (old & 0xFF)
         self.serial.write(b'=')
         self.serial.flush()
