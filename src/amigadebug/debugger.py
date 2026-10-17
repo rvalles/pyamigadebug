@@ -328,9 +328,10 @@ class AmigaDebugger(object):
         if not wait:
             return self.context["sr"] & 0x0700
         return (self.SYNCIPL & 7) << 8
-    def startcall(self, addr, wait=True, ipl=None):
+    def startcall(self, addr, wait=True, ipl=None, carry=None):
         #The pad is the callee's return address: its rts traps into the same entry a bus error uses, so no nested Debug() and no second session.
         #Entered with sp below the pad, the callee pushes underneath it and cannot reach it.
+        #carry maps a register to data placed above the pad, out of the callee's reach in the same way, and written with it: a name for a call made before any memory of ours exists (#339).
         if self.strandedsnippet:
             raise DebuggerCallError(f"{self.debugger}: refusing to start a call while a snippet is still running from a transfer that could not finish. Writing registers into a machine that is not at a prompt is what executes garbage. Reboot the Amiga.")
         if self.context is None:
@@ -349,14 +350,19 @@ class AmigaDebugger(object):
         else:
             #A supervisor entry's USP is not a high-water mark: the 66 bytes below it are the interrupted task's saved context, and a pad there destroys the machine on resume.
             raise DebuggerCallError(f"{self.debugger}: refusing to call from a supervisor entry with no call stack of our own; the memory below usp {hex(self.context['usp'])} is the interrupted task's saved context. Install one with setnmi, or use a debugger that can allocate one.")
-        sp = top - self.CALLPADSIZE
+        carried = b"".join(data + bytes(len(data) & 1) for data in (carry or {}).values())
+        sp = top - self.CALLPADSIZE - len(carried)
         if sp & 1:
             raise DebuggerCallError(f"Refusing to call: stack top {hex(top)} is odd.")
         self._callpad = sp + 4
         resumed = False
         try:
             self._callsetup()
-            self._writemem(sp, struct.pack(">IHH", self._callpad, self.BREAKOPCODE, self.BREAKOPCODE))
+            self._writemem(sp, struct.pack(">IHH", self._callpad, self.BREAKOPCODE, self.BREAKOPCODE) + carried)
+            at = sp + self.CALLPADSIZE
+            for (reg, data) in (carry or {}).items():
+                self.setreg(reg, at)
+                at += (len(data) + 1) & ~1
             self.setreg("sp", sp)
             #User mode on a stack we control is what makes this work from a supervisor entry.
             self.setreg("sr", self._callmask(wait, ipl))
@@ -404,12 +410,12 @@ class AmigaDebugger(object):
         self._callteardown()
         self._insist("restore the context after a call", self._restoreresume)
         return
-    def call(self, addr, ipl=None):
-        self.startcall(addr, ipl=ipl)
+    def call(self, addr, ipl=None, carry=None):
+        self.startcall(addr, ipl=ipl, carry=carry)
         self.endcall()
         return
-    def calltime(self, addr, ipl=None):
-        self.startcall(addr, ipl=ipl)
+    def calltime(self, addr, ipl=None, carry=None):
+        self.startcall(addr, ipl=ipl, carry=carry)
         start = time.monotonic()
         self.endcall()
         print(f'Call took {time.monotonic()-start}s')
@@ -443,12 +449,12 @@ class AmigaDebugger(object):
         self.setregs([(reg, value) for (reg, value) in kwargs.items() if self.isreg(reg)])
         #A snippet that talks to the host over the same wire only returns once the host has finished with it, so waiting here would deadlock.
         if "wait" in kwargs and not kwargs["wait"]:
-            self.startcall(addr, wait=False, ipl=kwargs.get("ipl"))
+            self.startcall(addr, wait=False, ipl=kwargs.get("ipl"), carry=kwargs.get("carry"))
             return
         if timecall:
-            self.calltime(addr, ipl=kwargs.get("ipl"))
+            self.calltime(addr, ipl=kwargs.get("ipl"), carry=kwargs.get("carry"))
         else:
-            self.call(addr, ipl=kwargs.get("ipl"))
+            self.call(addr, ipl=kwargs.get("ipl"), carry=kwargs.get("carry"))
         if resultreg:
             return self.getreg(resultreg)
         return

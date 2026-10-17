@@ -162,15 +162,8 @@ class AmigaSnippets(object):
         self.execlib.ClearCacheU()
         return addr
     def _dirfind(self):
-        #The name has to exist on the Amiga before FindPort can be asked, and no snippet is available yet to put it there, so it is written the plain way and freed again.
-        name = self.execlib.AllocMem(len(DIRPORTNAME), self.execlib.MEMF_PUBLIC)
-        if not name:
-            return None
-        try:
-            self.amiga._writemem(name, DIRPORTNAME)
-            port = self.execlib.FindPort(name)
-        finally:
-            self.execlib.FreeMem(name, len(DIRPORTNAME))
+        #The name rides on FindPort's own call stack: no snippet exists yet to put it in Amiga memory, and allocating a place for it cost an AllocMem and a FreeMem, 3.6 s under ROM-Wack (#339).
+        port = self.execlib.FindPort(DIRPORTNAME)
         if not port:
             return None
         if self.amiga.peek32(port + DIRHEADOFF) != DIRMAGIC:

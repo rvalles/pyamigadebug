@@ -277,7 +277,7 @@ class CallProxy(object):
         return self._debugger.getreg(reg)
     def callargs(self, **kwargs):
         regs = {key.lower(): value for (key, value) in kwargs.items() if self._debugger.isreg(key)}
-        if self.live and (kwargs.get("wait") is False or kwargs.get("ipl") is not None or self._debugger.codedirty or not set(regs) <= set(REGS)):
+        if self.live and (kwargs.get("wait") is False or kwargs.get("ipl") is not None or kwargs.get("carry") or self._debugger.codedirty or not set(regs) <= set(REGS)):
             self._leave("callargs")
         if not self.live:
             return self._debugger.callargs(**kwargs)
