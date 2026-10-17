@@ -5,7 +5,7 @@ from ..doslibrary import DosLibrary
 from ..execlibrary import ExecLibrary
 from ..session import DEBUGGERS
 from ..stublayout import RBFMAGIC, RBF_IVECT, RBF_MAGIC
-from ._common import opensession
+from ._common import left, opensession
 from .files import _opendos
 #Chosen to be somewhere a write costs nothing and survives no reboot, since this is a scratch file the host deletes again.
 DEFAULTOUTPUT = "RAM:amigadebug-run.out"
@@ -167,5 +167,5 @@ def run(args):
         session.close()
     print(f"--- {len(data)} bytes from {args.path} ---")
     print(data.decode("latin-1"), end="" if data.endswith(b"\n") else "\n")
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0

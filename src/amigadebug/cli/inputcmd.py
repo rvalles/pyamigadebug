@@ -1,6 +1,6 @@
 import codecs
 import struct
-from ._common import opensession
+from ._common import left, opensession
 from .files import _opendos
 #Feeds input.device the events keyboard.device would have fed it, which is where the real ones enter too, so everything below runs for real: the input handler chain, intuition, console.device and the console handler, which then satisfies its own pending ACTION_READ and replies its own packet with its own bookkeeping.
 #That is the point, since reaching into a blocked program's DosPacket instead duplicates a reply the handler still owes, it having the packet queued, and a non-positive dp_Res1 sends a program down its error path, which for zshell is DisplayAlert's recoverable alert, waiting on a mouse button nobody driving this remotely can press.
@@ -95,5 +95,5 @@ def runkeys(args):
             session.execlib.CloseLibrary(dosbase)
         session.close()
     print(f"Typed {len(text)} keystroke{'' if len(text) == 1 else 's'}.")
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0

@@ -1,5 +1,5 @@
 import datetime
-from ._common import opensession
+from ._common import left, opensession
 from ..battclock import BattClock
 #IOStdReq fields, with io_Actual and io_Length overlaying a timerequest's tv_secs and tv_micro.
 io_Command = 0x1C
@@ -82,7 +82,7 @@ def run(args):
                 _rtcwrite(clock, _when(args), "Battery clock set to")
         finally:
             session.close()
-        print("Amiga left halted, not resumed.")
+        print(left(session))
         return 0
     session = opensession(args)
     execlib = session.execlib
@@ -122,5 +122,5 @@ def run(args):
             execlib.deletemsgport(msgport)
     finally:
         session.close()
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0

@@ -1,6 +1,6 @@
 from ..executils import ExecUtils
 from ..romutils import RomUtils
-from ._common import opensession
+from ._common import left, opensession
 #misc.resource arbitrates the serial and parallel hardware and is only a name table: four owner-name pointers, one per unit, which is what a failed AllocMiscResource hands back.
 #Reading it needs no allocation and no call, so it works on a parked machine that cannot safely be made to run anything.
 #THE SLOT OFFSET COMES FROM A ROM DISASSEMBLY, NOT AN INCLUDE FILE, so the raw pointers print beside the names and --dump shows the base: a wrong guess has to look wrong rather than mislead later.
@@ -54,7 +54,7 @@ def run(args):
                 print(f"  {name}: {value:#x}")
     finally:
         session.close()
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0
 def _runprinter(args, printer):
     session = opensession(args, snippets=False)
@@ -62,7 +62,7 @@ def _runprinter(args, printer):
         printer(ExecUtils(debugger=session.amiga, execlib=session.execlib))
     finally:
         session.close()
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0
 def runtasks(args):
     return _runprinter(args, ExecUtils.printtasklist)
@@ -112,5 +112,5 @@ def runmisc(args):
                 print(f"  {base+offset:#010x}  " + " ".join(f"{b:02x}" for b in row))
     finally:
         session.close()
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0

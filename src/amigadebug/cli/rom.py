@@ -1,5 +1,5 @@
 from ..romutils import RomUtils
-from ._common import opensession
+from ._common import left, opensession
 #What the GUI's RomFrame reads per verified block.
 STEPSIZE = 0x8000
 def register(subparsers):
@@ -44,5 +44,5 @@ def rundump(args):
         session.close()
     with open(args.destination, "wb") as fh:
         fh.write(image)
-    print(f"\nWrote {len(image)} bytes to {args.destination}. Amiga left halted, not resumed.")
+    print(f"\nWrote {len(image)} bytes to {args.destination}. {left(session)}")
     return 0

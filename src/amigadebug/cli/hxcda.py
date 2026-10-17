@@ -1,7 +1,7 @@
 import os
 from ..fat32 import ATTRDIR
 from ..hxcda import CMD_NOP, CMD_SELECT_IMAGE, CMD_SELECT_NAME, DACYL, DISKLINES, MAXNAME, PROBECYL, RDY, UNITS, currentname, directaccess, mountedpath, pranames, parts, probedrive, probeready, readstatus, selectimage, selectpath, sendcommand, unselectable, volume
-from ._common import opensession
+from ._common import left, opensession
 def register(subparsers):
     parser = subparsers.add_parser("hxcda", help="Talk to a Gotek through HxC Direct Access, the in-band command channel it exposes on a cylinder past the end of the disk.")
     sub = parser.add_subparsers(dest="hxcdacommand", required=True)
@@ -85,7 +85,7 @@ def runidentify(args):
         found = [unit for unit in (range(UNITS) if args.unit is None else (args.unit,)) if _probe(session, args, unit)]
     finally:
         session.close()
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0 if found else 1
 def _confirm(asked, status):
     #A name that matched nothing is still reported as a success by the firmware, so what it mounted is the only real answer. It reports a name without its extension, and a folder name mounts whatever is inside it, which looks the same from here.
@@ -104,7 +104,7 @@ def runnop(args):
         print(f"unit {args.unit}: the device parsed and counted the command. Now at {_mounted(status)}.")
     finally:
         session.close()
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0
 #The protocol can only ever name something in the directory the device is already showing.
 NOWAYUP = ("..", "\\", "/")
@@ -127,7 +127,7 @@ def runselect(args):
         _confirm(parts(args.path)[-1] if args.path else args.name, status)
     finally:
         session.close()
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0
 def _open(args):
     #Every direct access subcommand is gated the same way: probe first, and refuse a drive that looks real unless told otherwise.
@@ -142,7 +142,7 @@ def runstatus(args):
         code = _report(readstatus(session, args.unit, batch=args.batch))
     finally:
         session.close()
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return code
 def runls(args):
     session = _open(args)
@@ -169,7 +169,7 @@ def runls(args):
                 print("Folders count as offered only on a Gotek with an LCD or OLED: a display-less one navigates none.")
     finally:
         session.close()
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0
 def runpwd(args):
     session = _open(args)
@@ -182,7 +182,7 @@ def runpwd(args):
         print(f"recorded: {path or 'no IMAGE_A.CFG on the volume'}")
     finally:
         session.close()
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0
 def runget(args):
     if len(args.paths) < 2:
@@ -216,7 +216,7 @@ def runget(args):
                 (files, total) = (files + 1, total + len(data))
     finally:
         session.close()
-    print(f"Done. {files} file(s), {total} bytes. Amiga left halted, not resumed.")
+    print(f"Done. {files} file(s), {total} bytes. {left(session)}")
     return 0
 def runput(args):
     if not os.path.isfile(args.source):
@@ -237,5 +237,5 @@ def runput(args):
             fs.writefile(entry[2], entry[3], data)
     finally:
         session.close()
-    print(f"Done. {len(data)} bytes. Amiga left halted, not resumed.")
+    print(f"Done. {len(data)} bytes. {left(session)}")
     return 0

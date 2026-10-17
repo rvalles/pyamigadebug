@@ -1,5 +1,5 @@
 from ..doslibrary import DosLibrary
-from ._common import opensession
+from ._common import left, opensession
 from .files import _opendos
 def register(subparsers):
     parser = subparsers.add_parser("resident", help="The commands DOS finds before it looks at the path: the shell's ROM built-ins, the handlers, and whatever has been made resident since boot.")
@@ -33,7 +33,7 @@ def runlist(args):
     _printresidents(entries)
     if looped:
         print("The list points back into itself, so it is damaged and this is only what was reachable.")
-    print(f"{len(entries)} entries. Amiga left halted, not resumed.")
+    print(f"{len(entries)} entries. {left(session)}")
     return 0
 def runadd(args):
     session = opensession(args)
@@ -50,5 +50,5 @@ def runadd(args):
     #Unchecked is not the same as checked and found pure, so a forced add says which it was.
     print(f"{args.path} is resident as {name!r}, seglist at {seglist << 2:#x}"
           + (" (pure check skipped)." if pure is None else "."))
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0

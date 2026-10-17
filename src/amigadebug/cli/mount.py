@@ -1,4 +1,4 @@
-from ._common import opensession
+from ._common import left, opensession
 from .files import _opendos
 from ..dosutils import parsemountlist
 def register(subparsers):
@@ -33,5 +33,5 @@ def runmount(args):
             session.execlib.CloseLibrary(dosbase)
     finally:
         session.close()
-    print(f"{entry[0]}: mounted from {args.source}{' on this machine' if args.host else ''}. Amiga left halted, not resumed.")
+    print(f"{entry[0]}: mounted from {args.source}{' on this machine' if args.host else ''}. {left(session)}")
     return 0

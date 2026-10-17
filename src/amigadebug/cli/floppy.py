@@ -3,7 +3,7 @@ from ..floppyxferio import FloppyXferIO
 from ..floppyutils import FloppyUtils, IBMCAPTUREBYTES, IBMIMAGEBYTES, RAWTRACKBYTES, SECTORSPERTRACK, validatedata
 from ..floppyxferutils import FloppyXferUtils
 from ..trackdiskdevice import TrackdiskDevice
-from ._common import opensession
+from ._common import left, opensession
 TRACKSIZE = 512 * 11
 def register(subparsers):
     parser = subparsers.add_parser("floppy", help="Read and write whole floppies as ADF images.")
@@ -88,7 +88,7 @@ def runbootblockread(args):
     with open(args.destination, "wb") as fh:
         fh.write(current)
     print(f"Wrote {len(current)} bytes to {args.destination} (first 12 bytes {current[:12].hex()}).")
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0
 def runbootblockwrite(args):
     with open(args.image, "rb") as fh:
@@ -123,7 +123,7 @@ def runbootblockwrite(args):
     finally:
         session.close()
     print(f"{'Formatted track 0 and wrote' if args.format else 'Wrote'} {args.image} to unit {args.unit}. Read-back {'matches' if written == bytes(expected) else 'DIFFERS FROM'} what was written.")
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0
 def _rescuetracks(floppyutil, floppy, maxattempts, bufaddr, fxio=None):
     diskdump = bytearray()
@@ -203,7 +203,7 @@ def runrescue(args):
         print(f"{len(badtracks)} track(s) INCOMPLETE: {badtracks}")
     else:
         print("All 160 tracks fully recovered.")
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     #Nonzero so a script cannot mistake a partial rescue for a clean one.
     return 1 if badtracks else 0
 def runread(args):
@@ -226,7 +226,7 @@ def runread(args):
         session.close()
     with open(args.destination, "wb") as fh:
         fh.write(diskdump)
-    print(f"Wrote {len(diskdump)} bytes to {args.destination}. Amiga left halted, not resumed.")
+    print(f"Wrote {len(diskdump)} bytes to {args.destination}. {left(session)}")
     return 0
 def runwrite(args):
     with open(args.source, "rb") as fh:
@@ -250,7 +250,7 @@ def runwrite(args):
                 xfer.close()
     finally:
         session.close()
-    print(f"Wrote {args.source} to unit {args.unit}. Amiga left halted, not resumed.")
+    print(f"Wrote {args.source} to unit {args.unit}. {left(session)}")
     return 0
 def runpcwrite(args):
     with open(args.source, "rb") as fh:
@@ -266,7 +266,7 @@ def runpcwrite(args):
             xfer.close()
     finally:
         session.close()
-    print(f"Wrote {args.source} to unit {args.unit}. Amiga left halted, not resumed.")
+    print(f"Wrote {args.source} to unit {args.unit}. {left(session)}")
     if bad:
         print(f"{len(bad)} track(s) did NOT read back as written, even after a second write: {bad}")
     #Nonzero so a script cannot mistake a disk with bad tracks for a good one.
@@ -283,7 +283,7 @@ def runpcread(args):
         session.close()
     with open(args.destination, "wb") as fh:
         fh.write(image)
-    print(f"Wrote {len(image)} bytes to {args.destination}. Amiga left halted, not resumed.")
+    print(f"Wrote {len(image)} bytes to {args.destination}. {left(session)}")
     if missing:
         print(f"{len(missing)} sector(s) never decoded and are zero filled: " + ", ".join(f"track {track} sector {sector}" for (track, sector) in missing))
     return 1 if missing else 0

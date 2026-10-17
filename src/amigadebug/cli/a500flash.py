@@ -2,7 +2,7 @@ import os
 import struct
 from ..a500flash import A500Flash
 from ..execlibrary import ExecLibrary
-from ._common import opensession
+from ._common import left, opensession
 BANKSIZE = A500Flash.BANKWORDS * 2
 CACR_EI = 0x0001
 CACR_ED = 0x0100
@@ -112,7 +112,7 @@ def _closeflash(session, cached):
     if cached:
         session.execlib.ClearCacheU()
     session.close()
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return
 def _blank(session):
     return session.snip.keysum(b"\xff" * BANKSIZE)

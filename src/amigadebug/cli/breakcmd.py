@@ -1,5 +1,5 @@
 from ..doslibrary import DosLibrary
-from ._common import opensession
+from ._common import left, opensession
 from .files import _opendos
 #What the shell's own Break sends, and what a keyboard nobody is sitting at would have sent.
 #RKRM DOS: the shell tests SIGBREAKF_CTRL_D between commands whenever cli_Interactive is false, which is exactly when it is running a script, and answers ERROR_BREAK. Ctrl-C is for interrupting a program.
@@ -38,5 +38,5 @@ def run(args):
     print(f"Sent CTRL_{args.signal} ({mask:#x}) to {task:#x} {name!r}.")
     #Signal only sets a bit; nothing looks at it until the machine runs and the shell reaches its next check.
     print("It is a bit set on the task, so nothing happens until the Amiga runs: resume for it to take effect.")
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0

@@ -1,4 +1,4 @@
-from ._common import opensession
+from ._common import left, opensession
 from .files import _opendos
 def register(subparsers):
     parser = subparsers.add_parser("assign", help="Make and take away DOS's logical names, as the Amiga's own Assign does, without running it. 'file ls' with no path lists them.")
@@ -29,7 +29,7 @@ def runadd(args):
             session.execlib.CloseLibrary(dosbase)
     finally:
         session.close()
-    print(f"{args.name.rstrip(':')}: {'now includes' if args.add else 'assigned to'} {args.target}{'' if kind in ('directory', 'add') else f' ({kind})'}. Amiga left halted, not resumed.")
+    print(f"{args.name.rstrip(':')}: {'now includes' if args.add else 'assigned to'} {args.target}{'' if kind in ('directory', 'add') else f' ({kind})'}. {left(session)}")
     return 0
 def runremove(args):
     session = opensession(args)
@@ -43,5 +43,5 @@ def runremove(args):
             session.execlib.CloseLibrary(dosbase)
     finally:
         session.close()
-    print(f"{args.name.rstrip(':')}: {f'no longer includes {args.directory}' if args.directory else 'removed'}. Amiga left halted, not resumed.")
+    print(f"{args.name.rstrip(':')}: {f'no longer includes {args.directory}' if args.directory else 'removed'}. {left(session)}")
     return 0

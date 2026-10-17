@@ -3,7 +3,7 @@ import os
 import re
 from ..doslibrary import DosLibrary
 from ..dosutils import DosUtils
-from ._common import opensession
+from ._common import left, opensession
 def register(subparsers):
     parser = subparsers.add_parser("file", help="Move files to and from the Amiga's filesystem.")
     sub = parser.add_subparsers(dest="filecommand", required=True)
@@ -46,7 +46,7 @@ def runflush(args):
     finally:
         session.close()
     #A handler that does not implement the packet answers failure, which is worth saying rather than raising: nothing was harmed and nothing was settled.
-    print(f"{'Done' if result else 'The handler refused the flush'}. Amiga left halted, not resumed.")
+    print(f"{'Done' if result else 'The handler refused the flush'}. {left(session)}")
     return 0
 def runget(args):
     if len(args.paths) < 2:
@@ -80,9 +80,9 @@ def runget(args):
     finally:
         session.close()
     if missed:
-        print(f"{len(missed)} of {len(sources)} not fetched: {' '.join(missed)}. Amiga left halted, not resumed.")
+        print(f"{len(missed)} of {len(sources)} not fetched: {' '.join(missed)}. {left(session)}")
         return 1
-    print("Done. Amiga left halted, not resumed.")
+    print(f"Done. {left(session)}")
     return 0
 def runput(args):
     if len(args.paths) < 2:
@@ -109,7 +109,7 @@ def runput(args):
             session.execlib.CloseLibrary(dosbase)
     finally:
         session.close()
-    print("Done. Amiga left halted, not resumed.")
+    print(f"Done. {left(session)}")
     return 0
 def rundelete(args):
     session = opensession(args)
@@ -126,7 +126,7 @@ def rundelete(args):
             session.execlib.CloseLibrary(dosbase)
     finally:
         session.close()
-    print(f"Done. {len(args.paths)} deleted. Amiga left halted, not resumed.")
+    print(f"Done. {len(args.paths)} deleted. {left(session)}")
     return 0
 AMIGA_EPOCH = datetime.datetime(1978, 1, 1)
 def _protection(bits):
@@ -181,5 +181,5 @@ def runls(args):
         #A lock on a plain file has nothing under it, so the file itself is the listing.
         entries = entries if itself["type"] > 0 else [itself]
         _printentries(entries)
-    print(f"{len(entries)} entries. Amiga left halted, not resumed.")
+    print(f"{len(entries)} entries. {left(session)}")
     return 0

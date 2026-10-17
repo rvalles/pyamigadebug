@@ -1,6 +1,6 @@
 from ..berry84 import Berry84
 from ..crashstrap import alreadyparked, armcoolcapture, crashintodebugger, disablestrap, waitforentry
-from ._common import opensession
+from ._common import left, opensession
 def register(subparsers):
     parser = subparsers.add_parser("crashstrap", help="Bootstrap the debugger onto an Amiga with no bootable disk, through a BERR crash, CoolCapture and a resident walk that runs to its end.")
     parser.add_argument("--bursts", type=int, default=20, help="BERR bursts to fire before giving up. Defaults to 20.")
@@ -65,5 +65,5 @@ def run(args):
         _reportentry("clean entry", session)
     finally:
         session.close()
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0

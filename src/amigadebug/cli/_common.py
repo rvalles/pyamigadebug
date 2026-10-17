@@ -5,6 +5,9 @@ def opensession(args, **kwargs):
     proxy = args.proxy and kwargs.get("snippets", True)
     kwargs.setdefault("wake", getattr(args, "wake", False))
     return Session(port=args.serial, debugger=args.debugger, debug=args.debug, synctimeout=args.sync_timeout, serper=args.serper, rate=args.rate, proxy=proxy, **kwargs)
+def left(session):
+    #A session that woke the machine lets it run on, where one that attached leaves it parked.
+    return "Amiga left running." if session.woke else "Amiga left halted, not resumed."
 def number(text):
     #$ is the Amiga's own notation and 0x everything else's; a bare number stays decimal, as int() has it.
     try:

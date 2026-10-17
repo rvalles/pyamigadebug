@@ -1,5 +1,5 @@
 from ..debugentry import AROS_BOUNCE, AROS_COUNT, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, NMI_COUNT, NMI_ENTRYOP, NMI_ORIG, NMI_STACK, NMI_STACKSIZE, installnmi, nmistate, removenmi
-from ._common import opensession
+from ._common import left, opensession
 DESCRIPTIONS = {"unset": "unset", "ours": "our own stub", "sadnmi": "SAD's own NMI entry in ROM",
                 "sadcrash": "SAD's crash entry in ROM", "default": "this kickstart's default handler",
                 "rte": "a bare RTE in this kickstart, so NMI does nothing (3.x's default, or SetPatch's NMI patch on 2.0x)",
@@ -38,7 +38,7 @@ def runstatus(args):
             print(f"  call stack:        {stack:#x} size {size:#x}" if stack and size else "  call stack:        none, so the host will refuse to call")
     finally:
         session.close()
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0
 def runinstall(args):
     #AROS needs no snippets here: its stub is written verbatim and AM allocates inside the debugger's own handler, so there is no ROM scan and nothing to call.
@@ -53,7 +53,7 @@ def runinstall(args):
             print(f"Pointed the level-7 vector at {DESCRIPTIONS[state]} at {addr:#x}; nothing was allocated.")
     finally:
         session.close()
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0
 def runremove(args):
     #No snippets: peeks, two FreeMem calls, and no ROM scan, so the transport would be bootstrapped for nothing.
@@ -65,5 +65,5 @@ def runremove(args):
             print(f"Left the {CALLSTACKSIZE} byte call stack at {leaked:#x} allocated: this session's calls are running on it. Remove from a Debug() entry to free it too.")
     finally:
         session.close()
-    print("Amiga left halted, not resumed.")
+    print(left(session))
     return 0
