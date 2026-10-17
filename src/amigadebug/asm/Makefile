@@ -66,28 +66,28 @@ $(out)/softreset: softreset.S
 $(out)/hardreset: hardreset.S
 	@echo "* assembling hardreset (cli/wb tool to force a cold reboot via corrupting execbase)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/setnmi: setnmi.S stublayout.i arosdetect.i $(out)/arossad.o
+$(out)/setnmi: setnmi.S stublayout.i arosdetect.i getvbr.i vecput.i $(out)/arossad.o
 	@echo "* assembling setnmi (cli/wb tool to point the level-7 vector at this ROMs debugger NMI entry, RomWack stub or SADs own)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/settrap: settrap.S stublayout.i arosdetect.i
+$(out)/settrap: settrap.S stublayout.i arosdetect.i getvbr.i vecput.i
 	@echo "* assembling settrap (cli/wb tool to point the fault vectors at the debugger, so a crash keeps its frame)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/unsettrap: unsettrap.S stublayout.i
+$(out)/unsettrap: unsettrap.S stublayout.i getvbr.i vecput.i
 	@echo "* assembling unsettrap (cli tool to undo settrap, restoring each vector and freeing its stub)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/checktrap: checktrap.S stublayout.i
+$(out)/checktrap: checktrap.S stublayout.i getvbr.i
 	@echo "* assembling checktrap (cli tool to report whether the fault vectors hold a debugger entry)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/trapstatus: trapstatus.S stublayout.i
+$(out)/trapstatus: trapstatus.S stublayout.i getvbr.i
 	@echo "* assembling trapstatus (cli tool to print each fault vector and whether it is a settrap stub)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/unsetnmi: unsetnmi.S stublayout.i
+$(out)/unsetnmi: unsetnmi.S stublayout.i getvbr.i vecput.i
 	@echo "* assembling unsetnmi (cli/wb tool to undo setnmi, freeing a RomWack stub or pointing back at SADs RTE)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/checknmi: checknmi.S stublayout.i
+$(out)/checknmi: checknmi.S stublayout.i getvbr.i
 	@echo "* assembling checknmi (cli/wb tool to report whether the level-7 vector holds a debugger NMI entry)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/nmistatus: nmistatus.S stublayout.i
+$(out)/nmistatus: nmistatus.S stublayout.i getvbr.i
 	@echo "* assembling nmistatus (cli tool to print the level-7 vector and which debugger NMI entry it holds)..."
 	$(as) $(hunkflags) $< -o $@
 $(out)/wbdepth: wbdepth.S
@@ -99,16 +99,16 @@ $(out)/wbmono: wbdepth.S
 $(out)/checkcpu: checkcpu.S
 	@echo "* assembling checkcpu (cli tool to answer whether the CPU is at least a 68000, 68010 or 68020, as CPU CHECK does)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/setvbr: setvbr.S vbr.i
+$(out)/setvbr: setvbr.S vbr.i getvbr.i
 	@echo "* assembling setvbr (cli tool to move the 68010+ vector table into fast RAM)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/unsetvbr: unsetvbr.S vbr.i
+$(out)/unsetvbr: unsetvbr.S vbr.i getvbr.i
 	@echo "* assembling unsetvbr (cli tool to put the vector table back at 0 and free setvbr's table)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/checkvbr: checkvbr.S vbr.i
+$(out)/checkvbr: checkvbr.S vbr.i getvbr.i
 	@echo "* assembling checkvbr (cli tool to report whether the vector table has been moved from 0)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/vbrstatus: vbrstatus.S vbr.i
+$(out)/vbrstatus: vbrstatus.S vbr.i getvbr.i
 	@echo "* assembling vbrstatus (cli tool to print where the vector table is and how it differs from the table at 0)..."
 	$(as) $(hunkflags) $< -o $@
 $(out)/floppystep.o: floppystep.S floppystep.i
@@ -186,7 +186,7 @@ $(out)/bootblock_debug.o: bootblock_debug.S
 $(out)/bootblock_debug.dd: $(out)/bootblock_debug.o
 	@echo "* preparing bootblock that calls debug..."
 	$(prepbb) $< $@
-$(out)/bootblock_optdebug.o: bootblock_optdebug.S stublayout.i
+$(out)/bootblock_optdebug.o: bootblock_optdebug.S stublayout.i getvbr.i vecput.i
 	@echo "* assembling bootblock that optionally calls debug..."
 	$(as) $(asflags) $< -o $@
 $(out)/bootblock_optdebug.dd: $(out)/bootblock_optdebug.o

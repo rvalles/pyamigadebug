@@ -1,9 +1,7 @@
 ;The 68010+ vector base for the VBR tools: read it, set it, and find or make setvbr's table.
 ;*** CODE: include it at the end of a tool, as arosdetect.i, never at the top.
 ;setvbr's table lives in one block found through a public port, since a ROM-Wack entry on 1.3 and 2.04 zeroes VBR and nothing else would lead back to it.
-    ifnd AttnFlags
-AttnFlags equ 296
-    endif
+    include "getvbr.i"
     ifnd MemList
 MemList equ 322
     endif
@@ -18,9 +16,6 @@ mh_Upper equ 24
     endif
     ifnd LIB_VERSION
 LIB_VERSION equ 20
-    endif
-    ifnd _LVOSupervisor
-_LVOSupervisor equ -30
     endif
     ifnd _LVODisable
 _LVODisable equ -120
@@ -58,22 +53,6 @@ VBR_TABLE equ 64
 VBR_BLOCK equ VBR_TABLE+1024
 VBR_SLOW equ $C00000 ;$C00000-$DBFFFF is fast to exec but sits on the chip bus
 VBR_SLOWEND equ $DC0000
-;a6 = ExecBase, kept. d0 = VBR, 0 on a 68000.
-getvbr:
-    moveq.l #0,d0
-    btst.b #0,AttnFlags+1(a6)
-    beq.b .rts
-    move.l a5,-(sp)
-    lea.l .read(pc),a5
-    jsr _LVOSupervisor(a6)
-    movea.l (sp)+,a5
-.rts
-    rts
-.read
-    machine 68010
-    movec vbr,d0
-    machine 68000
-    rte
 ;d0 into VBR. a6 = ExecBase, kept.
 putvbr:
     move.l a5,-(sp)

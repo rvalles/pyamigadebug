@@ -3,7 +3,10 @@
 ;Returns 0 when one of them is in place, -1 otherwise.
 ;Recognition needs no AROS detection: each stub carries its own magic, so the magic alone says which one is there.
 start:
-    move.l $7c,d0
+    movea.l $4,a6
+    bsr getvbr
+    movea.l d0,a0
+    move.l $7c(a0),d0
     beq.b .notset
     movea.l d0,a1
     cmp.l #NMI_MAGIC,NMI_OFF_MAGIC(a1)
@@ -20,3 +23,4 @@ start:
 .notset
     moveq.l #-1,d0
     rts
+    include "getvbr.i"

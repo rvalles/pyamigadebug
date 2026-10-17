@@ -50,7 +50,9 @@ start:
     bne dodebug ;if serial input, debug
     btst #2,POTINP ;DATLY
     beq dodebug ;right mouse always debug
-    move.l $7c,d3 ;same setnmi.S mechanism: check if already set up by us first.
+    bsr getvbr
+    movea.l d0,a5
+    move.l $7c(a5),d3 ;same setnmi.S mechanism: check if already set up by us first.
     beq.b .nmiscan ;vector is zero, treat like ROM default
     btst #0,d3
     bne.b .nmileave ;odd vector: not ours, and not safe to dereference either
@@ -104,7 +106,9 @@ start:
     move.w #$0088,COLOR00 ;teal: neither debugger's NMI entry was found
     bra normalboot
 .sadfound
-    move.l a0,$7c.w ;SAD's entry is complete in itself, so nothing is allocated
+    move.l a0,d0 ;SAD's entry is complete in itself, so nothing is allocated
+    moveq.l #$7c,d1
+    bsr vecput
     move.w #$000F,COLOR00 ;blue: pointed at SAD's own NMI entry
     bra normalboot
 .nmifound
@@ -139,7 +143,9 @@ start:
     move.l d0,NMI_OFF_STACK(a1)
     move.l #CALLSTACKSIZE,NMI_OFF_STACKSIZE(a1)
 .nostack
-    move.l d4,$7c.w
+    move.l d4,d0
+    moveq.l #$7c,d1
+    bsr vecput
     move.w #$00FF,COLOR00 ;cyan: fresh ROM-Wack NMI stub installed
 normalboot
     moveq #6,d0 ;hold it for six frames, else whatever repaints COLOR00 wipes it before it is seen
@@ -234,3 +240,5 @@ stubstack:
 stubstacksize:
     dc.l 0
 stubend:
+    include "getvbr.i"
+    include "vecput.i"

@@ -16,7 +16,9 @@ MEMF_PUBLIC equ 1
 ;high-water for a session of exec calls is under 100 bytes, so this is ten times over.
 start:
     movea.l $4,a6
-    move.l $7c,d3
+    bsr getvbr
+    movea.l d0,a5
+    move.l $7c(a5),d3
     beq.b .notset
     movea.l d3,a1
     cmp.l #NMI_MAGIC,NMI_OFF_MAGIC(a1)
@@ -57,7 +59,9 @@ start:
     dbra d2,.sadscan
     bra.b .fail
 .foundsad
-    move.l a0,$7c.w
+    move.l a0,d0
+    moveq.l #$7c,d1
+    bsr vecput
     moveq.l #0,d0
     rts
 .foundwack
@@ -89,7 +93,9 @@ start:
     move.l d0,NMI_OFF_STACK(a1)
     move.l #CALLSTACKSIZE,NMI_OFF_STACKSIZE(a1)
 .nostack
-    move.l d4,$7c.w
+    move.l d4,d0
+    moveq.l #$7c,d1
+    bsr vecput
     moveq.l #0,d0
     rts
 .arosinstall
@@ -116,7 +122,9 @@ start:
     move.l d0,AROS_OFF_STACK(a1)
     move.l #CALLSTACKSIZE,AROS_OFF_STACKSIZE(a1)
 .arosnostack
-    move.l d4,$7c.w ;written last, so a stray NMI cannot land on a half-built stub
+    move.l d4,d0 ;written last, so a stray NMI cannot land on a half-built stub
+    moveq.l #$7c,d1
+    bsr vecput
     moveq.l #0,d0
     rts
 .fail
@@ -160,3 +168,5 @@ arosimage:
     incbin "arossad.o" ;the one built image, so this cannot drift from what the host installs
     even
     include "arosdetect.i"
+    include "getvbr.i"
+    include "vecput.i"

@@ -20,6 +20,8 @@ start:
     movea.l $4,a6
     bsr isaros
     beq .fail
+    bsr getvbr
+    movea.l d0,a5
     moveq.l #0,d4
     move.w AttnFlags(a6),d0
     andi.w #FPUBITS,d0
@@ -65,8 +67,8 @@ start:
 .sadtake
     move.l d2,d1
     lsl.l #2,d1
-    movea.l d1,a2
-    move.l a3,(a2)
+    move.l a3,d0
+    bsr vecput
 .sadskip
     dbra d5,.sadloop
     moveq.l #0,d0
@@ -84,8 +86,7 @@ start:
 .wacktake
     move.l d2,d1
     lsl.l #2,d1
-    movea.l d1,a2
-    move.l (a2),d3
+    move.l 0(a5,d1.l),d3
     beq.b .wackalloc
     btst #0,d3
     bne.b .wackalloc ;odd: not ours, and not safe to dereference either
@@ -109,7 +110,9 @@ start:
     move.l a3,TRAP_OFF_ENTRY(a1)
     move.l d3,TRAP_OFF_ORIG(a1)
     ;The vector last, so a fault part way through cannot land on a half-built stub.
-    move.l d0,(a2)
+    move.l d2,d1
+    lsl.l #2,d1
+    bsr vecput
 .wackskip
     dbra d5,.wackloop
     moveq.l #0,d0
@@ -136,3 +139,5 @@ stuborig:
     dc.l 0
 stubend:
     include "arosdetect.i"
+    include "getvbr.i"
+    include "vecput.i"

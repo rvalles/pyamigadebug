@@ -7,14 +7,15 @@ SADCRASHOP equ $2f3c5341
 SADCRASHID equ $4421
 start:
     movea.l $4,a6
+    bsr getvbr
+    movea.l d0,a5
     moveq.l #0,d7
     lea.l vectors(pc),a4
     moveq.l #VECCOUNT-1,d5
 .loop
     move.l (a4)+,d1
     lsl.l #2,d1
-    movea.l d1,a2
-    move.l (a2),d3
+    move.l 0(a5,d1.l),d3
     beq.b .next
     btst #0,d3
     bne.b .next ;odd: not ours, and not safe to dereference either
@@ -29,7 +30,8 @@ start:
     bra.b .next
 .ours
 ;Restored before the free, so the vector never points at memory that is back on the free list.
-    move.l TRAP_OFF_ORIG(a1),(a2)
+    move.l TRAP_OFF_ORIG(a1),d0
+    bsr vecput
     move.l #TRAP_STUBSIZE,d0
     jsr _LVOFreeMem(a6)
 .next
@@ -40,3 +42,5 @@ start:
 vectors:
     dc.l 2,3,4,5,6,7,10,11,14,15,24
 VECCOUNT equ 11
+    include "getvbr.i"
+    include "vecput.i"

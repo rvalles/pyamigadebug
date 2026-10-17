@@ -9,6 +9,9 @@ _LVOWrite equ -48
 LN_NAME equ 10
 start:
     movea.l $4,a6
+    bsr getvbr
+    lea.l vbrbase(pc),a0
+    move.l d0,(a0)
     move.l LN_NAME(a6),d6 ;exec's own name string is inside the running kickstart, wherever that was mapped
     andi.l #KICKMASK,d6
     lea.l dosname(pc),a1
@@ -20,6 +23,17 @@ start:
     movea.l a5,a6
     jsr _LVOOutput(a6)
     move.l d0,d7
+    move.l vbrbase(pc),d0
+    beq.b .table
+    lea.l vbrmsg(pc),a2
+    move.l #vbrmsglen,d3
+    bsr writestr
+    move.l vbrbase(pc),d0
+    bsr printlong
+    lea.l newline(pc),a2
+    move.l #1,d3
+    bsr writestr
+.table
     lea.l vectors(pc),a4
     moveq.l #VECCOUNT-1,d5
 .loop
@@ -29,6 +43,7 @@ start:
     move.l -4(a4),d0
     lsl.l #2,d0
     movea.l d0,a3
+    adda.l vbrbase(pc),a3
     move.l (a3),d4
     move.l d4,d0
     bsr printlong
@@ -130,6 +145,9 @@ printloop:
 dosname:
     dc.b "dos.library",0
     even
+vbrmsg:
+    dc.b "VBR: "
+vbrmsglen equ *-vbrmsg
 defmsg:
     dc.b "default (in kickstart)",10
 defmsglen equ *-defmsg
@@ -156,3 +174,6 @@ vectors:
 VECCOUNT equ 11
 hexbuf:
     ds.b 10
+vbrbase:
+    dc.l 0
+    include "getvbr.i"

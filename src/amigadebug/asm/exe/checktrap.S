@@ -5,13 +5,15 @@
 SADCRASHOP equ $2f3c5341 ;move.l #$53414421,-(sp), the first longword of SAD's crash entry
 SADCRASHID equ $4421 ;and the low half of the pushed 'SAD!'
 start:
+    movea.l $4,a6
+    bsr getvbr
+    movea.l d0,a2
     lea.l vectors(pc),a0
     moveq.l #VECCOUNT-1,d1
 .loop
     move.l (a0)+,d0
     lsl.l #2,d0
-    movea.l d0,a1
-    move.l (a1),d0
+    move.l 0(a2,d0.l),d0
     beq.b .next
     btst #0,d0
     bne.b .next ;odd: not ours, and not safe to dereference either
@@ -33,3 +35,4 @@ start:
 vectors:
     dc.l 2,3,4,5,6,7,10,11,14,15,24
 VECCOUNT equ 11
+    include "getvbr.i"

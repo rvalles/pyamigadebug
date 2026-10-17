@@ -8,7 +8,9 @@ _LVOFreeMem equ -210
 ;Stub layout, built by setnmi.S and bootblock_optdebug.S -- keep in step with theirs.
 start:
     movea.l $4,a6
-    move.l $7c,d0
+    bsr getvbr
+    movea.l d0,a5
+    move.l $7c(a5),d0
     beq.b .notset
     movea.l d0,a1
     cmp.l #NMI_MAGIC,NMI_OFF_MAGIC(a1)
@@ -22,7 +24,8 @@ start:
     cmp.w #$4e73,-2(a1) ;refuse unless the ROM default really is right in front of it
     bne.b .notset
     subq.l #2,d0
-    move.l d0,$7c.w
+    moveq.l #$7c,d1
+    bsr vecput
     moveq.l #0,d0
     rts
 .wackstub
@@ -37,7 +40,9 @@ start:
     move.l AROS_OFF_STACKSIZE(a1),d3
     move.l #AROS_STUBSIZE,d4
 .release
-    move.l d1,$7c.w
+    move.l d1,d0
+    moveq.l #$7c,d1
+    bsr vecput
     movea.l a1,a2 ;FreeMem takes a1, so keep the stub somewhere it survives
     tst.l d2
     beq.b .nostack
@@ -53,3 +58,5 @@ start:
 .notset
     moveq.l #-1,d0
     rts
+    include "getvbr.i"
+    include "vecput.i"

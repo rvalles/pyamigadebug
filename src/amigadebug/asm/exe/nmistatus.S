@@ -9,6 +9,8 @@ _LVOWrite equ -48
 LN_NAME equ 10
 start:
     movea.l $4,a6
+    bsr getvbr
+    movea.l d0,a4
     move.l LN_NAME(a6),d5 ;exec's own name string is inside the running kickstart, wherever that was mapped
     andi.l #KICKMASK,d5
     lea.l dosname(pc),a1
@@ -20,7 +22,15 @@ start:
     movea.l a5,a6
     jsr _LVOOutput(a6)
     move.l d0,d7 ;filehandle, kept across calls
-    move.l $7c,d6 ;current vector value
+    move.l a4,d0
+    beq.b .vector
+    lea.l vbrmsg(pc),a2
+    move.l #vbrmsglen,d3
+    bsr writestr
+    move.l a4,d0
+    bsr printhex
+.vector
+    move.l $7c(a4),d6 ;current vector value
     lea.l vecmsg(pc),a2
     move.l #vecmsglen,d3
     bsr writestr
@@ -124,6 +134,15 @@ start:
     move.l #notsetmsglen,d3
     bsr writestr
 .done
+    movea.l $7c.w,a3
+    cmpa.l d6,a3
+    beq.b .close
+    lea.l zeromsg(pc),a2
+    move.l #zeromsglen,d3
+    bsr writestr
+    move.l a3,d0
+    bsr printhex
+.close
     movea.l a5,a1
     movea.l $4,a6
     jsr _LVOCloseLibrary(a6)
@@ -161,9 +180,15 @@ printhex:
 dosname:
     dc.b "dos.library",0
     even
+vbrmsg:
+    dc.b "VBR: "
+vbrmsglen equ *-vbrmsg
 vecmsg:
     dc.b "NMI vector: "
 vecmsglen equ *-vecmsg
+zeromsg:
+    dc.b "  table at 0: "
+zeromsglen equ *-zeromsg
 setmsg:
     dc.b "  is a setnmi stub",10
 setmsglen equ *-setmsg
@@ -204,3 +229,5 @@ stacksizemsglen equ *-stacksizemsg
     even
 hexbuf:
     ds.b 9
+    even
+    include "getvbr.i"
