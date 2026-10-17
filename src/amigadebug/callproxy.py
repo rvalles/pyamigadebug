@@ -2,6 +2,7 @@ import struct
 import time
 from .crc import Crc
 from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
+from .resources import asmdata
 #Mirrors callproxy.S, as floppyxferio.py mirrors floppyxfer.S.
 (SYNCREQ, SYNCREP) = (0xA5, 0x5A)
 (PING, CALL, READ8, READ16, READ32, WRITE8, WRITE16, WRITE32, EXIT) = range(9)
@@ -47,11 +48,24 @@ class CallProxy(object):
             setattr(self._debugger, name, value)
         return
     def start(self, snip, limit=4096):
+        if self.live:
+            return
+        placed = (snip.getaddrasm("callproxy.o"), snip.getaddrasm("crc32.o"), snip.getbuffer("callproxy", WSHEAD + limit))
+        self._launch(snip, limit, *placed)
+        #Through the proxy, now it runs; a rebuilt callproxy.o replaces what a stale one pinned.
+        snip.pin([(key, addr, size) for ((key, size), addr) in zip(self._needs(snip, limit), placed)])
+        return
+    def startpinned(self, snip, limit=4096):
+        #From the directory's head, before its table is read, so the table comes through the proxy (#339).
+        if [(key, size) for (key, addr, size) in snip.pinned] != self._needs(snip, limit):
+            return
+        self._launch(snip, limit, *(addr for (key, addr, size) in snip.pinned))
+        return
+    def _needs(self, snip, limit):
+        return [(snip.keysum(data), len(data)) for data in (asmdata("callproxy.o"), asmdata("crc32.o"))] + [(snip.bufferkey("callproxy", WSHEAD + limit), WSHEAD + limit)]
+    def _launch(self, snip, limit, proxy, crc, work):
         (self.snip, self.serial, self.limit, self.retries) = (snip, snip.serial, limit, snip.retries)
         debugger = self._debugger
-        proxy = snip.getaddrasm("callproxy.o")
-        crc = snip.getaddrasm("crc32.o")
-        work = snip.getbuffer("callproxy", WSHEAD + limit)
         #At the mask a synchronous call gets, so the calls the proxy makes run as they would through the debugger.
         debugger.callargs(addr=proxy, d0=snip.serper | (debugger.serper << 16), d1=limit, a0=crc, a1=work, wait=False, ipl=debugger.SYNCIPL)
         self.resting = self.serial.timeout

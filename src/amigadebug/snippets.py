@@ -3,11 +3,14 @@ from .debugger import DebuggerLinkError
 from .crc import Crc
 from .resources import asmdata
 #A public port is exec's own registry of things meant to outlive whoever made them, and its list dies with a reboot, which is exactly when snippet addresses stop being valid.
-DIRPORTNAME = b"pyamigadebug.snippets\x00"
+#.2 for the head's pinned entries: a directory of the old layout, left by an older session in the same boot, is passed over rather than misread.
+DIRPORTNAME = b"pyamigadebug.snippets.2\x00"
 #Written into the block before the port is published and checked before one is adopted, so a foreign port under this name, or a block that has since been scribbled on, is refused rather than believed.
 DIRMAGIC = 0x50414453
-#Port struct, then the name it points at, then the directory. Entries are keysum, address, size.
-(DIRNAMEOFF, DIRHEADOFF, DIRENTRYOFF, DIRENTRYSIZE) = (34, 64, 72, 12)
+#Port struct, then the name it points at, then the head: magic, count and the pinned entries, read in one transfer. Entries are keysum, address, size.
+#Pinned are the call proxy's code, its CRC and its workspace, so the proxy can start before the table is read and the table come through it (#339).
+(DIRNAMEOFF, DIRHEADOFF, DIRPINOFF, DIRENTRYOFF, DIRENTRYSIZE) = (34, 64, 72, 108, 12)
+DIRPINNED = 3
 DIRBLOCKSIZE = 1024
 #Where the snippet transport starts beating AROS SAD's own memory commands, measured on a local port 2026-09-02.
 #Both paths pay about 0.8s to start a snippet, so the crossover is wherever the debugger's own cost passes that: reads cost about 0.9ms per byte through RA and cross at ~930, writes about 15.7ms per byte through WL and cross at ~50.
@@ -62,10 +65,14 @@ class AmigaSnippets(object):
         #Adopted before anything is uploaded, so the first getaddr already finds whatever a previous session left behind.
         self.dirport = None
         self.dirstale = False
+        self.pinned = []
         if self.execlib:
-            self.dirport = self._dirfind()
+            (self.dirport, count) = self._dirfind()
             if self.dirport is not None:
-                found = self._dirread(self.dirport)
+                #Session's hook to start the call proxy from the pinned entries, before the table it would otherwise wait on.
+                if kwargs.get("early"):
+                    kwargs["early"](self)
+                found = self._dirread(self.dirport, count)
                 self.reusing = True if found else False
                 if self.debug:
                     print(f"snip: reusing {found} snippets from the directory at {hex(self.dirport)}")
@@ -165,16 +172,18 @@ class AmigaSnippets(object):
         #The name rides on FindPort's own call stack: no snippet exists yet to put it in Amiga memory, and allocating a place for it cost an AllocMem and a FreeMem, 3.6 s under ROM-Wack (#339).
         port = self.execlib.FindPort(DIRPORTNAME)
         if not port:
-            return None
-        if self.amiga.peek32(port + DIRHEADOFF) != DIRMAGIC:
+            return (None, 0)
+        head = self.amiga._readmem(port + DIRHEADOFF, DIRENTRYOFF - DIRHEADOFF)
+        (magic, count) = struct.unpack_from(">II", head)
+        if magic != DIRMAGIC:
             #Publishing a second port under this name would shadow the bad one forever, since AddPort appends and FindPort answers with the first match, so every later session would miss and allocate again. Going without a directory costs only the reuse.
             print(f"NOTE: snip: the port at {hex(port)} is not a snippet directory, so snippets will not be reused.")
             self.dirstale = True
-            return None
-        return port
-    def _dirread(self, port):
-        #One transfer for the whole table rather than a round trip per entry, and the count is read with it so a torn write cannot be believed.
-        count = self.amiga.peek32(port + DIRHEADOFF + 4)
+            return (None, 0)
+        self.pinned = [struct.unpack_from(">III", head, DIRPINOFF - DIRHEADOFF + n * DIRENTRYSIZE) for n in range(DIRPINNED)]
+        return (port, count)
+    def _dirread(self, port, count):
+        #One transfer for the whole table rather than a round trip per entry, with the count from the head read just before it, so a torn write cannot be believed.
         if not 0 <= count <= (DIRBLOCKSIZE - DIRENTRYOFF) // DIRENTRYSIZE:
             return 0
         table = self.amiga._readmem(port + DIRENTRYOFF, count * DIRENTRYSIZE)
@@ -208,9 +217,18 @@ class AmigaSnippets(object):
         self.amiga._writemem(self.dirport + DIRENTRYOFF + count * DIRENTRYSIZE, struct.pack(">III", keysum, addr, size))
         self.amiga.poke32(self.dirport + DIRHEADOFF + 4, count + 1)
         return
+    def bufferkey(self, name, size):
+        return self.keysum(f"{name}:{size}".encode("ascii"))
+    def pin(self, entries):
+        #Rewritten whole each time, so entries for a rebuilt snippet replace those of the stale one.
+        if self.dirport is None:
+            return
+        self.amiga._writemem(self.dirport + DIRPINOFF, b"".join(struct.pack(">III", *entry) for entry in entries))
+        self.pinned = list(entries)
+        return
     def getbuffer(self, name, size):
         #Scratch memory kept in the directory as a snippet is, but found by its name and size, since its content changes with every use and is never checked.
-        keysum = self.keysum(f"{name}:{size}".encode("ascii"))
+        keysum = self.bufferkey(name, size)
         if str(keysum) in self.snips:
             return self.snips[str(keysum)][0]
         addr = self.allocmem(size, 0)
