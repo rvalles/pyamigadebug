@@ -1,5 +1,5 @@
 import argparse
-from ..debugentry import TRAPMAGIC, TRAP_MAGIC, checkvectors, classify, defaulttable, hooktraps, kickregion, onladder, readvectors, trapgroup, unhooktraps, vectorname
+from ..debugentry import TRAPMAGIC, TRAP_MAGIC, checkvectors, classify, defaulttable, hooktraps, kickregion, onladder, readvectors, trapgroup, unhooktraps, vectorbase, vectorname
 from ._common import left, opensession
 def vectorlist(text):
     #So a typo is refused before a session is opened.
@@ -32,13 +32,16 @@ def _note(amiga, table, defaults, region, vector):
     #2 and 3 sit off the ladder by design, sharing exec's bus and address error handler; anything else off it and still in the kickstart is in use.
     return "exec default" if vector in (2, 3) else "in use"
 def runstatus(args):
-    #No snippets: one 256 byte read and a handful of peeks.
-    session = opensession(args, snippets=False)
+    #Snippets only to keep a woken session in the proxy, whose handover enters a debugger that zeroes VBR on 1.3 and 2.04; otherwise one 256 byte read and a handful of peeks.
+    session = opensession(args, snippets=args.wake and args.proxy)
     try:
         (amiga, execlib) = (session.amiga, session.execlib)
         region = kickregion(amiga, execlib)
-        table = readvectors(amiga)
+        base = vectorbase(session)
+        table = readvectors(amiga, base)
         defaults = defaulttable(amiga, execlib, table)
+        if base:
+            print(f"vector table at {base:#x} (VBR)")
         for vector in range(2, 64):
             print(f"  {vector:2d} {vectorname(vector):23s} {table[vector]:#010x}  {_note(amiga, table, defaults, region, vector)}")
     finally:
@@ -49,7 +52,9 @@ def runhook(args):
     session = opensession(args)
     try:
         vectors = args.vectors if args.vectors else trapgroup(session.execlib)
-        (kind, hooked) = hooktraps(session, vectors, args.force)
+        (kind, hooked, base) = hooktraps(session, vectors, args.force)
+        if base:
+            print(f"vector table at {base:#x} (VBR)")
         for (vector, target) in hooked:
             print(f"  {vector:2d} {vectorname(vector):23s} -> {target:#x}")
         if kind == "sad":
@@ -61,11 +66,13 @@ def runhook(args):
     print(left(session))
     return 0
 def rununhook(args):
-    #No snippets: peeks and one FreeMem per stub, and no ROM scan.
-    session = opensession(args, snippets=False)
+    #Snippets only to keep a woken session in the proxy, as for status; otherwise peeks and one FreeMem per stub, and no ROM scan.
+    session = opensession(args, snippets=args.wake and args.proxy)
     try:
         vectors = args.vectors if args.vectors else range(2, 64)
-        freed = unhooktraps(session, vectors)
+        (freed, base) = unhooktraps(session, vectors)
+        if base:
+            print(f"vector table at {base:#x} (VBR)")
         print(f"Unhooked {' '.join(str(vector) for vector in freed)}." if freed else "Nothing of ours was hooked.")
     finally:
         session.close()

@@ -1,6 +1,6 @@
 from .node import Node
 from .resources import asmdata
-from .stublayout import AROSMAGIC, AROSSTUBSIZE, AROS_BOUNCE, AROS_COUNT, AROS_MAGIC, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, KICKMASK, NMIMAGIC, NMISTUBSIZE, NMITEMPLATE, NMI_COUNT, NMI_COUNTOP, NMI_ENTRYOP, NMI_MAGIC, NMI_ORIG, NMI_STACK, NMI_STACKSIZE, TRAPMAGIC, TRAPSTUBSIZE, TRAP_MAGIC, TRAP_ORIG
+from .stublayout import AROSMAGIC, AROSSTUBSIZE, AROS_BOUNCE, AROS_COUNT, AROS_MAGIC, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, KICKMASK, NMIMAGIC, NMISTUBSIZE, NMITEMPLATE, NMI_COUNT, NMI_COUNTOP, NMI_ENTRYOP, NMI_MAGIC, NMI_ORIG, NMI_STACK, NMI_STACKSIZE, RBFDATASIZE, RBFMAGIC, RBF_BLOCK, RBF_IVECT, RBF_MAGIC, RBF_SIZE, RBF_VBR, TRAPMAGIC, TRAPSTUBSIZE, TRAP_MAGIC, TRAP_ORIG
 import struct
 #Two debugger families exist and the kickstart version cannot tell them apart -- Hyperion 3.2.x is v45/47 with ROM-Wack, 3.0/3.1 are v39/40 with SAD -- so each is found by its entry instruction.
 #Always match the whole six-byte instruction, never the bare $F1E2D3C4 constant: it also occurs in v39+ ROMs inside an unrelated exec routine, and again as the cmpi.l operand two instructions later.
@@ -11,6 +11,42 @@ RTE = bytes.fromhex("4e73")
 #The distance back from exec's own rt_EndSkip, which tracks the end of the module far more stably than its start; setnmi.S walks the same $1000 words.
 SCANBYTES = 0x2000
 NMIVECTOR = 0x7C
+def heldvbr(amiga):
+    #setrbf holds the VBR it found across its Debug() and puts it back after, so that table, not the one a ROM-Wack entry leaves live, is the machine's.
+    data = amiga.peek32(amiga.peek32(4) + RBF_IVECT)
+    if not data or data & 1:
+        return 0
+    area = amiga.readmem(data, RBFDATASIZE)
+    (magic, block, size, vbr) = (struct.unpack_from(">I", area, at)[0] for at in (RBF_MAGIC, RBF_BLOCK, RBF_SIZE, RBF_VBR))
+    if magic != RBFMAGIC or data + RBFDATASIZE > block + size:
+        return 0
+    return vbr
+def entryvbr(amiga):
+    #SAD's frame keeps VBR as the entry found it; a ROM-Wack entry zeroes it on 1.3 and 2.04, and AROS leaves it at 0.
+    if amiga.debugger == "SAD":
+        return amiga.peek32(amiga._ctxframe + amiga.SAD_VBR)
+    if amiga.debugger == "RomWack":
+        return heldvbr(amiga)
+    return 0
+def vectorbase(session):
+    #Where the CPU takes its vectors: setvbr, some bootblocks and some ROM modules move VBR off 0.
+    (amiga, execlib) = (session.amiga, session.execlib)
+    if not execlib or execlib.cputype() == "68000":
+        return 0
+    #Woken and not yet handed over: once a debugger has the machine, its entry is the record, setrbf's included.
+    woken = session.proxy and amiga.woken and amiga.live
+    if not woken and (base := entryvbr(amiga)):
+        return base
+    #A woken proxy had no debugger entry to read it from, and 3.2's ROM-Wack is unmeasured.
+    if woken or session.snip and amiga.debugger == "RomWack" and execlib.version >= 39:
+        return amiga.callargs(addr=session.snip.getaddrasm("vbr.o"), a6=execlib.base, result="d0")
+    return 0
+def putvector(amiga, base, offset, value):
+    #The table at 0 takes it too wherever it held the same: a ROM-Wack entry on 1.3 and 2.04 zeroes VBR, and one saved original then still fits both.
+    if base and amiga.peek32(offset) == amiga.peek32(base + offset):
+        amiga.poke32(offset, value)
+    amiga.poke32(base + offset, value)
+    return
 def kickregion(amiga, execlib):
     #exec's own name string is inside the running kickstart wherever that was mapped, which is the only portable way to recognise a default handler: an address range says nothing once AllocMem hands out 32-bit fast RAM or the kickstart is soft-kicked into RAM.
     return amiga.peek32(execlib.base + execlib.ln_Name) & KICKMASK
@@ -38,7 +74,8 @@ def findentry(session, sadsignature):
     if not resident:
         raise SystemExit("FindResident could not find exec.library in this kickstart")
     anchor = amiga.peek32(resident + execlib.rt_EndSkip)
-    window = session.snip.readmem(anchor - SCANBYTES, SCANBYTES)
+    #The session's readmem, the proxy's while it runs, so a woken session scans without handing over to a debugger whose entry zeroes VBR.
+    window = amiga.readmem(anchor - SCANBYTES, SCANBYTES)
     for (kind, signature) in (("romwack", ROMWACKENTRY), ("sad", sadsignature)):
         #rfind, since the entry sits below the anchor and setnmi.S walks backwards to it.
         found = window.rfind(signature)
@@ -97,25 +134,27 @@ def removearosnmi(session):
         amiga.freememory(stack)
         return (state, 0)
     return (state, stack)
-def nmistate(amiga, execlib):
+def nmistate(amiga, execlib, base):
     if amiga.debugger == "AROSSAD":
         return arosnmistate(amiga)
-    target = amiga.peek32(NMIVECTOR)
+    target = amiga.peek32(base + NMIVECTOR)
     return (classify(amiga, target, NMIMAGIC, NMI_MAGIC, kickregion(amiga, execlib)), target)
 def installnmi(session):
     if session.amiga.debugger == "AROSSAD":
-        return installarosnmi(session)
+        return installarosnmi(session) + (0,)
     (amiga, execlib) = (session.amiga, session.execlib)
-    (state, old) = nmistate(amiga, execlib)
+    #Before VBR is read: the scan can hand a woken session over to a debugger whose entry zeroes VBR.
+    (kind, entry) = findentry(session, SADNMI)
+    base = vectorbase(session)
+    (state, old) = nmistate(amiga, execlib, base)
     if state in ("ours", "sadnmi"):
-        return (state, old, False)
+        return (state, old, False, base)
     if state not in ("unset", "default", "rte"):
         raise SystemExit(f"the level-7 vector holds {old:#x}, which is {state}; refusing to overwrite a handler that is not a default")
-    (kind, entry) = findentry(session, SADNMI)
     if kind == "sad":
         #SAD's ROM already holds a complete NMI entry, so nothing is allocated.
-        amiga.poke32(NMIVECTOR, entry)
-        return ("sadnmi", entry, True)
+        putvector(amiga, base, NMIVECTOR, entry)
+        return ("sadnmi", entry, True, base)
     stub = execlib.AllocMem(NMISTUBSIZE, execlib.MEMF_PUBLIC)
     image = bytearray(NMITEMPLATE)
     struct.pack_into(">I", image, NMI_COUNTOP, stub + NMI_COUNT)
@@ -133,32 +172,33 @@ def installnmi(session):
         amiga.poke32(stub + NMI_STACK, callstack)
         amiga.poke32(stub + NMI_STACKSIZE, CALLSTACKSIZE)
     #Written last, so a stray NMI part way through cannot land on a half-built stub.
-    amiga.poke32(NMIVECTOR, stub)
-    return ("ours", stub, True)
+    putvector(amiga, base, NMIVECTOR, stub)
+    return ("ours", stub, True, base)
 def removenmi(session):
     if session.amiga.debugger == "AROSSAD":
-        return removearosnmi(session)
+        return removearosnmi(session) + (0,)
     (amiga, execlib) = (session.amiga, session.execlib)
-    (state, target) = nmistate(amiga, execlib)
+    base = vectorbase(session)
+    (state, target) = nmistate(amiga, execlib, base)
     if state == "sadnmi":
         #The do-nothing RTE that is the default sits immediately in front of SAD's entry.
         if amiga.peek16(target - 2) != 0x4E73:
             raise SystemExit(f"no RTE at {target - 2:#x}; refusing to guess what the vector held before")
-        amiga.poke32(NMIVECTOR, target - 2)
-        return (state, 0)
+        putvector(amiga, base, NMIVECTOR, target - 2)
+        return (state, 0, base)
     if state != "ours":
         raise SystemExit(f"the level-7 vector holds {target:#x}, which is {state}; nothing of ours to remove")
     orig = amiga.peek32(target + NMI_ORIG)
     stack = amiga.peek32(target + NMI_STACK)
     size = amiga.peek32(target + NMI_STACKSIZE)
     #Restored before anything is freed, so the vector never points at memory that is back on the free list.
-    amiga.poke32(NMIVECTOR, orig)
+    putvector(amiga, base, NMIVECTOR, orig)
     execlib.FreeMem(target, NMISTUBSIZE)
     #unsetnmi.S can free the call stack because it runs on its own process stack. We cannot when the debugger has adopted it: every call, this FreeMem included, runs on it, and the session's own call task TCB is carved from it.
     if stack and size and amiga.callstack is None:
         execlib.FreeMem(stack, size)
-        return (state, 0)
-    return (state, stack if stack and size else 0)
+        return (state, 0, base)
+    return (state, stack if stack and size else 0, base)
 #Every fault vector exec leaves on its generic ladder, minus the reserved ones that cannot fire and the TRAPs that belong to application software.
 TRAPGROUP = (2, 3, 4, 5, 6, 7, 10, 11, 14, 15, 24)
 VECTORNAMES = {0: "reset SSP", 1: "reset PC", 2: "bus error", 3: "address error", 4: "illegal instruction",
@@ -171,8 +211,8 @@ for _trap in range(16):
     VECTORNAMES[32 + _trap] = f"TRAP #{_trap}"
 def vectorname(vector):
     return VECTORNAMES.get(vector, "reserved")
-def readvectors(amiga):
-    return list(struct.unpack(">64I", amiga.readmem(0, 256)))
+def readvectors(amiga, base):
+    return list(struct.unpack(">64I", amiga.readmem(base, 256)))
 def defaulttable(amiga, execlib, table):
     #Every stub of ours records what it replaced, so the ladder can be measured against the table as exec left it however many vectors are already hooked. Anchoring on a live vector 4 breaks the moment vector 4 is the one hooked.
     region = kickregion(amiga, execlib)
@@ -217,9 +257,11 @@ def checkvectors(vectors):
 def hooktraps(session, vectors, force):
     vectors = checkvectors(vectors)
     (amiga, execlib) = (session.amiga, session.execlib)
+    #Before VBR is read, as in installnmi().
     (kind, entry) = findentry(session, SADCRASH)
+    base = vectorbase(session)
     region = kickregion(amiga, execlib)
-    table = readvectors(amiga)
+    table = readvectors(amiga, base)
     defaults = defaulttable(amiga, execlib, table)
     hooked = []
     for vector in vectors:
@@ -229,7 +271,7 @@ def hooktraps(session, vectors, force):
             raise SystemExit(f"vector {vector} ({vectorname(vector)}) holds {defaults[vector]:#x}, which is not on exec's generic ladder, so something is using it. Pass --force to take it anyway.")
         if kind == "sad":
             #SAD's crash entry pushes its own cause, so nothing is allocated and the causes cannot be told apart afterwards.
-            amiga.poke32(vector * 4, entry)
+            putvector(amiga, base, vector * 4, entry)
             hooked.append((vector, entry))
             continue
         stub = execlib.AllocMem(TRAPSTUBSIZE, execlib.MEMF_PUBLIC)
@@ -237,14 +279,15 @@ def hooktraps(session, vectors, force):
         amiga.writemem(stub, image)
         if amiga.readmem(stub, TRAPSTUBSIZE) != image:
             raise SystemExit(f"the stub for vector {vector} at {stub:#x} did not land intact; not installing it")
-        amiga.poke32(vector * 4, stub)
+        putvector(amiga, base, vector * 4, stub)
         hooked.append((vector, stub))
-    return (kind, hooked)
+    return (kind, hooked, base)
 def unhooktraps(session, vectors):
     vectors = checkvectors(vectors)
     (amiga, execlib) = (session.amiga, session.execlib)
+    base = vectorbase(session)
     region = kickregion(amiga, execlib)
-    table = readvectors(amiga)
+    table = readvectors(amiga, base)
     freed = []
     for vector in vectors:
         state = classify(amiga, table[vector], TRAPMAGIC, TRAP_MAGIC, region)
@@ -254,7 +297,7 @@ def unhooktraps(session, vectors):
             continue
         stub = table[vector]
         #Restored before the free, so the vector never points at memory that is back on the free list.
-        amiga.poke32(vector * 4, amiga.peek32(stub + TRAP_ORIG))
+        putvector(amiga, base, vector * 4, amiga.peek32(stub + TRAP_ORIG))
         execlib.FreeMem(stub, TRAPSTUBSIZE)
         freed.append(vector)
-    return freed
+    return (freed, base)

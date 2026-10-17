@@ -1,5 +1,6 @@
 import binascii
 import socket
+from .debugentry import entryvbr
 #gdb's m68k core feature, in the order and under the names m68k_gdbarch_init validates: a6 is fp, a7 is sp, and the SR is ps. Without one gdb assumes its default m68k layout, 29 registers ending in an 68881's, none of which either ROM debugger can read.
 TARGETXML = """<?xml version="1.0"?>
 <!DOCTYPE target SYSTEM "gdb-target.dtd">
@@ -59,8 +60,9 @@ class GDBServer(object):
         self.debugpc = self.amiga.context["pc"] if self._entrywasdebug() else None
         return
     def serve(self, host, port):
-        vector = self.amiga.peek32(0x7C)
-        print(f"level-7 (NMI) vector at $7c: {vector:#x}; breaking in while the machine runs needs this pointing at a debugger entry.")
+        slot = entryvbr(self.amiga) + 0x7C
+        vector = self.amiga.peek32(slot)
+        print(f"level-7 (NMI) vector at {slot:#x}: {vector:#x}; breaking in while the machine runs needs this pointing at a debugger entry.")
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind((host, port))

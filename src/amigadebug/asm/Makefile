@@ -11,14 +11,14 @@ checkstublayout = ../../../helpers/checkstublayout.py
 vpath %.S snippet boot exe
 vpath %.i include
 $(shell mkdir -p $(out))
-blobs = arossad debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc32 crc32c crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w adler32 memrecv memsend memsend_bne callproxy floppyxfer floppystep flashid flashprog flasherase
+blobs = arossad debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc32 crc32c crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w adler32 memrecv memsend memsend_bne callproxy floppyxfer floppystep flashid flashprog flasherase vbr
 commands = debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus wbdepth wbmono checkcpu setvbr unsetvbr checkvbr vbrstatus
 bootblocks = dos debug optdebug debugstrap strapexit warmdos noboot
 #The .desc sidecars and nativeobjs.list are read through the same resources shim as the artifacts, so they are copied in rather than looked up at their source.
 descs = $(patsubst boot/%,$(out)/%,$(wildcard boot/*.desc))
 artifacts = $(addsuffix .o,$(addprefix $(out)/,$(blobs))) $(addprefix $(out)/,$(commands)) $(addsuffix .dd,$(addprefix $(out)/bootblock_,$(bootblocks))) $(descs) $(out)/nativeobjs.list
 #All the -Fbin; they get copied/run at arbitrary addr w/o relocation. The hunk tools are relocated by the loader.
-picsources = $(addprefix snippet/,arossad.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc32_nolut.S crc32.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S adler32.S memrecv.S memsend.S memsend_bne.S callproxy.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
+picsources = $(addprefix snippet/,arossad.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc32_nolut.S crc32.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S adler32.S memrecv.S memsend.S memsend_bne.S callproxy.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S vbr.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
 .PHONY: all piccheck layoutcheck clean
 #all leads because the first target is what a bare make builds: with piccheck first, make ran the checks and built nothing.
 all: piccheck $(artifacts)
@@ -111,6 +111,9 @@ $(out)/checkvbr: checkvbr.S vbr.i getvbr.i
 $(out)/vbrstatus: vbrstatus.S vbr.i getvbr.i
 	@echo "* assembling vbrstatus (cli tool to print where the vector table is and how it differs from the table at 0)..."
 	$(as) $(hunkflags) $< -o $@
+$(out)/vbr.o: vbr.S getvbr.i
+	@echo "* assembling vbr (snippet returning VBR, so the host reads the vector table the CPU uses)..."
+	$(as) $(asflags) $< -o $@
 $(out)/floppystep.o: floppystep.S floppystep.i
 	@echo "* assembling floppystep (snippet to step a drive's head, for reaching a Gotek's direct access cylinder)..."
 	$(as) $(asflags) $< -o $@

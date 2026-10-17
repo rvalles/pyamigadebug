@@ -407,7 +407,7 @@ class AROSSAD(AmigaDebugger):
         return
     def _trap15hook(self):
         #The call pad returns through TRAP #15, which under AROS reaches its own exception dispatcher and then an Alert, so the vector is borrowed exactly as SAD borrows it.
-        #Read and written absolute, as every one of the NMI tools already does: the magic check on the stub is what makes a moved VBR fail rather than pass unnoticed.
+        #Absolute, since AROS leaves VBR at 0; one moved under AROS is not followed here.
         if self._oldtrap15 is not None:
             return
         if self.stub is None:

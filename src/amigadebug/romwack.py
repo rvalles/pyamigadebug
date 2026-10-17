@@ -586,7 +586,7 @@ class RomWack(AmigaDebugger):
             self.context["d"][0] = 0
         return
     def _findcallstack(self):
-        #The level-7 vector is read absolute, as every one of the NMI tools already does. The magic makes that self-validating: a moved VBR fails the check rather than being mistaken for a stub.
+        #Absolute is right here: ROM-Wack's entry zeroes VBR on 1.3 and 2.04, and the NMI tools keep the table at 0 in step with a moved one.
         stub = self.peek32(0x7C)
         if not stub or stub & 1 or self.peek32(stub + NMI_MAGIC) != NMIMAGIC:
             return None

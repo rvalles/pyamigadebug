@@ -1,4 +1,4 @@
-from ..debugentry import AROS_BOUNCE, AROS_COUNT, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, NMI_COUNT, NMI_ENTRYOP, NMI_ORIG, NMI_STACK, NMI_STACKSIZE, installnmi, nmistate, removenmi
+from ..debugentry import AROS_BOUNCE, AROS_COUNT, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, NMIVECTOR, NMI_COUNT, NMI_ENTRYOP, NMI_ORIG, NMI_STACK, NMI_STACKSIZE, installnmi, nmistate, removenmi, vectorbase
 from ._common import left, opensession
 DESCRIPTIONS = {"unset": "unset", "ours": "our own stub", "sadnmi": "SAD's own NMI entry in ROM",
                 "sadcrash": "SAD's crash entry in ROM", "default": "this kickstart's default handler",
@@ -15,12 +15,15 @@ def register(subparsers):
     remove.set_defaults(run=runremove)
     return parser
 def runstatus(args):
-    #No snippets: this is a handful of peeks, and bootstrapping the transport would allocate memory for nothing. Attaching disables interrupts either way, which the wire needs.
+    #Snippets only to keep a woken session in the proxy, whose handover enters a debugger that zeroes VBR on 1.3 and 2.04; otherwise a handful of peeks need none. Attaching disables interrupts either way, which the wire needs.
     #No exec on AROS either: every AROS stub helper is peeks, pokes and SAD's own AM and FM, and a plain Debug() entry, which has no frame, refuses calls.
-    session = opensession(args, execlib=args.debugger != "arossad", snippets=False)
+    session = opensession(args, execlib=args.debugger != "arossad", snippets=args.debugger != "arossad" and args.wake and args.proxy)
     try:
         (amiga, execlib) = (session.amiga, session.execlib)
-        (state, target) = nmistate(amiga, execlib)
+        base = vectorbase(session)
+        (state, target) = nmistate(amiga, execlib, base)
+        if base:
+            print(f"vector table at {base:#x} (VBR)")
         print(f"level-7 vector: {target:#x}, {DESCRIPTIONS[state]}")
         if state == "ours" and amiga.debugger == "AROSSAD":
             #Nothing is patched into the AROS stub at install, so there is no entry target to report; the counts and the saved vector are all it keeps.
@@ -36,6 +39,8 @@ def runstatus(args):
             print(f"  bounces swallowed: {amiga.peek32(target + NMI_COUNT)}")
             (stack, size) = (amiga.peek32(target + NMI_STACK), amiga.peek32(target + NMI_STACKSIZE))
             print(f"  call stack:        {stack:#x} size {size:#x}" if stack and size else "  call stack:        none, so the host will refuse to call")
+        if base and amiga.peek32(NMIVECTOR) != target:
+            print(f"  the table at 0 holds {amiga.peek32(NMIVECTOR):#x}")
     finally:
         session.close()
     print(left(session))
@@ -44,7 +49,9 @@ def runinstall(args):
     #AROS needs no snippets here: its stub is written verbatim and AM allocates inside the debugger's own handler, so there is no ROM scan and nothing to call.
     session = opensession(args, execlib=args.debugger != "arossad", snippets=args.debugger != "arossad")
     try:
-        (state, addr, changed) = installnmi(session)
+        (state, addr, changed, base) = installnmi(session)
+        if base:
+            print(f"vector table at {base:#x} (VBR)")
         if not changed:
             print(f"Already set up: the level-7 vector holds {addr:#x}, {DESCRIPTIONS[state]}.")
         elif state == "ours":
@@ -56,10 +63,12 @@ def runinstall(args):
     print(left(session))
     return 0
 def runremove(args):
-    #No snippets: peeks, two FreeMem calls, and no ROM scan, so the transport would be bootstrapped for nothing.
-    session = opensession(args, execlib=args.debugger != "arossad", snippets=False)
+    #Snippets only to keep a woken session in the proxy, as for status; otherwise peeks, two FreeMem calls and no ROM scan.
+    session = opensession(args, execlib=args.debugger != "arossad", snippets=args.debugger != "arossad" and args.wake and args.proxy)
     try:
-        (state, leaked) = removenmi(session)
+        (state, leaked, base) = removenmi(session)
+        if base:
+            print(f"vector table at {base:#x} (VBR)")
         print("Freed our stub and restored the level-7 vector." if state == "ours" else "Pointed the level-7 vector back at the RTE in front of SAD's entry.")
         if leaked:
             print(f"Left the {CALLSTACKSIZE} byte call stack at {leaked:#x} allocated: this session's calls are running on it. Remove from a Debug() entry to free it too.")
