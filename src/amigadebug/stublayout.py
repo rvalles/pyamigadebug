@@ -8,6 +8,9 @@ NMIMAGIC = 0x4E4D4921
 NMISTUBSIZE = 58
 (NMI_COUNTOP, NMI_ENTRYOP, NMI_MAGIC, NMI_ORIG, NMI_COUNT, NMI_STACK, NMI_STACKSIZE) = (20, 34, 38, 42, 46, 50, 54)
 NMITEMPLATE = bytes.fromhex("08170000671408170001670e08170002670852b9deadbeef4e732f3c0000001f4ef9deadbeef4e4d4921" + "00" * 16)
+#nmiarm.o appended where ROM-Wack zeroes VBR: the jmp targets NMI_ARM, and the level-3 vector at 0 holds NMI_RESTORE while armed.
+(NMI_ARM, NMI_RESTORE, NMI_REALENTRY, NMI_HELD, NMI_SNAP) = (58, 118, 190, 194, 198)
+NMIARMSIZE = 446
 #From an NMI entry the interrupted task's own stack cannot be borrowed, so every call runs on this one.
 #1.3's dos veneer frames each call at sp-1500: Lock and UnLock were MEASURED writing 1552 bytes below the top under 34.5.
 CALLSTACKSIZE = 4096

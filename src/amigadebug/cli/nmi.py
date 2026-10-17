@@ -1,4 +1,4 @@
-from ..debugentry import AROS_BOUNCE, AROS_COUNT, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, NMIVECTOR, NMI_COUNT, NMI_ENTRYOP, NMI_ORIG, NMI_STACK, NMI_STACKSIZE, installnmi, nmistate, removenmi, vectorbase
+from ..debugentry import AROS_BOUNCE, AROS_COUNT, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, LEVEL3VECTOR, NMIVECTOR, NMI_ARM, NMI_COUNT, NMI_ENTRYOP, NMI_HELD, NMI_ORIG, NMI_REALENTRY, NMI_RESTORE, NMI_STACK, NMI_STACKSIZE, installnmi, nmistate, removenmi, vectorbase
 from ._common import left, opensession
 DESCRIPTIONS = {"unset": "unset", "ours": "our own stub", "sadnmi": "SAD's own NMI entry in ROM",
                 "sadcrash": "SAD's crash entry in ROM", "default": "this kickstart's default handler",
@@ -33,7 +33,13 @@ def runstatus(args):
             (stack, size) = (amiga.peek32(target + AROS_STACK), amiga.peek32(target + AROS_STACKSIZE))
             print(f"  call stack:        {stack:#x} size {size:#x}" if stack and size else "  call stack:        none, so the host will refuse to call")
         elif state == "ours":
-            print(f"  entry target:      {amiga.peek32(target + NMI_ENTRYOP):#x}")
+            entry = amiga.peek32(target + NMI_ENTRYOP)
+            arm = entry == target + NMI_ARM
+            print(f"  entry target:      {amiga.peek32(target + NMI_REALENTRY) if arm else entry:#x}")
+            if arm and amiga.peek32(LEVEL3VECTOR) == target + NMI_RESTORE:
+                print(f"  VBR restorer:      armed, VBR {amiga.peek32(target + NMI_HELD):#x} goes back at the next level-3 interrupt")
+            elif arm:
+                print("  VBR restorer:      ready, for a stay entered with VBR moved")
             print(f"  saved original:    {amiga.peek32(target + NMI_ORIG):#x}")
             #The only way to tell that the debounce fired from a press that happened to be clean.
             print(f"  bounces swallowed: {amiga.peek32(target + NMI_COUNT)}")

@@ -33,6 +33,11 @@ start:
     move.l NMI_OFF_STACK(a1),d2
     move.l NMI_OFF_STACKSIZE(a1),d3
     move.l #NMI_STUBSIZE,d4
+;A jmp into its own tail means the VBR restorer follows the stub.
+    lea.l NMI_OFF_ARM(a1),a0
+    cmpa.l NMI_OFF_ENTRY(a1),a0
+    bne.b .release
+    move.l #NMI_ARMSIZE,d4
     bra.b .release
 .arosstub
     move.l AROS_OFF_ORIGNMI(a1),d1

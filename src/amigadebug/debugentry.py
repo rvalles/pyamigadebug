@@ -1,6 +1,6 @@
 from .node import Node
 from .resources import asmdata
-from .stublayout import AROSMAGIC, AROSSTUBSIZE, AROS_BOUNCE, AROS_COUNT, AROS_MAGIC, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, KICKMASK, NMIMAGIC, NMISTUBSIZE, NMITEMPLATE, NMI_COUNT, NMI_COUNTOP, NMI_ENTRYOP, NMI_MAGIC, NMI_ORIG, NMI_STACK, NMI_STACKSIZE, RBFDATASIZE, RBFMAGIC, RBF_BLOCK, RBF_IVECT, RBF_MAGIC, RBF_SIZE, RBF_VBR, TRAPMAGIC, TRAPSTUBSIZE, TRAP_MAGIC, TRAP_ORIG
+from .stublayout import AROSMAGIC, AROSSTUBSIZE, AROS_BOUNCE, AROS_COUNT, AROS_MAGIC, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, KICKMASK, NMIARMSIZE, NMIMAGIC, NMISTUBSIZE, NMITEMPLATE, NMI_ARM, NMI_COUNT, NMI_COUNTOP, NMI_ENTRYOP, NMI_HELD, NMI_MAGIC, NMI_ORIG, NMI_REALENTRY, NMI_RESTORE, NMI_SNAP, NMI_STACK, NMI_STACKSIZE, RBFDATASIZE, RBFMAGIC, RBF_BLOCK, RBF_IVECT, RBF_MAGIC, RBF_SIZE, RBF_VBR, TRAPMAGIC, TRAPSTUBSIZE, TRAP_MAGIC, TRAP_ORIG
 import struct
 #Two debugger families exist and the kickstart version cannot tell them apart -- Hyperion 3.2.x is v45/47 with ROM-Wack, 3.0/3.1 are v39/40 with SAD -- so each is found by its entry instruction.
 #Always match the whole six-byte instruction, never the bare $F1E2D3C4 constant: it also occurs in v39+ ROMs inside an unrelated exec routine, and again as the cmpi.l operand two instructions later.
@@ -11,6 +11,7 @@ RTE = bytes.fromhex("4e73")
 #The distance back from exec's own rt_EndSkip, which tracks the end of the module far more stably than its start; setnmi.S walks the same $1000 words.
 SCANBYTES = 0x2000
 NMIVECTOR = 0x7C
+LEVEL3VECTOR = 0x6C
 def heldvbr(amiga):
     #setrbf holds the VBR it found across its Debug() and puts it back after, so that table, not the one a ROM-Wack entry leaves live, is the machine's.
     data = amiga.peek32(amiga.peek32(4) + RBF_IVECT)
@@ -155,13 +156,19 @@ def installnmi(session):
         #SAD's ROM already holds a complete NMI entry, so nothing is allocated.
         putvector(amiga, base, NMIVECTOR, entry)
         return ("sadnmi", entry, True, base)
-    stub = execlib.AllocMem(NMISTUBSIZE, execlib.MEMF_PUBLIC)
+    #1.3's and 2.04's ROM-Wack zero VBR at entry and leave by one rte, so a table moved before the NMI comes back only through the restorer; 3.2's is unmeasured.
+    arm = execlib.cputype() != "68000" and execlib.version < 39
+    stub = execlib.AllocMem(NMIARMSIZE if arm else NMISTUBSIZE, execlib.MEMF_PUBLIC)
     image = bytearray(NMITEMPLATE)
     struct.pack_into(">I", image, NMI_COUNTOP, stub + NMI_COUNT)
     struct.pack_into(">I", image, NMI_ENTRYOP, entry)
     struct.pack_into(">I", image, NMI_ORIG, old)
+    if arm:
+        image += asmdata("nmiarm.o")
+        struct.pack_into(">I", image, NMI_ENTRYOP, stub + NMI_ARM)
+        struct.pack_into(">I", image, NMI_REALENTRY, entry)
     amiga.writemem(stub, bytes(image))
-    if amiga.readmem(stub, NMISTUBSIZE) != bytes(image):
+    if amiga.readmem(stub, len(image)) != bytes(image):
         raise SystemExit(f"the stub at {stub:#x} did not land intact; not installing it")
     try:
         callstack = execlib.AllocMem(CALLSTACKSIZE, execlib.MEMF_PUBLIC)
@@ -191,9 +198,13 @@ def removenmi(session):
     orig = amiga.peek32(target + NMI_ORIG)
     stack = amiga.peek32(target + NMI_STACK)
     size = amiga.peek32(target + NMI_STACKSIZE)
+    arm = amiga.peek32(target + NMI_ENTRYOP) == target + NMI_ARM
     #Restored before anything is freed, so the vector never points at memory that is back on the free list.
     putvector(amiga, base, NMIVECTOR, orig)
-    execlib.FreeMem(target, NMISTUBSIZE)
+    if arm and amiga.peek32(LEVEL3VECTOR) == target + NMI_RESTORE:
+        #Armed by the stay this session runs in: its level-3 original goes back, and VBR stays 0 after the resume.
+        amiga.poke32(LEVEL3VECTOR, amiga.peek32(target + NMI_SNAP + (27 - 2) * 4))
+    execlib.FreeMem(target, NMIARMSIZE if arm else NMISTUBSIZE)
     #unsetnmi.S can free the call stack because it runs on its own process stack. We cannot when the debugger has adopted it: every call, this FreeMem included, runs on it, and the session's own call task TCB is carved from it.
     if stack and size and amiga.callstack is None:
         execlib.FreeMem(stack, size)

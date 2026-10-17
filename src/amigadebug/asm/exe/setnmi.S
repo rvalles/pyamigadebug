@@ -3,6 +3,7 @@
 ;Two families exist and the version number cannot tell them apart -- Hyperion 3.2.x is v45/47 and has ROM-Wack, 3.0/3.1 are v39/40 and have SAD -- so each is found by its entry instruction.
 ;ROM-Wack: the shared exception entry begins move.l #$F1E2D3C4,-(sp) and expects the vector number pushed already, so a stub is allocated to push $1F and jump there, recognised afterwards by NMI_MAGIC just past its code.
 ;The stub also debounces: ROM-Wack cannot survive being re-entered while it prints, and a mechanical button bounces. See the stub for the test.
+;Where ROM-Wack's entry zeroes VBR, on a 68010+ under exec 38 and below, nmiarm.o follows the stub and the jmp goes through it, so a VBR moved before the NMI comes back after the stay; 3.2's entry is unmeasured.
 ;AROS: neither Commodore entry exists, so the arossad stub is installed instead, verbatim from arossad.o. Nothing in it is patched: only ORIGNMI and the call stack are filled in, exactly as the host's installarosnmi does.
 ;AROS is identified positively, through exec's id string rather than the scan coming up empty. See arosdetect.i.
 ;SAD: the ROM already holds a complete NMI entry beginning move.l #$534144BF,-(sp), the two bytes before it being the do-nothing RTE that is the default, so the vector points straight at that and nothing is allocated.
@@ -10,6 +11,7 @@
 _LVOFindResident equ -96
 _LVOAllocMem equ -198
 rt_EndSkip equ 6
+LIB_VERSION equ 20
 MEMF_PUBLIC equ 1
 ;A call stack for the host to run library calls on from an NMI entry, where the interrupted task's
 ;own stack cannot be borrowed: the 66 bytes below its USP are its just-saved context. Measured
@@ -66,23 +68,37 @@ start:
     rts
 .foundwack
     movea.l a0,a3
-    move.l #NMI_STUBSIZE,d0
+    move.l #NMI_STUBSIZE,d5
+    moveq.l #NMI_STUBSIZE-1,d6
+    btst.b #0,AttnFlags+1(a6)
+    beq.b .sized
+    cmpi.w #39,LIB_VERSION(a6)
+    bhs.b .sized
+    move.l #NMI_ARMSIZE,d5
+    move.l #NMI_OFF_SNAP-1,d6
+.sized
+    move.l d5,d0
     move.l #MEMF_PUBLIC,d1
     jsr _LVOAllocMem(a6)
     tst.l d0
     beq.b .fail
     movea.l d0,a1
     lea.l stub(pc),a0
-    move.l #NMI_STUBSIZE-1,d2
 .copy
     move.b (a0)+,(a1)+
-    dbra d2,.copy
+    dbra d6,.copy
     movea.l d0,a1
     move.l d0,d4
     move.l d0,d2
     add.l #NMI_OFF_COUNT,d2
     move.l d2,NMI_OFF_COUNTOP(a1)
     move.l a3,NMI_OFF_ENTRY(a1)
+    cmp.l #NMI_STUBSIZE,d5
+    beq.b .direct
+    move.l a3,NMI_OFF_REALENTRY(a1)
+    lea.l NMI_OFF_ARM(a1),a0
+    move.l a0,NMI_OFF_ENTRY(a1)
+.direct
     move.l d3,NMI_OFF_ORIG(a1)
     move.l #CALLSTACKSIZE,d0
     move.l #MEMF_PUBLIC,d1
@@ -164,6 +180,9 @@ stubstack:
 stubstacksize:
     dc.l 0
 stubend:
+;Straight after the stub, so one copy takes both.
+armimage:
+    incbin "nmiarm.o"
 arosimage:
     incbin "arossad.o" ;the one built image, so this cannot drift from what the host installs
     even

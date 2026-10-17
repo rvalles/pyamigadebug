@@ -12,6 +12,13 @@ NMI_OFF_ORIG equ 42
 NMI_OFF_COUNT equ 46
 NMI_OFF_STACK equ 50
 NMI_OFF_STACKSIZE equ 54
+;snippet/nmiarm.S appended where ROM-Wack zeroes VBR (a 68010+ under exec 38 and below); the jmp then targets NMI_OFF_ARM, which goes on to NMI_OFF_REALENTRY.
+NMI_OFF_ARM equ 58
+NMI_OFF_RESTORE equ 118 ;what the level-3 vector at 0 holds while armed
+NMI_OFF_REALENTRY equ 190
+NMI_OFF_HELD equ 194
+NMI_OFF_SNAP equ 198 ;vectors 2 to 63 at 0, past the copied image
+NMI_ARMSIZE equ 446
 CALLSTACKSIZE equ 4096 ;1.3's dos veneer frames each call at sp-1500, MEASURED 1552 bytes deep
 TRAP_MAGIC equ $54524150 ;TRAP
 TRAP_STUBSIZE equ 20

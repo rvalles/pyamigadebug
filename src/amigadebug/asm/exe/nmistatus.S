@@ -11,8 +11,9 @@ start:
     movea.l $4,a6
     bsr getvbr
     movea.l d0,a4
+    move.l #KICKMASK,d4
     move.l LN_NAME(a6),d5 ;exec's own name string is inside the running kickstart, wherever that was mapped
-    andi.l #KICKMASK,d5
+    and.l d4,d5
     lea.l dosname(pc),a1
     moveq.l #0,d0
     jsr _LVOOpenLibrary(a6)
@@ -93,6 +94,11 @@ start:
     move.l #targetmsglen,d3
     bsr writestr
     move.l NMI_OFF_ENTRY(a3),d0
+    lea.l NMI_OFF_ARM(a3),a0
+    cmpa.l d0,a0
+    bne.b .direct
+    move.l NMI_OFF_REALENTRY(a3),d0
+.direct
     bsr printhex
     lea.l origmsg(pc),a2
     move.l #origmsglen,d3
@@ -117,7 +123,7 @@ start:
     bra .done
 .notstub
     move.l d6,d0
-    andi.l #KICKMASK,d0
+    and.l d4,d0
     cmp.l d5,d0
     bne .notset
     lea.l rommsg(pc),a2
@@ -173,7 +179,6 @@ printhex:
 .belowa
     move.b d1,(a1)+
     dbra d2,.loop
-    move.b #10,(a1)
     lea.l hexbuf(pc),a2
     move.l #9,d3
     bra writestr
@@ -228,6 +233,7 @@ stacksizemsg:
 stacksizemsglen equ *-stacksizemsg
     even
 hexbuf:
-    ds.b 9
+    ds.b 8
+    dc.b 10
     even
     include "getvbr.i"

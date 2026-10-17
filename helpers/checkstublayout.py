@@ -7,6 +7,7 @@ import argparse, re, struct, sys
 PAIRS = {"NMI_MAGIC": "NMIMAGIC", "NMI_STUBSIZE": "NMISTUBSIZE", "NMI_OFF_COUNTOP": "NMI_COUNTOP",
          "NMI_OFF_ENTRY": "NMI_ENTRYOP", "NMI_OFF_MAGIC": "NMI_MAGIC", "NMI_OFF_ORIG": "NMI_ORIG",
          "NMI_OFF_COUNT": "NMI_COUNT", "NMI_OFF_STACK": "NMI_STACK", "NMI_OFF_STACKSIZE": "NMI_STACKSIZE",
+         "NMI_OFF_ARM": "NMI_ARM", "NMI_OFF_RESTORE": "NMI_RESTORE", "NMI_OFF_REALENTRY": "NMI_REALENTRY", "NMI_OFF_HELD": "NMI_HELD", "NMI_OFF_SNAP": "NMI_SNAP", "NMI_ARMSIZE": "NMIARMSIZE",
          "CALLSTACKSIZE": "CALLSTACKSIZE", "TRAP_MAGIC": "TRAPMAGIC", "TRAP_STUBSIZE": "TRAPSTUBSIZE",
          "TRAP_OFF_CAUSE": None, "TRAP_OFF_ENTRY": None, "TRAP_OFF_MAGIC": "TRAP_MAGIC",
          "TRAP_OFF_ORIG": "TRAP_ORIG", "KICKMASK": "KICKMASK",
@@ -38,6 +39,7 @@ parser.add_argument("--include", required=True, help="asm/include/stublayout.i")
 parser.add_argument("--module", required=True, help="the stublayout.py mirroring it")
 parser.add_argument("--artifact", required=True, help="an assembled binary carrying the NMI template, e.g. bootblock_optdebug.dd")
 parser.add_argument("--arossad", required=True, help="the assembled arossad.o, whose offsets are checked directly")
+parser.add_argument("--nmiarm", required=True, help="the assembled nmiarm.o, likewise")
 args = parser.parse_args()
 asm = readinclude(args.include)
 host = readmodule(args.module)
@@ -78,7 +80,22 @@ if aros[host["AROS_RETURN"] - 4:host["AROS_RETURN"]] != bytes.fromhex("4EAEFF8E"
 for (name, off) in (("NMI", host["AROS_NMI"]), ("TRAP", host["AROS_TRAP"]), ("TRACE", host["AROS_TRACE"])):
     if aros[off:off + 2] != bytes.fromhex("4EFA"):
         failures.append(f"{args.arossad} offset {off} is not a jmp d16(pc), so the {name} entry has moved")
+#The restorer is copied right after the stub, its two fields patched or written at run time and its snapshot allocated past it, so the artifact answers for where each lands.
+arm = open(args.nmiarm, "rb").read()
+if len(arm) != host["NMI_SNAP"] - host["NMI_ARM"]:
+    failures.append(f"{args.nmiarm} is {len(arm)} bytes but NMI_SNAP - NMI_ARM is {host['NMI_SNAP'] - host['NMI_ARM']}")
+if host["NMIARMSIZE"] != host["NMI_SNAP"] + 62 * 4:
+    failures.append(f"NMIARMSIZE is {host['NMIARMSIZE']}, not NMI_SNAP plus the 62 vectors the snapshot holds")
+#Each entry opens by making room for its jump and saving registers, so a moved entry shows as a wrong opcode.
+for (name, regs) in (("NMI_ARM", "48E7C0C0"), ("NMI_RESTORE", "48E7C0E0")):
+    at = host[name] - host["NMI_ARM"]
+    if arm[at:at + 6] != bytes.fromhex("598F" + regs):
+        failures.append(f"{args.nmiarm} offset {at} is not the subq/movem that {name} starts with")
+for name in ("NMI_REALENTRY", "NMI_HELD"):
+    at = host[name] - host["NMI_ARM"]
+    if arm[at:at + 4] != bytes(4):
+        failures.append(f"{args.nmiarm} offset {at} is not the zeroed {name} field")
 if failures:
     print("checkstublayout: " + "\ncheckstublayout: ".join(failures), file=sys.stderr)
     raise SystemExit(1)
-print(f"checkstublayout: {len(PAIRS)} layout values agree, the template matches the stub in {args.artifact}, and {args.arossad} matches its offsets")
+print(f"checkstublayout: {len(PAIRS)} layout values agree, the template matches the stub in {args.artifact}, and {args.arossad} and {args.nmiarm} match their offsets")

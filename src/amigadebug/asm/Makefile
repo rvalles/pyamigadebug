@@ -1,7 +1,7 @@
 as = vasmm68k_mot
 out = out
 #Sources are grouped by what the thing IS; every build product lands in one directory, which is what the package ships and what clean removes.
-#$(out) is on the include path because setnmi incbins the built arossad.o, which used to sit beside it.
+#$(out) is on the include path because setnmi incbins the built arossad.o and nmiarm.o, the first of which used to sit beside it.
 asflags = -Fbin -phxass -Iinclude -I$(out) #-quiet
 #-nosym because vasm puts a symbol table in every hunk executable by default, and nothing on either side of the wire reads it.
 hunkflags = -Fhunkexe -kick1hunks -phxass -nosym -Iinclude -I$(out)
@@ -11,14 +11,14 @@ checkstublayout = ../../../helpers/checkstublayout.py
 vpath %.S snippet boot exe
 vpath %.i include
 $(shell mkdir -p $(out))
-blobs = arossad debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc32 crc32c crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w adler32 memrecv memsend memsend_bne callproxy floppyxfer floppystep flashid flashprog flasherase vbr
+blobs = arossad nmiarm debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc32 crc32c crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w adler32 memrecv memsend memsend_bne callproxy floppyxfer floppystep flashid flashprog flasherase vbr
 commands = debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus wbdepth wbmono checkcpu setvbr unsetvbr checkvbr vbrstatus
 bootblocks = dos debug optdebug debugstrap strapexit warmdos noboot
 #The .desc sidecars and nativeobjs.list are read through the same resources shim as the artifacts, so they are copied in rather than looked up at their source.
 descs = $(patsubst boot/%,$(out)/%,$(wildcard boot/*.desc))
 artifacts = $(addsuffix .o,$(addprefix $(out)/,$(blobs))) $(addprefix $(out)/,$(commands)) $(addsuffix .dd,$(addprefix $(out)/bootblock_,$(bootblocks))) $(descs) $(out)/nativeobjs.list
 #All the -Fbin; they get copied/run at arbitrary addr w/o relocation. The hunk tools are relocated by the loader.
-picsources = $(addprefix snippet/,arossad.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc32_nolut.S crc32.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S adler32.S memrecv.S memsend.S memsend_bne.S callproxy.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S vbr.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
+picsources = $(addprefix snippet/,arossad.S nmiarm.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc32_nolut.S crc32.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S adler32.S memrecv.S memsend.S memsend_bne.S callproxy.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S vbr.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
 .PHONY: all piccheck layoutcheck clean
 #all leads because the first target is what a bare make builds: with piccheck first, make ran the checks and built nothing.
 all: piccheck $(artifacts)
@@ -27,9 +27,9 @@ piccheck:
 	@echo "* checking every -Fbin source is position independent..."
 	@python3 $(checkpic) --as $(as) --flags "$(asflags)" $(picsources)
 	@python3 $(checkpic) --as $(as) --flags "$(asflags) -Dcrc32c" snippet/crc32.S snippet/crc32_1lut.S snippet/crc32_nolut.S
-layoutcheck: include/stublayout.i $(out)/bootblock_optdebug.dd $(out)/arossad.o
+layoutcheck: include/stublayout.i $(out)/bootblock_optdebug.dd $(out)/arossad.o $(out)/nmiarm.o
 	@echo "* checking the stub layouts agree with the host's and with the assembled stubs..."
-	@python3 $(checkstublayout) --include include/stublayout.i --module ../stublayout.py --artifact $(out)/bootblock_optdebug.dd --arossad $(out)/arossad.o
+	@python3 $(checkstublayout) --include include/stublayout.i --module ../stublayout.py --artifact $(out)/bootblock_optdebug.dd --arossad $(out)/arossad.o --nmiarm $(out)/nmiarm.o
 $(out)/%.desc: boot/%.desc
 	@echo "* copying $* bootblock description..."
 	@cp $< $@
@@ -38,6 +38,9 @@ $(out)/nativeobjs.list: nativeobjs.list
 	@cp $< $@
 $(out)/arossad.o: arossad.S stublayout.i
 	@echo "* assembling arossad (entry stub for AROS's own debugger, which builds the frame AROS will not give us)..."
+	$(as) $(asflags) $< -o $@
+$(out)/nmiarm.o: nmiarm.S
+	@echo "* assembling nmiarm (the VBR restorer the ROM-Wack NMI stub carries where the debugger's entry zeroes VBR)..."
 	$(as) $(asflags) $< -o $@
 $(out)/debug.o: debug.S
 	@echo "* assembling debug (snippet to re-enter the debugger after a call)..."
@@ -66,7 +69,7 @@ $(out)/softreset: softreset.S
 $(out)/hardreset: hardreset.S
 	@echo "* assembling hardreset (cli/wb tool to force a cold reboot via corrupting execbase)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/setnmi: setnmi.S stublayout.i arosdetect.i getvbr.i vecput.i $(out)/arossad.o
+$(out)/setnmi: setnmi.S stublayout.i arosdetect.i getvbr.i vecput.i $(out)/arossad.o $(out)/nmiarm.o
 	@echo "* assembling setnmi (cli/wb tool to point the level-7 vector at this ROMs debugger NMI entry, RomWack stub or SADs own)..."
 	$(as) $(hunkflags) $< -o $@
 $(out)/settrap: settrap.S stublayout.i arosdetect.i getvbr.i vecput.i
