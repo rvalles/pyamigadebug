@@ -12,7 +12,7 @@ from .serialrate import rateforserper, serperforrate, usablerate
 DEBUGGERS = {"romwack": RomWack, "sad": SAD, "arossad": AROSSAD}
 class Session(object):
     #Everything a script needs before it can do anything: the serial port, a synced debugger, exec.library, and the snippet transport.
-    def __init__(self, port="/dev/ttyUSB0", debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False):
+    def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False):
         if proxy and not snippets:
             raise ValueError("The call proxy is uploaded and spoken to through the snippet transport, so it needs snippets.")
         #The rate arithmetic these feed runs inside _startsnippets, by which point exec is Disabled and a raise leaves no object to close.

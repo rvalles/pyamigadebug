@@ -4,7 +4,8 @@ from ..session import DEBUGGERS
 from . import a500flash, assign, berry, breakcmd, clock, crashstrap, files, hxcda, floppy, gdb, info, inputcmd, memory, mount, nmi, power, regs, resident, rom, run, traps
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="amigadebug", description="Drive an Amiga through its kickstart ROM debugger over a serial port. The Amiga must already be halted in the debugger, which is what crashstrap is for when nothing else can put it there.")
-    parser.add_argument("-s", "--serial", default=os.environ.get("AMIGADEBUG_SERIAL", "/dev/ttyUSB0"), help="Serial device. Defaults to $AMIGADEBUG_SERIAL, then /dev/ttyUSB0.")
+    #No fallback device: with two adapters plugged in, /dev/ttyUSB0 can be another machine's console.
+    parser.add_argument("-s", "--serial", default=os.environ.get("AMIGADEBUG_SERIAL"), help="Serial device, or an rfc2217:// or socket:// URL. Defaults to $AMIGADEBUG_SERIAL; every group but berry needs one of the two.")
     parser.add_argument("--debugger", choices=sorted(DEBUGGERS), default="romwack", help="Which debugger is listening. romwack and sad are the Commodore ROMs; arossad is AROS's own, which is unrelated and runs at 115200. Defaults to romwack.")
     parser.add_argument("--sync-timeout", type=float, default=None, help="Seconds to wait for the debugger to answer. Defaults to whatever the chosen debugger asks for.")
     parser.add_argument("--serper", type=int, default=int(os.environ.get("AMIGADEBUG_SERPER", 29)), metavar="N", help="SERPER for bulk snippet transfers. The host is set to the bitrate it actually produces, clock/(N+1) for the machine's own PAL or NTSC clock, so the two ends match exactly. Defaults to $AMIGADEBUG_SERPER, then 29. The debugger link itself stays at its own rate.")
@@ -16,4 +17,6 @@ def main(argv=None):
     for module in (info, memory, regs, resident, assign, mount, breakcmd, inputcmd, power, crashstrap, nmi, traps, floppy, hxcda, files, rom, run, clock, gdb, a500flash, berry):
         module.register(subparsers)
     args = parser.parse_args(argv)
+    if args.serial is None and args.command != "berry":
+        parser.error("no serial port: give -s, or set AMIGADEBUG_SERIAL")
     return args.run(args)
