@@ -1,5 +1,5 @@
 import argparse
-from ..debugentry import TRAPMAGIC, TRAP_MAGIC, checkvectors, classify, defaulttable, hooktraps, kickregion, onladder, readvectors, trapgroup, unhooktraps, vectorbase, vectorname
+from ..debugentry import OFFLADDER, TRAPMAGIC, TRAP_MAGIC, checkvectors, classify, defaulttable, hooktraps, kickregion, onladder, readvectors, trapgroup, unhooktraps, vectorbase, vectorname
 from ._common import left, opensession
 def vectorlist(text):
     #So a typo is refused before a session is opened.
@@ -29,8 +29,8 @@ def _note(amiga, table, defaults, region, vector):
     state = classify(amiga, table[vector], TRAPMAGIC, TRAP_MAGIC, region)
     if state != "default":
         return state
-    #2 and 3 sit off the ladder by design, sharing exec's bus and address error handler; anything else off it and still in the kickstart is in use.
-    return "exec default" if vector in (2, 3) else "in use"
+    #OFFLADDER's sit off the ladder by design; anything else off it and still in the kickstart is in use.
+    return "exec default" if vector in OFFLADDER else "in use"
 def runstatus(args):
     #Snippets only to keep a woken session in the proxy, whose handover enters a debugger that zeroes VBR on 1.3 and 2.04; otherwise one 256 byte read and a handful of peeks.
     session = opensession(args, snippets=args.wake and args.proxy)

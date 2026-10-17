@@ -225,16 +225,18 @@ def defaulttable(amiga, execlib, table):
     return restored
 #Each range is anchored on a vector this tool never hooks, so hooking one member cannot move the anchor and make the rest read as foreign. 16 is reserved on every 68000 family part, 32 is TRAP #0.
 LADDERS = ((4, 24, 16), (32, 47, 32), (48, 63, 48))
+#Off the ladder by design, so structure cannot vouch for them and hookable() reads what they point at: 2 and 3 share a handler on every ROM, and 1.3 gives 24 its own, which alerts AN_BogusExcpt.
+OFFLADDER = (2, 3, 24)
 def onladder(table, vector):
     #exec builds a two-byte stub per vector it does not use, so a vector still on that ladder is untouched and safe to take over.
     for (first, last, anchor) in LADDERS:
         #2.04 leaves Line A pointing one byte into its own slot, so tolerate the odd address rather than reading it as foreign.
         if first <= vector <= last:
             return abs(table[vector] - (table[anchor] + 2 * (vector - anchor))) <= 1
-    #2 and 3 share a handler off the ladder, so structure cannot vouch for them and hookable() reads what they point at instead. 25 to 31 are the live interrupt autovectors and are never ours to take.
+    #25 to 31 are the live interrupt autovectors and are never ours to take.
     return False
 def hookable(amiga, table, region, vector):
-    if vector in (2, 3):
+    if vector in OFFLADDER:
         return classify(amiga, table[vector], TRAPMAGIC, TRAP_MAGIC, region) in ("default", "ours")
     return onladder(table, vector)
 def trapstub(vector, entry, original):
