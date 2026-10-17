@@ -1,8 +1,9 @@
     include "stublayout.i"
 ;Puts back whatever settrap replaced and frees its stubs, the Amiga-side counterpart of `amigadebug traps unhook`.
-;Returns 0 when it has done what it can, and -1 when a vector holds SAD's own crash entry: settrap points the vectors straight at ROM there, recording nothing to put back, so only a reboot restores those. Our own stubs are still removed.
+;Returns 0 when it has done what it can, and WARN when a vector holds SAD's own crash entry: settrap points the vectors straight at ROM there, recording nothing to put back, so only a reboot restores those. Our own stubs are still removed.
 ;Doing nothing is not an error. A machine with nothing hooked answers 0, and checktrap is the tool for asking what is installed.
 _LVOFreeMem equ -210
+RETURN_WARN equ 5
 SADCRASHOP equ $2f3c5341
 SADCRASHID equ $4421
 start:
@@ -26,7 +27,7 @@ start:
     bne.b .next
     cmp.w #SADCRASHID,4(a1)
     bne.b .next
-    moveq.l #-1,d7 ;SAD's entry: nothing of ours to free, and nothing recorded to restore
+    moveq.l #RETURN_WARN,d7 ;SAD's entry: nothing of ours to free, and nothing recorded to restore
     bra.b .next
 .ours
 ;Restored before the free, so the vector never points at memory that is back on the free list.

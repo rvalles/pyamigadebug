@@ -1,5 +1,7 @@
 ;Moves the 68010+ vector table into fast RAM and points VBR at it, the table at 0 left as it was.
-;Returns 0 when VBR is on setvbr's table afterwards, -1 on a 68000, with no fast RAM off the chip bus, or when VBR is already on a table that is not setvbr's.
+;Returns 0 when VBR is on setvbr's table afterwards, WARN on a 68000, with no fast RAM off the chip bus, or when VBR is already on a table that is not setvbr's.
+;WARN rather than an error: each refusal leaves the machine as it was, and a boot script running it on a 68000 must go on.
+RETURN_WARN equ 5
 ;A table left behind by a ROM-Wack entry, which zeroes VBR on 1.3 and 2.04, is found and used again.
 start:
     movea.l $4.w,a6
@@ -29,6 +31,6 @@ start:
     moveq.l #0,d0
     rts
 .fail
-    moveq.l #-1,d0
+    moveq.l #RETURN_WARN,d0
     rts
     include "vbr.i"

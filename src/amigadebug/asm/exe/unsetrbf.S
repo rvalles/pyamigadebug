@@ -1,6 +1,7 @@
     include "stublayout.i"
 ;Undoes setrbf: puts back the interrupt handler it displaced, removes the Process it spawned, gives the serial port back to misc.resource and frees the block that held all of it.
-;Returns 0 when it removed an installation, -1 when there was none. Doing nothing is not an error; checkrbf is the tool for asking.
+;Returns 0 when it removed an installation, WARN when there was none: doing nothing is not an error, so it stops no script, but If WARN sees it.
+RETURN_WARN equ 5
 ;RBF IS DISABLED FIRST because the vector we restore may be a null one, where nothing owned the port before us, and a byte arriving between restore and disable would jump through it.
 ;Then the vector, then the task, then the resource, then the memory -- each step removing a way back into code that the next step invalidates.
 _LVOSetIntVector equ -162
@@ -45,7 +46,7 @@ start:
     moveq.l #0,d0
     rts
 .notset
-    moveq.l #-1,d0
+    moveq.l #RETURN_WARN,d0
     rts
 miscname:
     dc.b "misc.resource",0

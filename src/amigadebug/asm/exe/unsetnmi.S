@@ -3,7 +3,8 @@
 ;ROM-Wack kickstarts: the vector points at a setnmi-built stub, identified by the NMI_MAGIC just past its code, and the original vector was saved inside it, so put that back and free the stub.
 ;SAD kickstarts: the vector points straight at SAD's own NMI entry in ROM and nothing was allocated, the default being the do-nothing RTE two bytes earlier, so check that is really what sits there and point the vector back at it.
 ;AROS: the vector points at the arossad stub, identified by AROS_MAGIC, and its own saved original goes back the same way. Only the NMI vector is ours to give back here: the stub's trap and trace originals are hooked transiently around a call and the host unhooks those itself.
-;Anything else is left untouched.
+;Anything else is left untouched, and answers WARN, as unsetrbf with nothing to remove.
+RETURN_WARN equ 5
 _LVOFreeMem equ -210
 ;Stub layout, built by setnmi.S and bootblock_optdebug.S -- keep in step with theirs.
 start:
@@ -61,7 +62,7 @@ start:
     moveq.l #0,d0
     rts
 .notset
-    moveq.l #-1,d0
+    moveq.l #RETURN_WARN,d0
     rts
     include "getvbr.i"
     include "vecput.i"

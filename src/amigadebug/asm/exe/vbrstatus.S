@@ -2,6 +2,7 @@
 ;Those differences are where software that writes absolute vector addresses has landed; it also names a setvbr table left unused, the trace of a ROM-Wack entry on 1.3 and 2.04.
 _LVOOpenLibrary equ -552
 _LVOCloseLibrary equ -414
+RETURN_FAIL equ 20
 _LVOTypeOfMem equ -534
 _LVOOutput equ -60
 _LVOWrite equ -48
@@ -110,7 +111,7 @@ start:
     moveq.l #0,d0
     rts
 .fail
-    moveq.l #-1,d0
+    moveq.l #RETURN_FAIL,d0
     rts
 ;a0 = a string ended by NUL, written to the output. Every register but a0 is kept.
 puts:

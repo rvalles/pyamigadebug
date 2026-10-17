@@ -10,7 +10,7 @@
 ;The copied payload is position independent -- pc-relative throughout, with only absolute custom-chip registers -- so it runs correctly from wherever AllocMem puts it.
 ;THE PROCESS INITIALISES ITSELF: it finds its task, allocates its signal, fills in the Interrupt struct and only then installs the vector, so no byte can arrive before there is a signal to raise.
 ;WHY IT RE-ARMS RBF AFTER EVERY Debug(): ROM-Wack disables RBF on entry and its restore cannot undo that, INTENAR reading bit 15 as 0 so the saved word is a second CLEAR. Without this the first entry would be the last.
-;Failure is reported as a shell return code, which is what an installer should do: 1 no misc.resource, 2 the port is already owned, 3 no memory, 4 no dos.library, 5 CreateProc refused.
+;A failure answers ERROR, which stops a script at the default FailAt, with the reason in Result2 for Why: object not found (no misc.resource), object in use (the port already owned), no free store (no memory, or CreateProc refused), invalid resident library (no dos.library).
 _LVODebug equ -114
 _LVOSetIntVector equ -162
 _LVOAllocMem equ -198
@@ -39,6 +39,13 @@ NT_INTERRUPT equ 2
 PROCPRI equ 5 ;above normal, so the entry is prompt rather than queued behind whatever was running
 PROCSTACK equ 4096
 SEGOFF equ 8 ;size longword, then the null next-segment link, then the code
+ThisTask equ 276
+pr_Result2 equ 148
+RETURN_ERROR equ 10
+ERROR_NO_FREE_STORE equ 103
+ERROR_INVALID_RESIDENT_LIBRARY equ 122
+ERROR_OBJECT_IN_USE equ 202
+ERROR_OBJECT_NOT_FOUND equ 205
 start:
     movea.l $4.w,a6
     move.l #BLOCKSIZE,d0
@@ -94,10 +101,10 @@ start:
     moveq.l #0,d0
     rts
 .noproc
-    moveq.l #5,d7
+    move.l #ERROR_NO_FREE_STORE,d7
     bra.b .release
 .nodos
-    moveq.l #4,d7
+    move.l #ERROR_INVALID_RESIDENT_LIBRARY,d7
 .release
     movea.l a5,a6
     moveq.l #MR_SERIALPORT,d0
@@ -105,19 +112,22 @@ start:
     movea.l $4.w,a6
     bra.b .freeblock
 .owned
-    moveq.l #2,d7
+    move.l #ERROR_OBJECT_IN_USE,d7
     bra.b .freeblock
 .nores
-    moveq.l #1,d7
+    move.l #ERROR_OBJECT_NOT_FOUND,d7
 .freeblock
     movea.l a3,a1
     move.l #BLOCKSIZE,d0
     jsr _LVOFreeMem(a6) ;nothing was installed on any of these paths, so giving it all back is safe and leaves the machine exactly as found
-    move.l d7,d0
+.failed
+    movea.l ThisTask(a6),a0
+    move.l d7,pr_Result2(a0)
+    moveq.l #RETURN_ERROR,d0
     rts
 .nomem
-    moveq.l #3,d0
-    rts
+    move.l #ERROR_NO_FREE_STORE,d7
+    bra.b .failed
 miscname:
     dc.b "misc.resource",0
 dosname:

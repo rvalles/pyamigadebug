@@ -13,6 +13,8 @@ _LVOAllocMem equ -198
 rt_EndSkip equ 6
 LIB_VERSION equ 20
 MEMF_PUBLIC equ 1
+;ERROR when nothing could be installed, so a script that relies on the entry stops there.
+RETURN_ERROR equ 10
 ;A call stack for the host to run library calls on from an NMI entry, where the interrupted task's
 ;own stack cannot be borrowed: the 66 bytes below its USP are its just-saved context. Measured
 ;high-water for a session of exec calls is under 100 bytes, so this is ten times over.
@@ -144,7 +146,7 @@ start:
     moveq.l #0,d0
     rts
 .fail
-    moveq.l #-1,d0
+    moveq.l #RETURN_ERROR,d0
     rts
 .alreadyset
     moveq.l #0,d0

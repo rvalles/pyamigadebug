@@ -3,6 +3,7 @@
 ;Recognition is by each stub's own magic, so no AROS detection is needed here: the magic says which stub it is.
 _LVOOpenLibrary equ -552
 _LVOCloseLibrary equ -414
+RETURN_FAIL equ 20
 _LVOOutput equ -60
 _LVOWrite equ -48
 ;Stub layout, built by setnmi.S and bootblock_optdebug.S -- keep in step with theirs.
@@ -155,7 +156,7 @@ start:
     moveq.l #0,d0
     rts
 .fail
-    moveq.l #-1,d0
+    moveq.l #RETURN_FAIL,d0
     rts
 ;a2 buffer, d3 length
 writestr:

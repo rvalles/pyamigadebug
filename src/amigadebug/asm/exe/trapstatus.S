@@ -4,6 +4,7 @@
 ;"default (in kickstart)" is deliberately vaguer than the host's traps subcommand, which distinguishes exec's generic ladder from a vector in use. The region test cannot: Supervisor() and the debugger's own trace vector live in the kickstart too.
 _LVOOpenLibrary equ -552
 _LVOCloseLibrary equ -414
+RETURN_FAIL equ 20
 _LVOOutput equ -60
 _LVOWrite equ -48
 LN_NAME equ 10
@@ -107,7 +108,7 @@ start:
     moveq.l #0,d0
     rts
 .fail
-    moveq.l #-1,d0
+    moveq.l #RETURN_FAIL,d0
     rts
 writestr:
     move.l d7,d1

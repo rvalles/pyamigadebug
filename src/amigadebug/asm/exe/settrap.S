@@ -11,6 +11,8 @@ _LVOFindResident equ -96
 _LVOAllocMem equ -198
 rt_EndSkip equ 6
 MEMF_PUBLIC equ 1
+;ERROR when nothing could be installed, as setnmi.
+RETURN_ERROR equ 10
 AttnFlags equ 296
 FPUBITS equ $00F0 ;68881, 68882, FPU40, and the 68060's built-in one
 LINEF equ 11 ;the FPU's escape rather than a fault where one is fitted, so it is left alone there
@@ -118,7 +120,7 @@ start:
     moveq.l #0,d0
     rts
 .fail
-    moveq.l #-1,d0
+    moveq.l #RETURN_ERROR,d0
     rts
 execname:
     dc.b "exec.library",0
