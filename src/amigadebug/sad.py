@@ -15,6 +15,8 @@ class SAD(AmigaDebugger):
     abortwait = 30.0
     #An idle prompt that crosses a command arrives at once; a drop's banner comes only a receive wait later.
     idlewait = 2.0
+    #A silence this long at attach is a SAD between prompts, asked for one at most this many times before the idle prompt is waited for.
+    (PROMPTQUIET, PROMPTS) = (0.3, 3)
     cmdretries = 3
     #The last acknowledge's round trip, half of which is how long a byte takes to reach SAD.
     rtt = 0.0
@@ -77,7 +79,7 @@ class SAD(AmigaDebugger):
         #self.serial.stopbits = 1
         self.needsync = False
         #Drain to empty before provoking: a re-attach starts with banners already queued, and locking onto a stale one leaves the provoking command's reply unread.
-        self._sync()
+        self._sync(prompt=True)
         self._drain()
         self.sadbug = self.checksadbug()
         if self.sadbug and self.debug:
@@ -119,12 +121,14 @@ class SAD(AmigaDebugger):
         if self._intenheld:
             self.poke16(self.INTENA, self.INTEN)
         return
-    def _sync(self, timeout=None):
+    def _sync(self, timeout=None, prompt=False):
         #Scanning rather than framed, so only for joining mid-flight: attach, a re-entry owed by resume(), and _waitstop(). Everything else uses _banner().
         #Nothing is put back until the banner is whole: a polled caller comes back after a TimeoutError, and pyserial reconfiguring the port between slices would eventually drop a byte of what it is waiting for.
         deadline = None if timeout is None else time.monotonic() + timeout
         #A named timeout keeps TimeoutError, which _waitstop's pollers expect; the backstop raises the link error _insist retries on.
         backstop = time.monotonic() + self.syncdeadline if timeout is None else None
+        #An attach asks for the prompt rather than waiting up to six seconds for an idle one (#339): SAD discards an unknown command and re-prompts at once, and the pair ends in that discard whether SAD sees its $AF as the prefix or, after a lost $77, as the command byte.
+        (quiet, prompts) = (time.monotonic(), self.PROMPTS if prompt else 0)
         self._beginstopscan(0.1)
         while not (len(self._stopscan) == 4 and self._stopscan[0:3] == b'SAD' and self._stopscan[3] in self.BANNERS):
             if self.syncabort:
@@ -137,6 +141,11 @@ class SAD(AmigaDebugger):
                 raise DebuggerLinkError(f"SAD: no entry banner in {self.syncdeadline}s. The machine is not parked in the debugger, or it is part way through a command.")
             if c := self.serial.read(1):
                 self._stopscan = (self._stopscan + c)[-4:]
+                quiet = time.monotonic()
+            elif prompts and time.monotonic() - quiet > self.PROMPTQUIET:
+                self.serial.write(b'\xAF' + struct.pack(">B", dict(self.sadcmdbook)["INVALID"]))
+                self.serial.flush()
+                (quiet, prompts) = (time.monotonic(), prompts - 1)
         self.entry = self.BANNERS[self._stopscan[3]]
         self._endstopscan()
         self.needsync = False
