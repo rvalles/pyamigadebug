@@ -2,6 +2,7 @@
 ;Installs a serial-triggered debugger entry and EXITS, in the manner of setnmi and settrap: the command sets something up and gets out of the way, leaving the shell free.
 ;What it leaves behind: a Paula RBF interrupt handler and a sleeping high-priority Process. On the magic byte the handler signals the Process, which calls Debug() and goes back to sleep, so AmigaOS runs normally either side of a debugger entry -- no NMI, no reset, no rig.
 ;The entry is from a Process, so dos.library works there, which #73 and #76 otherwise refuse.
+;The host can point RBF_OFF_ENTRY at code of its own, the call proxy, called in Debug()'s place with RBF_OFF_ENTRYDATA in a1; it keeps d2-d7/a2-a6, and a non-zero d0 back asks for Debug() after it.
 ;EVERYTHING THAT OUTLIVES THIS COMMAND LIVES IN ONE AllocMem'd BLOCK: handler code, Process code, the Interrupt struct, its data, and BOTH strings. Nothing may point into this command's segment, which dos frees on exit.
 ;The owner name matters as much as the code: AllocMiscResource keeps the POINTER, so a name left in our hunk would dangle.
 ;The block doubles as the Process's seglist. A segment is a longword size at BPTR-4, a next-segment BPTR at BPTR, and code after it, so base+0 is the size, base+4 the null link, and base+8 the code CreateProc starts at.
@@ -152,6 +153,14 @@ payload:
     move.l d6,d0
     jsr _LVOWait(a6)
     move.w #INTF_RBF,INTENA ;AROS's SAD polls the port from this task at IPL 0, and an armed handler would take its bytes
+    move.l RBF_OFF_ENTRY(a2),d0
+    beq.b .debug
+    movea.l d0,a0
+    movea.l RBF_OFF_ENTRYDATA(a2),a1
+    jsr (a0)
+    tst.l d0
+    beq.b .arm
+.debug
     move.w #INTF_RBF,INTREQ ;#74: a byte still pending makes the ROM's RawPutChar treat it as a break-in and re-enter from inside its own banner
     jsr _LVODebug(a6)
     bra.b .arm
@@ -188,6 +197,8 @@ pintdata:
     dc.l 0 ;RBF_OFF_ORIG
     dc.l 0 ;RBF_OFF_BLOCK, filled in by the installer
     dc.l 0 ;RBF_OFF_SIZE
+    dc.l 0 ;RBF_OFF_ENTRY, written by the host
+    dc.l 0 ;RBF_OFF_ENTRYDATA
 payloadend:
 PAYLOADLEN equ payloadend-payload
 DATAOFF equ pintdata-payload
