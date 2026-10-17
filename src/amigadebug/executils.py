@@ -2,6 +2,8 @@ import struct
 from . import hunkfile
 #tc_State by value, for the printer; ExecLibrary carries the TS_* constants code tests against.
 TASKSTATES = ("INVALID", "ADDED", "RUN", "READY", "WAIT", "EXCEPT", "REMOVED")
+#The window every kickstart sizes slow RAM in: 34.5, 37.175 and 40.63 all take a 1792K bank whole, to $DC0000, where a 1.5M one stops at $D80000.
+SLOWRAM = (0x00C00000, 0x00DC0000)
 class ExecUtils(object):
     def __init__(self, **kwargs):
         self.amiga = kwargs["debugger"]
@@ -113,7 +115,7 @@ class ExecUtils(object):
             return "chip"
         if head["lower"] >= 0x1000000:
             return "fast32"
-        return "slow" if 0xC00000 <= head["lower"] < 0xD80000 else "fast"
+        return "slow" if SLOWRAM[0] <= head["lower"] < SLOWRAM[1] else "fast"
     def printmemheaders(self):
         for head in self.memheaders():
             name = "" if head["name"] is None else head["name"].decode("latin-1")
