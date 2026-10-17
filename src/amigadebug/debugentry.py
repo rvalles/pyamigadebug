@@ -263,12 +263,17 @@ def hooktraps(session, vectors, force):
     region = kickregion(amiga, execlib)
     table = readvectors(amiga, base)
     defaults = defaulttable(amiga, execlib, table)
+    ours = [vector for vector in vectors if classify(amiga, table[vector], TRAPMAGIC, TRAP_MAGIC, region) == "ours"]
+    #Every vector is judged before any is taken, so a refusal leaves the machine as it was found.
+    taken = [vector for vector in vectors if vector not in ours and not hookable(amiga, defaults, region, vector)]
+    if taken and not force:
+        held = "; ".join(f"vector {vector} ({vectorname(vector)}) holds {defaults[vector]:#x}" for vector in taken)
+        them = "it" if len(taken) == 1 else "them"
+        raise SystemExit(f"{held}: not on exec's generic ladder, so something is using {them}. Nothing was hooked; pass --force to take {them} anyway.")
     hooked = []
     for vector in vectors:
-        if classify(amiga, table[vector], TRAPMAGIC, TRAP_MAGIC, region) == "ours":
+        if vector in ours:
             continue
-        if not hookable(amiga, defaults, region, vector) and not force:
-            raise SystemExit(f"vector {vector} ({vectorname(vector)}) holds {defaults[vector]:#x}, which is not on exec's generic ladder, so something is using it. Pass --force to take it anyway.")
         if kind == "sad":
             #SAD's crash entry pushes its own cause, so nothing is allocated and the causes cannot be told apart afterwards.
             putvector(amiga, base, vector * 4, entry)
