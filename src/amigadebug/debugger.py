@@ -41,6 +41,9 @@ class AmigaDebugger(object):
     strandedpad = False
     #A transfer that could not finish leaves a snippet running, so the machine is not at a prompt and listens at the transfer rate, not the debugger's.
     strandedsnippet = False
+    #A drain that never meets a pause is an endless dump (#335), which nothing sent can stop: give up after this long, and fail every later drain at once rather than wait it out again.
+    DRAINLIMIT = 60.0
+    flooded = None
     #exec's Disable() is move.w #$4000,$dff09a / addq.b #1,294(a6), which is where these live.
     IDNESTCNT = 294
     TDNESTCNT = 295
@@ -131,11 +134,16 @@ class AmigaDebugger(object):
     def _drain(self, settle=0.05):
         #Timing, not framing: only ever runs ahead of a marker that proves where the stream is.
         #The settle must outlast one character time so a reply caught mid-flight drains whole.
+        if self.flooded:
+            raise DebuggerLinkError(self.flooded)
         old = self._bounded(settle)
-        buf = b''
+        (buf, giveup) = (b'', time.monotonic() + self.DRAINLIMIT)
         try:
             while chunk := self.serial.read(256):
                 buf += chunk
+                if time.monotonic() > giveup:
+                    self.flooded = f"{self.debugger}: the machine has sent for {self.DRAINLIMIT:.0f}s without a pause, ending {buf[-40:]!r}. Nothing sent stops a dump that long: reset it."
+                    raise DebuggerLinkError(self.flooded)
         finally:
             self._settimeout(old)
         return buf

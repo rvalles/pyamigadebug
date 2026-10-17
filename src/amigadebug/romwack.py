@@ -96,6 +96,8 @@ class RomWack(AmigaDebugger):
         self._verifiedssp = None
         self._verifiedbase = None
         self._ownstack = None
+        #A host killed between a word and its CR leaves the word open, and the sync escape's ^X would make an open ':' dump with that host's last address.
+        self._endword("attach")
         self.sync()
         self.execbase = self.peek32(0x4)
         self.execdebug = self.execbase - 114
@@ -240,6 +242,45 @@ class RomWack(AmigaDebugger):
         if line.rstrip(b'\r\n') != text or not line.endswith(b'\r\n'):
             raise DebuggerLinkError(f"RomWack: {what}: typed {text!r}, the line editor took {line!r}")
         return late
+    def _typedwhole(self, text, what, cr=True):
+        #The CR goes only once text has echoed whole, and anything that stops short of the line's end, a lost character or an interrupt, ends the word through _endword: no partial line ever runs.
+        #cr=False leaves the CR to the caller, for the commands that hand the machine over and print nothing after it.
+        try:
+            self.serial.write(text)
+            self.serial.flush()
+            if (echo := self._read(len(text), what)) != text:
+                raise DebuggerLinkError(f"RomWack: {what}: typed {text!r}, the line editor took {echo!r}")
+            if not cr:
+                return echo
+            self.serial.write(b'\r')
+            return echo + self._readline(what)
+        except BaseException:
+            self._endword(what)
+            raise
+    def _framesize(self, size, what):
+        #':' takes the last number parsed as its frame size even when its own fails, usually the last address typed: a lost digit, or a lost CR met by the sync escape's ^X, dumps for hours.
+        text = f':{size:x}'.encode("ascii")
+        line = self._typedwhole(text, what)
+        if line.rstrip(b'\r\n') != text or not line.endswith(b'\r\n'):
+            raise DebuggerLinkError(f"RomWack: {what}: typed {text!r}, the line editor took {line!r}")
+        return
+    def _endword(self, what):
+        #A '_' fails the parse, and every ROM-Wack from 1.0 on keeps the digits before it: a ':' ends no larger than asked, a word at the prompt only answers "unknown symbol". 0.7 keeps nothing, so there it dumps all the same.
+        #Sent alone onto a quiet line, so its echo proves it in before the CR goes: a CR alone after a lost digit is the dump itself.
+        self._finishbanner(self._drain(self._syncsettle()))
+        if self._answered(b'_', b'_', what):
+            self._answered(b'\r', b'unknown symbol', what)
+        return
+    def _answered(self, byte, reply, what):
+        for _attempt in range(self.escaperetries):
+            self.serial.write(byte)
+            self.serial.flush()
+            try:
+                self._readuntil(reply, what, self._pingtimeout())
+                return True
+            except DebuggerLinkError:
+                pass
+        return False
     def _prompt(self, addr, what):
         #A value prompt names the word it will write, 0020310C xxxx =, so a wrong location shows before any value is typed. Compared as a value: 34.5 prints six digits.
         fields = self._readuntil(b'=', what).split(b'\n')[-1].split()
@@ -288,8 +329,7 @@ class RomWack(AmigaDebugger):
         return self._insist(f"peek16 {hex(addr)}", lambda: self._peek16once(addr))
     def _peek16once(self, addr):
         self._ready()
-        self.serial.write(b':2\r')
-        self._readline("peek16 framesize echo")
+        self._framesize(2, "peek16 framesize echo")
         self._readline("peek16 framesize dump")
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
         self._readline("peek16 address echo")
@@ -314,8 +354,7 @@ class RomWack(AmigaDebugger):
         return self._insist(f"peek32 {hex(addr)}", lambda: self._peek32once(addr))
     def _peek32once(self, addr):
         self._ready()
-        self.serial.write(b':4\r')
-        self._readline("peek32 framesize echo")
+        self._framesize(4, "peek32 framesize echo")
         self._readline("peek32 framesize dump")
         self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
         self._readline("peek32 address echo")
@@ -351,7 +390,7 @@ class RomWack(AmigaDebugger):
     def _poke8once(self, addr, value, at=None):
         self._ready()
         aligned = addr & 0xFFFFFFFE
-        self._typed(b':4', "poke8 framesize echo")
+        self._framesize(4, "poke8 framesize echo")
         self._readline("poke8 framesize dump")
         self._typed(hex(aligned)[2:].encode("ascii"), "poke8 address echo")
         #The other byte of the word is written back as read, so the dump it comes from is checked for its address and its digits first.
@@ -378,7 +417,7 @@ class RomWack(AmigaDebugger):
             workaround = 0
         self._setcurrent(addr)
         buf = b''
-        self._typed(f':{hex(size+workaround)[2:]}'.encode("ascii"), "readmem framesize echo")
+        self._framesize(size + workaround, "readmem framesize echo")
         #Each dump line repeats its address, 16 bytes past the one before, so a line lost or merged shows as a wrong address; the first is the location as typed or the word below it.
         first = None
         for i in range(0, (totalwords + 7) // 8):
@@ -390,7 +429,7 @@ class RomWack(AmigaDebugger):
             for j in range(0, min(8, totalwords - 8 * i)):
                 value = self._hex(words[j:j + 1], line, what, 1)
                 buf += struct.pack(">H", value)
-        self._typed(b':0', "readmem framesize reset echo")
+        self._framesize(0, "readmem framesize reset echo")
         if start != addr:
             buf = buf[1:]
         if len(buf) == (size + 1):
@@ -496,12 +535,22 @@ class RomWack(AmigaDebugger):
         #Only an address the line editor echoed back whole is jumped to: one short of a digit is a jump into whatever that names.
         self._ready()
         self._captureintena()
-        self._insist(f"aim a call at {hex(addr)}", lambda: self._setcurrent(addr), fatal=DebuggerLinkError)
+        self._insist(f"aim a call at {hex(addr)}", lambda: self._aimonce(addr), fatal=DebuggerLinkError)
+        return
+    def _aimonce(self, addr):
+        self._setcurrent(addr)
+        #'go' too goes in whole, its CR left to _gocall: a lone 'g' answers "unknown symbol", whose 'o' once passed for the echo (#338).
+        self._typedwhole(b'go', "go echo", cr=False)
+        return
+    def _lonecr(self):
+        #The CR that ends go, resume or ig draws no echo, so only a round trip shows it has gone: a rate change or close right behind it lands while it is still in the UART and garbles it.
+        self.serial.write(b'\r')
+        self.serial.flush()
+        time.sleep(self.linkrtt)
         return
     def _gocall(self, addr):
         self._intenadirty = True
-        self.serial.write(b'go\r')
-        self._readuntil(b'o', "go echo")
+        self._lonecr()
         #Whatever runs now re-enters printing an unread banner and register dump, and anything sent before that is out gets eaten, so owe a sync.
         self.needsync = True
         self._ssp = None
@@ -515,8 +564,9 @@ class RomWack(AmigaDebugger):
             self.poke16(self._intenaslot(), self._intena | self.INTENA_SET)
         #The machine runs as it was found, so the next entry's saved word is the true one again.
         (self._intena, self._intenadirty) = (None, False)
-        self.serial.write(b'resume\r')
-        self._read(6, "resume echo")
+        #Typed whole, as go is: a resume short of a letter only answers "unknown symbol", and the machine stays parked.
+        self._insist("type resume", lambda: self._typedwhole(b'resume', "resume echo", cr=False), fatal=DebuggerLinkError)
+        self._lonecr()
         #A resume that lands back in the debugger, on a nested entry or a breakpoint, leaves the same unread banner behind as a call does.
         self.needsync = True
         self._ssp = None
@@ -610,8 +660,8 @@ class RomWack(AmigaDebugger):
         return
     def reboot(self):
         self._ready()
-        self.serial.write(b'ig\r')
-        self._read(2, "reboot echo")
+        self._insist("type ig", lambda: self._typedwhole(b'ig', "reboot echo", cr=False), fatal=DebuggerLinkError)
+        self._lonecr()
         return
     def _framebase(self):
         #regs' SSP is the context frame's +$0A, which points at the exception frame's SR word, so the
@@ -647,7 +697,7 @@ class RomWack(AmigaDebugger):
     def _setcurrent(self, addr):
         #Everything that writes or jumps goes through here. Typing an address only moves the current location, so its echo is checked before any command acts on it.
         self._ready()
-        self._typed(b':0', "setcurrent framesize echo")
+        self._framesize(0, "setcurrent framesize echo")
         self._typed(hex(addr)[2:].encode("ascii"), "setcurrent address echo")
         return
     def _armbreak(self, addr):
