@@ -186,13 +186,13 @@ $(out)/bootblock_debug.o: bootblock_debug.S
 $(out)/bootblock_debug.dd: $(out)/bootblock_debug.o
 	@echo "* preparing bootblock that calls debug..."
 	$(prepbb) $< $@
-$(out)/bootblock_optdebug.o: bootblock_optdebug.S stublayout.i getvbr.i vecput.i
+$(out)/bootblock_optdebug.o: bootblock_optdebug.S stublayout.i getvbr.i vecput.i vbrhold.i
 	@echo "* assembling bootblock that optionally calls debug..."
 	$(as) $(asflags) $< -o $@
 $(out)/bootblock_optdebug.dd: $(out)/bootblock_optdebug.o
 	@echo "* preparing bootblock that optionally calls debug..."
 	$(prepbb) $< $@
-$(out)/bootblock_debugstrap.o: bootblock_debugstrap.S
+$(out)/bootblock_debugstrap.o: bootblock_debugstrap.S vbrhold.i
 	@echo "* assembling bootblock that calls debug and lets it steer the strap..."
 	$(as) $(asflags) $< -o $@
 $(out)/bootblock_debugstrap.dd: $(out)/bootblock_debugstrap.o

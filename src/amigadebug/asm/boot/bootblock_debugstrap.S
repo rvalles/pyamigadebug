@@ -8,6 +8,8 @@ _LVOFindResident equ -96
 _LVODebug equ -114
 _LVODisable equ -120
 _LVOEnable equ -126
+_LVOAllocMem equ -198
+_LVOFreeMem equ -210
 _LVOOldOpenLibrary equ -408
 _LVOCloseLibrary equ -414
 _LVODoIO equ -456
@@ -34,6 +36,11 @@ start:
     movem.l d2-d7/a2-a6,-(sp) ;strap calls us as a subroutine: these are ours to give back, and 0.7 hangs when d3 is not.
     move.l a1,-(sp) ;ioreq backup, after the movem so the motor stop below can peek it at (sp).
     moveq #0,d4 ;no strap target asked for yet. Saved above, so it survives Debug().
+;VBR is held across each Debug() as vbrhold.i describes, for a module that moved it before the bootblock; the snapshot is allocated, the boot task's stack being the host's calls' too.
+    move.l #VBRHOLDSIZE,d0
+    moveq #0,d1
+    jsr _LVOAllocMem(a6)
+    move.l d0,d5
 ;No graphics.library and no LoadView: the DMACON clear below is what actually holds the colour, and opening graphics to null the view leaves 3.x black.
     jsr _LVODisable(a6) ;else the vblank handler switches the copper straight back on
     move.w #$0180,DMACON ;a null view still runs gfx's copinit, which rewrites COLOR00 every frame
@@ -52,7 +59,17 @@ dodebug:
 .enter
     clr.l STRAPCELL ;every entry starts from a known value, so a stale one cannot be read as an answer
     move.w #INTF_RBF,INTREQ ;a byte still pending is taken by RawPutChar's own DEL break-in for a fresh request, re-entering from inside the banner
+    moveq #0,d6
+    move.l d5,d0
+    beq.b .nohold
+    movea.l d5,a0
+    bsr vbrhold
+    move.l d0,d6
+.nohold
     jsr _LVODebug(a6)
+    move.l d6,d0
+    movea.l d5,a0
+    bsr vbrrestore
     move.l STRAPCELL,d3
     beq.b .again
     cmp.l #STRAPBOOT,d3
@@ -71,6 +88,12 @@ dodebug:
     move.w #$0FAA,COLOR00 ;pastel red: came back with nothing asked for, so go round again
     bra.b .enter ;below the entry colour, so this one stays up for as long as the re-entry lasts
 normalboot:
+    move.l d5,d0
+    beq.b .nosnap
+    movea.l d5,a1
+    move.l #VBRHOLDSIZE,d0
+    jsr _LVOFreeMem(a6)
+.nosnap
     bsr holdcolour ;else whatever repaints COLOR00 wipes it before it is seen
     tst.l d4
     bne.b .quiet ;a handover leaves the copper off: the colour stays up, and the payload gets the quiesced machine emuTOS and Linux both start by making for themselves
@@ -106,6 +129,7 @@ normalboot:
     move.l (sp)+,a1 ;stack must balance before returning to strap
     movem.l (sp)+,d2-d7/a2-a6
     rts
+    include "vbrhold.i"
 holdcolour:
     moveq #6,d0 ;six frames, enough to see without being a delay that matters
 .holdframe

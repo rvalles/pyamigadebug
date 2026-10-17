@@ -12,6 +12,7 @@ _LVODisable equ -120
 _LVOEnable equ -126
 VPOSR equ $dff004
 _LVOAllocMem equ -198
+_LVOFreeMem equ -210
 _LVOOldOpenLibrary equ -408
 _LVOCloseLibrary equ -414
 _LVODoIO equ -456
@@ -198,19 +199,37 @@ dodebug:
     clr.l io_Length(a1)
     jsr _LVODoIO(a6) ;turn boot drive motor off
     move.w #$00F0,COLOR00 ;green screen before calling debug
+;VBR is held across Debug() as vbrhold.i describes, for a module that moved it before the bootblock; the snapshot is allocated, the boot task's stack being the host's calls' too.
+    move.l #VBRHOLDSIZE,d0
+    moveq #0,d1
+    jsr _LVOAllocMem(a6)
+    move.l d0,d5
+    moveq #0,d6
+    tst.l d5
+    beq.b .nohold
+    movea.l d5,a0
+    bsr vbrhold
+    move.l d0,d6
+.nohold
     move.w #INTF_RBF,INTREQ ;the byte that asked for this entry is still pending, and RawPutChar's own DEL break-in would take it for a second request and re-enter from inside the banner
     jsr _LVODebug(a6)
+    move.l d6,d0
+    movea.l d5,a0
+    bsr vbrrestore
+    move.l d5,d0
+    beq.b .nosnap
+    movea.l d5,a1
+    move.l #VBRHOLDSIZE,d0
+    jsr _LVOFreeMem(a6)
+.nosnap
     move.w #$0F00,COLOR00 ;red screen when returning from debug
     bra normalboot ;Debug() returned on its own (e.g. SAD connection timeout) -- continue booting normally instead of returning garbage to strap.
 .banner
     dc.b "bootblock_optdebug", 10
-    dc.b "LMB: normal boot.",10
-    dc.b "Serial input or RMB: Debug() now.",10
-    dc.b "Else: sets level-7 vector for later NMI entry (setnmi mechanism).",10
-    dc.b "Also disables audio filter unless LMB held.",10
-    dc.b "*** Bundled with amigaXfer.",10
-    dc.b "(C) 2026 Roc Valles Domenech",10
-    dc.b "https://www.rvalles.net",0
+    dc.b "LMB: boot. Serial/RMB: Debug().",10
+    dc.b "Else NMI enters the debugger.",10
+    dc.b "Filter off unless LMB.",10
+    dc.b "(C) 2026 Roc Valles Domenech",0
     even
 ;The template copied into the allocated stub, identical to setnmi.S's. Three longwords are patched afterwards; the rest is position independent.
 ;A saved mask of 7 means the edge arrived while the previous NMI was still being handled, since the CPU raises the mask to 7 when it takes one. Neither debugger lowers it all session, so this catches release bounce too.
@@ -242,3 +261,4 @@ stubstacksize:
 stubend:
     include "getvbr.i"
     include "vecput.i"
+    include "vbrhold.i"
