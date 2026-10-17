@@ -42,13 +42,13 @@ $(out)/arossad.o: arossad.S stublayout.i
 $(out)/debug.o: debug.S
 	@echo "* assembling debug (snippet to re-enter the debugger after a call)..."
 	$(as) $(asflags) $< -o $@
-$(out)/debug: debug.S
+$(out)/debug: debug.S vbrhold.i
 	@echo "* assembling debug (cli/wb tool to just enter the debugger)..."
 	$(as) $(hunkflags) -Dcommand $< -o $@
-$(out)/maybedebug: maybedebug.S
+$(out)/maybedebug: maybedebug.S vbrhold.i
 	@echo "* assembling maybedebug (cli tool for s:startup-sequence: enters the debugger only if address 0 was armed)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/setrbf: setrbf.S stublayout.i
+$(out)/setrbf: setrbf.S stublayout.i vbrhold.i
 	@echo "* assembling setrbf (cli tool to install a serial-triggered debugger entry, then exit)..."
 	$(as) $(hunkflags) $< -o $@
 $(out)/unsetrbf: unsetrbf.S stublayout.i

@@ -8,6 +8,7 @@
 ;BEFORE STOPPING IT FLUSHES THE FILESYSTEM. Debug() stops the machine for good, so nothing runs afterwards to do it, and a file written moments earlier is left half on the platter.
 ;ACTION_FLUSH is the only route: no dos.library veneer exists in any version, and the packet's reply is the handler saying it has finished.
 ;Best-effort throughout. Anything that fails falls through to Debug() rather than disturbing a boot, and the result in dp_Res1 is not read.
+;VBR is held across Debug() as vbrhold.i describes, its snapshot in a BSS hunk rather than on a boot shell's stack.
 _LVODebug equ -114
 _LVODeviceProc equ -174
 _LVOFindTask equ -294
@@ -85,6 +86,13 @@ start:
 .noflush
     lea.l PKTSIZE(sp),sp
     movea.l $4,a6
+    move.l d0,-(sp)
+    lea.l vbrsnap,a0
+    bsr vbrhold
+    move.l (sp),d1
+    move.l d0,(sp)
+;Debug() gets the d0 it had before the hold, as the result a session leaves untouched.
+    move.l d1,d0
     move.w INTENAR,-(sp) ;receive interrupt off for the stop, back on only if it was: AROS's SAD polls the port from this task, and setrbf's handler would take its bytes
     move.w #INTF_RBF,INTENA
     jsr _LVODebug(a6)
@@ -93,6 +101,13 @@ start:
     beq.b .rbfoff
     move.w #INTF_SETCLR|INTF_RBF,INTENA
 .rbfoff
+    move.l (sp)+,d1
+    move.l d0,-(sp)
+    move.l d1,d0
+    movea.l $4.w,a6
+    lea.l vbrsnap,a0
+    bsr vbrrestore
+    move.l (sp)+,d0
     rts
 .notarmed
     moveq.l #0,d0
@@ -101,3 +116,8 @@ dosname:
     dc.b "dos.library",0
 sysname:
     dc.b "SYS:",0
+    even
+    include "vbrhold.i"
+    section snap,bss
+vbrsnap:
+    ds.b VBRHOLDSIZE

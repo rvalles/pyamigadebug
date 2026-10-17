@@ -3,6 +3,7 @@
 ;What it leaves behind: a Paula RBF interrupt handler and a sleeping high-priority Process. On the magic byte the handler signals the Process, which calls Debug() and goes back to sleep, so AmigaOS runs normally either side of a debugger entry -- no NMI, no reset, no rig.
 ;The entry is from a Process, so dos.library works there, which #73 and #76 otherwise refuse.
 ;The host can point RBF_OFF_ENTRY at code of its own, the call proxy, called in Debug()'s place with RBF_OFF_ENTRYDATA in a1; it keeps d2-d7/a2-a6, and a non-zero d0 back asks for Debug() after it.
+;VBR is held in RBF_OFF_VBR across Debug() and put back after it where the debugger left it at 0, as a ROM-Wack entry does on 1.3 and 2.04; vbrhold's snapshot sits just past the payload, in the block but not in the file.
 ;EVERYTHING THAT OUTLIVES THIS COMMAND LIVES IN ONE AllocMem'd BLOCK: handler code, Process code, the Interrupt struct, its data, and BOTH strings. Nothing may point into this command's segment, which dos frees on exit.
 ;The owner name matters as much as the code: AllocMiscResource keeps the POINTER, so a name left in our hunk would dangle.
 ;The block doubles as the Process's seglist. A segment is a longword size at BPTR-4, a next-segment BPTR at BPTR, and code after it, so base+0 is the size, base+4 the null link, and base+8 the code CreateProc starts at.
@@ -40,13 +41,13 @@ PROCSTACK equ 4096
 SEGOFF equ 8 ;size longword, then the null next-segment link, then the code
 start:
     movea.l $4.w,a6
-    move.l #SEGOFF+PAYLOADLEN,d0
+    move.l #BLOCKSIZE,d0
     move.l #MEMF_PUBLIC|MEMF_CLEAR,d1
     jsr _LVOAllocMem(a6)
     tst.l d0
     beq .nomem
     movea.l d0,a3
-    move.l #SEGOFF+PAYLOADLEN,(a3) ;the size a segment carries ahead of itself
+    move.l #BLOCKSIZE,(a3) ;the size a segment carries ahead of itself
     lea.l SEGOFF(a3),a1
     lea.l payload(pc),a0
     move.w #PAYLOADLEN-1,d0
@@ -55,7 +56,7 @@ start:
     dbra d0,.copy
     lea.l SEGOFF+DATAOFF(a3),a0
     move.l a3,RBF_OFF_BLOCK(a0)
-    move.l #SEGOFF+PAYLOADLEN,RBF_OFF_SIZE(a0) ;recorded rather than recomputed: the data area sits inside the block, and unsetrbf reaches it from the vector alone
+    move.l #BLOCKSIZE,RBF_OFF_SIZE(a0) ;recorded rather than recomputed: the data area sits inside the block, and unsetrbf reaches it from the vector alone
     lea.l miscname(pc),a1
     jsr _LVOOpenResource(a6)
     tst.l d0
@@ -110,7 +111,7 @@ start:
     moveq.l #1,d7
 .freeblock
     movea.l a3,a1
-    move.l #SEGOFF+PAYLOADLEN,d0
+    move.l #BLOCKSIZE,d0
     jsr _LVOFreeMem(a6) ;nothing was installed on any of these paths, so giving it all back is safe and leaves the machine exactly as found
     move.l d7,d0
     rts
@@ -161,8 +162,15 @@ payload:
     tst.l d0
     beq.b .arm
 .debug
+    lea.l payloadend(pc),a0
+    bsr vbrhold
+    move.l d0,RBF_OFF_VBR(a2)
     move.w #INTF_RBF,INTREQ ;#74: a byte still pending makes the ROM's RawPutChar treat it as a break-in and re-enter from inside its own banner
     jsr _LVODebug(a6)
+    move.l RBF_OFF_VBR(a2),d0
+    lea.l payloadend(pc),a0
+    bsr vbrrestore
+    clr.l RBF_OFF_VBR(a2)
     bra.b .arm
 .giveup
     moveq.l #0,d0
@@ -181,6 +189,7 @@ phandler:
     jsr _LVOSignal(a6) ;Signal, not PutMsg: one call, no port, and it cannot Wait
 .notours
     rts ;RTS, never RTE. Exec's dispatcher does the RTE.
+    include "vbrhold.i"
 pintname:
     dc.b "setrbf RBF",0
 ownername:
@@ -199,8 +208,10 @@ pintdata:
     dc.l 0 ;RBF_OFF_SIZE
     dc.l 0 ;RBF_OFF_ENTRY, written by the host
     dc.l 0 ;RBF_OFF_ENTRYDATA
+    dc.l 0 ;RBF_OFF_VBR, set only while the daemon is in Debug()
 payloadend:
 PAYLOADLEN equ payloadend-payload
+BLOCKSIZE equ SEGOFF+PAYLOADLEN+VBRHOLDSIZE
 DATAOFF equ pintdata-payload
 OWNEROFF equ ownername-payload
 PROCOFF equ procname-payload

@@ -16,8 +16,8 @@ TRAPSTUBSIZE = 20
 (TRAP_MAGIC, TRAP_ORIG) = (12, 16)
 #setrbf's resident block. The offsets are into the data area the Interrupt's is_Data points at, so a reader reaches everything from the vector alone.
 RBFMAGIC = 0x52424621
-(RBF_MAGIC, RBF_TASK, RBF_MASK, RBF_ORIG, RBF_BLOCK, RBF_SIZE, RBF_ENTRY, RBF_ENTRYDATA) = (0, 4, 8, 12, 16, 20, 24, 28)
-RBFDATASIZE = 32
+(RBF_MAGIC, RBF_TASK, RBF_MASK, RBF_ORIG, RBF_BLOCK, RBF_SIZE, RBF_ENTRY, RBF_ENTRYDATA, RBF_VBR) = (0, 4, 8, 12, 16, 20, 24, 28, 32)
+RBFDATASIZE = 36
 #exec's IntVects[INTB_RBF], 84 + 11*12: where every RBF tool starts from.
 RBF_IVECT = 216
 #arossad.S, for AROS's own debugger. Nothing in it is patched at install, so there is no template to pin: the host writes the assembled bytes verbatim and these are read offsets only.

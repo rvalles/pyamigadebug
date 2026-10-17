@@ -31,7 +31,8 @@ RBF_OFF_BLOCK equ 16 ;the AllocMem'd base, recorded because the data area sits i
 RBF_OFF_SIZE equ 20
 RBF_OFF_ENTRY equ 24 ;what the daemon calls on the magic byte, as it would Debug(): 0 for Debug() itself
 RBF_OFF_ENTRYDATA equ 28 ;handed to that entry in a1
-RBF_DATASIZE equ 32
+RBF_OFF_VBR equ 32 ;VBR as the daemon found it, held across its Debug() and put back after; 0 otherwise
+RBF_DATASIZE equ 36
 RBF_IVECT equ 216 ;exec's IntVects[INTB_RBF], 84 + 11*12. Not part of our block, but the one place every RBF tool starts from.
 KICKMASK equ $FFF80000 ;kickstart images are 512K and 512K-aligned, in ROM or soft-kicked into RAM
 ;arossad.S, the entry stub for AROS's own debugger. Unlike the two above nothing in it is patched at install, so the host writes it verbatim and these are read offsets only.

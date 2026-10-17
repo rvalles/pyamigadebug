@@ -3,7 +3,7 @@ import time
 from .crc import Crc
 from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
 from .resources import asmdata
-from .stublayout import RBFDATASIZE, RBFMAGIC, RBF_BLOCK, RBF_ENTRY, RBF_IVECT, RBF_MAGIC, RBF_SIZE
+from .stublayout import RBFMAGIC, RBF_BLOCK, RBF_ENTRY, RBF_ENTRYDATA, RBF_IVECT, RBF_MAGIC, RBF_SIZE
 #Mirrors callproxy.S, as floppyxferio.py mirrors floppyxfer.S.
 (SYNCREQ, SYNCREP) = (0xA5, 0x5A)
 (PING, CALL, READ8, READ16, READ32, WRITE8, WRITE16, WRITE32, EXIT, DEBUG, RATE) = range(11)
@@ -149,9 +149,9 @@ class CallProxy(object):
         data = self.peek32(self.peek32(4) + RBF_IVECT)
         if not data or data & 1:
             return None
-        area = self.readmem(data, RBFDATASIZE)
+        area = self.readmem(data, RBF_ENTRYDATA + 4)
         (magic, block, size) = (struct.unpack_from(">I", area, at)[0] for at in (RBF_MAGIC, RBF_BLOCK, RBF_SIZE))
-        if magic != RBFMAGIC or data + RBFDATASIZE > block + size:
+        if magic != RBFMAGIC or data + RBF_ENTRYDATA + 4 > block + size:
             return None
         return (data, area)
     def retarget(self, entry, work):
