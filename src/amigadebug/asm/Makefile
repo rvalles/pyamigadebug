@@ -44,7 +44,7 @@ $(out)/debug.o: debug.S
 	$(as) $(asflags) $< -o $@
 $(out)/debug: debug.S
 	@echo "* assembling debug (cli/wb tool to just enter the debugger)..."
-	$(as) $(hunkflags) $< -o $@
+	$(as) $(hunkflags) -Dcommand $< -o $@
 $(out)/maybedebug: maybedebug.S
 	@echo "* assembling maybedebug (cli tool for s:startup-sequence: enters the debugger only if address 0 was armed)..."
 	$(as) $(hunkflags) $< -o $@
