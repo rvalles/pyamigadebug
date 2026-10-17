@@ -43,7 +43,8 @@ class DosUtils(object):
         self.snip = kwargs["snippets"]
         #Relocating a hunk file never needed dos, so it lives in ExecUtils where a caller without dos can reach it too.
         self.executil = ExecUtils(debugger=self.amiga, execlib=self.execlib, snippets=self.snip)
-        self.bufsize = 0x10000
+        #xfer's size: a 64 KB chunk took 2.4s to move at serper 6, long enough for dos to stop the floppy between Writes, and through the call proxy a smaller one costs only a 5ms call more.
+        self.bufsize = 0x1000
         return
     @norequesters
     def readfile(self, filepath):
