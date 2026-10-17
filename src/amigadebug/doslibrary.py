@@ -23,12 +23,18 @@ class DosLibrary(Library):
     LVODeviceProc = -174
     #v36+
     LVOCreateNewProc = -498
+    LVOSystemTagList = -606
     LVOAssignLock = -612
     LVOAssignLate = -618
     LVOAssignPath = -624
     LVOAssignAdd = -630
     LVORemAssignList = -636
     LVOInhibit = -726
+    #A leading * is a comment in an FD and not an entry; counting two of them as entries shifts every later LVO by 12.
+    LVOSetVar = -900
+    LVOGetVar = -906
+    LVODeleteVar = -912
+    LVOFindVar = -918
     #struct Process, past the embedded Task. CreateProc answers pr_MsgPort, so the Process itself is that less pr_MsgPort.
     pr_MsgPort = 92
     pr_TaskNum = 140
@@ -37,6 +43,23 @@ class DosLibrary(Library):
     pr_ConsoleTask = 164
     pr_CLI = 172
     pr_WindowPtr = 184
+    #struct CommandLineInterface, which pr_CLI is a BPTR to. Same on every version: 1.3 through 3.2.
+    cli_Result2 = 0
+    cli_SetName = 4
+    cli_CommandDir = 8
+    cli_ReturnCode = 12
+    cli_CommandName = 16
+    cli_FailLevel = 20
+    cli_Prompt = 24
+    cli_StandardInput = 28
+    cli_CurrentInput = 32
+    cli_CommandFile = 36
+    cli_Interactive = 40
+    cli_Background = 44
+    cli_CurrentOutput = 48
+    cli_DefaultStack = 52
+    cli_StandardOutput = 56
+    cli_Module = 60
     #CreateNewProc tags. NP_Dummy is TAG_USER + 1000, and every tag below is an offset from it.
     TAG_DONE = 0
     NP_Seglist = 0x800003E9
@@ -53,6 +76,12 @@ class DosLibrary(Library):
     NP_Arguments = 0x800003FD
     NP_WindowPtr = 0x800003F7
     NP_ExitCode = 0x80000400
+    #System() tags, SYS_Dummy being TAG_USER + 32. A shell named by SYS_CustomShell is looked up on the resident list, which is how a shell of ours gets started without replacing the ROM's.
+    SYS_Input = 0x80000021
+    SYS_Output = 0x80000022
+    SYS_Asynch = 0x80000023
+    SYS_UserShell = 0x80000024
+    SYS_CustomShell = 0x80000025
     #insanity
     DOSTRUE = 0xFFFFFFFF #aka -1
     DOSFALSE = 0
@@ -63,6 +92,17 @@ class DosLibrary(Library):
     ACCESS_READ = -2
     EXCLUSIVE_LOCK = -1
     ACCESS_WRITE = -1
+    #local variable types, the low byte of a GetVar/SetVar flags word. An alias is a variable of a different type, which is why Alias shares its ROM segment with Set.
+    LV_VAR = 0
+    LV_ALIAS = 1
+    LVF_IGNORE = 0x80
+    #GetVar/SetVar/DeleteVar flags, or'ed over the type
+    GVF_GLOBAL_ONLY = 0x100
+    GVF_LOCAL_ONLY = 0x200
+    GVF_BINARY_VAR = 0x400
+    GVF_DONT_NULL_TERM = 0x800
+    #V39+ only, and V37 ignores it silently rather than failing: makes SetVar write ENVARC: as well as ENV:.
+    GVF_SAVE_VAR = 0x1000
     #file modes
     MODE_READWRITE = 1004 #old file, shared lock, creates
     MODE_OLDFILE = 1005 #old file, opens at start
@@ -124,11 +164,14 @@ class DosLibrary(Library):
     dol_AssignName = 16 #C string, the assign's target, on all three kinds of assign
     dol_VolumeDate = 16 #DateStamp, volumes only
     dol_Name = 40
+    #An assign made with ADD: the extra locks hang off dol_List, which shares +20 with dol_StackSize.
+    dol_List = 20
     #struct FileLock, which a lock BPTR names. fl_Task is the port of the handler that owns it, and a 1.3 assign's dol_Task is that same port.
     fl_Task = 12
-    #DeviceNode, the DLT_DEVICE shape of the same node; its dn_Handler is dol_Handler.
+    #DeviceNode, the DLT_DEVICE shape of the same node; its dn_Handler is dol_Handler. dn_Startup is a BPTR to a FileSysStartupMsg for a filesystem, and whatever the MountList's Startup says for a handler.
     dn_StackSize = 20
     dn_Priority = 24
+    dn_Startup = 28
     dn_SegList = 32
     dn_GlobalVec = 36
     DLT_DEVICE = 0
@@ -206,6 +249,9 @@ class DosLibrary(Library):
     def Write(self, fd, buf, size):
         returnedLength = self.libcall(lvo=self.LVOWrite, d1=fd, d2=buf, d3=size, result="d0")
         return returnedLength
+    def System(self, command, tags):
+        #Synchronous unless the tags say otherwise, so the answer IS the shell's return code and the machine runs only while the call is in flight.
+        return self.libcall(lvo=self.LVOSystemTagList, d1=command, d2=tags, result="d0")
     def Delay(self, ticks):
         #uint32 ticks, 50 ticks per second.
         self.libcall(lvo=self.LVODelay, d1=ticks)
@@ -232,6 +278,16 @@ class DosLibrary(Library):
     #Unlocks the entry's own lock, not the one passed in, which stays the caller's to give back.
     def RemAssignList(self, name, lock):
         return self.libcall(lvo=self.LVORemAssignList, d1=name, d2=lock, result="d0")
+    def SetVar(self, name, buffer, size, flags):
+        return self.libcall(lvo=self.LVOSetVar, d1=name, d2=buffer, d3=size, d4=flags, result="d0")
+    #Neither GVF_LOCAL_ONLY nor GVF_GLOBAL_ONLY reads a local first and an ENV: file second, which is the order the shell's Get takes.
+    def GetVar(self, name, buffer, size, flags):
+        return self.libcall(lvo=self.LVOGetVar, d1=name, d2=buffer, d3=size, d4=flags, result="d0")
+    def DeleteVar(self, name, flags):
+        return self.libcall(lvo=self.LVODeleteVar, d1=name, d2=flags, result="d0")
+    #Answers the LocalVar itself rather than a value, so a caller reads lv_Node.ln_Type to tell an alias from a variable.
+    def FindVar(self, name, type):
+        return self.libcall(lvo=self.LVOFindVar, d1=name, d2=type, result="d0")
     def IoErr(self):
         return self.libcall(lvo=self.LVOIoErr, result="d0")
     def Examine(self, lock, FileInfoBlock):
