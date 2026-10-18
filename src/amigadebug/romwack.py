@@ -32,6 +32,8 @@ class RomWack(AmigaDebugger):
     #Where each ROM keeps INTENAR & $8801 from its entry, keyed like the frame pointer: 34.5 fc23f0, 37.175 f82dd6. 0.7 is unread, so it keeps ROM-Wack's own behaviour.
     INTENASAVEOFFSETS = {0x84: 0xea, 0x86: 0xec}
     INTENA_SET = 0x8000
+    #The custom chips, whose write-only registers latch the floating bus when the CPU reads them.
+    CUSTOM = 0xDFF000
     #The character whose break-in leaves the stale D0 that _resumefixups() has to clear.
     DELCHAR = 0x7F
     #34.5 and later cancel the typed line with ^X, which also backs out of a value prompt or alter mode without answering it.
@@ -347,6 +349,9 @@ class RomWack(AmigaDebugger):
         self.serial.flush()
         self._prompt(addr, "poke16 value prompt")
         self._typed(f'{value:0>4x}'.encode("ascii"), "poke16 value echo")
+        #Moved off before the next framesize change dumps it: 2.04's INTENA read back that way lost PORTS and EXTER, and the boot died.
+        if self.CUSTOM <= addr < self.CUSTOM + 0x200:
+            self._setcurrent(0)
         return
     def peek32(self, addr):
         if addr & 1:
