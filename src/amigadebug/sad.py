@@ -52,9 +52,6 @@ class SAD(AmigaDebugger):
     VEC_TRAP15 = 0xBC
     MEMF_PUBLIC = 1
     INTENAR = 0xDFF01C
-    INTENA = 0xDFF09A
-    INTEN = 0x4000
-    INTENA_SET = 0x8000
     def __init__(self, **kwargs):
         super().__init__()
         self.debugger = "SAD"
@@ -116,10 +113,10 @@ class SAD(AmigaDebugger):
             self.poke16(self.INTENA, self.INTENA_SET | self.INTEN)
             self._intenheld = False
         return
-    def reholdinterrupts(self):
-        #The session's Enable() switches INTEN back on behind the hold, with the hand-back still to send.
-        if self._intenheld:
-            self.poke16(self.INTENA, self.INTEN)
+    def enableinterrupts(self):
+        #While INTEN is held its release at the hand-back is the switch, so no command goes to SAD with interrupts on before it.
+        if not self._intenheld:
+            super().enableinterrupts()
         return
     def _sync(self, timeout=None, prompt=False):
         #Scanning rather than framed, so only for joining mid-flight: attach, a re-entry owed by resume(), and _waitstop(). Everything else uses _banner().

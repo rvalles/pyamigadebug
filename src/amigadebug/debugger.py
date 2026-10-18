@@ -45,6 +45,9 @@ class AmigaDebugger(object):
     DRAINLIMIT = 60.0
     flooded = None
     #exec's Disable() is move.w #$4000,$dff09a / addq.b #1,294(a6), which is where these live.
+    INTENA = 0xDFF09A
+    INTEN = 0x4000
+    INTENA_SET = 0x8000
     IDNESTCNT = 294
     TDNESTCNT = 295
     nestcounts = None
@@ -281,7 +284,7 @@ class AmigaDebugger(object):
         #Anything the context needs bending before it goes back, which only ROM-Wack has.
         return
     def writecontext(self):
-        #Without the hand-back that restorecontext() and resume() add, so the registers can go back before a session's last call.
+        #Without the hand-back that restorecontext() and resume() add, so the registers can go back before a session's Enable.
         if self.context:
             self._writecontext(self.context)
         return
@@ -292,7 +295,12 @@ class AmigaDebugger(object):
     def releaseinterrupts(self):
         #Only SAD switches interrupts off at its attach, so only SAD has them to give back.
         return
-    def reholdinterrupts(self):
+    def disableinterrupts(self):
+        #exec/ables.i's DISABLE and ENABLE write INTENA directly, as exec's own Disable() and Enable() do.
+        self.poke16(self.INTENA, self.INTEN)
+        return
+    def enableinterrupts(self):
+        self.poke16(self.INTENA, self.INTENA_SET | self.INTEN)
         return
     def _borrowedstacktop(self):
         #The interrupted code's own stack, usable for a pad only where it was in user mode: a supervisor entry's USP is not a high-water mark.

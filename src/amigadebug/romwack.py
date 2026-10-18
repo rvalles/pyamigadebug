@@ -31,7 +31,6 @@ class RomWack(AmigaDebugger):
     FRAMEPTROFFSETS = (0x7e, 0x84, 0x86)
     #Where each ROM keeps INTENAR & $8801 from its entry, keyed like the frame pointer: 34.5 fc23f0, 37.175 f82dd6. 0.7 is unread, so it keeps ROM-Wack's own behaviour.
     INTENASAVEOFFSETS = {0x84: 0xea, 0x86: 0xec}
-    INTENA_SET = 0x8000
     #The custom chips, whose write-only registers latch the floating bus when the CPU reads them.
     CUSTOM = 0xDFF000
     #The character whose break-in leaves the stale D0 that _resumefixups() has to clear.
@@ -447,7 +446,7 @@ class RomWack(AmigaDebugger):
             buf = buf[:-1]
         return buf
     #The whole exchange retries rather than the read inside it, because a garble leaves ROM-Wack mid-alter and only _synconce's ^X gets it back to a prompt; writing the same bytes twice is harmless.
-    #A link error rather than _insist's default call error, since sessiondisable writes during Session.__init__ and cli/run.py's _attached decides whether a machine is parked at all by catching that and nothing else.
+    #A link error rather than _insist's default call error, since Session.__init__'s first calls write their pads through it and cli/run.py's _attached decides whether a machine is parked at all by catching that and nothing else.
     def _writemem(self, addr, buf):
         return self._insist(f"writemem {hex(addr)} {hex(len(buf))}", lambda: self._writememonce(addr, buf), fatal=DebuggerLinkError)
     def _writememonce(self, addr, buf):

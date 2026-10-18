@@ -113,7 +113,7 @@ class Session(object):
             self.amiga.releaseinterrupts()
         return
     def _promote(self):
-        #A plain Debug() entry under AROS has no frame to call from, and an installed stub can give it one before the first call, which is the Disable() below.
+        #A plain Debug() entry under AROS has no frame to call from, and an installed stub can give it one before the first call.
         if self.amiga.debugger == "AROSSAD" and self.amiga.frame is None and self.amiga.stub is not None:
             self.amiga.promote()
         return
@@ -241,18 +241,13 @@ class Session(object):
         for (addr, size) in self.strings:
             self.execlib.FreeMem(addr, size)
         self.strings = []
-        #Enable() is the last call, so interrupts come back on with only the hand-back left to send.
         if self.execlib:
             if resume:
                 self.amiga._resumefixups()
             #Calls clobber the interrupted code's scratch registers, which a machine left halted needs back too, or the next session snapshots them as its context.
-            #Before Enable(), which keeps every register but the a6 it is called with.
             self.amiga.writecontext()
             #Never conditional on the snippets, since execlib tracks the Disable itself and is a no-op when there was none: one left standing stops the machine running even when it is told to, so DOS never finishes and a floppy write leaves the motor spinning.
             self.execlib.sessionenable()
-            self.amiga.reholdinterrupts()
-            if (a6 := self.amiga.context["a"][6]) != self.execlib.base:
-                self.amiga.setreg("a6", a6)
         #Always, even when the machine is left halted: ThisTask must name the interrupted task again before anything dispatches it.
         if self.calltask:
             self.execlib.releasecalltask(self.calltask, self.victimtask, self.victimsigwait)
@@ -261,7 +256,7 @@ class Session(object):
         self.amiga.checkcapturedtask()
         #After the last call, since a call is what needs it, and before any resume, since the debugger stops answering once the machine runs.
         self.amiga.releasecallstack()
-        #Without the registers when they went back before Enable().
+        #Without the registers, which went back above.
         if resume:
             self.amiga.resume(registers=not self.execlib)
         else:

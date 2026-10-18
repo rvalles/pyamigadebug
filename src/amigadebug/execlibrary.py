@@ -220,15 +220,25 @@ class ExecLibrary(Library):
         return result
     def sessiondisable(self):
         #A whole GUI session runs disabled for wire reliability, so the release has to be idempotent: an atexit covers the paths that never reach a menu, and the menu paths must not enable twice.
-        self.Disable()
+        #exec/ables.i's DISABLE, Disable()'s own body in every ROM, as the debugger's writes: the call was 1.7s of a ROM-Wack session (#339).
+        self.amiga.disableinterrupts()
+        self._nest(1)
         self.sessiondisabled = True
         return
     def sessionenable(self):
         if not self.sessiondisabled:
             return
         self.sessiondisabled = False
-        self.Enable()
+        #ENABLE likewise: INTEN comes back only when the count drops below zero.
+        if self._nest(-1) < 0:
+            self.amiga.enableinterrupts()
         return
+    def _nest(self, step):
+        #IDNestCnt shares its word with TDNestCnt, which goes back as read: ROM-Wack writes whole words anyway.
+        word = self.amiga.peek16(self.base + self.IDNestCnt)
+        count = ((word >> 8) + step) & 0xFF
+        self.amiga.poke16(self.base + self.IDNestCnt, count << 8 | word & 0xFF)
+        return count - 0x100 if count & 0x80 else count
     def sessionforget(self):
         #For the exits that reboot: the Disable() dies with the ExecBase, and Enable() into a resetting machine only stalls the link.
         self.sessiondisabled = False
