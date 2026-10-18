@@ -339,6 +339,7 @@ class AROSSAD(AmigaDebugger):
         (addr, width) = self._regaddr(reg)
         return self.peek16(addr) if width == 2 else self.peek32(addr)
     def setreg(self, reg, value):
+        self.frameregs = None
         (addr, width) = self._regaddr(reg)
         return self.poke16(addr, value) if width == 2 else self.poke32(addr, value)
     def promote(self):

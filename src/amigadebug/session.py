@@ -227,7 +227,7 @@ class Session(object):
                 return
             #freeall takes callproxy.o, which setrbf's Process must be out of, and does it from Debug() as any freeing session does.
             self.amiga.handover()
-        #First, so freeall and #265's order run on the debugger exactly as without the proxy; freeall would also take callproxy.o from under itself.
+        #First, so the rest runs on the debugger exactly as without the proxy and freeall does not take callproxy.o from under itself; EXIT puts the context's registers back in the frame.
         if self.proxy:
             self.amiga.stop()
         #While calls still work, and even when the machine stays halted: the next session to resume it knows nothing of the breakpoints this one moved.
@@ -241,13 +241,6 @@ class Session(object):
         for (addr, size) in self.strings:
             self.execlib.FreeMem(addr, size)
         self.strings = []
-        if self.execlib:
-            if resume:
-                self.amiga._resumefixups()
-            #Calls clobber the interrupted code's scratch registers, which a machine left halted needs back too, or the next session snapshots them as its context.
-            self.amiga.writecontext()
-            #Never conditional on the snippets, since execlib tracks the Disable itself and is a no-op when there was none: one left standing stops the machine running even when it is told to, so DOS never finishes and a floppy write leaves the motor spinning.
-            self.execlib.sessionenable()
         #Always, even when the machine is left halted: ThisTask must name the interrupted task again before anything dispatches it.
         if self.calltask:
             self.execlib.releasecalltask(self.calltask, self.victimtask, self.victimsigwait)
@@ -256,6 +249,14 @@ class Session(object):
         self.amiga.checkcapturedtask()
         #After the last call, since a call is what needs it, and before any resume, since the debugger stops answering once the machine runs.
         self.amiga.releasecallstack()
+        if self.execlib:
+            if resume:
+                self.amiga._resumefixups()
+            #Calls clobber the interrupted code's scratch registers, which a machine left halted needs back too, or the next session snapshots them as its context; after ROM-Wack's FreeMem of a stack of its own, which is a call too.
+            self.amiga.writecontext()
+            #Never conditional on the snippets, since execlib tracks the Disable itself and is a no-op when there was none: one left standing stops the machine running even when it is told to, so DOS never finishes and a floppy write leaves the motor spinning.
+            #Last, and as writes, so interrupts come back on with only the hand-back left to send.
+            self.execlib.sessionenable()
         #Without the registers, which went back above.
         if resume:
             self.amiga.resume(registers=not self.execlib)

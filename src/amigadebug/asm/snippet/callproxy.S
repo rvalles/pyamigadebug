@@ -1,7 +1,7 @@
 ;Library calls and memory access for the host by framed requests over Paula, so a session pays a few milliseconds a request instead of a debugger round trip.
 ;Entered as a call: d0.w its SERPER, d0.hw the debugger's; d1 the payload limit; a0 crc32.o; a1 the workspace, W_FRAME+8 plus the limit.
 ;Or by setrbf at wake, with a1 a workspace a call has filled in: it greets with a WAKE frame at the debugger's rate and stays there until RATE; EXIT or DEBUG go back to setrbf, DEBUG with d0 set so setrbf calls Debug().
-;Frames both ways: SYNC, SEQ, CODE, LEN.w, LEN bytes, then CRC-32 (crc32.o's) of SEQ through the payload. EXIT returns through the call's pad at the debugger's rate.
+;Frames both ways: SYNC, SEQ, CODE, LEN.w, LEN bytes, then CRC-32 (crc32.o's) of SEQ through the payload. EXIT returns through the call's pad at the debugger's rate, with d0-a6 from W_REGS.
 SYNCREQ equ $A5
 SYNCREP equ $5A
 CMD_PING equ 0
@@ -20,7 +20,7 @@ REP_ACCEPTED equ 1
 REP_NAK equ 2
 REP_BADCMD equ 3
 REP_WAKE equ 4
-PROTOCOL equ 2
+PROTOCOL equ 3
 ;VHPOSR bit-7 flips allowed between two bytes of a frame: two a frame, so about a second on PAL and 0.8 on NTSC, whatever the CPU.
 DEADLINE equ 100
 W_SERPER equ 0
@@ -294,6 +294,8 @@ doexit:
     bsr.s handback
     tst.b W_WOKEN(a5)
     bne.s .woken
+;The host writes the interrupted context's registers there first, so the frame the pad's return leaves needs no write after (#339).
+    movem.l W_REGS(a5),d0-d7/a0-a6
     rts
 ;Woken, the F is answered, since no debugger speaks to say the exit is done.
 .woken

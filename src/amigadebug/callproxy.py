@@ -8,7 +8,9 @@ from .stublayout import RBFMAGIC, RBF_BLOCK, RBF_ENTRY, RBF_ENTRYDATA, RBF_IVECT
 (SYNCREQ, SYNCREP) = (0xA5, 0x5A)
 (PING, CALL, READ8, READ16, READ32, WRITE8, WRITE16, WRITE32, EXIT, DEBUG, RATE) = range(11)
 (OK, ACCEPTED, NAK, BADCMD, WAKE) = range(5)
-PROTOCOL = 2
+PROTOCOL = 3
+#Where a CALL keeps its result, and what EXIT loads before its return through the pad.
+WREGS = 12
 #The workspace up to its frame buffer, plus that buffer's header and CRC around the payload.
 WFRAME = 74
 WSHEAD = WFRAME + 8
@@ -173,6 +175,10 @@ class CallProxy(object):
         #A woken proxy's EXIT goes back to setrbf, and the machine runs on.
         if not self.live:
             return
+        #Launched from a debugger, EXIT leaves these in the frame its pad returns to, so writecontext() finds nothing to write (#339).
+        if not self.woken:
+            context = self._debugger.context
+            self._store(self.work + WREGS, struct.pack(">15I", *context["d"], *context["a"]))
         self.live = False
         try:
             self._transact(EXIT, b"", 0)

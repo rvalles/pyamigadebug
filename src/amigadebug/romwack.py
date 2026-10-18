@@ -478,6 +478,7 @@ class RomWack(AmigaDebugger):
         #Only the movem slots asked for, adjacent ones coalesced into one write.
         #The cost here is bytes of hex text on the 9600 command channel, not round trips: measured 2026-08-19, writing the whole 15-register image costs 800ms whether one register was set or fifteen, where three separate slots cost 300ms.
         #A run only ever spans slots being set, so every value written comes from the request itself. Sourcing them from the interrupted context instead, and writing the result back over it, is what used to destroy the context resume() restores from: a call's argument registers are not part of it.
+        self.frameregs = None
         pairs = [(reg.lower(), value & 0xFFFFFFFF) for (reg, value) in regs]
         if not pairs:
             return
@@ -510,6 +511,7 @@ class RomWack(AmigaDebugger):
         return self.peek32(self._framebase() + self.FRAME_REGS + index * 4)
     def setreg(self, reg, value):
         #Write the context frame the exit path restores from, as _writecontext does: the "!<reg>" prompt this used only exists from 34.5 on.
+        self.frameregs = None
         self._ready()
         reg = reg.lower()
         #Python ints are signed and callers pass things like AllocSignal's -1, but the frame holds a bit pattern.

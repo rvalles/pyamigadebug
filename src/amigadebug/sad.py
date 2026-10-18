@@ -304,6 +304,7 @@ class SAD(AmigaDebugger):
         return
     def go(self, addr):
         ctx = self._ctxframe
+        self.frameregs = None
         self.poke32(ctx + self.SAD_PC, addr)
         #A call or the debug loop is ours and comes back to talk, so interrupts stay held.
         self._resume(release=False)
@@ -373,6 +374,7 @@ class SAD(AmigaDebugger):
         value = self.peek16(addr) if self.regwidth(reg) == 2 else self.peek32(addr)
         return value
     def setreg(self, reg, value):
+        self.frameregs = None
         self._flush()
         reg = reg.lower()
         if not self.isreg(reg):

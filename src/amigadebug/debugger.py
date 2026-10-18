@@ -65,6 +65,8 @@ class AmigaDebugger(object):
         self.cacheclear = None
         self.codedirty = False
         self.context = None
+        #The frame's registers as the machine last reported them, so writecontext() can skip a write that changes nothing; forgotten at every register write, call or resume.
+        self.frameregs = None
         #The highest pc the CPU could have been executing at, once something knows which CPU it is. A 68000 or 68010 drives 24 address lines, so anything above that in a context frame is not a pc at all.
         self.maxpc = None
         self._callpad = None
@@ -199,7 +201,11 @@ class AmigaDebugger(object):
             #A link error rather than the call error _insist raises by default, since a caller asking whether a machine is parked at all catches that and nothing else, and would otherwise get an exception instead of an answer.
             state = self._insist("read the machine", self.getmachinestate, fatal=DebuggerLinkError)
         self.context = {"d": list(state["d"]), "a": list(state["a"]), "usp": state["usp"], "pc": state["pc"], "sr": state["sr"], "xcpt": state["xcpt"]}
+        self.frameregs = self._registers(self.context)
         return
+    @staticmethod
+    def _registers(regs):
+        return (*regs["d"], *regs["a"], regs["usp"], regs["pc"], regs["sr"])
     def _readnestcounts(self):
         return tuple(self.speek8(self.execbase + off) for off in (self.IDNESTCNT, self.TDNESTCNT))
     def _checknestcounts(self):
@@ -285,8 +291,10 @@ class AmigaDebugger(object):
         return
     def writecontext(self):
         #Without the hand-back that restorecontext() and resume() add, so the registers can go back before a session's Enable.
-        if self.context:
+        #Not when the frame holds them already, as after the proxy's EXIT or no call at all: under ROM-Wack the write is a second (#339).
+        if self.context and self._registers(self.context) != self.frameregs:
             self._writecontext(self.context)
+            self.frameregs = self._registers(self.context)
         return
     def restorecontext(self, registers=True):
         if registers:
@@ -364,6 +372,7 @@ class AmigaDebugger(object):
             raise DebuggerCallError(f"Refusing to call: stack top {hex(top)} is odd.")
         self._callpad = sp + 4
         resumed = False
+        self.frameregs = None
         try:
             self._callsetup()
             self._writemem(sp, struct.pack(">IHH", self._callpad, self.BREAKOPCODE, self.BREAKOPCODE) + carried)
@@ -417,6 +426,8 @@ class AmigaDebugger(object):
         self._callpad = None
         self._callteardown()
         self._insist("restore the context after a call", self._restoreresume)
+        #The callee's registers as the machine reports them, under the context's pc, sr and sp just put back.
+        self.frameregs = (*state["d"], *state["a"], self.context["usp"], self.context["pc"], self.context["sr"])
         return
     def call(self, addr, ipl=None, carry=None):
         self.startcall(addr, ipl=ipl, carry=carry)
@@ -440,11 +451,13 @@ class AmigaDebugger(object):
         #Overrides go on top of the restore, since the point of one is to differ from the context that was found.
         self.restorecontext(registers)
         self.setregs(list(regs.items()))
+        self.frameregs = None
         self._resume()
         return
     def callargs(self, **kwargs):
         #Before any register is set, since the clear is a call of its own.
         self.flushcode()
+        self.frameregs = None
         addr = kwargs["addr"]
         if "result" in kwargs:
             resultreg = kwargs["result"]
@@ -631,6 +644,7 @@ class AmigaDebugger(object):
     def startcont(self):
         self._rearmpending()
         self.flushcode()
+        self.frameregs = None
         self._resume()
         return
     def cont(self, timeout=None):
