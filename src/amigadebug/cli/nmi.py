@@ -15,7 +15,7 @@ def register(subparsers):
     remove.set_defaults(run=runremove)
     return parser
 def runstatus(args):
-    #Snippets only to keep a woken session in the proxy, whose handover enters a debugger that zeroes VBR on 1.3 and 2.04; otherwise a handful of peeks need none. Attaching disables interrupts either way, which the wire needs.
+    #Snippets only to keep a woken session in the proxy, whose handover enters a debugger that zeroes VBR on 1.3, 2.04 and 3.1.4, or for vectorbase() to ask 3.2's CPU; otherwise a handful of peeks need none. Attaching disables interrupts either way, which the wire needs.
     #No exec on AROS either: every AROS stub helper is peeks, pokes and SAD's own AM and FM, and a plain Debug() entry, which has no frame, refuses calls.
     session = opensession(args, execlib=args.debugger != "arossad", snippets=args.debugger != "arossad" and args.wake and args.proxy)
     try:

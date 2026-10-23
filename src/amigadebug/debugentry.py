@@ -23,7 +23,7 @@ def heldvbr(amiga):
         return 0
     return vbr
 def entryvbr(amiga):
-    #SAD's frame keeps VBR as the entry found it; a ROM-Wack entry zeroes it on 1.3 and 2.04, and AROS leaves it at 0.
+    #SAD's frame keeps VBR as the entry found it; a ROM-Wack entry zeroes it on 1.3, 2.04 and 3.1.4 and keeps it on 3.2, and AROS leaves it at 0.
     if amiga.debugger == "SAD":
         return amiga.peek32(amiga._ctxframe + amiga.SAD_VBR)
     if amiga.debugger == "RomWack":
@@ -38,8 +38,11 @@ def vectorbase(session):
     woken = session.proxy and amiga.woken and amiga.live
     if not woken and (base := entryvbr(amiga)):
         return base
-    #A woken proxy had no debugger entry to read it from, and 3.2's ROM-Wack is unmeasured.
-    if woken or session.snip and amiga.debugger == "RomWack" and execlib.version >= 39:
+    #3.2's ROM-Wack entry keeps a moved VBR and records it nowhere, so without setrbf's record only the CPU can say; a woken proxy had no entry to read it from.
+    kept = amiga.debugger == "RomWack" and execlib.version >= 47
+    if kept and not woken and not session.snip:
+        session._startsnippets()
+    if woken or kept:
         return amiga.callargs(addr=session.snip.getaddrasm("vbr.o"), a6=execlib.base, result="d0")
     return 0
 def putvector(amiga, base, offset, value):
