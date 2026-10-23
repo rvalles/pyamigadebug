@@ -62,6 +62,11 @@ refuse a vector that something else is already using:
     python -m amigadebug traps status
     python -m amigadebug traps unhook
 
+Under AROS, `nmi install` puts in a stub of our own, which is also what lets the
+host make calls from a plain Debug() entry. That works only with VBR at 0, where
+AROS boots with it: AROS's own C:SetPatch moves VBR to fast RAM on a 68010 or
+later, so run it as `SetPatch NOVBRMOVE` on a machine the host should call into.
+
 `crashstrap` is the last resort, for an Amiga with no bootable disk at all: it
 takes the machine over through a deliberate bus error. Leave the drive without a
 bootable disk, touch BERR to GND for an instant, and the contact's own bounce

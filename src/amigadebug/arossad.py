@@ -359,7 +359,10 @@ class AROSSAD(AmigaDebugger):
         self._trap15hook()
         self.poke32(slot, self.stub + AROS_PROMOTE)
         self._resume()
-        self._waitstop(timeout=self.synctimeout)
+        try:
+            self._waitstop(timeout=self.synctimeout)
+        except DebuggerLinkError as error:
+            raise DebuggerLinkError(f"{error}. If VBR has moved, as AROS's C:SetPatch moves it on a 68010 or later unless run with NOVBRMOVE, the pad's TRAP #15 reached AROS's own handler instead of the stub.") from None
         if self.frame is None:
             raise DebuggerLinkError("AROSSAD: the promote pad did not come back through the stub, so the machine is sitting on a trap that never arrived.")
         #The pad's second instruction branches to itself, so resuming without this would spin there forever, and Debug() returns like any other call, so its caller expects only the registers the ABI preserves.
@@ -408,7 +411,7 @@ class AROSSAD(AmigaDebugger):
         return
     def _trap15hook(self):
         #The call pad returns through TRAP #15, which under AROS reaches its own exception dispatcher and then an Alert, so the vector is borrowed exactly as SAD borrows it.
-        #Absolute, since AROS leaves VBR at 0; one moved under AROS is not followed here.
+        #Absolute, since AROS boots with VBR at 0; its own C:SetPatch moves VBR on a 68010+ unless given NOVBRMOVE, and a moved one is not followed here.
         if self._oldtrap15 is not None:
             return
         if self.stub is None:
