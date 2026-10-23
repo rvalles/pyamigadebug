@@ -12,7 +12,7 @@ NMI_OFF_ORIG equ 42
 NMI_OFF_COUNT equ 46
 NMI_OFF_STACK equ 50
 NMI_OFF_STACKSIZE equ 54
-;snippet/nmiarm.S appended where ROM-Wack zeroes VBR (a 68010+ under exec 38 and below); the jmp then targets NMI_OFF_ARM, which goes on to NMI_OFF_REALENTRY.
+;snippet/nmiarm.S appended where ROM-Wack zeroes VBR (a 68010+ below exec 47); the jmp then targets NMI_OFF_ARM, which goes on to NMI_OFF_REALENTRY.
 NMI_OFF_ARM equ 58
 NMI_OFF_RESTORE equ 118 ;what the level-3 vector at 0 holds while armed
 NMI_OFF_REALENTRY equ 190

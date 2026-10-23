@@ -1,9 +1,9 @@
     include "stublayout.i"
 ;Points the level-7 (NMI) autovector at whatever this kickstart's serial debugger uses as its NMI entry.
-;Two families exist and the version number cannot tell them apart -- Hyperion 3.2.x is v45/47 and has ROM-Wack, 3.0/3.1 are v39/40 and have SAD -- so each is found by its entry instruction.
+;Two families exist and the version number cannot tell them apart -- Hyperion's 3.1.4 and 3.2.x are v46 and v47 and have ROM-Wack, 3.0/3.1 are v39/40 and have SAD -- so each is found by its entry instruction.
 ;ROM-Wack: the shared exception entry begins move.l #$F1E2D3C4,-(sp) and expects the vector number pushed already, so a stub is allocated to push $1F and jump there, recognised afterwards by NMI_MAGIC just past its code.
 ;The stub also debounces: ROM-Wack cannot survive being re-entered while it prints, and a mechanical button bounces. See the stub for the test.
-;Where ROM-Wack's entry zeroes VBR, on a 68010+ under exec 38 and below, nmiarm.o follows the stub and the jmp goes through it, so a VBR moved before the NMI comes back after the stay; 3.2's entry is unmeasured.
+;Where ROM-Wack's entry zeroes VBR, on a 68010+ below exec 47 (1.3, 2.04, 3.1.4), nmiarm.o follows the stub and the jmp goes through it, so a VBR moved before the NMI comes back after the stay; 3.2's entry keeps VBR.
 ;AROS: neither Commodore entry exists, so the arossad stub is installed instead, verbatim from arossad.o. Nothing in it is patched: only ORIGNMI and the call stack are filled in, exactly as the host's installarosnmi does.
 ;AROS is identified positively, through exec's id string rather than the scan coming up empty. See arosdetect.i.
 ;SAD: the ROM already holds a complete NMI entry beginning move.l #$534144BF,-(sp), the two bytes before it being the do-nothing RTE that is the default, so the vector points straight at that and nothing is allocated.
@@ -74,7 +74,7 @@ start:
     moveq.l #NMI_STUBSIZE-1,d6
     btst.b #0,AttnFlags+1(a6)
     beq.b .sized
-    cmpi.w #39,LIB_VERSION(a6)
+    cmpi.w #47,LIB_VERSION(a6)
     bhs.b .sized
     move.l #NMI_ARMSIZE,d5
     move.l #NMI_OFF_SNAP-1,d6

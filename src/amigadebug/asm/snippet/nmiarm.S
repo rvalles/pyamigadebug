@@ -1,4 +1,4 @@
-;The VBR restorer appended to the ROM-Wack NMI stub on a 68010+ under exec 38 and below, whose debugger entry zeroes VBR and leaves by one rte with no hook; the stub's jmp lands on arm first.
+;The VBR restorer appended to the ROM-Wack NMI stub on a 68010+ below exec 47, whose debugger entry zeroes VBR and leaves by one rte with no hook; the stub's jmp lands on arm first.
 ;arm: with VBR moved, records it, snapshots vectors 2 to 63 at 0 and points the level-3 vector at 0 at restore. That slot is fetched only while VBR is 0, so restore runs at the first level-3 interrupt after the stay.
 ;restore: puts the level-3 vector at 0 back, carries what the stay changed at 0 into the held table as vbrhold.i does, 9 and 47 always, then VBR, and goes on to the held table's level-3 handler.
 ;Both keep every register: arm hands the debugger the interrupted code's, restore hands the level-3 handler its own.

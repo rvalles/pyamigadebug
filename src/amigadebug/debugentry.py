@@ -2,7 +2,7 @@ from .node import Node
 from .resources import asmdata
 from .stublayout import AROSMAGIC, AROSSTUBSIZE, AROS_BOUNCE, AROS_COUNT, AROS_MAGIC, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, KICKMASK, NMIARMSIZE, NMIMAGIC, NMISTUBSIZE, NMITEMPLATE, NMI_ARM, NMI_COUNT, NMI_COUNTOP, NMI_ENTRYOP, NMI_HELD, NMI_MAGIC, NMI_ORIG, NMI_REALENTRY, NMI_RESTORE, NMI_SNAP, NMI_STACK, NMI_STACKSIZE, RBFDATASIZE, RBFMAGIC, RBF_BLOCK, RBF_IVECT, RBF_MAGIC, RBF_SIZE, RBF_VBR, TRAPMAGIC, TRAPSTUBSIZE, TRAP_MAGIC, TRAP_ORIG
 import struct
-#Two debugger families exist and the kickstart version cannot tell them apart -- Hyperion 3.2.x is v45/47 with ROM-Wack, 3.0/3.1 are v39/40 with SAD -- so each is found by its entry instruction.
+#Two debugger families exist and the kickstart version cannot tell them apart -- Hyperion's 3.1.4 and 3.2.x are v46 and v47 with ROM-Wack, 3.0/3.1 are v39/40 with SAD -- so each is found by its entry instruction.
 #Always match the whole six-byte instruction, never the bare $F1E2D3C4 constant: it also occurs in v39+ ROMs inside an unrelated exec routine, and again as the cmpi.l operand two instructions later.
 ROMWACKENTRY = bytes.fromhex("2f3cf1e2d3c4")
 SADNMI = bytes.fromhex("2f3c534144bf")
@@ -43,7 +43,7 @@ def vectorbase(session):
         return amiga.callargs(addr=session.snip.getaddrasm("vbr.o"), a6=execlib.base, result="d0")
     return 0
 def putvector(amiga, base, offset, value):
-    #The table at 0 takes it too wherever it held the same: a ROM-Wack entry on 1.3 and 2.04 zeroes VBR, and one saved original then still fits both.
+    #The table at 0 takes it too wherever it held the same: a ROM-Wack entry on 1.3, 2.04 and 3.1.4 zeroes VBR, and one saved original then still fits both.
     if base and amiga.peek32(offset) == amiga.peek32(base + offset):
         amiga.poke32(offset, value)
     amiga.poke32(base + offset, value)
@@ -156,8 +156,8 @@ def installnmi(session):
         #SAD's ROM already holds a complete NMI entry, so nothing is allocated.
         putvector(amiga, base, NMIVECTOR, entry)
         return ("sadnmi", entry, True, base)
-    #1.3's and 2.04's ROM-Wack zero VBR at entry and leave by one rte, so a table moved before the NMI comes back only through the restorer; 3.2's is unmeasured.
-    arm = execlib.cputype() != "68000" and execlib.version < 39
+    #1.3's, 2.04's and 3.1.4's ROM-Wack zero VBR at entry and leave by one rte, so a table moved before the NMI comes back only through the restorer; 3.2's keeps VBR, and a restorer it never fires would undo a later deliberate VBR 0.
+    arm = execlib.cputype() != "68000" and execlib.version < 47
     stub = execlib.AllocMem(NMIARMSIZE if arm else NMISTUBSIZE, execlib.MEMF_PUBLIC)
     image = bytearray(NMITEMPLATE)
     struct.pack_into(">I", image, NMI_COUNTOP, stub + NMI_COUNT)
