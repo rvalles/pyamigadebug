@@ -29,6 +29,9 @@ def _note(amiga, table, defaults, region, vector):
     state = classify(amiga, table[vector], TRAPMAGIC, TRAP_MAGIC, region)
     if state != "default":
         return state
+    #1.3 points the reserved 17 to 23 at 16's own slot rather than giving each its own.
+    if 16 < vector < 24 and table[vector] == defaults[16]:
+        return "exec default, shared with 16"
     #OFFLADDER's sit off the ladder by design; anything else off it and still in the kickstart is in use.
     return "exec default" if vector in OFFLADDER else "in use"
 def runstatus(args):
