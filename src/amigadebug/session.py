@@ -1,5 +1,7 @@
+import datetime
 import threading
 import serial
+from .battclock import BattClock
 from .romwack import RomWack
 from .sad import SAD
 from .arossad import AROSSAD
@@ -7,12 +9,13 @@ from .execlibrary import ExecLibrary
 from .snippets import AmigaSnippets
 from .callproxy import CallProxy, Woken
 from .serialrate import rateforserper, serperforrate, usablerate
+from .systime import ZONEMAX, ZONESTEP, SysTime, hostutc, hostzone, rememberedzone, rememberzone, zonename
 #A registry rather than a chain of comparisons: the old form fell back to RomWack for any name it did not know, so a typo attached the wrong protocol to a live machine.
 #Each class carries its own synctimeout, so adding a backend needs nothing here but the entry.
 DEBUGGERS = {"romwack": RomWack, "sad": SAD, "arossad": AROSSAD}
 class Session(object):
     #Everything a script needs before it can do anything: the serial port, a synced debugger, exec.library, and the snippet transport.
-    def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False, wake=False):
+    def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False, wake=False, settime=True):
         if proxy and not snippets:
             raise ValueError("The call proxy is uploaded and spoken to through the snippet transport, so it needs snippets.")
         #The rate arithmetic these feed runs inside _startsnippets, by which point exec is Disabled and a raise leaves no object to close.
@@ -37,6 +40,10 @@ class Session(object):
         self.proxy = proxy
         #Found running and woken by setrbf's magic byte, so by default it is left running again.
         self.woke = wake
+        #Woken from a running machine, whose clock ran until the wake; a debugger found parked may have held it stopped for hours.
+        self.fresh = False
+        #What close() gives the system time back from: the battery clock, or the Amiga's offset from the host's UTC, or the host's local time where the clock was never set.
+        (self.port, self.settime, self.battclock, self.zone, self.neverset) = (port, settime, None, None, False)
         self.amiga = None
         self.execlib = None
         self.snip = None
@@ -54,6 +61,7 @@ class Session(object):
         #Leaving it outside kept the port locked for the rest of the process. The traceback holds the frame that holds the half-built session that holds the serial object, and that cycle outlives refcounting, so the fd survived until a gc pass. MEASURED 2026-09-19 on a pty: reopening failed straight after the failure and succeeded after gc.collect(). Over rfc2217 the exclusive open protects nothing and none of this showed.
         try:
             self.amiga = self._wake(synctimeout) if wake else self._sync(synctimeout)
+            attached = hostutc()
             #Wrapped before ExecLibrary and the snippets take hold of it, so they reach the proxy while it runs; the debugger's own code never does.
             if proxy and not isinstance(self.amiga, CallProxy):
                 self.amiga = CallProxy(self.amiga)
@@ -78,9 +86,63 @@ class Session(object):
                 self._startsnippets()
             if proxy:
                 self.amiga.start(self.snip)
+            if self.fresh and self._owestime():
+                self._readtime(attached)
         except BaseException:
             self._unwind()
             raise
+        return
+    def _owestime(self):
+        #Only where calls cost milliseconds, and not under AROS, whose timer.device is not Commodore's and is not measured yet.
+        return self.settime and self.proxy and self.amiga.live and self.execlib is not None and self.execlib.version < 50
+    def _readtime(self, attached):
+        #The clock ran until the wake, so its distance from the host's is the Amiga's zone plus what earlier sessions took, which a 15-minute step rounds away.
+        try:
+            clock = BattClock(self.amiga)
+            if clock.find() and BattClock.when(clock.read()):
+                self.battclock = clock
+                return
+            with SysTime(self) as systime:
+                zone = round((systime.get() - attached).total_seconds() / ZONESTEP) * ZONESTEP
+            if abs(zone) > ZONEMAX:
+                self.neverset = True
+                return
+            self.zone = zone
+            rememberzone(self.port, zone)
+        except (Exception, SystemExit) as error:
+            self.settime = False
+            print(f"NOTE: the system time could not be read, so this session leaves it alone: {error}")
+        return
+    def _givetime(self):
+        #Set from a function read as late as the write allows; what follows holds the clock again only for the rest of the hand-back.
+        if not self._owestime():
+            return
+        try:
+            clock = self.battclock
+            if clock is None and not self.fresh:
+                clock = BattClock(self.amiga)
+                if not (clock.find() and BattClock.when(clock.read())):
+                    clock = None
+            if clock is not None:
+                with SysTime(self) as systime:
+                    got = systime.set(lambda: BattClock.when(clock.read()))
+                print(f"System time set from the battery clock: {got}")
+                return
+            if self.neverset:
+                with SysTime(self) as systime:
+                    got = systime.set(datetime.datetime.now)
+                rememberzone(self.port, hostzone())
+                print(f"System time set to the host's local time, as it had never been set: {got}")
+                return
+            if (zone := self.zone if self.zone is not None else rememberedzone(self.port)) is None:
+                print("System time left alone: no battery clock, and no offset from the host known for this port.")
+                return
+            with SysTime(self) as systime:
+                got = systime.set(lambda: hostutc() + datetime.timedelta(seconds=zone))
+            print(f"System time set to the host's at {zonename(zone)}: {got}")
+        except (Exception, SystemExit) as error:
+            #Never allowed to stop the close, which has the Enable still to do.
+            print(f"NOTE: the system time could not be set: {error}")
         return
     def _unwind(self):
         #Each step guarded so one failure hides neither the rest nor the exception on its way out.
@@ -121,7 +183,10 @@ class Session(object):
         #The magic byte answered by the proxy, once a session has pointed setrbf at it, or by the debugger, until one has.
         cls = DEBUGGERS[self.debuggername]
         woken = CallProxy(Woken(self.serial, cls), attach=self._handedover)
-        if woken.wake(timeout=cls.synctimeout if synctimeout is None else synctimeout):
+        proxied = woken.wake(timeout=cls.synctimeout if synctimeout is None else synctimeout)
+        #Whichever answered the byte, the proxy or setrbf's Debug(), the machine ran until it did; silence raises.
+        self.fresh = True
+        if proxied:
             if self.proxy:
                 return woken
             woken.handover(attach=False)
@@ -213,6 +278,9 @@ class Session(object):
         #Freeing is worth the time only when the machine keeps running afterwards; a session that leaves it halted can reuse the snippets next time, and a woken one keeps them for the next wake.
         if free is None:
             free = resume and not self.woke
+        #While the proxy still answers, so its calls cost milliseconds.
+        if resume:
+            self._givetime()
         #While the proxy still answers, so the next magic byte goes to Debug() rather than into freed code.
         if self.proxy and free:
             self.amiga.untarget()

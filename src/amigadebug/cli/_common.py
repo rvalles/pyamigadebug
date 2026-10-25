@@ -4,6 +4,7 @@ def opensession(args, **kwargs):
     #The proxy is uploaded and spoken to through the snippets, so a verb that does without them goes without it.
     proxy = args.proxy and kwargs.get("snippets", True)
     kwargs.setdefault("wake", getattr(args, "wake", False))
+    kwargs.setdefault("settime", getattr(args, "settime", True))
     return Session(port=args.serial, debugger=args.debugger, debug=args.debug, synctimeout=args.sync_timeout, serper=args.serper, rate=args.rate, proxy=proxy, **kwargs)
 def left(session):
     #A session that woke the machine lets it run on, where one that attached leaves it parked.
