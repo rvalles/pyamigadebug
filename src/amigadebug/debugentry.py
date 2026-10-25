@@ -245,8 +245,10 @@ def onladder(table, vector):
     #exec builds a two-byte stub per vector it does not use, so a vector still on that ladder is untouched and safe to take over.
     for (first, last, anchor) in LADDERS:
         #2.04 leaves Line A pointing one byte into its own slot, so tolerate the odd address rather than reading it as foreign.
+        fits = lambda member: abs(table[member] - (table[anchor] + 2 * (member - anchor))) <= 1
+        #The anchor fits itself whatever it holds, so it needs another rung to agree: 1.3 leaves 48 to 63 all 0.
         if first <= vector <= last:
-            return abs(table[vector] - (table[anchor] + 2 * (vector - anchor))) <= 1
+            return fits(vector) if vector != anchor else any(fits(member) for member in range(first, last + 1) if member != anchor)
     #25 to 31 are the live interrupt autovectors and are never ours to take.
     return False
 def hookable(amiga, table, region, vector):
