@@ -241,17 +241,26 @@ class SAD(AmigaDebugger):
             return data
         raise DebuggerLinkError(f"SAD: dropped the data of {name} {self.cmdretries} times running.")
     def peek32(self, addr):
+        if addr & 1:
+            #SAD's own word and long accesses address-error a 68000 or 68010 at an odd address, and exec's handler then reboots (measured on 40.63); the array commands copy bytes.
+            return struct.unpack(">I", self._readmem(addr, 4))[0]
         return struct.unpack(">I", self._cmd('READ_LONG', struct.pack(">I", addr), 4))[0]
     def peek16(self, addr):
-        if self.sadbug:
+        if self.sadbug or addr & 1:
             return struct.unpack(">H", self._readmem(addr, 2))[0]
         return struct.unpack(">H", self._cmd('READ_WORD', struct.pack(">I", addr), 2))[0]
     def peek8(self, addr):
         return struct.unpack(">B", self._cmd('READ_BYTE', struct.pack(">I", addr), 1))[0]
     def poke32(self, addr, value):
+        if addr & 1:
+            self._writemem(addr, struct.pack(">I", value & 0xFFFFFFFF))
+            return
         self._cmd('WRITE_LONG', struct.pack(">I", addr) + struct.pack(">i" if value < 0 else ">I", value))
         return
     def poke16(self, addr, value):
+        if addr & 1:
+            self._writemem(addr, struct.pack(">H", value & 0xFFFF))
+            return
         self._cmd('WRITE_WORD', struct.pack(">IH", addr, value))
         return
     def poke8(self, addr, value):
