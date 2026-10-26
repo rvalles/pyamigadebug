@@ -1,3 +1,4 @@
+import struct
 from .executils import ExecUtils
 class RomUtils(object):
     ROMSIG512K = 0x11144ef9
@@ -63,3 +64,47 @@ class RomUtils(object):
         return self.ver
     def getrevision(self):
         return self.rev
+RTC_MATCHWORD = b"\x4a\xfc"
+BASEROMADDR = 0xf80000
+#Every Amiga ROM image ends with the words $0019 to $001F, the autovector numbers of interrupt levels 1 to 7, which no other byte order of the file keeps.
+AUTOVECTORS = bytes.fromhex("0019001a001b001c001d001e001f")
+def swab(data):
+    out = bytearray(len(data))
+    (out[0::2], out[1::2]) = (data[1::2], data[0::2])
+    return bytes(out)
+def wordswap(data):
+    out = bytearray(len(data))
+    (out[0::4], out[1::4], out[2::4], out[3::4]) = (data[2::4], data[3::4], data[0::4], data[1::4])
+    return bytes(out)
+#The orders a ROM file comes in, and what puts each back; both swaps are their own inverse.
+BYTEORDERS = (("in the Amiga's byte order", None), ("byte-swapped (swabbed), as a 16-bit EPROM programmer takes it", swab), ("word-swapped, the two words of every longword exchanged", wordswap))
+def residents(image, base):
+    #Every RomTag in an image placed at base: RTC_MATCHWORD and an rt_MatchTag naming its own address.
+    (found, at) = ([], image.find(RTC_MATCHWORD))
+    while 0 <= at < len(image) - 26:
+        if not at % 2 and struct.unpack(">I", image[at + 2:at + 6])[0] == base + at:
+            found.append(base + at)
+        at = image.find(RTC_MATCHWORD, at + 1)
+    return found
+def romname(rom):
+    (sig, ver, rev) = struct.unpack(">I8xHH", rom[:16])
+    return f"version {ver}.{rev}" if sig in RomUtils.romsig else f"not a kickstart, header {sig:08x}"
+def readrom(data):
+    #Answers the file in the Amiga's byte order, a 1 MB one extended half first as emulators and Capitoline lay it out, and a sentence on what was found and done.
+    halves = lambda image: [image[:RomUtils.EXTROMSIZE], image[RomUtils.EXTROMSIZE:]] if len(image) == 2 * RomUtils.EXTROMSIZE else [image]
+    for (order, undo) in BYTEORDERS:
+        image = undo(data) if undo else data
+        if all(part[:2] in (b"\x11\x11", b"\x11\x14") and part.endswith(AUTOVECTORS) for part in halves(image)):
+            break
+    else:
+        return (data, f"not recognised as a ROM image in any byte order, as it starts {data[:4].hex()} and does not end with the words $0019 to $001F: taken as it is")
+    done = "put back in the Amiga's byte order" if undo else "used as it is"
+    if len(image) != 2 * RomUtils.EXTROMSIZE:
+        return (image, f"a {len(image) // 1024}K ROM, {romname(image)}, {order}: {done}")
+    (first, second) = halves(image)
+    #Which half is which, by the address its RomTags were linked for.
+    if residents(first, RomUtils.EXTROMADDR) or residents(second, BASEROMADDR):
+        return (image, f"a 1 MB ROM in the emulators' layout, the extended half for $E00000 ({romname(first)}) first and the base kickstart for $F80000 ({romname(second)}) second, {order}: {done}")
+    if residents(first, BASEROMADDR) or residents(second, RomUtils.EXTROMADDR):
+        return (second + first, f"a 1 MB ROM with the base kickstart for $F80000 ({romname(first)}) first and the extended half for $E00000 ({romname(second)}) second, the reverse of the emulators' layout, {order}: {done}, and its halves exchanged into that layout")
+    return (image, f"a 1 MB ROM whose RomTags name neither $E00000 nor $F80000 ({romname(first)}, then {romname(second)}), {order}: {done}, and taken as the emulators lay it out, extended half first")

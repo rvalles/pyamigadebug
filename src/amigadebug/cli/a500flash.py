@@ -2,6 +2,7 @@ import os
 import struct
 from ..a500flash import A500Flash
 from ..execlibrary import ExecLibrary
+from ..romutils import readrom
 from ._common import left, opensession
 BANKSIZE = A500Flash.BANKWORDS * 2
 CACR_EI = 0x0001
@@ -26,15 +27,13 @@ def register(subparsers):
     dump.add_argument("--bank", type=int, choices=(0, 1), required=True, help="Bank to read.")
     dump.set_defaults(run=rundump)
     verify = sub.add_parser("verify", help="Compare the flash against an image without writing.")
-    verify.add_argument("image", help="Image to compare against.")
+    verify.add_argument("image", help="Image to compare against, taken as write takes it.")
     verify.add_argument("--bank", type=int, choices=(0, 1), help="Target bank. Not used with a 1 MB image, which fills both.")
-    verify.add_argument("--swap-halves", action="store_true", help="With a 1 MB image, reverse the usual half-to-bank order.")
     verify.add_argument("--readback", action="store_true", help="Also pull the flash back over serial and compare byte for byte.")
     verify.set_defaults(run=runverify)
     write = sub.add_parser("write", help="Program an image: 256 KB mirrored to fill a bank, 512 KB for one bank, or 1 MB for both.")
-    write.add_argument("image", help="Image to program.")
+    write.add_argument("image", help="Image to program. A byte-swapped or word-swapped file is put back in the Amiga's order first, and a 1 MB one is taken extended half first, as emulators lay it out, its halves exchanged if their RomTags show them the other way round.")
     write.add_argument("--bank", type=int, choices=(0, 1), help="Target bank. Not used with a 1 MB image, which fills both.")
-    write.add_argument("--swap-halves", action="store_true", help="With a 1 MB image, reverse the usual half-to-bank order, putting its first half in bank0 and its second in bank1.")
     write.add_argument("--readback", action="store_true", help="After verifying by CRC, also pull the flash back over serial and compare byte for byte.")
     write.add_argument("--block-size", type=hexint, help="Bytes buffered on the Amiga per programming pass. Defaults to half the largest free block, capped at the image size and floored at 32768.")
     write.add_argument("--yes", action="store_true", required=True, help="Required to confirm a write.")
@@ -52,16 +51,16 @@ def _loadimage(path):
         data = fh.read()
     if not len(data) in (BANKSIZE // 2, BANKSIZE, BANKSIZE * 2):
         raise SystemExit(f"{path} is {len(data)} bytes; expected {BANKSIZE//2048} KB, {BANKSIZE//1024} KB or {BANKSIZE*2//1024} KB.")
+    #The flash is programmed a word at a time by the CPU, so whatever order the file came in, the Amiga's is the one written.
+    (data, found) = readrom(data)
+    print(f"{path}: {found}")
     return data
 def _targets(args, data):
     if len(data) == (BANKSIZE * 2):
         if args.bank is not None:
             raise SystemExit("a 1 MB image fills both banks; do not pass --bank")
         #A 1 MB image holds the extended ROM first, so the base kickstart goes to bank0, which is what appears at $F80000 in Mode II.
-        parts = [data[BANKSIZE:], data[:BANKSIZE]]
-        if args.swap_halves:
-            parts.reverse()
-        return list(enumerate(parts))
+        return list(enumerate([data[BANKSIZE:], data[:BANKSIZE]]))
     if args.bank is None:
         raise SystemExit("an image smaller than 1 MB needs --bank")
     return [(args.bank, data)]
