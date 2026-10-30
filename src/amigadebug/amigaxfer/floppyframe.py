@@ -245,6 +245,8 @@ class FloppyFrame(wx.Frame):
         return
     def XferSetupWorker(self):
         try:
+            #A floppy session's snippet ends the call proxy, so it comes back here.
+            self.amiga.start(self.snip)
             wx.CallAfter(self.UpdateProgressValue, 0)
             #Opening dos.library and placing the drive names are host work and have to precede the snippet, which owns the wire from the moment it runs. The packets themselves do not, and one through the snippet costs 0.06s against the 40s the host needed on 1.3.
             wx.CallAfter(self.UpdateStatus, "DOSOpen")

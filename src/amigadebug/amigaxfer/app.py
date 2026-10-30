@@ -37,12 +37,10 @@ class AmigaXfer(wx.App):
         info.SetCopyright("(C) 2021, 2022 Roc Vallès i Domènech")
         wx.adv.AboutBox(info)
         return
-    def SetupDialogDone(self, ser, amiga, execlib, snip, resetfirst, crashstrap):
+    def SetupDialogDone(self, session, resetfirst, crashstrap):
         self.setupframe.Hide()
-        self.ser = ser
-        self.amiga = amiga
-        self.execlib = execlib
-        self.snip = snip
+        self.session = session
+        (self.ser, self.amiga, self.execlib, self.snip) = (session.serial, session.amiga, session.execlib, session.snip)
         self.resetfirst = resetfirst
         self.crashstrap = crashstrap
         wx.CallAfter(self.menutool)
@@ -65,38 +63,27 @@ class AmigaXfer(wx.App):
         return
     def MenuDone(self, choice):
         self.toolmenu.Hide()
+        #The snippets stay for the next session, CLI or GUI, to find again.
         if choice == "exitresume":
             print(f"Exit method: {choice}.")
-            print("Freeing snippets.")
-            self.snip.freeall()
-            print("Enable.")
-            self.execlib.sessionenable()
-            if self.amiga.debugger == "SAD":
-                self.execlib.exitdebugloop()
-            self.amiga.resume()
+            self.session.close(resume=True, free=False)
             wx.Exit()
         elif choice == "exitreset":
             print(f"Exit method: {choice}.")
-            self.execlib.sessionforget()
             self.amiga.reboot()
+            #Only the port: the Disable dies with the ExecBase, and writing anything into a resetting machine just stalls the link.
+            self.ser.close()
             wx.Exit()
         elif choice == "exithardreset":
             print(f"Exit method: {choice}.")
-            self.execlib.sessionforget()
             self.amiga.poke32(self.execlib.base+self.execlib.ColdCapture, 0)
             self.amiga.poke32(self.execlib.base+self.execlib.WarmCapture, 0xFFFFFFFF)
             self.amiga.reboot()
+            self.ser.close()
             wx.Exit()
         elif choice == "exitdebug":
             print(f"Exit method: {choice}.")
-            print("Freeing snippets.")
-            self.snip.freeall()
-            print("Enable.")
-            self.execlib.sessionenable()
-            if self.amiga.debugger == "SAD":
-                self.execlib.exitdebugloop()
-            #A call clobbers the interrupted code's scratch registers, and the next session snapshots whatever is parked here.
-            self.amiga.restorecontext()
+            self.session.close(resume=False, free=False)
             wx.Exit()
         elif choice == "floppytool":
             print(f"Tool selected: {choice}.")

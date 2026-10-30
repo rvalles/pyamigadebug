@@ -534,6 +534,8 @@ class DosFrame(wx.Frame):
         return
     def DosSetupWorker(self):
         try:
+            #A floppy session's snippet ends the call proxy, so it comes back here.
+            self.amiga.start(self.snip)
             wx.CallAfter(self.UpdateStatus, "DOSOpen")
             dosname = self.snip.getaddrstr("dos.library")
             self.dosbase = self.execlib.OldOpenLibrary(dosname)

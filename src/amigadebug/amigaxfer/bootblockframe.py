@@ -318,6 +318,8 @@ class BootblockFrame(wx.Frame):
         return
     def BootblockSetupWorker(self):
         try:
+            #A floppy session's snippet ends the call proxy, so it comes back here.
+            self.amiga.start(self.snip)
             wx.CallAfter(self.UpdateStatus, "Buffer")
             self.trackbuffer = self._getbuffer(self.tracksize)
             if not self.trackbuffer:

@@ -239,10 +239,6 @@ class ExecLibrary(Library):
         count = ((word >> 8) + step) & 0xFF
         self.amiga.poke16(self.base + self.IDNestCnt, count << 8 | word & 0xFF)
         return count - 0x100 if count & 0x80 else count
-    def sessionforget(self):
-        #For the exits that reboot: the Disable() dies with the ExecBase, and Enable() into a resetting machine only stalls the link.
-        self.sessiondisabled = False
-        return
     def Disable(self):
         self.libcall(lvo=self.LVODisable)
         return

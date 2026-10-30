@@ -15,23 +15,25 @@ def openlink(port, debuggername):
     #Opened here and closed again so opensession can open it the ordinary way: nothing else in the CLI attaches to a machine that is not in the debugger yet.
     #The rate comes from the backend rather than a constant: AROS reprograms SERPER for 115200 in DebugInit(), and a 9600 byte poked at that receiver never latches, which is why the bootblock entry looked broken there.
     return serial.serial_for_url(port, baudrate=DEBUGGERS[debuggername].baudrate, timeout=POKEINTERVAL, exclusive=True)
-def waitfordebugger(link, timeout, poke=False, char=DELCHAR):
+def waitfordebugger(link, timeout, poke=False, char=DELCHAR, abort=None):
     #Any byte at all means the ROM is talking, whether that is an entry banner or the echo of the DEL break-in.
     #Poking is for a machine that is RUNNING and nothing else. Measured on both debuggers: a parked ROM-Wack answers a bare DEL with nothing at all, and poking a parked SAD suppresses the idle banner it would otherwise send every few seconds, since that banner only comes when its serial read times out with nothing pending.
     #A timeout of None is no deadline at all, for a program that runs until someone quits it.
     deadline = None if timeout is None else time.monotonic() + timeout
     while deadline is None or time.monotonic() < deadline:
+        if abort is not None and abort.is_set():
+            return False
         if link.read(1):
             return True
         if poke:
             link.write(bytes([char]))
     return False
-def waitforentry(port, timeout, debuggername, poke=False, char=None):
+def waitforentry(port, timeout, debuggername, poke=False, char=None, abort=None):
     if char is None:
         char = DEBUGGERS[debuggername].WAKECHAR
     link = openlink(port, debuggername)
     try:
-        return waitfordebugger(link, timeout, poke, char)
+        return waitfordebugger(link, timeout, poke, char, abort)
     finally:
         link.close()
 #Long enough for a debugger that is there to answer, short enough that a running machine is barely delayed.

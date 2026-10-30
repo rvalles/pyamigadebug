@@ -274,6 +274,8 @@ class RomFrame(wx.Frame):
         return
     def RomSetupWorker(self):
         try:
+            #A floppy session's snippet ends the call proxy, so it comes back here.
+            self.amiga.start(self.snip)
             #RomUtils probes the ROM over the wire, so this can fail like any other call.
             self.romutil = RomUtils(debugger=self.amiga, execlib=self.execlib)
             wx.CallAfter(self.RomSetupDone)

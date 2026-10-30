@@ -1,27 +1,25 @@
 import atexit
-import os
-import time
 import threading
-import serial
 import serial.tools.list_ports
 import wx
-from ..romwack import RomWack
-from ..sad import SAD
-from ..execlibrary import ExecLibrary
-from ..executils import ExecUtils
-from ..snippets import AmigaSnippets
+from ..crashstrap import DELCHAR, armcoolcapture, disablestrap, waitforentry
 from ..resources import asmpresent, asmtext
-from ..serialrate import rateforserper, serperforrate, usablerate
+from ..session import Session
+def closeleft(session):
+    #Every exit closes the port with the session, or with the reboot that ends it.
+    if session.serial.is_open:
+        session.close(resume=False, free=False)
+    return
 class SetupDialog(wx.Frame):
     #Targets behind the Xfer Baudrate choice, in its order; each serper is derived from the machine's own clock.
     XFERRATES = [9600, 19200, 38400, 57600, 115200, 512000]
     #9600 keeps the ROM's own SERPER: RawIOInit forces 372 on every entry.
     ROMSERPER = 372
+    #The Debugger choice's backends, in its order.
+    DEBUGGERS = ["romwack", "sad"]
     def __init__(self, endcallback, version):
         self.endcallback = endcallback
         self.version = version
-        #ConnectFailed reads it, and a failure handler that raises is worse than the failure.
-        self.ser = None
         self.syncabort = threading.Event()
         super().__init__(None, id=wx.ID_ANY, title=f"amigaXfer {version} Setup", pos=wx.DefaultPosition, size=wx.Size(512, 225), style=wx.DEFAULT_FRAME_STYLE | wx.TAB_TRAVERSAL)
         self.SetSizeHints(wx.DefaultSize, wx.DefaultSize)
@@ -111,19 +109,10 @@ class SetupDialog(wx.Frame):
         #Cancel reaches the workers as a failed sync, since that wait is deliberately unbounded and the button is its only bound. The app is on its way out, so it wants no error box.
         if self.syncabort.is_set():
             return
-        #The port is the workers' from the moment it opens, so a failure has to give it back: Enablement(True) offers a retry, and an exclusive open would refuse one.
         print(f"\nCONNECT FAILED: {text}")
-        if self.ser is not None:
-            try:
-                self.ser.close()
-            except BaseException:
-                pass
-            self.ser = None
         wx.CallAfter(self.DebuggerConnectFail, f"Could not reach the debugger.\n\n{text}")
         return
-    def DebuggerConnectFail(self, text=None):
-        if text is None:
-            text = "Serial port could not be opened.\n\nWrong serial port or incompatible baudrate\n\nNote the standard PC serial port is limited to 115200. For higher speeds, use USB-serial adapters."
+    def DebuggerConnectFail(self, text):
         wx.MessageBox(text, "ERROR", wx.OK|wx.ICON_ERROR)
         self.Enablement(True)
         return
@@ -178,162 +167,98 @@ class SetupDialog(wx.Frame):
             baudrate = 0
             #debug = True
             paranoid = False
-            try:
-                ser = serial.serial_for_url(serialdev, baudrate=9600, timeout=None, exclusive=True)
-            except:
-                print("Serial device could not be opened.")
-                wx.CallAfter(self.DebuggerConnectFail)
-                return
-        else:
-            try:
-                #The link itself runs at the debugger's own rate; the transfer rate is settled later, where an unreachable one falls back instead of failing the connect.
-                ser = serial.serial_for_url(serialdev, baudrate=9600, timeout=None, exclusive=True)
-            except:
-                print(f"Serial device {serialdev} could not be opened.")
-                wx.CallAfter(self.DebuggerConnectFail)
-                return
-        print("Serial device opened.")
-        self.ser = ser
         if resetfirst:
-            threading.Thread(target=self.ResetFirstWorker, args=(baudrate, debugger, paranoid, debug, resetfirst, crashstrap)).start()
+            threading.Thread(target=self.ResetFirstWorker, args=(serialdev, baudrate, debugger, paranoid, debug, resetfirst, crashstrap)).start()
         else:
-            threading.Thread(target=self.DebuggerConnectWorker, args=(baudrate, debugger, paranoid, debug, resetfirst, crashstrap)).start()
+            threading.Thread(target=self.DebuggerConnectWorker, args=(serialdev, baudrate, debugger, paranoid, debug, resetfirst, crashstrap)).start()
         return
-    def DebuggerConnectWorker(self, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
+    def DebuggerConnectWorker(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
         try:
-            self._connect(baudrate, debugger, paranoid, debug, resetfirst, crashstrap)
+            self._connect(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap)
         except BaseException as error:
             self.ConnectFailed(f"{type(error).__name__}: {error}")
         return
-    def _connect(self, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
+    def _report(self, session):
+        amiga = session.amiga
+        if amiga.debugger == "SAD":
+            print(f'In SAD debugger. Bugged: {amiga.sadbug}. Entry: {amiga.entry}.')
+        else:
+            print(f"In {amiga.debugger} debugger.")
+        print(f'Exec v{session.execlib.version}.{session.execlib.revision}. Base at {hex(session.execlib.base)}.')
+        return
+    def _connect(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
         if resetfirst:
             print('Syncing with debugger.')
         else:
             print('Syncing with debugger. Please have Amiga enter debugger now. Refer to README for help.')
-        if debugger==0:
-            self.debugger = RomWack(syncabort=self.syncabort, serial=self.ser, Debug=debug)
-        elif debugger==1:
-            self.debugger = SAD(syncabort=self.syncabort, serial=self.ser, Debug=debug)
-        amiga = self.debugger
-        if amiga.debugger == "SAD":
-            print(f'In SAD debugger. Bugged: {amiga.sadbug}. Entry: {amiga.entry}.')
-        else:
-            print(f"In {amiga.debugger} debugger.")
-        execlib = ExecLibrary(amiga)
-        self.execlib = execlib
-        print(f'Exec v{execlib.version}.{execlib.revision}. Base at {hex(execlib.base)}.')
-        execlib.sessiondisable() #romwack/sad unreliable at wire speed if interrupts on, on 000/010 7MHz.
-        atexit.register(execlib.sessionenable)
-        print("Disable.")
-        if amiga.debugger == "SAD":
-            execlib.enterdebugloop()
-        clkpal = execlib.is_pal()
         target = self.XFERRATES[baudrate]
-        serper = self.ROMSERPER if target == 9600 else serperforrate(target, clkpal)
-        baudrate = usablerate(self.ser, rateforserper(serper, clkpal))
-        readmemserper=serper
-        writememserper=serper
-        readmembaudrate=baudrate
-        writemembaudrate=baudrate
-        print(f'clkpal: {clkpal}, SERPER: {serper}, baud: {baudrate}')
-        print(f'AmigaSnippets initialization start.')
-        snip = AmigaSnippets(
-            debugger=amiga,
-            serial=self.ser,
-            execlib=execlib,
-            allocmem=execlib.AllocMem,
-            verifyupload=True,
-            verifyuse=paranoid,
-            debug=debug,
-            serper=serper,
-            baudrate=baudrate,
-            readmemserper=readmemserper,
-            readmembaudrate=readmembaudrate,
-            writememserper=writememserper,
-            writemembaudrate=writemembaudrate)
-        if snip.reusing:
-            print("Reusing snippets.")
-        else:
-            print("Bootstrapped snippets.")
-        self.snip = snip
-        wx.CallAfter(self.endcallback, self.ser, self.debugger, self.execlib, self.snip, resetfirst, crashstrap)
+        session = Session(port, debugger=self.DEBUGGERS[debugger], debug=debug, paranoid=paranoid, proxy=True, syncabort=self.syncabort, serper=self.ROMSERPER, rate=None if target == 9600 else target)
+        #At once rather than when the menu takes over, so a Quit on the way still leaves the machine parked, Enabled and out of the proxy.
+        atexit.register(closeleft, session)
+        self._report(session)
+        print("Reusing snippets." if session.snip.reusing else "Bootstrapped snippets.")
+        print("Call proxy running.")
+        wx.CallAfter(self.endcallback, session, resetfirst, crashstrap)
         return
-    def ResetFirstWorker(self, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
+    def ResetFirstWorker(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
         try:
-            self._resetfirst(baudrate, debugger, paranoid, debug, resetfirst, crashstrap)
+            self._resetfirst(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap)
         except BaseException as error:
             self.ConnectFailed(f"{type(error).__name__}: {error}")
         return
-    def _resetfirst(self, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
-        ser = self.ser
+    def _resetfirst(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
+        name = self.DEBUGGERS[debugger]
         if crashstrap:
             print("Waiting for Amiga to enter unrecoverable alert routine (the blink + reboot + guru sort).")
-            while not ser.in_waiting:
-                if self.syncabort.is_set():
-                    return
-                ser.write(b'\x7F')
-                time.sleep(0.3)
+            #DEL rather than the backend's wake byte, which a bootblock entry wants: the alert's blink loop answers nothing else.
+            if not waitforentry(port, None, name, poke=True, char=DELCHAR, abort=self.syncabort):
+                return
             print("Amiga is alive. Attempting debugger entry.")
         else:
             print('Syncing with debugger. Please have Amiga enter debugger now. Refer to README for help.')
-        if debugger==0:
-            amiga = RomWack(syncabort=self.syncabort, serial=self.ser, Debug=debug)
-        elif debugger==1:
-            amiga = SAD(syncabort=self.syncabort, serial=self.ser, Debug=debug)
-        if amiga.debugger == "SAD":
-            print(f'In SAD debugger. Bugged: {amiga.sadbug}. Entry: {amiga.entry}.')
-        else:
-            print(f"In {amiga.debugger} debugger.")
-        print("Obtaining exec.library base and probing.")
-        execlib = ExecLibrary(amiga)
-        print(f'Exec v{execlib.version}.{execlib.revision}. Base at {hex(execlib.base)}.')
-        print("Setting up CoolCapture.")
-        amiga.poke32(execlib.base+execlib.CoolCapture, execlib.base+execlib.LVODebug)
-        print("Updating sysvars checksum.")
-        execlib.sysvarschksum()
-        print("Clearing 'HELP' guru flag.")
-        amiga.poke32(0, 0) #clear 'HELP' guru flag.
-        print("Rebooting Amiga.")
-        amiga.reboot()
-        print("Waiting for debugger to show up.")
-        if debugger==0:
-            amiga = RomWack(syncabort=self.syncabort, serial=self.ser, Debug=debug)
-        elif debugger==1:
-            amiga = SAD(syncabort=self.syncabort, serial=self.ser, Debug=debug)
-        if amiga.debugger == "SAD":
-            print(f'In SAD debugger. Bugged: {amiga.sadbug}. Entry: {amiga.entry}.')
-        else:
-            print(f"In {amiga.debugger} debugger.")
-        oldbase = execlib.base
-        #Every libcall below goes through the debugger the ExecLibrary was built on, and that one's entry context died with the reboot.
-        execlib = ExecLibrary(amiga)
-        if execlib.base != oldbase:
-            self.ConnectFailed(f"ExecBase moved from {oldbase:#x} to {execlib.base:#x}: the reboot rebuilt exec, so this entry is not our CoolCapture.")
-            return
-        executil = ExecUtils(debugger=amiga, execlib=execlib)
+        session = Session(port, debugger=name, debug=debug, snippets=False, syncabort=self.syncabort)
+        rebooted = False
         try:
-            if execlib.version < 36:
-                print("Patching table of residents to disable strap.")
-                executil.removeresident("strap")
+            self._report(session)
+            execbase = session.amiga.execbase
+            print("Setting up CoolCapture, updating the sysvars checksum and clearing the guru flag.")
+            armcoolcapture(session)
+            print("Rebooting Amiga.")
+            session.amiga.reboot()
+            rebooted = True
+        finally:
+            #Only the port after the reboot: writing a context back into a resetting machine just stalls the link.
+            if rebooted:
+                session.serial.close()
             else:
-                print("Preparing resident module structure with init pointing to Debug().")
-                #Allocate chip just to ensure addr MSB is not set, as that has special meaning in resident table.
-                debugromtag = execlib.AllocMem(execlib.rt_sizeof, execlib.MEMF_CLEAR|execlib.MEMF_CHIP)
-                amiga.poke16(debugromtag+execlib.rt_MatchWord, execlib.RTC_MATCHWORD)
-                amiga.poke32(debugromtag+execlib.rt_MatchTag, debugromtag)
-                amiga.poke8(debugromtag+execlib.rt_Flags, 1)
-                amiga.poke8(debugromtag+execlib.rt_Version, execlib.version) #not actually needed as far as I can tell, but polite.
-                amiga.poke32(debugromtag+execlib.rt_Init, amiga.execdebug)
-                print("Patching table of residents to replace strap with the prepared resident module.")
-                executil.replaceresident("strap", debugromtag)
-        except LookupError as error:
-            self.ConnectFailed(f"{error} Amiga left halted.")
+                session.close(resume=False)
+        print("Waiting for debugger to show up.")
+        session = Session(port, debugger=name, debug=debug, snippets=False, syncabort=self.syncabort)
+        (resume, failed) = (False, None)
+        try:
+            self._report(session)
+            (amiga, execlib) = (session.amiga, session.execlib)
+            if amiga.execbase != execbase:
+                failed = f"ExecBase moved from {execbase:#x} to {amiga.execbase:#x}: the reboot rebuilt exec, so this entry is not our CoolCapture."
+            elif (cool := amiga.peek32(execlib.base + execlib.CoolCapture)) != amiga.execdebug:
+                failed = f"CoolCapture holds {cool:#x} rather than {amiga.execdebug:#x}, so something else answered."
+            else:
+                if execlib.version < 36:
+                    print("Patching table of residents to disable strap.")
+                else:
+                    print("Patching table of residents to replace strap with a resident module whose init is Debug().")
+                disablestrap(session)
+                print("Releasing Amiga.")
+                if execlib.version < 36:
+                    print("If all went well, without strap, Amiga will call Debug() after resident initialization.")
+                else:
+                    print("If all went well, in place of strap, Amiga will call Debug() during resident initialization.")
+                resume = True
+        finally:
+            session.close(resume=resume)
+        #Reported once the port is given back, since the report offers a retry.
+        if failed:
+            self.ConnectFailed(f"{failed} Amiga left halted.")
             return
-        print("Releasing Amiga.")
-        if execlib.version < 36:
-            print("If all went well, without strap, Amiga will call Debug() after resident initialization.")
-        else:
-            print("If all went well, in place of strap, Amiga will call Debug() during resident initialization.")
-        amiga.resume()
-        self.DebuggerConnectWorker(baudrate, debugger, paranoid, debug, resetfirst, crashstrap)
+        self._connect(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap)
         return

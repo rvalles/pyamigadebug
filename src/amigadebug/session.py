@@ -33,7 +33,7 @@ def heldterm(fn):
     return wrapper
 class Session(object):
     #Everything a script needs before it can do anything: the serial port, a synced debugger, exec.library, and the snippet transport.
-    def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False, wake=False, settime=True):
+    def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False, wake=False, settime=True, syncabort=None):
         if proxy and not snippets:
             raise ValueError("The call proxy is uploaded and spoken to through the snippet transport, so it needs snippets.")
         #The rate arithmetic these feed runs inside _startsnippets, by which point exec is Disabled and a raise leaves no object to close.
@@ -56,6 +56,8 @@ class Session(object):
         self.wantexeclib = execlib or snippets
         self.wantsnippets = snippets
         self.proxy = proxy
+        #The caller's own bound on the sync in place of the timer, for a GUI that waits until its user cancels.
+        self.syncabort = syncabort
         #Found running and woken by setrbf's magic byte, so by default it is left running again.
         self.woke = wake
         #Woken from a running machine, whose clock ran until the wake; a debugger found parked may have held it stopped for hours.
@@ -227,6 +229,8 @@ class Session(object):
         return
     def _sync(self, synctimeout):
         cls = DEBUGGERS[self.debuggername]
+        if self.syncabort is not None:
+            return cls(serial=self.serial, Debug=self.debug, syncabort=self.syncabort)
         if synctimeout is None:
             synctimeout = cls.synctimeout
         abort = threading.Event()
