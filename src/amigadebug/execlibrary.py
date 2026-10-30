@@ -551,7 +551,8 @@ class ExecLibrary(Library):
             print("debugloop: Debugger isn't SAD.")
             return
         debugloopsize = len(asmdata("debugloop.o"))
-        debugloopaddr = self.amiga.getreg("pc")-8
+        #The snapshot's pc rather than the frame's: a call broken off mid-flight leaves the frame on its pad.
+        debugloopaddr = self.amiga.context["pc"]-8
         print(f"debugloop leave addr: {hex(debugloopaddr)}")
         sig = self.amiga.peek32(debugloopaddr+debugloopsize-4)
         if sig != 0xDEB10070:
