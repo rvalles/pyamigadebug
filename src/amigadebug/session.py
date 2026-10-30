@@ -1,4 +1,6 @@
 import datetime
+import functools
+import signal
 import threading
 import serial
 from .battclock import BattClock
@@ -13,6 +15,22 @@ from .systime import ZONEMAX, ZONESTEP, SysTime, hostutc, hostzone, rememberedzo
 #A registry rather than a chain of comparisons: the old form fell back to RomWack for any name it did not know, so a typo attached the wrong protocol to a live machine.
 #Each class carries its own synctimeout, so adding a backend needs nothing here but the entry.
 DEBUGGERS = {"romwack": RomWack, "sad": SAD, "arossad": AROSSAD}
+def heldterm(fn):
+    #A second SIGTERM, as timeout sends, would cut the hand-back short and leave the frame half put back, so it waits for the end; SIGKILL still stops one that is stuck.
+    #Held in Python, not masked: a mask is per thread, and the serial reader thread would take the signal for the main one.
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        if threading.current_thread() is not threading.main_thread():
+            return fn(*args, **kwargs)
+        held = []
+        old = signal.signal(signal.SIGTERM, lambda signum, frame: held.append(signum))
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            signal.signal(signal.SIGTERM, old)
+            if held:
+                signal.raise_signal(signal.SIGTERM)
+    return wrapper
 class Session(object):
     #Everything a script needs before it can do anything: the serial port, a synced debugger, exec.library, and the snippet transport.
     def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False, wake=False, settime=True):
@@ -144,6 +162,7 @@ class Session(object):
             #Never allowed to stop the close, which has the Enable still to do.
             print(f"NOTE: the system time could not be set: {error}")
         return
+    @heldterm
     def _unwind(self):
         #Each step guarded so one failure hides neither the rest nor the exception on its way out.
         for step in (self._unwindproxy, self._unwinddebugloop, self._unwindcalltask, self._unwindenable, self._unwindinterrupts, self.serial.close):
@@ -271,6 +290,7 @@ class Session(object):
         self.amiga.writemem(addr, data)
         self.strings.append((addr, len(data)))
         return addr
+    @heldterm
     def close(self, resume=None, free=None):
         #Left as found: running if this session woke it, halted if it found it halted.
         if resume is None:

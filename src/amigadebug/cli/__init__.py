@@ -1,8 +1,11 @@
 import argparse
 import os
+import signal
 from ..session import DEBUGGERS
 from . import a500flash, assign, berry, breakcmd, clock, crashstrap, files, hxcda, floppy, gdb, info, inputcmd, memory, mount, nmi, power, regs, resident, rom, run, traps
 def main(argv=None):
+    #As Ctrl-C, so a kill or a timeout still runs the finally that closes the session instead of leaving a call half done in the frame.
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
     parser = argparse.ArgumentParser(prog="amigadebug", description="Drive an Amiga through its kickstart ROM debugger over a serial port. The Amiga must already be halted in the debugger, which is what crashstrap is for when nothing else can put it there.")
     #No fallback device: with two adapters plugged in, /dev/ttyUSB0 can be another machine's console.
     parser.add_argument("-s", "--serial", default=os.environ.get("AMIGADEBUG_SERIAL"), help="Serial device, or an rfc2217:// or socket:// URL. Defaults to $AMIGADEBUG_SERIAL; every group but berry needs one of the two.")
