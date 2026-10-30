@@ -90,21 +90,21 @@ def romname(rom):
     (sig, ver, rev) = struct.unpack(">I8xHH", rom[:16])
     return f"version {ver}.{rev}" if sig in RomUtils.romsig else f"not a kickstart, header {sig:08x}"
 def readrom(data):
-    #Answers the file in the Amiga's byte order, a 1 MB one extended half first as emulators and Capitoline lay it out, and a sentence on what was found and done.
-    halves = lambda image: [image[:RomUtils.EXTROMSIZE], image[RomUtils.EXTROMSIZE:]] if len(image) == 2 * RomUtils.EXTROMSIZE else [image]
+    #Answers the file in the Amiga's byte order, a 1 MB one extended ROM first as emulators and Capitoline lay it out, and a sentence on what was found and done.
+    roms = lambda image: [image[:RomUtils.EXTROMSIZE], image[RomUtils.EXTROMSIZE:]] if len(image) == 2 * RomUtils.EXTROMSIZE else [image]
     for (order, undo) in BYTEORDERS:
         image = undo(data) if undo else data
-        if all(part[:2] in (b"\x11\x11", b"\x11\x14") and part.endswith(AUTOVECTORS) for part in halves(image)):
+        if all(part[:2] in (b"\x11\x11", b"\x11\x14") and part.endswith(AUTOVECTORS) for part in roms(image)):
             break
     else:
         return (data, f"not recognised as a ROM image in any byte order, as it starts {data[:4].hex()} and does not end with the words $0019 to $001F: taken as it is")
     done = "put back in the Amiga's byte order" if undo else "used as it is"
     if len(image) != 2 * RomUtils.EXTROMSIZE:
         return (image, f"a {len(image) // 1024}K ROM, {romname(image)}, {order}: {done}")
-    (first, second) = halves(image)
-    #Which half is which, by the address its RomTags were linked for.
+    (first, second) = roms(image)
+    #Which ROM is which, by the address its RomTags were linked for.
     if residents(first, RomUtils.EXTROMADDR) or residents(second, BASEROMADDR):
-        return (image, f"a 1 MB ROM in the emulators' layout, the extended half for $E00000 ({romname(first)}) first and the base kickstart for $F80000 ({romname(second)}) second, {order}: {done}")
+        return (image, f"a 1 MB ROM in the emulators' layout, the extended ROM for $E00000 ({romname(first)}) first and the kickstart ROM for $F80000 ({romname(second)}) second, {order}: {done}")
     if residents(first, BASEROMADDR) or residents(second, RomUtils.EXTROMADDR):
-        return (second + first, f"a 1 MB ROM with the base kickstart for $F80000 ({romname(first)}) first and the extended half for $E00000 ({romname(second)}) second, the reverse of the emulators' layout, {order}: {done}, and its halves exchanged into that layout")
-    return (image, f"a 1 MB ROM whose RomTags name neither $E00000 nor $F80000 ({romname(first)}, then {romname(second)}), {order}: {done}, and taken as the emulators lay it out, extended half first")
+        return (second + first, f"a 1 MB ROM with the kickstart ROM for $F80000 ({romname(first)}) first and the extended ROM for $E00000 ({romname(second)}) second, the reverse of the emulators' layout, {order}: {done}, and the two exchanged into that layout")
+    return (image, f"a 1 MB ROM whose RomTags name neither $E00000 nor $F80000 ({romname(first)}, then {romname(second)}), {order}: {done}, and taken as the emulators lay it out, extended ROM first")
