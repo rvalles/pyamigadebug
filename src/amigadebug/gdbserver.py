@@ -356,7 +356,7 @@ class GDBServer(object):
         return self._stopreply(signal=self.SIGINT)
     def _runrefusal(self):
         if self.amiga.strandedpad:
-            return self._refusestop("Refusing to run: a previous session left the machine parked on an abandoned call pad, so the interrupted context is gone and resuming would only re-execute the pad. Reboot the Amiga.\n")
+            return self._refusestop("Refusing to run: a previous session left a call unfinished, so the interrupted context is gone and resuming would run what the call left in the frame. Reboot the Amiga.\n")
         return None
     def _step(self, rest):
         if refusal := self._runrefusal():
