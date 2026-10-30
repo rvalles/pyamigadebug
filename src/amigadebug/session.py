@@ -165,7 +165,7 @@ class Session(object):
     @heldterm
     def _unwind(self):
         #Each step guarded so one failure hides neither the rest nor the exception on its way out.
-        for step in (self._unwindproxy, self._unwinddebugloop, self._unwindcalltask, self._unwindenable, self._unwindinterrupts, self.serial.close):
+        for step in (self._unwindproxy, self._unwinddebugloop, self._unwindcalltask, self._unwindcontext, self._unwindenable, self._unwindinterrupts, self.serial.close):
             try:
                 step()
             except Exception as error:
@@ -184,6 +184,11 @@ class Session(object):
         if self.calltask:
             self.execlib.releasecalltask(self.calltask, self.victimtask, self.victimsigwait)
             (self.calltask, self.victimtask, self.victimsigwait) = (None, None, None)
+        return
+    def _unwindcontext(self):
+        #As close() does: the set-up's calls left their registers in the frame, which the next session would snapshot as the machine's own.
+        if self.execlib and not (self.proxy and self.amiga.woken):
+            self.amiga.writecontext()
         return
     def _unwindenable(self):
         if self.execlib:
