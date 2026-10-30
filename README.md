@@ -39,6 +39,7 @@ A command line tool covers the basic operations:
     python -m amigadebug assign add WORK: DH0:work
     python -m amigadebug assign remove WORK:
     python -m amigadebug mount RAD:
+    python -m amigadebug dshell send "echo >RAM:x hello"
     python -m amigadebug gdbserver
 
 `peek`, `poke` and `reg` are there for one-offs and crude shell scripts: they

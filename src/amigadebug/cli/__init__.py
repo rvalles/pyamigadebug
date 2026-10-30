@@ -2,7 +2,7 @@ import argparse
 import os
 import signal
 from ..session import DEBUGGERS
-from . import a500flash, assign, berry, breakcmd, clock, crashstrap, files, hxcda, floppy, gdb, info, inputcmd, memory, mount, nmi, power, regs, resident, rom, run, traps
+from . import a500flash, assign, berry, breakcmd, clock, crashstrap, dshell, files, hxcda, floppy, gdb, info, inputcmd, memory, mount, nmi, power, regs, resident, rom, run, traps
 def main(argv=None):
     #As Ctrl-C, so a kill or a timeout still runs the finally that closes the session instead of leaving a call half done in the frame.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
@@ -19,7 +19,7 @@ def main(argv=None):
     parser.add_argument("--nosettime", dest="settime", action="store_false", help="Leave the Amiga's system time as the session left it, stopped for as long as the session held the machine. By default a session that lets the machine run again, through the call proxy, sets it from the battery-backed clock, or else to the host's time at the Amiga's own offset from it.")
     parser.add_argument("--debug", action="store_true", help="Verbose debugger protocol output.")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for module in (info, memory, regs, resident, assign, mount, breakcmd, inputcmd, power, crashstrap, nmi, traps, floppy, hxcda, files, rom, run, clock, gdb, a500flash, berry):
+    for module in (info, memory, regs, resident, assign, mount, breakcmd, inputcmd, power, crashstrap, nmi, traps, floppy, hxcda, files, rom, run, dshell, clock, gdb, a500flash, berry):
         module.register(subparsers)
     args = parser.parse_args(argv)
     if args.serial is None and args.command != "berry":
