@@ -32,6 +32,11 @@ INTB_RBF equ 11
 INTENA equ $dff09a
 INTREQ equ $dff09c
 SERDATR equ $dff018
+SERPER equ $dff032
+ROMSERPER equ 372 ;9600, as ROM-Wack's and Commodore SAD's entries program it
+AROSSERPER equ 30 ;115200, as AROS's DebugInit programs it once at boot and its SAD never again
+LIB_VERSION equ 20
+AROSEXEC equ 50
 INTF_RBF equ $0800
 INTF_SETRBF equ $8800
 MAGIC equ $ED
@@ -77,6 +82,12 @@ start:
     movea.l $4.w,a6
     tst.l d0
     bne .owned
+    move.w #ROMSERPER,d0 ;the port is ours now: the entry debugger's rate, which the host wakes at, whatever program set it last
+    cmpi.w #AROSEXEC,LIB_VERSION(a6)
+    blo.b .rated
+    moveq.l #AROSSERPER,d0
+.rated
+    move.w d0,SERPER
     lea.l dosname(pc),a1
     moveq.l #0,d0
     jsr _LVOOpenLibrary(a6)
