@@ -469,7 +469,11 @@ class AmigaDebugger(object):
         self.restorecontext(registers)
         self.setregs(list(regs.items()))
         self.frameregs = None
+        self._handback()
         self._resume()
+        return
+    def _handback(self):
+        #The last thing before the resume that gives the machine back, as against a call's, a step's or a continue's, for a backend whose entry has to tell them apart.
         return
     def callargs(self, **kwargs):
         #Before any register is set, since the clear is a call of its own.

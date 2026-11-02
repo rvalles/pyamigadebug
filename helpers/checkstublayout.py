@@ -21,6 +21,7 @@ PAIRS = {"NMI_MAGIC": "NMIMAGIC", "NMI_STUBSIZE": "NMISTUBSIZE", "NMI_OFF_COUNTO
          "AROS_OFF_ORIGNMI": "AROS_ORIGNMI", "AROS_OFF_ORIGTRAP": "AROS_ORIGTRAP",
          "AROS_OFF_ORIGTRACE": "AROS_ORIGTRACE", "AROS_OFF_STACK": "AROS_STACK",
          "AROS_OFF_STACKSIZE": "AROS_STACKSIZE", "AROS_OFF_RETURN": "AROS_RETURN",
+         "AROS_VBRTAG": "AROSVBRTAG", "AROS_OFF_HELDVBR": "AROS_HELDVBR", "AROS_OFF_GIVEVBR": "AROS_GIVEVBR", "AROS_OFF_VBRTAG": "AROS_VBRTAG",
          "AROS_FRAME_REGS": "AROSFRAME_REGS", "AROS_FRAME_SR": "AROSFRAME_SR", "AROS_FRAME_PC": "AROSFRAME_PC"}
 def readinclude(path):
     values = {}
@@ -80,6 +81,9 @@ if aros[host["AROS_RETURN"] - 4:host["AROS_RETURN"]] != bytes.fromhex("4EAEFF8E"
 for (name, off) in (("NMI", host["AROS_NMI"]), ("TRAP", host["AROS_TRAP"]), ("TRACE", host["AROS_TRACE"])):
     if aros[off:off + 2] != bytes.fromhex("4EFA"):
         failures.append(f"{args.arossad} offset {off} is not a jmp d16(pc), so the {name} entry has moved")
+#The host writes the give slot only where the tag is, so the tag, the two slots below it and the end of the stub must agree.
+if aros[host["AROS_VBRTAG"]:host["AROS_VBRTAG"] + 4] != struct.pack(">I", host["AROSVBRTAG"]) or host["AROS_VBRTAG"] + 4 != len(aros) or (host["AROS_HELDVBR"], host["AROS_GIVEVBR"]) != (host["AROS_VBRTAG"] - 8, host["AROS_VBRTAG"] - 4):
+    failures.append(f"{args.arossad} does not end in its two VBR slots and the tag at AROS_VBRTAG {host['AROS_VBRTAG']}")
 #The restorer is copied right after the stub, its two fields patched or written at run time and its snapshot allocated past it, so the artifact answers for where each lands.
 arm = open(args.nmiarm, "rb").read()
 if len(arm) != host["NMI_SNAP"] - host["NMI_ARM"]:

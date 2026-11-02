@@ -25,7 +25,10 @@ RBFDATASIZE = 36
 RBF_IVECT = 216
 #arossad.S, for AROS's own debugger. Nothing in it is patched at install, so there is no template to pin: the host writes the assembled bytes verbatim and these are read offsets only.
 AROSMAGIC = 0x41534144
-AROSSTUBSIZE = 166
+AROSSTUBSIZE = 244
 (AROS_NMI, AROS_TRAP, AROS_TRACE, AROS_PROMOTE, AROS_MAGIC, AROS_FRAME, AROS_CAUSE, AROS_USP, AROS_COUNT, AROS_BOUNCE, AROS_ORIGNMI, AROS_ORIGTRAP, AROS_ORIGTRACE, AROS_STACK, AROS_STACKSIZE, AROS_RETURN) = (0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 90)
+#After the code, so an older build's offsets above stay readable: VBR held by an entry, the value the host gives back at its hand-back, and the tag a build without them lacks.
+AROSVBRTAG = 0x41564252
+(AROS_HELDVBR, AROS_GIVEVBR, AROS_VBRTAG) = (232, 236, 240)
 #Within the frame the stub builds: d0-d7 then a0-a6 ascending, and SR and PC where every frame format puts them.
 (AROSFRAME_REGS, AROSFRAME_SR, AROSFRAME_PC) = (0, 60, 62)

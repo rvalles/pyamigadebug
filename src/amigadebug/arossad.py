@@ -1,5 +1,5 @@
 from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
-from .stublayout import AROSMAGIC, AROS_MAGIC, AROS_FRAME, AROS_CAUSE, AROS_USP, AROS_RETURN, AROS_PROMOTE, AROS_TRAP, AROS_TRACE, AROS_ORIGTRAP, AROS_ORIGTRACE, AROS_STACK, AROS_STACKSIZE, AROSFRAME_REGS, AROSFRAME_SR, AROSFRAME_PC, CALLSTACKSIZE
+from .stublayout import AROSMAGIC, AROSVBRTAG, AROS_HELDVBR, AROS_GIVEVBR, AROS_MAGIC, AROS_FRAME, AROS_CAUSE, AROS_USP, AROS_RETURN, AROS_PROMOTE, AROS_TRAP, AROS_TRACE, AROS_ORIGTRAP, AROS_ORIGTRACE, AROS_STACK, AROS_STACKSIZE, AROSFRAME_REGS, AROSFRAME_SR, AROSFRAME_PC, CALLSTACKSIZE
 import re
 import struct
 import time
@@ -411,7 +411,7 @@ class AROSSAD(AmigaDebugger):
         return
     def _trap15hook(self):
         #The call pad returns through TRAP #15, which under AROS reaches its own exception dispatcher and then an Alert, so the vector is borrowed exactly as SAD borrows it.
-        #Absolute, since AROS boots with VBR at 0; its own C:SetPatch moves VBR on a 68010+ unless given NOVBRMOVE, and a moved one is not followed here.
+        #Absolute: AROS's own C:SetPatch moves VBR on a 68010+ unless given NOVBRMOVE, and the stub and our tools zero it around AROS's Debug(), which keeps it.
         if self._oldtrap15 is not None:
             return
         if self.stub is None:
@@ -431,7 +431,9 @@ class AROSSAD(AmigaDebugger):
         if self._oldtrap15 is None:
             return
         self.poke32(self.VEC_TRAP15, self._oldtrap15)
-        self.poke32(self.stub + AROS_ORIGTRAP, 0)
+        #None after a failed call's re-entry found the vector at 0 rewritten, which AROS's own handler did to the moved-VBR NMI stays of #391.
+        if self.stub is not None:
+            self.poke32(self.stub + AROS_ORIGTRAP, 0)
         self._oldtrap15 = None
         return
     def _tracehook(self):
@@ -453,7 +455,8 @@ class AROSSAD(AmigaDebugger):
         if self._oldtrace is None:
             return
         self.poke32(self.VEC_TRACE, self._oldtrace)
-        self.poke32(self.stub + AROS_ORIGTRACE, 0)
+        if self.stub is not None:
+            self.poke32(self.stub + AROS_ORIGTRACE, 0)
         self._oldtrace = None
         return
     def _stepraw(self, timeout=None):
@@ -491,6 +494,14 @@ class AROSSAD(AmigaDebugger):
     def restorecontext(self, registers=True):
         self._trap15unhook()
         return super().restorecontext(registers)
+    def _handback(self):
+        #A VBR our stub held at entry goes back on this exit alone; a stub of an older build has neither slot, and a frameless stay does not leave through the stub at all.
+        if self.frame is None:
+            return
+        (held, _, tag) = struct.unpack(">III", self._readmem(self.stub + AROS_HELDVBR, 12))
+        if tag == AROSVBRTAG and held:
+            self.poke32(self.stub + AROS_GIVEVBR, held)
+        return
     def _resume(self):
         #QT compares its argument with strcmp against "00000000", so the zeros are not decoration and a bare QT is simply not the quit command.
         self._sendline("QT 00000000")

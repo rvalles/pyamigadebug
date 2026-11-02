@@ -6,6 +6,7 @@
 ;Position independent with nothing patched at install: the host writes these bytes verbatim, so the only artifact check needed is the magic at its offset.
 ;The jump table and the data lead, so every offset the host knows is fixed and editing the body below cannot move them.
 _LVODebug equ -114
+AttnFlags equ 296
 ;jmp rather than bra: a bra is optimised to two bytes when the target is near, which would shift every offset below.
 start:
     jmp nmientry(pc)
@@ -50,6 +51,15 @@ common:
 ;USP is reloaded rather than left alone because an rte restores SR and PC but never A7, so a call the host set up in user mode would otherwise run on whatever stack the interrupted code had.
 ;Clearing the frame pointer on the way out is what lets the host tell "parked in this stub" from "running, or inside someone else's Debug()".
     lea start(pc),a0
+;A held VBR goes back only on the exit the host marks as its hand-back: every call and step leaves through here too, and comes back through the table at 0.
+    move.l AROS_OFF_GIVEVBR(a0),d0
+    beq.b .kept
+    clr.l AROS_OFF_GIVEVBR(a0)
+    clr.l AROS_OFF_HELDVBR(a0)
+    machine 68010
+    movec d0,vbr
+    machine 68000
+.kept
     movea.l AROS_OFF_USP(a0),a1
     move a1,usp
     clr.l AROS_OFF_FRAME(a0)
@@ -72,13 +82,43 @@ nmientry:
 .enter
     movem.l d0-d7/a0-a6,-(sp)
     moveq #31,d0
-    bra.b common
+    bsr.b stay
+    bra common
 trapentry:
     movem.l d0-d7/a0-a6,-(sp)
     moveq #47,d0
-    bra.b common
+    bsr.b stay
+    bra common
 traceentry:
     movem.l d0-d7/a0-a6,-(sp)
     moveq #9,d0
-    bra.b common
+    bsr.b stay
+    bra common
+;AROS's SAD runs at whatever mask it is entered with, and after a session's Enable() setrbf's RBF handler, still armed under an NMI stay, takes every byte the host sends; the exit's rte gives the mask back.
+stay:
+    ori.w #$0700,sr
+;It also keeps VBR, while the host borrows TRAP #15 and trace at 0, so a VBR found moved is held and zeroed; an entry that finds it 0 is a call or step coming back, and keeps what is held.
+    movea.l $4.w,a0
+    btst.b #0,AttnFlags+1(a0)
+    beq.b .rts
+    machine 68010
+    movec vbr,d1
+    machine 68000
+    tst.l d1
+    beq.b .rts
+    lea start(pc),a0
+    move.l d1,AROS_OFF_HELDVBR(a0)
+    moveq #0,d1
+    machine 68010
+    movec d1,vbr
+    machine 68000
+.rts
+    rts
+;After the code rather than in the fixed block, so AROS_OFF_RETURN stays where an older build's stub has it; the tag is how the host tells this build from one with neither slot.
+heldvbr:
+    dc.l 0
+givevbr:
+    dc.l 0
+vbrtag:
+    dc.l AROS_VBRTAG
 stubend:
