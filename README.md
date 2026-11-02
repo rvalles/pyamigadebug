@@ -67,6 +67,8 @@ Under AROS, `nmi install` puts in a stub of our own, which is also what lets the
 host make calls from a plain Debug() entry. That works only with VBR at 0, where
 AROS boots with it: AROS's own C:SetPatch moves VBR to fast RAM on a 68010 or
 later, so run it as `SetPatch NOVBRMOVE` on a machine the host should call into.
+An entry through setrbf, `debug` or `maybedebug` needs no such care: they zero
+VBR around Debug() under AROS and put it back afterwards.
 
 `crashstrap` is the last resort, for an Amiga with no bootable disk at all: it
 takes the machine over through a deliberate bus error. Leave the drive without a

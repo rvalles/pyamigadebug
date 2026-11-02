@@ -6,6 +6,12 @@ AttnFlags equ 296
     ifnd _LVOSupervisor
 _LVOSupervisor equ -30
     endif
+    ifnd LIB_VERSION
+LIB_VERSION equ 20
+    endif
+    ifnd AROSEXEC
+AROSEXEC equ 50 ;no Commodore exec reaches it, and on a 68k nothing else does either
+    endif
 VBRHOLDSIZE equ 62*4 ;vectors 2 to 63 of the table at 0, as they stood before Debug()
 ;Before Debug(): a6 = ExecBase, a0 = VBRHOLDSIZE bytes, filled only when VBR is moved. d0 = VBR, 0 on a 68000; d1/a0/a1 trashed, a5 kept.
 vbrhold:
@@ -29,6 +35,16 @@ vbrhold:
 .copy
     move.l (a1)+,(a0)+
     dbra d1,.copy
+    ifnd NOAROSVBR
+;AROS's SAD leaves VBR where it found it, which sends the host's absolute TRAP #15 and trace borrows to a table nothing uses, so it is zeroed here as ROM-Wack's entry does.
+    movea.l 4.w,a1
+    cmpi.w #AROSEXEC,LIB_VERSION(a1)
+    blo.b .rte
+    moveq.l #0,d1
+    machine 68010
+    movec d1,vbr
+    machine 68000
+    endif
 .rte
     rte
 ;After Debug(): a6 = ExecBase, d0 and a0 as vbrhold had them. VBR goes back only where the debugger left it at 0: one set anywhere else is the debugger's choice.

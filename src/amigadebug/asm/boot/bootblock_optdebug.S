@@ -5,6 +5,7 @@ CIAAPRA equ $bfe001
 SERDATR equ $dff018
 INTREQ equ $dff09c
 INTF_RBF equ $0800
+NOAROSVBR equ 1 ;vbrhold's AROS zeroing does not fit the 1024 bytes, and VBR is still 0 at a bootblock unless a module moved it
 POTINP equ $dff016
 _LVOFindResident equ -96
 _LVODebug equ -114

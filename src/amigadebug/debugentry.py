@@ -23,7 +23,7 @@ def heldvbr(amiga):
         return 0
     return vbr
 def entryvbr(amiga):
-    #SAD's frame keeps VBR as the entry found it; a ROM-Wack entry zeroes it on 1.3, 2.04 and 3.1.4 and keeps it on 3.2, and AROS leaves it at 0.
+    #SAD's frame keeps VBR as the entry found it; a ROM-Wack entry zeroes it on 1.3, 2.04 and 3.1.4 and keeps it on 3.2, and AROS keeps it too, which our tools zero around its Debug().
     if amiga.debugger == "SAD":
         return amiga.peek32(amiga._ctxframe + amiga.SAD_VBR)
     if amiga.debugger == "RomWack":
