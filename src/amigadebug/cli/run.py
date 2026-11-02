@@ -93,6 +93,7 @@ def run(args):
         #A registered breakpoint, not a hand-built pad: on SAD the TRAP #15 vector goes back the moment nothing wants it, and being registered is what holds it across the resume.
         pad = session.snip.getaddr(padcode)
         session.amiga.setbreak(pad)
+        original = session.amiga.breakvector()
         (process, fh, leftovers) = dosutil.launch(args.path, outpath, pad, stacksize=args.stack, cli=args.cli, args=args.args, seglist=seglist, hostdata=hostdata)
         session.execlib.CloseLibrary(dosbase)
     except BaseException:
@@ -138,6 +139,8 @@ def run(args):
         #The SNAPSHOT is what has to be corrected, not just the register: resume() restores the context it took at attach over the frame, so a setreg here would simply be written back over.
         session.amiga.context["pc"] = pad
     session.amiga.poke16(pad, int.from_bytes(padcode[:2], "big"))
+    #The hook is spent, so the vector its trap borrowed goes back: the session that borrowed it ended at the resume that let the child run, and none since has borrowed it to give back.
+    session.amiga.releasebreakvector(original)
     #The child resumes on the word the trap was just fetched from, so close() clears the cache first.
     session.amiga.codedirty = True
     session.close(resume=True, free=False)

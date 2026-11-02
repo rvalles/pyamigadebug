@@ -490,6 +490,14 @@ class SAD(AmigaDebugger):
         if self._callpad is None:
             self._trap15unhook()
         return
+    def breakvector(self):
+        return self._oldtrap15
+    def releasebreakvector(self, original):
+        #Only while it is still SAD's stub, and a later session cannot do it itself: its own hook would record the stub as the original.
+        vector = self._vbr() + self.VEC_TRAP15
+        if original is not None and self.peek32(vector) == self._stubaddr():
+            self.poke32(vector, original)
+        return
     def _stepraw(self, timeout=None):
         oldvec = self._turnonsingle()
         try:
