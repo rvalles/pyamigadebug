@@ -492,7 +492,9 @@ class AROSSAD(AmigaDebugger):
         #restorecontext() is what gives it back, and both ways out of a session pass through there.
         return
     def restorecontext(self, registers=True):
-        self._trap15unhook()
+        #Kept while a breakpoint is registered, which is the same TRAP #15 and may fire after the hand-back, as run's exit hook does.
+        if not self.breakpoints:
+            self._trap15unhook()
         return super().restorecontext(registers)
     def _handback(self):
         #A VBR our stub held at entry goes back on this exit alone; a stub of an older build has neither slot, and a frameless stay does not leave through the stub at all.
