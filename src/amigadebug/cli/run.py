@@ -1,5 +1,6 @@
 from ..callproxy import CallProxy, Woken
 from ..crashstrap import openlink, waitforentry
+from ..debugentry import preparevbrback
 from ..debugger import DebuggerLinkError
 from ..doslibrary import DosLibrary
 from ..execlibrary import ExecLibrary
@@ -94,6 +95,7 @@ def run(args):
         pad = session.snip.getaddr(padcode)
         session.amiga.setbreak(pad)
         original = session.amiga.breakvector()
+        restorer = preparevbrback(session)
         (process, fh, leftovers) = dosutil.launch(args.path, outpath, pad, stacksize=args.stack, cli=args.cli, args=args.args, seglist=seglist, hostdata=hostdata)
         session.execlib.CloseLibrary(dosbase)
     except BaseException:
@@ -141,6 +143,8 @@ def run(args):
     session.amiga.poke16(pad, int.from_bytes(padcode[:2], "big"))
     #The hook is spent, so the vector its trap borrowed goes back: the session that borrowed it ended at the resume that let the child run, and none since has borrowed it to give back.
     session.amiga.releasebreakvector(original)
+    #A ROM-Wack below exec 47 zeroed VBR at its trap, so the resume arms the restorer, which puts it back at the first level-3 interrupt; the cache clear below covers its code too.
+    session.amiga.vbrrestorer = restorer
     #The child resumes on the word the trap was just fetched from, so close() clears the cache first.
     session.amiga.codedirty = True
     session.close(resume=True, free=False)

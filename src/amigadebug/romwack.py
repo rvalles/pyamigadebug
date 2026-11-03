@@ -1,6 +1,6 @@
 #import sys
 from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
-from .stublayout import CALLSTACKSIZE, NMIMAGIC, NMI_MAGIC, NMI_STACK, NMI_STACKSIZE
+from .stublayout import CALLSTACKSIZE, NMIMAGIC, NMI_MAGIC, NMI_STACK, NMI_STACKSIZE, VBRBACK_ORIG
 import collections
 import re
 import struct
@@ -97,6 +97,8 @@ class RomWack(AmigaDebugger):
         self._verifiedssp = None
         self._verifiedbase = None
         self._ownstack = None
+        #vbrback.o where a waited run left it, for the resume to arm.
+        self.vbrrestorer = None
         #A host killed between a word and its CR leaves the word open, and the sync escape's ^X would make an open ':' dump with that host's last address.
         self._endword("attach")
         self.sync()
@@ -590,6 +592,12 @@ class RomWack(AmigaDebugger):
         if self.context["xcpt"] == 0 and self.context["d"][0] == self.DELCHAR:
             print(f"NOTE: RomWack: entry D0 is {hex(self.DELCHAR)}, the DEL break-in's stale character; clearing it so the resume does not re-enter immediately.")
             self.context["d"][0] = 0
+        #Only an entry by ROM-Wack's own trap or trace: a Debug() caller and our NMI stub give VBR back themselves, and their carry from 0 would copy the restorer into the held table.
+        #Here, while the session still holds INTEN off, not at the hand-back: ROM-Wack stays at IPL 0 and writes a longword as two words, and an interrupt between them jumped through half a vector.
+        if self.vbrrestorer and self.context["xcpt"] in (9, 0x2F):
+            self.poke32(self.vbrrestorer + VBRBACK_ORIG, self.peek32(0x6C))
+            self.poke32(0x6C, self.vbrrestorer)
+            self.vbrrestorer = None
         return
     def _findcallstack(self):
         #Absolute is right here: ROM-Wack's entry zeroes VBR on 1.3, 2.04 and 3.1.4, and the NMI tools keep the table at 0 in step with a moved one.
