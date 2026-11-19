@@ -9,7 +9,7 @@ from .sad import SAD
 from .arossad import AROSSAD
 from .execlibrary import ExecLibrary
 from .snippets import AmigaSnippets
-from .callproxy import CallProxy, Woken
+from .callproxy import CallProxy, Woken, untargetinto
 from .serialrate import rateforserper, serperforrate, usablerate
 from .systime import ZONEMAX, ZONESTEP, SysTime, hostutc, hostzone, rememberedzone, rememberzone, zonename
 #A registry rather than a chain of comparisons: the old form fell back to RomWack for any name it did not know, so a typo attached the wrong protocol to a live machine.
@@ -310,9 +310,9 @@ class Session(object):
         #While the proxy still answers, so its calls cost milliseconds.
         if resume:
             self._givetime()
-        #While the proxy still answers, so the next magic byte goes to Debug() rather than into freed code.
-        if self.proxy and free:
-            self.amiga.untarget()
+        #While the proxy still answers, where this session has one; a session without one may free a block an earlier session's proxy left setrbf aimed at.
+        if self.snip and free:
+            untargetinto(self.amiga, self.snip.snips.values())
         if self.proxy and self.amiga.woken and self.amiga.live:
             if not free:
                 #Nothing of a debugger's to put back: EXIT lets setrbf's Process carry on, DEBUG leaves it in Debug() for the next attach.

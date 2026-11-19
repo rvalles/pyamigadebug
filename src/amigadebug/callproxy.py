@@ -32,6 +32,24 @@ REPLYWAIT = 1.0
 NOISE = 16
 #What each debugger says on entering, which a socket port carries intact: SAD's banner and AROS's prompt both start SAD.
 MARKS = (b"SAD", b"rom-wack")
+def findsetrbf(mem):
+    #setrbf's data area as one read, or None where none is resident or its block ends before the entry fields, as one installed before them does.
+    data = mem.peek32(mem.peek32(4) + RBF_IVECT)
+    if not data or data & 1:
+        return None
+    area = mem.readmem(data, RBF_ENTRYDATA + 4)
+    (magic, block, size) = (struct.unpack_from(">I", area, at)[0] for at in (RBF_MAGIC, RBF_BLOCK, RBF_SIZE))
+    if magic != RBFMAGIC or data + RBF_ENTRYDATA + 4 > block + size:
+        return None
+    return (data, area)
+def untargetinto(mem, blocks):
+    #Whichever session aimed setrbf into one of these (address, size) blocks, the next magic byte must reach Debug() once they are freed.
+    if (found := findsetrbf(mem)) is None:
+        return
+    (data, area) = found
+    if any(addr <= at < addr + size for at in struct.unpack_from(">II", area, RBF_ENTRY) if at for (addr, size) in blocks):
+        mem.writemem(data + RBF_ENTRY, bytes(8))
+    return
 class _Talking(Exception):
     pass
 class Woken(AmigaDebugger):
@@ -147,29 +165,13 @@ class CallProxy(object):
         self._transact(PING, b"", 6)
         return
     def _setrbf(self):
-        #setrbf's data area as one read, or None where none is resident or its block ends before the entry fields, as one installed before them does.
-        data = self.peek32(self.peek32(4) + RBF_IVECT)
-        if not data or data & 1:
-            return None
-        area = self.readmem(data, RBF_ENTRYDATA + 4)
-        (magic, block, size) = (struct.unpack_from(">I", area, at)[0] for at in (RBF_MAGIC, RBF_BLOCK, RBF_SIZE))
-        if magic != RBFMAGIC or data + RBF_ENTRYDATA + 4 > block + size:
-            return None
-        return (data, area)
+        return findsetrbf(self)
     def retarget(self, entry, work):
         if (found := self._setrbf()) is None:
             return
         (data, area) = found
         if area[RBF_ENTRY:RBF_ENTRY + 8] != struct.pack(">II", entry, work):
             self.writemem(data + RBF_ENTRY, struct.pack(">II", entry, work))
-        return
-    def untarget(self):
-        #Before the proxy's code is freed, so the next magic byte reaches Debug() and not freed memory; only where setrbf points at this proxy's workspace.
-        if not self.live or self.work is None or (found := self._setrbf()) is None:
-            return
-        (data, area) = found
-        if area[RBF_ENTRY + 4:RBF_ENTRY + 8] == struct.pack(">I", self.work):
-            self.writemem(data + RBF_ENTRY, bytes(8))
         return
     def stop(self):
         #A woken proxy's EXIT goes back to setrbf, and the machine runs on.
