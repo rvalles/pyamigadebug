@@ -55,7 +55,7 @@ class FloppyXferIO(object):
     #Long enough for a byte written at the snippet's rate to have left the server before the port is reconfigured. An rfc2217 flush only reaches the network, and a rate change is a negotiated round trip, so the scale here is the link's latency rather than the byte's own 20us.
     EXITSETTLE = 0.25
     #What FX_PROTOCOL must answer. The snippet object is gitignored package data, so a .S edited without a make is the likely mismatch, and an unknown command answers '!' rather than nothing.
-    PROTOCOL = 2
+    PROTOCOL = 1
     #Which stage of an open failed. Bit 16 marks a device error so it cannot be read as one of these.
     FXOPEN = {1: "no memory for the reply port", 2: "no signal bit free", 3: "no memory for the io request"}
     FXOPEN_DEVERR = 0x10000

@@ -92,8 +92,8 @@ _LVOWaitIO equ -474
 ;The device's own entry, LIBDEF DEV_BEGINIO in exec/io.i, called with a6 = the base at io_Device(a1).
 DEV_BEGINIO equ -30
 TRACKSIZE equ 5632
-;Bumped whenever a command is added. FX_PROTOCOL is what tells a stale floppyxfer.o apart from a working one: an unknown command answers '!', $21, so anything but this value means the object was not rebuilt.
-FXPROTOCOL equ 2
+;Moves only when a released protocol changes: amigaXfer 1.0.0 to 1.1.2 have no FX_PROTOCOL and answer it '!', $21, and 1 is the first change since.
+FXPROTOCOL equ 1
 ;The direct access cylinder, and the rate trackdisk itself steps at, well clear of the 1ms FlashFloppy takes to latch one.
 STEPCOUNT equ 255
 STEPLINES equ 48
