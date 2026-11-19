@@ -68,10 +68,10 @@ class AmigaSnippets(object):
         self.pinned = []
         if self.execlib:
             (self.dirport, count) = self._dirfind()
+            #Session's hook on the head just read: it starts the call proxy from the pinned entries, before the table it would otherwise wait on, or refuses a woken one they do not name, before anything is written through it.
+            if kwargs.get("early"):
+                kwargs["early"](self)
             if self.dirport is not None:
-                #Session's hook to start the call proxy from the pinned entries, before the table it would otherwise wait on.
-                if kwargs.get("early"):
-                    kwargs["early"](self)
                 found = self._dirread(self.dirport, count)
                 self.reusing = True if found else False
                 if self.debug:

@@ -124,7 +124,12 @@ class CallProxy(object):
         return
     def startpinned(self, snip, limit=4096):
         #From the directory's head, before its table is read, so the table comes through the proxy (#339).
-        if self.live or [(key, size) for (key, addr, size) in snip.pinned] != self._needs(snip, limit):
+        matched = [(key, size) for (key, addr, size) in snip.pinned] == self._needs(snip, limit)
+        #setrbf's magic byte reaches the proxy the head pins, so pins that are not this build's mean another build's answered the wake. A run's exit is let be: its proxy need not be the pinned one.
+        if self.live and self.woken and self.hooked is None and not matched:
+            self.handover(attach=False)
+            raise ProxyMismatch("callproxy: the call proxy on the Amiga is another build's, not this tool's callproxy.o. It was sent to the debugger and the Amiga is halted there: file ls without --wake starts this build's, then resume lets the Amiga run.")
+        if self.live or not matched:
             return
         self._launch(snip, limit, *(addr for (key, addr, size) in snip.pinned))
         return
