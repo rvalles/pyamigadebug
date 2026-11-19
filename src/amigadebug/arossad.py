@@ -361,7 +361,8 @@ class AROSSAD(AmigaDebugger):
         self._resume()
         try:
             self._waitstop(timeout=self.synctimeout)
-        except DebuggerLinkError as error:
+        except (DebuggerLinkError, TimeoutError) as error:
+            self._endstopscan()
             raise DebuggerLinkError(f"{error}. If VBR has moved, as AROS's C:SetPatch moves it on a 68010 or later unless run with NOVBRMOVE, the pad's TRAP #15 reached AROS's own handler instead of the stub.") from None
         if self.frame is None:
             raise DebuggerLinkError("AROSSAD: the promote pad did not come back through the stub, so the machine is sitting on a trap that never arrived.")
@@ -521,13 +522,21 @@ class AROSSAD(AmigaDebugger):
         return
     def _waitstop(self, timeout=None):
         #Waiting for the machine to re-enter, not for a reply, so a timeout of None genuinely means as long as the resumed code runs.
-        #Set on the attribute the read deadline defaults from, since blocking is what None has to mean here and not the ordinary reply deadline.
-        old = self.iotimeout
-        self.iotimeout = timeout
-        try:
-            self.banner = self._readprompt("re-entry").decode("ascii", "replace")
-        finally:
-            self.iotimeout = old
+        #Nothing is put back until the prompt is whole: a polled caller comes back after a TimeoutError, as from ROM-Wack and SAD, and what has arrived of the banner has to survive to its next slice.
+        self._beginstopscan(timeout)
+        while not (found := self.PROMPT.search(self._stopscan)):
+            if not (chunk := self.serial.read(1)):
+                raise TimeoutError("Timed out waiting for AROS's SAD to stop.")
+            if waiting := self.serial.in_waiting:
+                chunk += self.serial.read(waiting)
+            self._stopscan += chunk
+            if len(self._stopscan) > self.readlimit:
+                (seen, tail) = (len(self._stopscan), self._stopscan[-32:])
+                self._endstopscan()
+                raise DebuggerLinkError(f"AROSSAD: {seen} bytes and no prompt after re-entry, ending {tail!r}")
+        self.nestprompt = (int(found.group(2)), int(found.group(1)))
+        self.banner = self._stopscan[:found.start()].decode("ascii", "replace")
+        self._endstopscan()
         self.needsync = False
         #Every entry builds its own frame at whatever depth it interrupted, so the one the last entry left is stale.
         self._locateframe()
