@@ -11,9 +11,9 @@ NMITEMPLATE = bytes.fromhex("08170000671408170001670e08170002670852b9deadbeef4e7
 #nmiarm.o appended where ROM-Wack zeroes VBR: the jmp targets NMI_ARM, and the level-3 vector at 0 holds NMI_RESTORE while armed.
 (NMI_ARM, NMI_RESTORE, NMI_REALENTRY, NMI_HELD, NMI_SNAP) = (58, 118, 190, 194, 198)
 NMIARMSIZE = 446
-#vbrback.o, armed by a waited run's resume where ROM-Wack zeroes VBR: the level-3 vector at 0 holds its start while armed.
-(VBRBACK_ORIG, VBRBACK_HELD) = (40, 44)
-VBRBACKSIZE = 48
+#runexit.o, a run's exit: one copy per run in a block of RUNEXITBLOCK bytes, its hook entry, workspace and arm flag patched at launch, its record's address what the proxy's greeting names the run by.
+(RUNEXIT_ARM, RUNEXIT_HOOK, RUNEXIT_WORK, RUNEXIT_RECORD) = (2, 4, 8, 16)
+(RUNEXITSIZE, RUNEXITBLOCK) = (272, 520)
 #From an NMI entry the interrupted task's own stack cannot be borrowed, so every call runs on this one.
 #1.3's dos veneer frames each call at sp-1500: Lock and UnLock were MEASURED writing 1552 bytes below the top under 34.5.
 CALLSTACKSIZE = 4096

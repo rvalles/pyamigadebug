@@ -127,9 +127,11 @@ class DosUtils(object):
                 raise IOError(f"LoadSeg() failed on {path}.")
         fh = self.doslib.Open(self.snip.getaddrstr(outpath), self.doslib.MODE_NEWFILE)
         if not fh:
+            #Read before the next dos call replaces it.
+            inuse = self.doslib.IoErr() == self.doslib.ERROR_OBJECT_IN_USE
             if ours:
                 self.doslib.UnLoadSeg(seglist)
-            raise IOError(f"Open() failed on {outpath}.")
+            raise IOError(f"Open() failed on {outpath}" + (", which is in use: a program an earlier run started may still be writing it, so name another file with --output." if inuse else "."))
         name = path.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
         #The shell's own line, arguments then a newline: ReadArgs and every C startup look for that newline, and d0 counts it.
         line = args + "\n"

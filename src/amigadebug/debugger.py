@@ -588,12 +588,6 @@ class AmigaDebugger(object):
         return {addr: sticky for (addr, (saved, sticky)) in self.breakpoints.items()}
     def _breakteardown(self):
         return
-    def breakvector(self):
-        #What the vector a breakpoint's trap goes through held before this session borrowed it, for a later session to give back; None where breakpoints borrow nothing.
-        return None
-    def releasebreakvector(self, original):
-        #Gives back a vector an earlier session borrowed for a breakpoint that outlived it, once that breakpoint is spent.
-        return
     def _beginstopscan(self, timeout):
         if not self._stopscanwait:
             self._stopscanold = self.serial.timeout

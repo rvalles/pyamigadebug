@@ -7,19 +7,25 @@ from .stublayout import RBFMAGIC, RBF_BLOCK, RBF_ENTRY, RBF_ENTRYDATA, RBF_IVECT
 #Mirrors callproxy.S, as floppyxferio.py mirrors floppyxfer.S.
 (SYNCREQ, SYNCREP) = (0xA5, 0x5A)
 (PING, CALL, READ8, READ16, READ32, WRITE8, WRITE16, WRITE32, EXIT, DEBUG, RATE) = range(11)
-(OK, ACCEPTED, NAK, BADCMD, WAKE) = range(5)
-PROTOCOL = 3
+(OK, ACCEPTED, NAK, BADCMD, WAKE, HOOK) = range(6)
+#Nothing but this tree speaks it and no release carries it, so it is version 0 whatever has changed since.
+PROTOCOL = 0
+#What a call entry fills in before anything else, which a run's exit needs of a workspace no call has used.
+(WSERPER, WLIMIT) = (0, 4)
+#From here to the frame buffer is what the entries keep between them: who is in, whether the line is taken, which greeting, whose record.
+WWOKEN = 72
 #Where a CALL keeps its result, and what EXIT loads before its return through the pad.
 WREGS = 12
 #The workspace up to its frame buffer, plus that buffer's header and CRC around the payload.
-WFRAME = 74
+WFRAME = 80
 WSHEAD = WFRAME + 8
-#setrbf's way in, past the call entry's bra.s.
-WAKEOFF = 2
+#setrbf's way in and a run's exit's, past the call entry's bra.s.
+(WAKEOFF, HOOKOFF) = (2, 6)
 #What a CALL carries rides in its own frame past the target and registers, which the proxy leaves alone until the call returns.
 CARRYOFF = WFRAME + 4 + 64
-#The greeting's payload: PROTOCOL, the limit and the workspace.
+#The greeting's payload: PROTOCOL, the limit and the workspace; a run's exit adds its record and the return code in it.
 GREETING = 10
+HOOKGREETING = 18
 #The magic byte setrbf answers.
 MAGIC = 0xED
 REGS = ("d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "a0", "a1", "a2", "a3", "a4", "a5", "a6")
@@ -42,6 +48,17 @@ def findsetrbf(mem):
     if magic != RBFMAGIC or data + RBF_ENTRYDATA + 4 > block + size:
         return None
     return (data, area)
+def hookplace(snip, limit=4096):
+    #A run's exit's way into the proxy, and the workspace it greets from: the session's own where it has a proxy, placed and filled in here where it has none.
+    fresh = str(snip.bufferkey("callproxy", WSHEAD + limit)) not in snip.snips
+    (proxy, crc, work) = (snip.getaddrasm("callproxy.o"), snip.getaddrasm("crc32.o"), snip.getbuffer("callproxy", WSHEAD + limit))
+    #A workspace no entry has run from yet holds whatever the memory held, and an exit that read its line as taken would wait for good.
+    if fresh:
+        snip.amiga.writemem(work + WWOKEN, bytes(WFRAME - WWOKEN))
+    #The values a call entry would write, so a proxy running from this workspace is not disturbed; its request number is left alone.
+    snip.amiga.poke16(work + WSERPER, snip.amiga.serper)
+    snip.amiga.writemem(work + WLIMIT, struct.pack(">II", limit, crc))
+    return (proxy + HOOKOFF, work)
 def untargetinto(mem, blocks):
     #Whichever session aimed setrbf into one of these (address, size) blocks, the next magic byte must reach Debug() once they are freed.
     if (found := findsetrbf(mem)) is None:
@@ -62,7 +79,7 @@ class Woken(AmigaDebugger):
         return
 class CallProxy(object):
     #Session's debugger while --proxy is on: memory access and synchronous calls go to callproxy.o while it runs, anything else exits it first and goes to the debugger, whose own internals never see the proxy.
-    OWN = frozenset(("_debugger", "live", "snip", "serial", "limit", "seq", "regs", "resting", "crc", "retries", "retried", "exits", "noise", "heard", "noisecap", "proxy", "work", "woken", "attach"))
+    OWN = frozenset(("_debugger", "live", "snip", "serial", "limit", "seq", "regs", "resting", "crc", "retries", "retried", "exits", "noise", "heard", "noisecap", "proxy", "work", "woken", "attach", "hooked"))
     #What a session sets on its debugger, carried to the one a woken session is handed over to.
     CARRIED = ("readmem", "writemem", "execdebug", "maxpc", "cacheclear")
     def __init__(self, debugger, attach=None):
@@ -72,6 +89,8 @@ class CallProxy(object):
         (self.seq, self.retried, self.exits) = (0, 0, [])
         #Woken by setrbf rather than launched from a debugger; attach is the session's, which binds the debugger DEBUG hands over to.
         (self.proxy, self.work, self.woken, self.attach) = (None, None, False, attach)
+        #The record and return code of the run whose exit greeted, where the greeting came from one and not from setrbf.
+        self.hooked = None
         return
     def __getattr__(self, name):
         if name == "_debugger":
@@ -133,27 +152,84 @@ class CallProxy(object):
         #Through the proxy just started, so setrbf's next magic byte comes here instead of to Debug(), and only a boot's first session pays the debugger's way in.
         self.retarget(proxy + WAKEOFF, work)
         return
-    def wake(self, retries=5, timeout=60.0):
-        #The magic byte at the debugger's rate, then setrbf's answer: the proxy's checked WAKE frame, or anything else, a debugger's banner, which its attach drains.
+    def _listen(self, retries):
         (serial, debugger) = (self._debugger.serial, self._debugger)
         (self.serial, self.retries, self.resting) = (serial, retries, serial.timeout)
         serial.baudrate = debugger.baudrate
         debugger._settimeout(PORTTIMEOUT)
-        serial.write(bytes([MAGIC]))
-        serial.flush()
+        return
+    def _greeting(self):
+        #What follows a SYNC that could open a greeting: (WAKE or HOOK, its payload), or (None, the bytes it took) for anything that does not check, which may be a debugger's text.
+        wait = lambda n: time.monotonic() + REPLYWAIT + 30 * (n + 4) / self.serial.baudrate
+        head = self._get(4, wait(0))
+        if head is None:
+            return (None, b"")
+        (number, code, length) = struct.unpack(">BBH", head)
+        if number or (code, length) not in ((WAKE, GREETING), (HOOK, HOOKGREETING)):
+            return (None, head)
+        rest = self._get(length + 4, wait(length))
+        if rest is None or self.crc.crc(head + rest[:length]) != struct.unpack(">I", rest[length:])[0]:
+            return (None, head + (rest or b""))
+        return (code, rest[:length])
+    def _greeted(self, code, payload):
+        (protocol, self.limit, self.work) = struct.unpack(">HII", payload[:GREETING])
+        (self.live, self.woken, self.regs) = (True, True, [0] * len(REGS))
+        self.hooked = struct.unpack(">Ii", payload[GREETING:]) if code == HOOK else None
+        if protocol != PROTOCOL:
+            self.handover(attach=False)
+            raise DebuggerCallError(f"callproxy: a proxy of protocol {protocol} greeted, where this is {PROTOCOL}, and it was sent to the debugger; a session attached there starts the current one.")
+        return
+    def wake(self, retries=5, timeout=60.0):
+        #The magic byte at the debugger's rate, then what answers it: a proxy's checked greeting, setrbf's or that of a run's exit the machine was waiting at, or anything else, a debugger's banner, which its attach drains.
+        self._listen(retries)
+        self.serial.write(bytes([MAGIC]))
+        self.serial.flush()
         first = self._get(1, time.monotonic() + timeout)
-        frame = self._get(4 + GREETING + 4, time.monotonic() + REPLYWAIT + 30 * (GREETING + 8) / serial.baudrate) if first == bytes([SYNCREP]) else None
-        if frame is None or frame[:4] != struct.pack(">BBH", 0, WAKE, GREETING) or self.crc.crc(frame[:4 + GREETING]) != struct.unpack(">I", frame[4 + GREETING:])[0]:
-            debugger._settimeout(self.resting)
+        (code, payload) = self._greeting() if first == bytes([SYNCREP]) else (None, b"")
+        if code is None:
+            self._debugger._settimeout(self.resting)
             if first is None:
                 raise DebuggerLinkError(f"callproxy: nothing answered the magic byte {MAGIC:#x} in {timeout}s; setrbf is not resident, or the machine is not running.")
             return False
-        (protocol, self.limit, self.work) = struct.unpack(">HII", frame[4:4 + GREETING])
-        (self.live, self.woken, self.regs) = (True, True, [0] * len(REGS))
-        if protocol != PROTOCOL:
-            self.handover(attach=False)
-            raise DebuggerCallError(f"callproxy: setrbf woke a proxy of protocol {protocol}, where this is {PROTOCOL}, and it was sent to the debugger; a session attached there starts the current one.")
+        self._greeted(code, payload)
         return True
+    def hear(self, record, timeout):
+        #A run's exit greets by itself, so nothing is sent first. True once the run whose record this is has greeted; False where a debugger spoke instead; None at the timeout.
+        self._listen(5)
+        end = None if timeout is None else time.monotonic() + timeout
+        (heard, quiet, asked) = (b"", None, False)
+        while True:
+            now = time.monotonic()
+            if end is not None and now > end:
+                self._debugger._settimeout(self.resting)
+                return None
+            #Bytes that made no greeting, then a line gone quiet: a damaged one is asked for again with the byte its sender answers, once in a wait, since the byte also stops a machine that is running.
+            if quiet is not None and now > quiet and not asked:
+                asked = True
+                self.serial.write(bytes([MAGIC]))
+                self.serial.flush()
+            byte = self._get(1, now + 1.0 if end is None else min(end, now + 1.0))
+            if byte is None:
+                continue
+            (code, payload) = self._greeting() if byte == bytes([SYNCREP]) else (None, b"")
+            if code is None:
+                #A debugger's entry text, for a program that crashed into one or called Debug(): its marks are looked for over everything read, a failed greeting's bytes too.
+                seen = heard + byte + payload
+                heard = seen[-max(map(len, MARKS)):]
+                if any(mark in seen for mark in MARKS):
+                    self._debugger._settimeout(self.resting)
+                    return False
+                quiet = time.monotonic() + REPLYWAIT
+                continue
+            self._greeted(code, payload)
+            if self.hooked is not None and self.hooked[0] == record:
+                return True
+            #setrbf's proxy answering the byte above means the machine is running; another run's exit is a program an earlier run stopped waiting for. Either is let go, and the wait goes on.
+            if self.hooked is not None:
+                print(f"NOTE: a program an earlier run started reached its exit meanwhile, with return code {self.hooked[1]}, and was let go on.")
+            self.stop()
+            self._listen(5)
+            (heard, quiet) = (b"", None)
     def rate(self, serper, baudrate):
         #A woken proxy greets at the debugger's rate, and is moved to the snippets' once the host knows the clock that rate depends on.
         try:
@@ -192,6 +268,9 @@ class CallProxy(object):
             #EXIT's answer may be what was lost, and the proxy then waits at the debugger's rate for the F that nothing else gives it.
             pass
         self._todebugger()
+        #The woken proxy's own F, which no debugger is there to take: left unread it is the first thing a caller that keeps the port hears.
+        if self.woken:
+            self.serial.read(1)
         return
     def handover(self, attach=True):
         #Woken only: DEBUG takes setrbf to Debug(), as the magic byte did before the retarget; attach=False leaves the machine there for whoever attaches next.

@@ -8,7 +8,7 @@ PAIRS = {"NMI_MAGIC": "NMIMAGIC", "NMI_STUBSIZE": "NMISTUBSIZE", "NMI_OFF_COUNTO
          "NMI_OFF_ENTRY": "NMI_ENTRYOP", "NMI_OFF_MAGIC": "NMI_MAGIC", "NMI_OFF_ORIG": "NMI_ORIG",
          "NMI_OFF_COUNT": "NMI_COUNT", "NMI_OFF_STACK": "NMI_STACK", "NMI_OFF_STACKSIZE": "NMI_STACKSIZE",
          "NMI_OFF_ARM": "NMI_ARM", "NMI_OFF_RESTORE": "NMI_RESTORE", "NMI_OFF_REALENTRY": "NMI_REALENTRY", "NMI_OFF_HELD": "NMI_HELD", "NMI_OFF_SNAP": "NMI_SNAP", "NMI_ARMSIZE": "NMIARMSIZE",
-         "VBRBACK_OFF_ORIG": "VBRBACK_ORIG", "VBRBACK_OFF_HELD": "VBRBACK_HELD", "VBRBACK_SIZE": "VBRBACKSIZE",
+         "RUNEXIT_OFF_ARM": "RUNEXIT_ARM", "RUNEXIT_OFF_HOOK": "RUNEXIT_HOOK", "RUNEXIT_OFF_WORK": "RUNEXIT_WORK", "RUNEXIT_OFF_RECORD": "RUNEXIT_RECORD", "RUNEXIT_SIZE": "RUNEXITSIZE", "RUNEXIT_BLOCK": "RUNEXITBLOCK",
          "CALLSTACKSIZE": "CALLSTACKSIZE", "TRAP_MAGIC": "TRAPMAGIC", "TRAP_STUBSIZE": "TRAPSTUBSIZE",
          "TRAP_OFF_CAUSE": None, "TRAP_OFF_ENTRY": None, "TRAP_OFF_MAGIC": "TRAP_MAGIC",
          "TRAP_OFF_ORIG": "TRAP_ORIG", "KICKMASK": "KICKMASK",
@@ -42,7 +42,7 @@ parser.add_argument("--module", required=True, help="the stublayout.py mirroring
 parser.add_argument("--artifact", required=True, help="an assembled binary carrying the NMI template, e.g. bootblock_optdebug.dd")
 parser.add_argument("--arossad", required=True, help="the assembled arossad.o, whose offsets are checked directly")
 parser.add_argument("--nmiarm", required=True, help="the assembled nmiarm.o, likewise")
-parser.add_argument("--vbrback", required=True, help="the assembled vbrback.o, whose two slots are checked against the operands that read them")
+parser.add_argument("--runexit", required=True, help="the assembled runexit.o, whose size and patched fields are checked directly")
 args = parser.parse_args()
 asm = readinclude(args.include)
 host = readmodule(args.module)
@@ -101,14 +101,11 @@ for name in ("NMI_REALENTRY", "NMI_HELD"):
     at = host[name] - host["NMI_ARM"]
     if arm[at:at + 4] != bytes(4):
         failures.append(f"{args.nmiarm} offset {at} is not the zeroed {name} field")
-#The host writes both slots by offset, so each must be what the pc-relative operand reading it lands on.
-back = open(args.vbrback, "rb").read()
-if len(back) != host["VBRBACKSIZE"] or back[:4] != bytes.fromhex("598F2F08"):
-    failures.append(f"{args.vbrback} is {len(back)} bytes, or does not open with the subq/move.l a0, but VBRBACKSIZE is {host['VBRBACKSIZE']}")
-for (name, at, opcode) in (("VBRBACK_ORIG", 4, "21FA"), ("VBRBACK_HELD", 10, "207A")):
-    if back[at:at + 2] != bytes.fromhex(opcode) or at + 2 + struct.unpack_from(">h", back, at + 2)[0] != host[name] or back[host[name]:host[name] + 4] != bytes(4):
-        failures.append(f"{args.vbrback} offset {at} is not the operand reading a zeroed {name} slot")
+#runexit.S checks its own offsets as it assembles; what is left is its size, which the host allocates by, and that the fields the host patches are empty.
+runexit = open(args.runexit, "rb").read()
+if len(runexit) != host["RUNEXITSIZE"] or host["RUNEXITBLOCK"] != host["RUNEXITSIZE"] + 62 * 4 or any(runexit[host["RUNEXIT_ARM"]:host["RUNEXIT_RECORD"] + 4]):
+    failures.append(f"{args.runexit} is {len(runexit)} bytes with RUNEXITSIZE {host['RUNEXITSIZE']} and RUNEXITBLOCK {host['RUNEXITBLOCK']}, or its fields are not zero")
 if failures:
     print("checkstublayout: " + "\ncheckstublayout: ".join(failures), file=sys.stderr)
     raise SystemExit(1)
-print(f"checkstublayout: {len(PAIRS)} layout values agree, the template matches the stub in {args.artifact}, and {args.arossad}, {args.nmiarm} and {args.vbrback} match their offsets")
+print(f"checkstublayout: {len(PAIRS)} layout values agree, the template matches the stub in {args.artifact}, and {args.arossad} and {args.nmiarm} match their offsets")

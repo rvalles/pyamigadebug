@@ -19,10 +19,13 @@ NMI_OFF_REALENTRY equ 190
 NMI_OFF_HELD equ 194
 NMI_OFF_SNAP equ 198 ;vectors 2 to 63 at 0, past the copied image
 NMI_ARMSIZE equ 446
-;snippet/vbrback.S, armed by a waited run's resume where ROM-Wack zeroes VBR; the level-3 vector at 0 holds its start while armed.
-VBRBACK_OFF_ORIG equ 40 ;the level-3 vector at 0 it puts back, written when armed
-VBRBACK_OFF_HELD equ 44 ;the moved VBR, patched at install
-VBRBACK_SIZE equ 48
+;snippet/runexit.S, a run's exit: one copy per run, with vbrhold's snapshot past it in the block.
+RUNEXIT_OFF_ARM equ 2 ;non-zero where the receive interrupt is to be armed on the way out
+RUNEXIT_OFF_HOOK equ 4 ;callproxy.o's hook entry, patched at launch
+RUNEXIT_OFF_WORK equ 8 ;the proxy's workspace, likewise
+RUNEXIT_OFF_RECORD equ 16 ;the run's record: the return code
+RUNEXIT_SIZE equ 272
+RUNEXIT_BLOCK equ 520 ;with the 62 vectors vbrhold.i keeps
 CALLSTACKSIZE equ 4096 ;1.3's dos veneer frames each call at sp-1500, MEASURED 1552 bytes deep
 TRAP_MAGIC equ $54524150 ;TRAP
 TRAP_STUBSIZE equ 20

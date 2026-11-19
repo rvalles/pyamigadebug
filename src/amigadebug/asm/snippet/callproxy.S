@@ -1,6 +1,7 @@
 ;Library calls and memory access for the host by framed requests over Paula, so a session pays a few milliseconds a request instead of a debugger round trip.
 ;Entered as a call: d0.w its SERPER, d0.hw the debugger's; d1 the payload limit; a0 crc32.o; a1 the workspace, W_FRAME+8 plus the limit.
 ;Or by setrbf at wake, with a1 a workspace a call has filled in: it greets with a WAKE frame at the debugger's rate and stays there until RATE; EXIT or DEBUG go back to setrbf, DEBUG with d0 set so setrbf calls Debug().
+;Or by a run's exit, with a0 that run's record besides and the program's return code in d0: it greets with a HOOK frame from the exiting program's own context, and answers its caller as it answers setrbf.
 ;Frames both ways: SYNC, SEQ, CODE, LEN.w, LEN bytes, then CRC-32 (crc32.o's) of SEQ through the payload. EXIT returns through the call's pad at the debugger's rate, with d0-a6 from W_REGS.
 SYNCREQ equ $A5
 SYNCREP equ $5A
@@ -20,7 +21,12 @@ REP_ACCEPTED equ 1
 REP_NAK equ 2
 REP_BADCMD equ 3
 REP_WAKE equ 4
-PROTOCOL equ 3
+REP_HOOK equ 5
+PROTOCOL equ 0
+;setrbf's magic byte, which a proxy still waiting for its first request answers by greeting again.
+MAGIC equ $ED
+GREET_WAKE equ 1
+GREET_HOOK equ 2
 ;VHPOSR bit-7 flips allowed between two bytes of a frame: two a frame, so about a second on PAL and 0.8 on NTSC, whatever the CPU.
 DEADLINE equ 100
 W_SERPER equ 0
@@ -29,7 +35,12 @@ W_LIMIT equ 4
 W_CRC equ 8
 W_REGS equ 12
 W_WOKEN equ 72
-W_FRAME equ 74
+;The line is a conversation's from an entry to its way out, which a run's exit waits for.
+W_BUSY equ 73
+;Which greeting the magic byte repeats, until the first request clears it.
+W_GREET equ 74
+W_RECORD equ 76
+W_FRAME equ 80
 _LVODisable equ -120
 _LVOEnable equ -126
 ;Offsets from a6 = SERDATR, $DFF018.
@@ -39,32 +50,19 @@ INTREQ equ 132
 VHPOSR equ -18
 callproxy:
     bra.s call
-;setrbf's entry, 2 bytes in as callproxy.py's WAKEOFF has it. Disabled here as a session's attach Disables, so the frames keep up at the snippet rate.
-wake:
-    movem.l d2-d7/a2-a6,-(sp)
-    movea.l a1,a5
-    movea.l $4.w,a6
-    jsr _LVODisable(a6)
-    lea.l $DFF018,a6
-    clr.w W_LASTSEQ(a5)
-    st W_WOKEN(a5)
-.tsre
-    btst #12,(a6)
-    beq.s .tsre
-    move.w W_SERPER(a5),SERPER(a6)
-    clr.b W_FRAME(a5)
-    move.w #PROTOCOL,W_FRAME+4(a5)
-    move.l W_LIMIT(a5),W_FRAME+6(a5)
-    move.l a5,W_FRAME+10(a5)
-    moveq #REP_WAKE,d0
-    moveq #10,d2
-    bra answer
+;setrbf's entry and a run's exit's, 2 and 6 bytes in as callproxy.py's WAKEOFF and HOOKOFF have them: jmp d16(pc) written as data, a size -phxass cannot change.
+wakeentry:
+    dc.w $4EFA,wake-wakeentry-2
+hookentry:
+    dc.w $4EFA,hook-hookentry-2
 call:
     movea.l a1,a5
     move.l a0,W_CRC(a5)
     move.l d1,W_LIMIT(a5)
     clr.w W_LASTSEQ(a5)
     sf W_WOKEN(a5)
+    sf W_GREET(a5)
+    st W_BUSY(a5)
     move.l d0,d7
     swap d7
     move.w d7,W_SERPER(a5)
@@ -86,7 +84,15 @@ hunt:
     beq.s hunt
     move.w #$0800,INTREQ(a6)
     cmp.b #SYNCREQ,d1
+    beq.s .frame
+;A host that came after the greeting asks for it with the byte it wakes setrbf by; once a request has come that byte is line noise again.
+    cmp.b #MAGIC,d1
     bne.s hunt
+    tst.b W_GREET(a5)
+    beq.s hunt
+    bsr greet
+    bra.s hunt
+.frame
     lea.l W_FRAME(a5),a0
     bsr recvframe
     bne.s hunt
@@ -106,6 +112,7 @@ hunt:
     move.b W_FRAME+1(a5),d0
     cmp.b #CMD_RATE,d0
     bhi.s badcmd
+    sf W_GREET(a5)
 ;Every request run moves the number on, so a new one 255 requests later cannot pass for a retry.
     move.b W_LASTSEQ(a5),d3
     move.b W_FRAME(a5),W_LASTSEQ(a5)
@@ -127,6 +134,63 @@ empty:
 answer:
     bsr reply
     bra.s hunt
+;setrbf's entry. Disabled here as a session's attach Disables, so the frames keep up at the snippet rate.
+wake:
+    movem.l d2-d7/a2-a6,-(sp)
+    movea.l a1,a5
+    movea.l $4.w,a6
+    jsr _LVODisable(a6)
+    moveq #GREET_WAKE,d0
+    bra.s greeted
+;A run's exit: the return code goes into the record's first longword, which the greeting carries and the caller reloads.
+;A conversation whose call is waiting may hold the line while this program exits, and a greeting into it would be taken for that call's answer; so this waits its turn with interrupts on.
+hook:
+    movem.l d2-d7/a2-a6,-(sp)
+    movea.l a1,a5
+    movea.l a0,a4
+    move.l d0,(a4)
+    movea.l $4.w,a6
+.turn
+    jsr _LVODisable(a6)
+    tst.b W_BUSY(a5)
+    beq.s .ours
+    jsr _LVOEnable(a6)
+    moveq #-1,d0
+.spin
+    dbra d0,.spin
+    bra.s .turn
+.ours
+    move.l a4,W_RECORD(a5)
+    moveq #GREET_HOOK,d0
+greeted:
+    move.b d0,W_GREET(a5)
+    st W_BUSY(a5)
+    lea.l $DFF018,a6
+    clr.w W_LASTSEQ(a5)
+    st W_WOKEN(a5)
+.tsre
+    btst #12,(a6)
+    beq.s .tsre
+    move.w W_SERPER(a5),SERPER(a6)
+    bsr.s greet
+    bra hunt
+;A frame the host did not ask for, so its number is 0: PROTOCOL, the limit and the workspace, and from a run's exit that run's record and the return code in it.
+greet:
+    clr.b W_FRAME(a5)
+    move.w #PROTOCOL,W_FRAME+4(a5)
+    move.l W_LIMIT(a5),W_FRAME+6(a5)
+    move.l a5,W_FRAME+10(a5)
+    moveq #REP_WAKE,d0
+    moveq #10,d2
+    cmpi.b #GREET_HOOK,W_GREET(a5)
+    bne.s .send
+    movea.l W_RECORD(a5),a0
+    move.l a0,W_FRAME+14(a5)
+    move.l (a0),W_FRAME+18(a5)
+    moveq #REP_HOOK,d0
+    moveq #18,d2
+.send
+    bra reply
 ;a0 = W_FRAME: the header, then LEN+4 more bytes for the payload and its CRC. Z clear when the line went quiet first or LEN is over the limit. Uses d1-d6.
 ;Reading SERDATR and clearing RBF has to fit a byte time at serper 6, 140 cycles of a 7 MHz 68000: about 120 at worst here, the header-to-payload turn included, which a second bsr would push past it.
 recvframe:
@@ -294,6 +358,7 @@ doexit:
     bsr.s handback
     tst.b W_WOKEN(a5)
     bne.s .woken
+    sf W_BUSY(a5)
 ;The host writes the interrupted context's registers there first, so the frame the pad's return leaves needs no write after (#339).
     movem.l W_REGS(a5),d0-d7/a0-a6
     rts
@@ -303,13 +368,14 @@ doexit:
     bsr sendbyte
     moveq #0,d7
     bra.s leave
-;Woken only. setrbf makes the Debug() call, not us, so a session that frees callproxy.o in the debugger is not returned into.
+;Woken only. The caller makes the Debug() call, setrbf or a run's exit, not us, so a session that frees callproxy.o in the debugger is not returned into.
 dodebug:
     tst.b W_WOKEN(a5)
     beq badcmd
     bsr.s handback
     moveq #1,d7
 leave:
+    sf W_BUSY(a5)
     movea.l $4.w,a6
     jsr _LVOEnable(a6)
     move.l d7,d0

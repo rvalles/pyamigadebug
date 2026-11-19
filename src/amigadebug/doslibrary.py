@@ -182,6 +182,8 @@ class DosLibrary(Library):
     DEVICETYPES = {0: "device", 1: "assign", 2: "volume", 3: "late", 4: "nonbinding"}
     #What ExNext answers IoErr with once a directory is exhausted, as opposed to having failed part way.
     ERROR_NO_MORE_ENTRIES = 232
+    #What Open answers IoErr with for a file another handle holds exclusively.
+    ERROR_OBJECT_IN_USE = 202
     #FileInfoBlock, 260 bytes.
     FIB_SIZEOF = 260
     fib_DiskKey = 0

@@ -3,6 +3,7 @@ import functools
 import signal
 import threading
 import serial
+from .debugger import DebuggerLinkError
 from .battclock import BattClock
 from .romwack import RomWack
 from .sad import SAD
@@ -212,6 +213,8 @@ class Session(object):
         proxied = woken.wake(timeout=cls.synctimeout if synctimeout is None else synctimeout)
         #Whichever answered the byte, the proxy or setrbf's Debug(), the machine ran until it did; silence raises.
         self.fresh = True
+        if woken.hooked is not None:
+            print(f"NOTE: the Amiga was waiting at the exit of a program started by run, which returned {woken.hooked[1]}; this session runs there, in that program's place, and the program finishes once the Amiga is let go.")
         if proxied:
             if self.proxy:
                 return woken
@@ -238,6 +241,9 @@ class Session(object):
         timer.start()
         try:
             return cls(serial=self.serial, Debug=self.debug, syncabort=abort)
+        except (DebuggerLinkError, TimeoutError) as error:
+            #A machine waiting at a run's exit is in the call proxy, where no debugger answers and the magic byte does.
+            raise type(error)(f"{error} If a program started by run has exited since, the Amiga is waiting at that exit, where --wake reaches it.") from None
         finally:
             timer.cancel()
     def _startcalltask(self):
@@ -300,8 +306,9 @@ class Session(object):
         self.strings.append((addr, len(data)))
         return addr
     @heldterm
-    def close(self, resume=None, free=None):
+    def close(self, resume=None, free=None, keeplink=False):
         #Left as found: running if this session woke it, halted if it found it halted.
+        #keeplink leaves the port open for a caller that goes on listening, as run does for its program's exit: what arrives while no port is open is lost.
         if resume is None:
             resume = self.woke
         #Freeing is worth the time only when the machine keeps running afterwards; a session that leaves it halted can reuse the snippets next time, and a woken one keeps them for the next wake.
@@ -320,7 +327,8 @@ class Session(object):
                     self.amiga.stop()
                 else:
                     self.amiga.handover(attach=False)
-                self.serial.close()
+                if not keeplink:
+                    self.serial.close()
                 return
             #freeall takes callproxy.o, which setrbf's Process must be out of, and does it from Debug() as any freeing session does.
             self.amiga.handover()
@@ -359,7 +367,8 @@ class Session(object):
             self.amiga.resume(registers=not self.execlib)
         else:
             self.amiga.restorecontext(registers=not self.execlib)
-        self.serial.close()
+        if not keeplink:
+            self.serial.close()
         return
     def __enter__(self):
         return self

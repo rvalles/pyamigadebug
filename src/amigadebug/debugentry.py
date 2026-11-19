@@ -1,6 +1,6 @@
 from .node import Node
 from .resources import asmdata
-from .stublayout import AROSMAGIC, AROSSTUBSIZE, AROS_BOUNCE, AROS_COUNT, AROS_MAGIC, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, KICKMASK, NMIARMSIZE, NMIMAGIC, NMISTUBSIZE, NMITEMPLATE, NMI_ARM, NMI_COUNT, NMI_COUNTOP, NMI_ENTRYOP, NMI_HELD, NMI_MAGIC, NMI_ORIG, NMI_REALENTRY, NMI_RESTORE, NMI_SNAP, NMI_STACK, NMI_STACKSIZE, RBFDATASIZE, RBFMAGIC, RBF_BLOCK, RBF_IVECT, RBF_MAGIC, RBF_SIZE, RBF_VBR, TRAPMAGIC, TRAPSTUBSIZE, TRAP_MAGIC, TRAP_ORIG, VBRBACKSIZE, VBRBACK_HELD
+from .stublayout import AROSMAGIC, AROSSTUBSIZE, AROS_BOUNCE, AROS_COUNT, AROS_MAGIC, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, KICKMASK, NMIARMSIZE, NMIMAGIC, NMISTUBSIZE, NMITEMPLATE, NMI_ARM, NMI_COUNT, NMI_COUNTOP, NMI_ENTRYOP, NMI_HELD, NMI_MAGIC, NMI_ORIG, NMI_REALENTRY, NMI_RESTORE, NMI_SNAP, NMI_STACK, NMI_STACKSIZE, RBFDATASIZE, RBFMAGIC, RBF_BLOCK, RBF_IVECT, RBF_MAGIC, RBF_SIZE, RBF_VBR, TRAPMAGIC, TRAPSTUBSIZE, TRAP_MAGIC, TRAP_ORIG
 import struct
 #Two debugger families exist and the kickstart version cannot tell them apart -- Hyperion's 3.1.4 and 3.2.x are v46 and v47 with ROM-Wack, 3.0/3.1 are v39/40 with SAD -- so each is found by its entry instruction.
 #Always match the whole six-byte instruction, never the bare $F1E2D3C4 constant: it also occurs in v39+ ROMs inside an unrelated exec routine, and again as the cmpi.l operand two instructions later.
@@ -45,16 +45,6 @@ def vectorbase(session):
     if woken or kept:
         return amiga.callargs(addr=session.snip.getaddrasm("vbr.o"), a6=execlib.base, result="d0")
     return 0
-def preparevbrback(session):
-    #A waited run's exit hook enters ROM-Wack by TRAP #15, and below exec 47 that entry zeroes VBR with nothing on the Amiga to give it back.
-    (amiga, execlib) = (session.amiga, session.execlib)
-    if amiga.debugger != "RomWack" or execlib.version >= 47 or not (vbr := vectorbase(session)):
-        return None
-    image = bytearray(asmdata("vbrback.o"))
-    struct.pack_into(">I", image, VBRBACK_HELD, vbr)
-    addr = session.snip.getbuffer("vbrback", VBRBACKSIZE)
-    amiga.writemem(addr, bytes(image))
-    return addr
 def putvector(amiga, base, offset, value):
     #The table at 0 takes it too wherever it held the same: a ROM-Wack entry on 1.3, 2.04 and 3.1.4 zeroes VBR, and one saved original then still fits both.
     if base and amiga.peek32(offset) == amiga.peek32(base + offset):

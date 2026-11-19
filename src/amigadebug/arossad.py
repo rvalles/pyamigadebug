@@ -436,21 +436,6 @@ class AROSSAD(AmigaDebugger):
             self.poke32(self.stub + AROS_ORIGTRAP, 0)
         self._oldtrap15 = None
         return
-    def breakvector(self):
-        return self._oldtrap15
-    def releasebreakvector(self, original):
-        #At 0, and in the table the stub holds VBR for when it holds one, which setrbf's hold carried the borrow into as the borrowing session left.
-        if original is None or self.stub is None:
-            return
-        tables = [0]
-        (held, _, tag) = struct.unpack(">III", self._readmem(self.stub + AROS_HELDVBR, 12))
-        if tag == AROSVBRTAG and held:
-            tables.append(held)
-        for base in tables:
-            if self.peek32(base + self.VEC_TRAP15) == self.stub + AROS_TRAP:
-                self.poke32(base + self.VEC_TRAP15, original)
-        self.poke32(self.stub + AROS_ORIGTRAP, 0)
-        return
     def _tracehook(self):
         #Vector 9, borrowed the same way and for the same reason as TRAP #15: the stub already has a trace entry point that stamps cause 9.
         if self._oldtrace is not None:
@@ -507,7 +492,7 @@ class AROSSAD(AmigaDebugger):
         #restorecontext() is what gives it back, and both ways out of a session pass through there.
         return
     def restorecontext(self, registers=True):
-        #Kept while a breakpoint is registered, which is the same TRAP #15 and may fire after the hand-back, as run's exit hook does.
+        #Kept while a breakpoint is registered, which is the same TRAP #15 and may fire after the hand-back.
         if not self.breakpoints:
             self._trap15unhook()
         return super().restorecontext(registers)

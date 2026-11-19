@@ -11,14 +11,14 @@ checkstublayout = ../../../helpers/checkstublayout.py
 vpath %.S snippet boot exe
 vpath %.i include
 $(shell mkdir -p $(out))
-blobs = arossad nmiarm debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc32 crc32c crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w adler32 memrecv memsend memsend_bne callproxy floppyxfer floppystep flashid flashprog flasherase vbrback vbr
+blobs = arossad nmiarm debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc32 crc32c crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w adler32 memrecv memsend memsend_bne callproxy runexit floppyxfer floppystep flashid flashprog flasherase vbr
 commands = debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus wbdepth wbmono checkcpu setvbr unsetvbr checkvbr vbrstatus
 bootblocks = dos debug optdebug debugstrap strapexit warmdos noboot
 #The .desc sidecars and nativeobjs.list are read through the same resources shim as the artifacts, so they are copied in rather than looked up at their source.
 descs = $(patsubst boot/%,$(out)/%,$(wildcard boot/*.desc))
 artifacts = $(addsuffix .o,$(addprefix $(out)/,$(blobs))) $(addprefix $(out)/,$(commands)) $(addsuffix .dd,$(addprefix $(out)/bootblock_,$(bootblocks))) $(descs) $(out)/nativeobjs.list
 #All the -Fbin; they get copied/run at arbitrary addr w/o relocation. The hunk tools are relocated by the loader.
-picsources = $(addprefix snippet/,arossad.S nmiarm.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc32_nolut.S crc32.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S adler32.S memrecv.S memsend.S memsend_bne.S callproxy.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S vbrback.S vbr.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
+picsources = $(addprefix snippet/,arossad.S nmiarm.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc32_nolut.S crc32.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S adler32.S memrecv.S memsend.S memsend_bne.S callproxy.S runexit.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S vbr.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
 .PHONY: all piccheck layoutcheck clean
 #all leads because the first target is what a bare make builds: with piccheck first, make ran the checks and built nothing.
 all: piccheck $(artifacts)
@@ -27,9 +27,9 @@ piccheck:
 	@echo "* checking every -Fbin source is position independent..."
 	@python3 $(checkpic) --as $(as) --flags "$(asflags)" $(picsources)
 	@python3 $(checkpic) --as $(as) --flags "$(asflags) -Dcrc32c" snippet/crc32.S snippet/crc32_1lut.S snippet/crc32_nolut.S
-layoutcheck: include/stublayout.i $(out)/bootblock_optdebug.dd $(out)/arossad.o $(out)/nmiarm.o $(out)/vbrback.o
+layoutcheck: include/stublayout.i $(out)/bootblock_optdebug.dd $(out)/arossad.o $(out)/nmiarm.o $(out)/runexit.o
 	@echo "* checking the stub layouts agree with the host's and with the assembled stubs..."
-	@python3 $(checkstublayout) --include include/stublayout.i --module ../stublayout.py --artifact $(out)/bootblock_optdebug.dd --arossad $(out)/arossad.o --nmiarm $(out)/nmiarm.o --vbrback $(out)/vbrback.o
+	@python3 $(checkstublayout) --include include/stublayout.i --module ../stublayout.py --artifact $(out)/bootblock_optdebug.dd --arossad $(out)/arossad.o --nmiarm $(out)/nmiarm.o --runexit $(out)/runexit.o
 $(out)/%.desc: boot/%.desc
 	@echo "* copying $* bootblock description..."
 	@cp $< $@
@@ -114,9 +114,6 @@ $(out)/checkvbr: checkvbr.S vbr.i getvbr.i
 $(out)/vbrstatus: vbrstatus.S vbr.i getvbr.i
 	@echo "* assembling vbrstatus (cli tool to print where the vector table is and how it differs from the table at 0)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/vbrback.o: vbrback.S
-	@echo "* assembling vbrback (the VBR restorer a waited run arms where its exit hook entered a ROM-Wack that zeroes VBR)..."
-	$(as) $(asflags) $< -o $@
 $(out)/vbr.o: vbr.S getvbr.i
 	@echo "* assembling vbr (snippet returning VBR, so the host reads the vector table the CPU uses)..."
 	$(as) $(asflags) $< -o $@
@@ -182,6 +179,9 @@ $(out)/memrecv.o: memrecv.S
 	$(as) $(asflags) $< -o $@
 $(out)/callproxy.o: callproxy.S
 	@echo "* assembling the call proxy (library calls and memory access by framed requests over Paula)..."
+	$(as) $(asflags) $< -o $@
+$(out)/runexit.o: runexit.S stublayout.i vbrhold.i
+	@echo "* assembling runexit (a run's exit, which calls the call proxy's hook entry from the exiting program)..."
 	$(as) $(asflags) $< -o $@
 $(out)/bootblock_dos.o: bootblock_dos.S
 	@echo "* assembling bootblock that returns with d0=0 a0=dos_init..."
