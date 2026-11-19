@@ -1,6 +1,7 @@
 import argparse
 import os
 import signal
+from ..callproxy import ProxyMismatch
 from ..session import DEBUGGERS
 from . import a500flash, assign, berry, breakcmd, clock, crashstrap, dshell, files, hxcda, floppy, gdb, info, inputcmd, memory, mount, nmi, power, regs, resident, rom, run, traps
 def main(argv=None):
@@ -24,4 +25,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.serial is None and args.command != "berry":
         parser.error("no serial port: give -s, or set AMIGADEBUG_SERIAL")
-    return args.run(args)
+    try:
+        return args.run(args)
+    except ProxyMismatch as error:
+        raise SystemExit(str(error)) from None

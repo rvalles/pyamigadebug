@@ -69,6 +69,9 @@ def untargetinto(mem, blocks):
     return
 class _Talking(Exception):
     pass
+class ProxyMismatch(DebuggerCallError):
+    #Another build's proxy answered. Nothing went wrong on the wire, so the CLI gives the message alone.
+    pass
 class Woken(AmigaDebugger):
     #In the debugger's place while a session woken into the proxy has none: the port and the rates of the debugger that DEBUG hands over to.
     def __init__(self, serial, cls):
@@ -142,13 +145,13 @@ class CallProxy(object):
             if self._get(1, time.monotonic() + 0.5) == bytes([SYNCREP]):
                 break
         self.live = True
+        #Launched from a debugger, even in a woken session that has handed over to one; before the check below, whose stop() goes back through this workspace.
+        (self.proxy, self.work, self.woken) = (proxy, work, False)
         (protocol, answered) = struct.unpack(">HI", self._transact(PING, b"", 6))
         if protocol != PROTOCOL or answered != limit:
             self.stop()
-            raise DebuggerCallError(f"callproxy: protocol {protocol} with limit {answered}, where {PROTOCOL} with {limit} was asked for; callproxy.o is stale, so run make.")
+            raise ProxyMismatch(f"callproxy: protocol {protocol} with limit {answered}, where {PROTOCOL} with {limit} was asked for; callproxy.o is stale, so run make.")
         self.regs = list(debugger.context["d"][:8]) + list(debugger.context["a"][:7])
-        #Launched from a debugger, even in a woken session that has handed over to one.
-        (self.proxy, self.work, self.woken) = (proxy, work, False)
         #Through the proxy just started, so setrbf's next magic byte comes here instead of to Debug(), and only a boot's first session pays the debugger's way in.
         self.retarget(proxy + WAKEOFF, work)
         return
@@ -177,7 +180,7 @@ class CallProxy(object):
         self.hooked = struct.unpack(">Ii", payload[GREETING:]) if code == HOOK else None
         if protocol != PROTOCOL:
             self.handover(attach=False)
-            raise DebuggerCallError(f"callproxy: a proxy of protocol {protocol} greeted, where this is {PROTOCOL}, and it was sent to the debugger; a session attached there starts the current one.")
+            raise ProxyMismatch(f"callproxy: the call proxy on the Amiga is another version's, protocol {protocol} where this is {PROTOCOL}. It was sent to the debugger and the Amiga is halted there: file ls without --wake starts this version's, then resume lets the Amiga run.")
         return
     def wake(self, retries=5, timeout=60.0):
         #The magic byte at the debugger's rate, then what answers it: a proxy's checked greeting, setrbf's or that of a run's exit the machine was waiting at, or anything else, a debugger's banner, which its attach drains.
