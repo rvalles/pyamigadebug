@@ -9,6 +9,8 @@ def register(subparsers):
 def run(args):
     #No snippets: their transport is bootstrapped behind a session-long Disable(), and this session hands the machine back every time gdb continues.
     session = opensession(args, execlib=False, snippets=False)
+    #A plain Debug() entry under AROS has no frame for gdb's registers or its continue, and a session without exec does not promote one at its attach.
+    session._promote()
     server = GDBServer(debugger=session.amiga, debug=args.debug)
     try:
         server.serve(args.listen, args.port)
