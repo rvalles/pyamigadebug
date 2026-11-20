@@ -133,8 +133,11 @@ class CallProxy(object):
             return
         self._launch(snip, limit, *(addr for (key, addr, size) in snip.pinned))
         return
+    def places(self, limit=4096):
+        #What start() asks the snippets for, in its order, so a boot's first session can place them in one block with its own.
+        return [asmdata("callproxy.o"), asmdata("crc32.o"), ("callproxy", WSHEAD + limit)]
     def _needs(self, snip, limit):
-        return [(snip.keysum(data), len(data)) for data in (asmdata("callproxy.o"), asmdata("crc32.o"))] + [(snip.bufferkey("callproxy", WSHEAD + limit), WSHEAD + limit)]
+        return [(snip.keysum(piece), len(piece)) if isinstance(piece, bytes) else (snip.bufferkey(*piece), piece[1]) for piece in self.places(limit)]
     def _launch(self, snip, limit, proxy, crc, work):
         (self.snip, self.serial, self.limit, self.retries) = (snip, snip.serial, limit, snip.retries)
         debugger = self._debugger

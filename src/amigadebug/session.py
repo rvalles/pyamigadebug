@@ -294,7 +294,9 @@ class Session(object):
             writememserper=writeserper,
             writemembaudrate=writebaudrate,
             #A paranoid session checks each snippet before it runs, which only the table path does.
-            early=self.amiga.startpinned if self.proxy and not self.paranoid else None)
+            early=self.amiga.startpinned if self.proxy and not self.paranoid else None,
+            launch=self.amiga.start if self.proxy and not self.paranoid else None,
+            place=self.amiga.places() if self.proxy else ())
         return
     def getaddrstr(self, text):
         #All the library-call subcommands want from the snippet transport is a NUL-terminated string in the Amiga's memory, which needs no transport at all.

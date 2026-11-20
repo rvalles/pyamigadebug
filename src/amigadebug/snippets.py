@@ -62,6 +62,22 @@ class AmigaSnippets(object):
             self.writemembaudrate = kwargs["writemembaudrate"]
         else:
             self.writemembaudrate = self.baudrate
+        #requisites for readwritemem.
+        if self.serial and self.execlib:
+            readwritemem = True
+        else:
+            readwritemem = False
+        if "readwritemem" in kwargs:
+            readwritemem = kwargs["readwritemem"]
+        if readwritemem and (not self.serial or not self.execlib):
+            raise ValueError("readwritemem snippets require a serial port.")
+        needcrc = False
+        if "verifyupload" in kwargs:
+            if kwargs["verifyupload"]:
+                needcrc = True
+        if "verifyuse" in kwargs:
+            if kwargs["verifyuse"]:
+                needcrc = True
         #Adopted before anything is uploaded, so the first getaddr already finds whatever a previous session left behind.
         self.dirport = None
         self.dirstale = False
@@ -77,16 +93,7 @@ class AmigaSnippets(object):
                 if self.debug:
                     print(f"snip: reusing {found} snippets from the directory at {hex(self.dirport)}")
             elif not self.dirstale:
-                self.dirport = self._dircreate()
-        #requisites for readwritemem.
-        if self.serial and self.execlib:
-            readwritemem = True
-        else:
-            readwritemem = False
-        if "readwritemem" in kwargs:
-            readwritemem = kwargs["readwritemem"]
-        if readwritemem and (not self.serial or not self.execlib):
-            raise ValueError("readwritemem snippets require a serial port.")
+                self._coldplace((["memrecv.o"] if readwritemem else []) + (["crc32.o"] if needcrc else []) + (["memsend.o"] if readwritemem else []) + ["debug.o"], kwargs.get("place", ()), kwargs.get("verifyupload", False), kwargs.get("launch"))
         if readwritemem:
             if self.amiga.debugger == "RomWack":
                 self.readmem_threshold = 321
@@ -103,13 +110,6 @@ class AmigaSnippets(object):
                 self.writemem_threshold = 128
             self.memrecv = self.getaddrasm("memrecv.o")
             self.amiga.writemem = self.writemem
-        needcrc = False
-        if "verifyupload" in kwargs:
-            if kwargs["verifyupload"]:
-                needcrc = True
-        if "verifyuse" in kwargs:
-            if kwargs["verifyuse"]:
-                needcrc = True
         if needcrc:
             self.amigacrc = self.getaddrasm("crc32.o")
         if "verifyupload" in kwargs:
@@ -191,22 +191,61 @@ class AmigaSnippets(object):
             (keysum, addr, size) = struct.unpack_from(">III", table, entry * DIRENTRYSIZE)
             self.snips[str(keysum)] = (addr, size)
         return count
-    def _dircreate(self):
-        #Built and filled before AddPort publishes it, so nothing can find a half-made one.
-        block = self.execlib.AllocMem(DIRBLOCKSIZE, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)
-        if not block:
-            return None
-        self.amiga._writemem(block + DIRNAMEOFF, DIRPORTNAME)
-        self.amiga.poke8(block + self.execlib.ln_Type, self.execlib.NT_MSGPORT)
-        self.amiga.poke32(block + self.execlib.ln_Name, block + DIRNAMEOFF)
+    def _coldplace(self, names, place, verify, launch):
+        #A boot's first session places everything in one block, with one AllocMem, one transfer and one CRC: piece by piece each cost a debugger call of its own, seconds apiece under ROM-Wack.
+        #place is what the caller will ask for next, as bytes for a snippet and (name, size) for a buffer. Each piece is recorded on its own, and exec takes back any part of a block.
+        code = list(dict.fromkeys([asmdata(name) for name in names] + [piece for piece in place if isinstance(piece, bytes)]))
+        buffers = [piece for piece in place if not isinstance(piece, bytes)]
+        slot = lambda size: (size + 7) & ~7
+        sizes = [len(data) for data in code] + [DIRBLOCKSIZE] + [size for (name, size) in buffers]
+        #To the last piece's own end, so the FreeMem that gives the pieces back as one run names the size this asks for, as MungWall checks.
+        total = sum(slot(size) for size in sizes[:-1]) + sizes[-1]
+        #Cleared for the padding between pieces, which the CRC covers, and for the directory's block past its entries.
+        base = self.allocmem(total, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)
+        if not base:
+            raise BufferError(f"no {total} bytes of memory for the snippets")
+        (entries, addr) = ([], base)
+        for data in code:
+            entries.append((self.keysum(data), addr, len(data)))
+            addr += slot(len(data))
+        (block, addr) = (addr, addr + DIRBLOCKSIZE)
+        for (name, size) in buffers:
+            entries.append((self.bufferkey(name, size), addr, size))
+            addr += slot(size)
+        port = bytearray(DIRENTRYOFF)
+        port[self.execlib.ln_Type] = self.execlib.NT_MSGPORT
+        struct.pack_into(">I", port, self.execlib.ln_Name, block + DIRNAMEOFF)
         #PA_IGNORE wants no signal and no task, which is what makes this safe to leave behind: nothing will ever be sent to it.
-        self.amiga.poke8(block + self.execlib.mp_Flags, self.execlib.PA_IGNORE)
-        self.amiga.poke32(block + self.execlib.mp_MsgList + self.execlib.lh_Head, block + self.execlib.mp_MsgList + self.execlib.lh_Tail)
-        self.amiga.poke32(block + self.execlib.mp_MsgList + self.execlib.lh_TailPred, block + self.execlib.mp_MsgList + self.execlib.lh_Head)
-        self.amiga.poke8(block + self.execlib.mp_MsgList + self.execlib.lh_Type, self.execlib.NT_MESSAGE)
-        self.amiga.poke32(block + DIRHEADOFF, DIRMAGIC)
+        port[self.execlib.mp_Flags] = self.execlib.PA_IGNORE
+        struct.pack_into(">I", port, self.execlib.mp_MsgList + self.execlib.lh_Head, block + self.execlib.mp_MsgList + self.execlib.lh_Tail)
+        struct.pack_into(">I", port, self.execlib.mp_MsgList + self.execlib.lh_TailPred, block + self.execlib.mp_MsgList + self.execlib.lh_Head)
+        port[self.execlib.mp_MsgList + self.execlib.lh_Type] = self.execlib.NT_MESSAGE
+        port[DIRNAMEOFF:DIRNAMEOFF + len(DIRPORTNAME)] = DIRPORTNAME
+        struct.pack_into(">II", port, DIRHEADOFF, DIRMAGIC, len(entries))
+        image = b"".join(data.ljust(slot(len(data)), b"\0") for data in code) + bytes(port) + b"".join(struct.pack(">III", *entry) for entry in entries)
+        if names[:1] == ["memrecv.o"]:
+            #By the debugger's own writes, as nothing faster exists until it is in; the rest then goes through it in one transfer.
+            self.amiga._writemem(base, code[0])
+            self.memrecv = base
+            self._writemem(base + slot(len(code[0])), image[slot(len(code[0])):])
+        else:
+            self.amiga.writemem(base, image)
+        self.execlib.ClearCacheU()
+        if verify:
+            self.amigacrc = dict((key, at) for (key, at, size) in entries)[self.keysum(asmdata("crc32.o"))]
+            amigasum = self.amigakeysum(base, len(image))
+            if amigasum != self.keysum(image):
+                self.execlib.FreeMem(base, total)
+                raise BufferError(f"snippet upload verify failed: host crc {self.keysum(image):#x}, Amiga {amigasum:#x}, {len(image)} bytes at {base:#x}.")
+        for (key, at, size) in entries:
+            self.snips[str(key)] = (at, size)
+        self.dirport = block
+        #The caller's call proxy starts here, from pieces just checked, so AddPort goes through it in milliseconds.
+        if launch:
+            launch(self)
+        #Published last, whole and checked, so nothing can find a half-made one.
         self.execlib.AddPort(block)
-        return block
+        return
     def _dirrecord(self, keysum, addr, size):
         #The count is bumped LAST, so a session that dies between the two leaves an entry nothing counts rather than a claim on memory it never wrote.
         if self.dirport is None:
@@ -379,12 +418,21 @@ class AmigaSnippets(object):
         #Unbind before freeing, or the FreeMem calls themselves route through memsend and memrecv while those are being released.
         self.amiga.readmem = self.amiga._readmem
         self.amiga.writemem = self.amiga._writemem
-        for (addr, size) in self.snips.values():
-            self.execlib.FreeMem(addr, size)
+        blocks = list(self.snips.values())
         self.snips.clear()
         if self.dirport is not None:
             #Unpublished before it is freed, or FindPort hands the next session a block that exec has taken back.
             self.execlib.RemPort(self.dirport)
-            self.execlib.FreeMem(self.dirport, DIRBLOCKSIZE)
+            blocks.append((self.dirport, DIRBLOCKSIZE))
             self.dirport = None
+        #Neighbours go back in one FreeMem, so the block a boot's first session placed costs one debugger call to free and not one a piece.
+        #A run ends on its last piece's own size: a piece alone, and that block whole, are then freed by the size they were allocated with, which MungWall holds a FreeMem to.
+        runs = []
+        for (addr, size) in sorted(blocks):
+            if runs and runs[-1][0] + ((runs[-1][1] + 7) & ~7) == addr:
+                runs[-1][1] = addr + size - runs[-1][0]
+            else:
+                runs.append([addr, size])
+        for (addr, size) in runs:
+            self.execlib.FreeMem(addr, size)
         return
