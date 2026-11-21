@@ -2,7 +2,7 @@
 #Fails the build when the two copies of a stub layout disagree, or when either has drifted from the stub the assembler actually emitted.
 #The asm side cannot check itself: vasm evaluates ifne while parsing, before addresses settle, so an assertion on stubend-stub fires on every field whenever code precedes the template. Measured 2026-08-23. The artifact is the better witness anyway, being what the Amiga runs.
 #A stale size is not cosmetic: unsetnmi.S, removenmi() and unhooktraps() all hand one to FreeMem.
-import argparse, re, struct, sys
+import argparse, ast, re, struct, sys
 #Each asm name and the host name holding the same value, or None where the host has no counterpart.
 PAIRS = {"NMI_MAGIC": "NMIMAGIC", "NMI_STUBSIZE": "NMISTUBSIZE", "NMI_OFF_COUNTOP": "NMI_COUNTOP",
          "NMI_OFF_ENTRY": "NMI_ENTRYOP", "NMI_OFF_MAGIC": "NMI_MAGIC", "NMI_OFF_ORIG": "NMI_ORIG",
@@ -15,6 +15,90 @@ PAIRS = {"NMI_MAGIC": "NMIMAGIC", "NMI_STUBSIZE": "NMISTUBSIZE", "NMI_OFF_COUNTO
          "RBF_MAGIC": "RBFMAGIC", "RBF_OFF_MAGIC": "RBF_MAGIC", "RBF_OFF_TASK": "RBF_TASK",
          "RBF_OFF_MASK": "RBF_MASK", "RBF_OFF_ORIG": "RBF_ORIG", "RBF_OFF_BLOCK": "RBF_BLOCK",
          "RBF_OFF_SIZE": "RBF_SIZE", "RBF_OFF_ENTRY": "RBF_ENTRY", "RBF_OFF_ENTRYDATA": "RBF_ENTRYDATA", "RBF_OFF_VBR": "RBF_VBR", "RBF_DATASIZE": "RBFDATASIZE", "RBF_IVECT": "RBF_IVECT",
+         "COLDKICK_MAGIC": "COLDKICKMAGIC", "COLDKICK_STUBSIZE": "COLDKICKSTUBSIZE",
+         "COLDKICK_OFF_MAGIC": "COLDKICK_MAGIC", "COLDKICK_OFF_BASE": "COLDKICK_BASE",
+         "COLDKICK_OFF_SIZE": "COLDKICK_SIZE", "COLDKICK_OFF_SERPER": "COLDKICK_SERPER",
+         "COLDKICK_OFF_FRAMES": "COLDKICK_FRAMES", "COLDKICK_OFF_ESCAPE": "COLDKICK_ESCAPE",
+         "COLDKICK_OFF_PROGRESS": "COLDKICK_PROGRESS", "COLDKICK_OFF_SYSBASE": "COLDKICK_SYSBASE", "COLDKICK_OFF_CHKBASE": "COLDKICK_CHKBASE", "COLDKICK_OFF_DEBUG": "COLDKICK_DEBUG", "COLDKICK_MARK": "COLDKICKMARK", "COLDKICK_TRAIL": "COLDKICKTRAIL",
+         "COLDKICK_TRAILMAGIC": "COLDKICKTRAILMAGIC", "COLDKICK_TRAILSIZE": "COLDKICKTRAILSIZE",
+         "COLDKICK_TRAIL_STEP": "COLDKICKTRAIL_STEP", "COLDKICK_TRAIL_BOOTS": "COLDKICKTRAIL_BOOTS",
+         "COLDKICK_TRAIL_BASE": "COLDKICKTRAIL_BASE", "COLDKICK_TRAIL_HEAD": "COLDKICKTRAIL_HEAD",
+         "COLDKICK_STEP_ENTERED": None, "COLDKICK_STEP_WINDOW": None, "COLDKICK_STEP_SUMMED": None, "COLDKICK_STEP_CONFIGURED": None, "COLDKICK_CONFIGMARK": "COLDKICKCONFIGMARK", "COLDKICK_HANDMARK": "COLDKICKHANDMARK", "COLDKICK_SUMMARK": "COLDKICKSUMMARK",
+         "COLDKICK_ESCMARK": "COLDKICKESCMARK", "COLDKICK_OFF_BOOTS": "COLDKICK_BOOTS",
+         "COLDKICK_RETRYMARK": "COLDKICKRETRYMARK", "COLDKICK_UNDOMARK": "COLDKICKUNDOMARK",
+         "COLDKICK_PREPMARK": "COLDKICKPREPMARK", "COLDKICK_WINDOWMARK": None, "COLDKICK_BOARDMARK": None,
+         "COLDKICK_TRAIL_ATTEMPTS": "COLDKICKTRAIL_ATTEMPTS", "COLDKICK_OFF_RETRIES": "COLDKICK_RETRIES",
+         "COLDKICK_TRAIL_IMGHEAD": "COLDKICKTRAIL_IMGHEAD", "COLDKICK_TRAIL_IMGSUM": "COLDKICKTRAIL_IMGSUM",
+         "COLDKICK_OFF_RETRYFRAMES": "COLDKICK_RETRYFRAMES", "COLDKICK_OFF_ATTEMPTS": "COLDKICK_ATTEMPTS",
+         "COLDKICK_OFF_AUTOCFG": "COLDKICK_AUTOCFG", "COLDKICK_OFF_MEMLIST": "COLDKICK_MEMLIST", "COLDKICK_OFF_SPAN": "COLDKICK_SPAN", "COLDKICK_OFF_MMU": "COLDKICK_MMU", "KICKMMU_68030": "KICKMMU68030", "KICKMMU_68040": "KICKMMU68040", "COLDKICK_OFF_CACR": "COLDKICK_CACR", "COLDKICK_OFF_METHOD": "COLDKICK_METHOD", "COLDKICK_OFF_CHECK": "COLDKICK_CHECK", "COLDKICK_OFF_TABLES": "COLDKICK_TABLES", "COLDKICK_OFF_AROSSUM": "COLDKICK_AROSSUM", "CHECK_FLETCHER": "CHECKFLETCHER", "CHECK_CRC32": "CHECKCRC32", "COLDKICK_OFF_ADKCON": "COLDKICK_ADKCON", "COLDKICK_OFF_CONFIGURED": "COLDKICK_CONFIGURED", "COLDKICK_OFF_PREPARE": "COLDKICK_PREPARE",
+         "KICKBLOCK_MEMLIST": "KICKBLOCK_MEMLIST", "KICKBLOCK_COOL": "KICKBLOCK_COOL", "KICKBLOCK_COPPER": "KICKBLOCK_COPPER", "COPPERSTOP": "COPPERSTOP",
+         "COOLCAPTURE_STUBSIZE": "COOLCAPTURESTUBSIZE", "MEMLIST_NUMENTRIES": "MEMLIST_NUMENTRIES",
+         "MEMLIST_ME": "MEMLIST_ME", "MEMLIST_ENTRY": "MEMLISTENTRY", "NT_MEMORY": "NT_MEMORY",
+         "COLDKICK_ENTERED": None,
+         "COLDKICK_BUTTON": None, "COLDKICK_CHARACTER": None, "COLDKICK_BADSUM": None,
+         "COLDKICK_HANDOVER": None, "COLDKICK_PREPARED": None,
+         "KICKBLOCK_SIZE": "KICKBLOCKSIZE", "KICKBLOCK_BOARDS": "KICKBLOCK_BOARDS",
+         "KICKBLOCK_TAGS": "KICKBLOCK_TAGS", "KICKBLOCK_RESIDENT": "KICKBLOCK_RESIDENT",
+         "KICKBLOCK_STRINGS": "KICKBLOCK_STRINGS", "KICKBLOCK_FREE": "KICKBLOCK_FREE", "KICKBLOCK_TABLES": "KICKBLOCK_TABLES",
+         "KICKBLOCK_MODULES": "KICKBLOCK_MODULES", "KICKMODULE_ENTRY": "KICKMODULEENTRY",
+         "KICKFAULT_MAGIC": "KICKFAULTMAGIC", "BKMODULE_ID": "BKMODULEID", "KICKFAULT_PRI": "KICKFAULTPRI", "KICKFAULT_MARK": "KICKFAULTMARK", "KICKFAULT_GURUMARK": "KICKFAULTGURUMARK", "KICKFAULT_CAUGHTBASE": "KICKFAULTCAUGHTBASE", "KICKFAULT_HELP": "KICKFAULTHELP", "KICKFAULT_GURUCOLOUR": "KICKFAULTGURUCOLOUR", "KICKFAULT_OFF_FLAGS": "KICKFAULT_FLAGS", "KICKFAULT_OFF_HELP": "KICKFAULT_HELP", "KICKFAULT_OFF_ALERTDATA": "KICKFAULT_ALERTDATA", "KICKFAULT_OFF_GURUTASK": "KICKFAULT_GURUTASK", "KICKFAULT_OFF_TASK": "KICKFAULT_TASK", "KICKFAULT_OFF_TASKTYPE": "KICKFAULT_TASKTYPE", "KICKFAULT_OFF_TASKPRI": "KICKFAULT_TASKPRI", "KICKFAULT_OFF_TASKNAME": "KICKFAULT_TASKNAME", "KICKFAULT_OFF_SPLOWER": "KICKFAULT_SPLOWER", "KICKFAULT_OFF_SPUPPER": "KICKFAULT_SPUPPER", "KICKFAULT_OFF_SYSSTKUPPER": "KICKFAULT_SYSSTKUPPER", "KICKFAULT_OFF_SYSSTKLOWER": "KICKFAULT_SYSSTKLOWER",
+         "KICKFAULT_SIZE": "KICKFAULTSIZE", "KICKFAULT_OFF_LASTALERT": "KICKFAULT_LASTALERT", "KICKFAULT_VECTORS": "KICKFAULTVECTORS_HOOKED", "KICKFAULT_FRAMESIZE": "KICKFAULT_FRAMESIZE",
+         "KICKFAULT_FLAGBIT_CLEAR": "KICKFAULT_FLAGBIT_CLEAR", "KICKFAULT_FLAGBIT_TOOK": "KICKFAULT_FLAGBIT_TOOK",
+         "KICKFAULT_OFF_MAGIC": "KICKFAULT_MAGIC", "KICKFAULT_OFF_COUNT": "KICKFAULT_COUNT",
+         "KICKFAULT_OFF_VECTOR": "KICKFAULT_VECTOR", "KICKFAULT_OFF_SSP": "KICKFAULT_SSP",
+         "KICKFAULT_OFF_FRAME": "KICKFAULT_FRAME", "KICKFAULT_OFF_REGS": "KICKFAULT_REGS",
+         "KICKFAULT_OFF_ORIG": "KICKFAULT_ORIG", "KICKFAULT_OFF_SYSBASE": "KICKFAULT_SYSBASE",
+         "KICKBOARD_MAGIC": "KICKBOARDMAGIC", "KICKBOARD_COUNT": "KICKBOARD_COUNT",
+         "KICKBOARD_FIRST": "KICKBOARD_FIRST", "KICKBOARD_ENTRY": "KICKBOARDENTRY",
+         "KICKBOARD_BASE": "KICKBOARD_BASE", "KICKBOARD_SIZE": "KICKBOARD_SIZE",
+         "KICKBOARD_ATTRIBUTES": "KICKBOARD_ATTRIBUTES", "KICKBOARD_PRI": "KICKBOARD_PRI",
+         "KICKBOARD_MANUFACTURER": "KICKBOARD_MANUFACTURER", "KICKBOARD_PRODUCT": "KICKBOARD_PRODUCT",
+         "KICKBOARD_NAME": "KICKBOARD_NAME", "MEMHEADER_SIZE": "MEMHEADERSIZE",
+         "MEMHEADER_OFF_LOWER": "MEMHEADER_LOWER", "MEMHEADER_OFF_UPPER": "MEMHEADER_UPPER", "EXEC_MEMLIST": "EXECMEMLIST",
+         "KICKRESIDENT_MAGIC": "KICKRESIDENTMAGIC", "KICKRESIDENT_STUBSIZE": "KICKRESIDENTSTUBSIZE",
+         "KICKRESIDENT_PRI": "KICKRESIDENTPRI", "KICKRESIDENT_NOADDMEM": "KICKRESIDENTNOADDMEM", "KICKRESIDENT_ONESHOT": "KICKRESIDENTONESHOT",
+         "KICKRESIDENT_DEBUG": "KICKRESIDENTDEBUG", "KICKRESIDENT_KEEPSERPER": "KICKRESIDENTKEEPSERPER", "KICKRESIDENT_MARK": "KICKRESIDENTMARK",
+         "KICKRESIDENT_ARMMARK": "KICKRESIDENTARMMARK", "KICKRESIDENT_ASIDEMARK": "KICKRESIDENTASIDEMARK",
+         "KICKRESIDENT_OFF_MAGIC": "KICKRESIDENT_MAGIC", "KICKRESIDENT_OFF_FLAGS": "KICKRESIDENT_FLAGS",
+         "KICKRESIDENT_OFF_PROGRESS": "KICKRESIDENT_PROGRESS",
+         "KICKRESIDENT_OFF_ROMTAG": "KICKRESIDENT_ROMTAG",
+         "KICKRESIDENT_OFF_MATCHTAG": "KICKRESIDENT_MATCHTAG",
+         "KICKRESIDENT_OFF_ENDSKIP": "KICKRESIDENT_ENDSKIP", "KICKRESIDENT_OFF_NAME": "KICKRESIDENT_NAME",
+         "KICKRESIDENT_OFF_IDSTRING": "KICKRESIDENT_IDSTRING", "KICKRESIDENT_OFF_INIT": "KICKRESIDENT_INIT",
+         "KICKRESIDENT_OFF_ENTRY": "KICKRESIDENT_ENTRY", "KICKRESIDENT_ENTERED": None,
+         "KICKRESIDENT_NOTABLE": None, "KICKRESIDENT_NOLVO": None, "KICKRESIDENT_DONE": None,
+         "KICKRESIDENT_NOTKICKED": None, "KICKRESIDENT_ARMED": None,
+         "KICKBLOCK_GARY": "KICKBLOCK_GARY", "KICKGARY_STUBSIZE": "KICKGARYSTUBSIZE", "KICKGARY_PRI": "KICKGARYPRI",
+         "KICKGARY_OFF_ROMTAG": "KICKGARY_ROMTAG", "KICKGARY_OFF_MATCHTAG": "KICKGARY_MATCHTAG", "KICKGARY_OFF_ENDSKIP": "KICKGARY_ENDSKIP",
+         "KICKGARY_OFF_NAME": "KICKGARY_NAME", "KICKGARY_OFF_IDSTRING": "KICKGARY_IDSTRING", "KICKGARY_OFF_INIT": "KICKGARY_INIT",
+         "KICKGARY_OFF_ENTRY": "KICKGARY_ENTRY",
+         "KICKCLAIM_MAGIC": "KICKCLAIMMAGIC", "KICKCLAIM_STUBSIZE": "KICKCLAIMSTUBSIZE",
+         "KICKCLAIM_PRI": "KICKCLAIMPRI", "KICKCLAIM_DEBUG": "KICKCLAIMDEBUG",
+         "KICKCLAIM_MARK": "KICKCLAIMMARK", "KICKCLAIM_FAILMARK": "KICKCLAIMFAILMARK",
+         "KICKCLAIM_ENTRIES": "KICKCLAIMENTRIES", "KICKCLAIM_ENTRY": "KICKCLAIMENTRY",
+         "KICKCLAIM_OFF_MAGIC": "KICKCLAIM_MAGIC", "KICKCLAIM_OFF_FLAGS": "KICKCLAIM_FLAGS",
+         "KICKCLAIM_OFF_PROGRESS": "KICKCLAIM_PROGRESS", "KICKCLAIM_OFF_COUNT": "KICKCLAIM_COUNT",
+         "KICKCLAIM_OFF_SERPER": "KICKCLAIM_SERPER", "KICKCLAIM_OFF_TABLE": "KICKCLAIM_TABLE",
+         "KICKCLAIM_ENTRY_BASE": "KICKCLAIM_ENTRY_BASE", "KICKCLAIM_ENTRY_SIZE": "KICKCLAIM_ENTRY_SIZE",
+         "KICKCLAIM_ENTRY_TAG": "KICKCLAIM_ENTRY_TAG", "KICKCLAIM_OFF_ROMTAG": "KICKCLAIM_ROMTAG",
+         "KICKCLAIM_OFF_MATCHTAG": "KICKCLAIM_MATCHTAG", "KICKCLAIM_OFF_ENDSKIP": "KICKCLAIM_ENDSKIP",
+         "KICKCLAIM_OFF_NAME": "KICKCLAIM_NAME", "KICKCLAIM_OFF_IDSTRING": "KICKCLAIM_IDSTRING",
+         "KICKCLAIM_OFF_INIT": "KICKCLAIM_INIT", "KICKCLAIM_OFF_ENTRY": "KICKCLAIM_ENTRY",
+         "KICKCLAIM_ENTERED": None, "KICKCLAIM_NOLVO": None, "KICKCLAIM_DONE": None,
+         "KICKCLAIM_REFUSED": None,
+         "KICKGUARD_MAGIC": "KICKGUARDMAGIC", "KICKGUARD_STUBSIZE": "KICKGUARDSTUBSIZE", "KICKGUARD_PRI": "KICKGUARDPRI",
+         "KICKGUARD_DEBUG": "KICKGUARDDEBUG", "KICKGUARD_ENTRIES": "KICKGUARDENTRIES", "KICKGUARD_ENTRY": "KICKGUARDENTRY",
+         "KICKGUARD_OFF_MAGIC": "KICKGUARD_MAGIC", "KICKGUARD_OFF_FLAGS": "KICKGUARD_FLAGS", "KICKGUARD_OFF_PROGRESS": "KICKGUARD_PROGRESS",
+         "KICKGUARD_OFF_COUNT": "KICKGUARD_COUNT", "KICKGUARD_OFF_SERPER": "KICKGUARD_SERPER", "KICKGUARD_OFF_FRAMES": "KICKGUARD_FRAMES",
+         "KICKGUARD_OFF_ESCAPE": "KICKGUARD_ESCAPE", "KICKGUARD_OFF_BOOTS": "KICKGUARD_BOOTS", "KICKGUARD_OFF_FAILED": "KICKGUARD_FAILED",
+         "KICKGUARD_OFF_FOUND": "KICKGUARD_FOUND", "KICKGUARD_OFF_METHOD": "KICKGUARD_METHOD", "KICKGUARD_OFF_TABLES": "KICKGUARD_TABLES", "KICKGUARD_OFF_TABLE": "KICKGUARD_TABLE",
+         "KICKGUARD_ENTRY_BASE": "KICKGUARD_ENTRY_BASE", "KICKGUARD_ENTRY_SIZE": "KICKGUARD_ENTRY_SIZE", "KICKGUARD_ENTRY_CHECK": "KICKGUARD_ENTRY_CHECK",
+         "KICKGUARD_OFF_ROMTAG": "KICKGUARD_ROMTAG", "KICKGUARD_OFF_MATCHTAG": "KICKGUARD_MATCHTAG", "KICKGUARD_OFF_ENDSKIP": "KICKGUARD_ENDSKIP",
+         "KICKGUARD_OFF_NAME": "KICKGUARD_NAME", "KICKGUARD_OFF_IDSTRING": "KICKGUARD_IDSTRING", "KICKGUARD_OFF_INIT": "KICKGUARD_INIT",
+         "KICKGUARD_OFF_ENTRY": "KICKGUARD_ENTRY", "KICKGUARD_OFF_CAPTURE": "KICKGUARD_CAPTURE",
+         "KICKGUARD_MARK": "KICKGUARDMARK", "KICKGUARD_PASSMARK": "KICKGUARDPASSMARK", "KICKGUARD_ESCMARK": "KICKGUARDESCMARK",
+         "KICKGUARD_CHECKMARK": "KICKGUARDCHECKMARK", "KICKGUARD_ARMMARK": "KICKGUARDARMMARK",
+         "KICKGUARD_ENTERED": None, "KICKGUARD_PASSED": None, "KICKGUARD_BUTTON": None, "KICKGUARD_CHARACTER": None, "KICKGUARD_BADCHECK": None, "KICKGUARD_REJOINED": None,
          "AROS_MAGIC": "AROSMAGIC", "AROS_STUBSIZE": "AROSSTUBSIZE", "AROS_OFF_NMI": "AROS_NMI",
          "AROS_OFF_TRAP": "AROS_TRAP", "AROS_OFF_TRACE": "AROS_TRACE", "AROS_OFF_PROMOTE": "AROS_PROMOTE",
          "AROS_OFF_MAGIC": "AROS_MAGIC", "AROS_OFF_FRAME": "AROS_FRAME", "AROS_OFF_CAUSE": "AROS_CAUSE",
@@ -43,12 +127,21 @@ parser.add_argument("--artifact", required=True, help="an assembled binary carry
 parser.add_argument("--arossad", required=True, help="the assembled arossad.o, whose offsets are checked directly")
 parser.add_argument("--nmiarm", required=True, help="the assembled nmiarm.o, likewise")
 parser.add_argument("--runexit", required=True, help="the assembled runexit.o, whose size and patched fields are checked directly")
+parser.add_argument("--coldkick", required=True, help="the assembled coldkick.o, whose offsets are checked directly")
+parser.add_argument("--kickresident", required=True, help="the assembled kickresident.o, likewise")
+parser.add_argument("--kickclaim", required=True, help="the assembled kickclaim.o, likewise")
+parser.add_argument("--kickgary", required=True, help="the assembled kickgary.o, likewise")
+parser.add_argument("--kickguard", required=True, help="the assembled kickguard.o, likewise")
+parser.add_argument("--kickfault", required=True, help="the assembled kickfault.o, whose record and fault entries are checked directly")
 args = parser.parse_args()
 asm = readinclude(args.include)
 host = readmodule(args.module)
 failures = []
 if (missing := sorted(set(PAIRS) - set(asm))):
     failures.append(f"{args.include} defines none of: {', '.join(missing)}")
+#And the other way: a name PAIRS does not list is checked against nothing, which is how COLDKICK_OFF_PREPARE came to sit on the stub's first instruction.
+if (unlisted := sorted(set(asm) - set(PAIRS))):
+    failures.append(f"{args.include} defines {', '.join(unlisted)}, which PAIRS does not list: pair each with its host name, or with None")
 for (asmname, hostname) in sorted(PAIRS.items()):
     if hostname is None or asmname not in asm:
         continue
@@ -105,7 +198,130 @@ for name in ("NMI_REALENTRY", "NMI_HELD"):
 runexit = open(args.runexit, "rb").read()
 if len(runexit) != host["RUNEXITSIZE"] or host["RUNEXITBLOCK"] != host["RUNEXITSIZE"] + 62 * 4 or any(runexit[host["RUNEXIT_ARM"]:host["RUNEXIT_RECORD"] + 4]):
     failures.append(f"{args.runexit} is {len(runexit)} bytes with RUNEXITSIZE {host['RUNEXITSIZE']} and RUNEXITBLOCK {host['RUNEXITBLOCK']}, or its fields are not zero")
+#coldkick is patched at install like the NMI stub, but its data leads the code rather than trailing it, so the artifact answers for the offsets directly and no template is needed.
+cold = open(args.coldkick, "rb").read()
+if len(cold) != host["COLDKICKSTUBSIZE"]:
+    failures.append(f"{args.coldkick} is {len(cold)} bytes but COLDKICKSTUBSIZE is {host['COLDKICKSTUBSIZE']}")
+if cold[host["COLDKICK_MAGIC"]:host["COLDKICK_MAGIC"] + 4] != struct.pack(">I", host["COLDKICKMAGIC"]):
+    failures.append(f"{args.coldkick} has no coldkick magic at offset {host['COLDKICK_MAGIC']}")
+#The fields the host patches are the COLDKICK_OFF_ names, found by prefix rather than listed: each must lie before the code the jmp at 0 enters, and still read as the zero it was assembled with.
+code = 2 + struct.unpack(">h", cold[2:4])[0]
+fields = sorted((value, name) for (name, value) in asm.items() if name.startswith("COLDKICK_OFF_") and name != "COLDKICK_OFF_MAGIC")
+for ((off, name), end) in zip(fields, [value for (value, name) in fields[1:]] + [code]):
+    if off + 2 > code:
+        failures.append(f"{args.coldkick} field {name} at {off} is not before the code, which starts at {code}")
+    elif cold[off:end] != bytes(end - off):
+        failures.append(f"{args.coldkick} offset {off} is not the zeroed {name} field")
+#A jmp d16(pc) leads it, because vasm would shorten a bra whose target is near and move every field below.
+if cold[0:2] != bytes.fromhex("4EFA"):
+    failures.append(f"{args.coldkick} does not start with a jmp d16(pc), so its data no longer leads the code")
+#Both stubs are written into the kick block at fixed offsets, so a stub that outgrows its slot silently overwrites whatever follows. That is not theoretical: coldkick grew from 234 to 318 bytes and wrote straight over the board table, and the only symptom was a resident reporting no table to work from.
+for (what, size, limit, next) in ((args.coldkick, host["COLDKICKSTUBSIZE"], host["KICKBLOCK_BOARDS"], "the board table"),
+                                  (args.kickresident, host["KICKRESIDENTSTUBSIZE"], host["KICKBLOCK_GARY"] - host["KICKBLOCK_RESIDENT"], "the gary resident"),
+                                  (args.kickgary, host["KICKGARYSTUBSIZE"], host["KICKBLOCK_STRINGS"] - host["KICKBLOCK_GARY"], "the resident's strings")):
+    if size > limit:
+        failures.append(f"{what} is {size} bytes but only {limit} are free before {next} in the kick block")
+#The resident is patched at install too, and exec enters it at rt_Init rather than at offset 0, so the data leads it behind no jump and the RomTag has to sit where the host expects to patch it.
+res = open(args.kickresident, "rb").read()
+if len(res) != host["KICKRESIDENTSTUBSIZE"]:
+    failures.append(f"{args.kickresident} is {len(res)} bytes but KICKRESIDENTSTUBSIZE is {host['KICKRESIDENTSTUBSIZE']}")
+if res[host["KICKRESIDENT_MAGIC"]:host["KICKRESIDENT_MAGIC"] + 4] != struct.pack(">I", host["KICKRESIDENTMAGIC"]):
+    failures.append(f"{args.kickresident} has no kickresident magic at offset {host['KICKRESIDENT_MAGIC']}")
+if res[host["KICKRESIDENT_ROMTAG"]:host["KICKRESIDENT_ROMTAG"] + 2] != bytes.fromhex("4AFC"):
+    failures.append(f"{args.kickresident} has no RTC_MATCHWORD at KICKRESIDENT_ROMTAG {host['KICKRESIDENT_ROMTAG']}")
+#rt_Pri decides where the module lands in the coldstart order, which is the whole reason it re-adds memory before anything allocates.
+if res[host["KICKRESIDENT_ROMTAG"] + 13] != host["KICKRESIDENTPRI"]:
+    failures.append(f"{args.kickresident} rt_Pri is {res[host['KICKRESIDENT_ROMTAG'] + 13]}, not the {host['KICKRESIDENTPRI']} KICKRESIDENTPRI names")
+for (name, width) in (("KICKRESIDENT_FLAGS", 2), ("KICKRESIDENT_PROGRESS", 2), ("KICKRESIDENT_MATCHTAG", 4), ("KICKRESIDENT_ENDSKIP", 4), ("KICKRESIDENT_NAME", 4), ("KICKRESIDENT_IDSTRING", 4), ("KICKRESIDENT_INIT", 4)):
+    if res[host[name]:host[name] + width] != bytes(width):
+        failures.append(f"{args.kickresident} offset {host[name]} is not the zeroed {name} field")
+#The entry is whatever follows the fixed data block, so a movem there is the cheapest proof the block has not grown or shrunk under the host's patch offsets.
+if res[host["KICKRESIDENT_ENTRY"]:host["KICKRESIDENT_ENTRY"] + 2] != bytes.fromhex("48E7"):
+    failures.append(f"{args.kickresident} offset {host['KICKRESIDENT_ENTRY']} is not the movem the code starts with, so the data block has moved")
+#The gary resident is its RomTag and three instructions; patched at install, so its fields must be zero and its entry the bclr.
+gary = open(args.kickgary, "rb").read()
+if len(gary) != host["KICKGARYSTUBSIZE"]:
+    failures.append(f"{args.kickgary} is {len(gary)} bytes but KICKGARYSTUBSIZE is {host['KICKGARYSTUBSIZE']}")
+if gary[host["KICKGARY_ROMTAG"]:host["KICKGARY_ROMTAG"] + 2] != bytes.fromhex("4AFC"):
+    failures.append(f"{args.kickgary} has no RTC_MATCHWORD at KICKGARY_ROMTAG {host['KICKGARY_ROMTAG']}")
+if gary[host["KICKGARY_ROMTAG"] + 13] != host["KICKGARYPRI"]:
+    failures.append(f"{args.kickgary} rt_Pri is {gary[host['KICKGARY_ROMTAG'] + 13]}, not the {host['KICKGARYPRI']} KICKGARYPRI names")
+for name in ("KICKGARY_MATCHTAG", "KICKGARY_ENDSKIP", "KICKGARY_NAME", "KICKGARY_IDSTRING", "KICKGARY_INIT"):
+    if gary[host[name]:host[name] + 4] != bytes(4):
+        failures.append(f"{args.kickgary} offset {host[name]} is not the zeroed {name} field")
+if gary[host["KICKGARY_ENTRY"]:host["KICKGARY_ENTRY"] + 4] != bytes.fromhex("41FA") + struct.pack(">h", host["KICKGARY_ROMTAG"] - host["KICKGARY_ENTRY"] - 2):
+    failures.append(f"{args.kickgary} offset {host['KICKGARY_ENTRY']} is not its lea romtag(pc),a0, so the RomTag has moved")
+#The claimer is patched at install like the resident, but it is bump-allocated rather than written to a fixed block offset, so it has no slot to outgrow and none of the checks above apply to it.
+#Its table leads the code, so the entry check below is what catches a body whose size changed under the host's write offsets.
+claim = open(args.kickclaim, "rb").read()
+if len(claim) != host["KICKCLAIMSTUBSIZE"]:
+    failures.append(f"{args.kickclaim} is {len(claim)} bytes but KICKCLAIMSTUBSIZE is {host['KICKCLAIMSTUBSIZE']}")
+if claim[host["KICKCLAIM_MAGIC"]:host["KICKCLAIM_MAGIC"] + 4] != struct.pack(">I", host["KICKCLAIMMAGIC"]):
+    failures.append(f"{args.kickclaim} has no kickclaim magic at offset {host['KICKCLAIM_MAGIC']}")
+if claim[host["KICKCLAIM_ROMTAG"]:host["KICKCLAIM_ROMTAG"] + 2] != bytes.fromhex("4AFC"):
+    failures.append(f"{args.kickclaim} has no RTC_MATCHWORD at KICKCLAIM_ROMTAG {host['KICKCLAIM_ROMTAG']}")
+if claim[host["KICKCLAIM_ROMTAG"] + 13] != host["KICKCLAIMPRI"]:
+    failures.append(f"{args.kickclaim} rt_Pri is {claim[host['KICKCLAIM_ROMTAG'] + 13]}, not the {host['KICKCLAIMPRI']} KICKCLAIMPRI names")
+#The table is what the host writes into, so it has to assemble as the zeroed run its own entry count describes.
+if claim[host["KICKCLAIM_TABLE"]:host["KICKCLAIM_TABLE"] + host["KICKCLAIMENTRIES"] * host["KICKCLAIMENTRY"]] != bytes(host["KICKCLAIMENTRIES"] * host["KICKCLAIMENTRY"]):
+    failures.append(f"{args.kickclaim} offset {host['KICKCLAIM_TABLE']} is not {host['KICKCLAIMENTRIES']} zeroed entries of {host['KICKCLAIMENTRY']} bytes")
+for (name, width) in (("KICKCLAIM_FLAGS", 2), ("KICKCLAIM_PROGRESS", 2), ("KICKCLAIM_COUNT", 2), ("KICKCLAIM_SERPER", 2), ("KICKCLAIM_MATCHTAG", 4), ("KICKCLAIM_ENDSKIP", 4), ("KICKCLAIM_NAME", 4), ("KICKCLAIM_IDSTRING", 4), ("KICKCLAIM_INIT", 4)):
+    if claim[host[name]:host[name] + width] != bytes(width):
+        failures.append(f"{args.kickclaim} offset {host[name]} is not the zeroed {name} field")
+if claim[host["KICKCLAIM_ENTRY"]:host["KICKCLAIM_ENTRY"] + 2] != bytes.fromhex("48E7"):
+    failures.append(f"{args.kickclaim} offset {host['KICKCLAIM_ENTRY']} is not the movem the code starts with, so the table has moved")
+#The guard is laid out as the claimer is, plus a second entry for ColdCapture, which is where a stale offset would send the cold start.
+guard = open(args.kickguard, "rb").read()
+if len(guard) != host["KICKGUARDSTUBSIZE"]:
+    failures.append(f"{args.kickguard} is {len(guard)} bytes but KICKGUARDSTUBSIZE is {host['KICKGUARDSTUBSIZE']}")
+if guard[host["KICKGUARD_MAGIC"]:host["KICKGUARD_MAGIC"] + 4] != struct.pack(">I", host["KICKGUARDMAGIC"]):
+    failures.append(f"{args.kickguard} has no kickguard magic at offset {host['KICKGUARD_MAGIC']}")
+if guard[host["KICKGUARD_ROMTAG"]:host["KICKGUARD_ROMTAG"] + 2] != bytes.fromhex("4AFC"):
+    failures.append(f"{args.kickguard} has no RTC_MATCHWORD at KICKGUARD_ROMTAG {host['KICKGUARD_ROMTAG']}")
+if guard[host["KICKGUARD_ROMTAG"] + 13] != host["KICKGUARDPRI"]:
+    failures.append(f"{args.kickguard} rt_Pri is {guard[host['KICKGUARD_ROMTAG'] + 13]}, not the {host['KICKGUARDPRI']} KICKGUARDPRI names")
+if guard[host["KICKGUARD_TABLE"]:host["KICKGUARD_TABLE"] + host["KICKGUARDENTRIES"] * host["KICKGUARDENTRY"]] != bytes(host["KICKGUARDENTRIES"] * host["KICKGUARDENTRY"]):
+    failures.append(f"{args.kickguard} offset {host['KICKGUARD_TABLE']} is not {host['KICKGUARDENTRIES']} zeroed entries of {host['KICKGUARDENTRY']} bytes")
+for (name, width) in (("KICKGUARD_FLAGS", 2), ("KICKGUARD_PROGRESS", 2), ("KICKGUARD_COUNT", 2), ("KICKGUARD_SERPER", 2), ("KICKGUARD_FRAMES", 2), ("KICKGUARD_ESCAPE", 2), ("KICKGUARD_BOOTS", 2), ("KICKGUARD_FAILED", 2), ("KICKGUARD_FOUND", 4), ("KICKGUARD_METHOD", 2), ("KICKGUARD_TABLES", 4), ("KICKGUARD_MATCHTAG", 4), ("KICKGUARD_ENDSKIP", 4), ("KICKGUARD_NAME", 4), ("KICKGUARD_IDSTRING", 4), ("KICKGUARD_INIT", 4)):
+    if guard[host[name]:host[name] + width] != bytes(width):
+        failures.append(f"{args.kickguard} offset {host[name]} is not the zeroed {name} field")
+if guard[host["KICKGUARD_ENTRY"]:host["KICKGUARD_ENTRY"] + 2] != bytes.fromhex("2F0A"):
+    failures.append(f"{args.kickguard} offset {host['KICKGUARD_ENTRY']} is not the move.l a2,-(sp) the resident starts with, so the table has moved")
+if guard[host["KICKGUARD_CAPTURE"]:host["KICKGUARD_CAPTURE"] + 4] != bytes.fromhex("48E7FFFE"):
+    failures.append(f"{args.kickguard} offset {host['KICKGUARD_CAPTURE']} is not the movem the ColdCapture entry starts with")
+#kickfault is neither patched nor written to a fixed slot, so none of the checks above fit it. What it needs checking for is the bug it actually had: its fault entries were 10 bytes while a constant said 12, so three of four vectors were installed inside instructions and the module faked 32 records before anybody noticed.
+fault = open(args.kickfault, "rb").read()
+record = fault.find(struct.pack(">I", host["KICKFAULTMAGIC"]))
+if record < 0:
+    failures.append(f"{args.kickfault} has no kickfault magic anywhere, so its record cannot be located")
+else:
+    #The flags word is the one non-zero field the record assembles with, so finding it where KICKFAULT_FLAGS says proves the dcb runs above it are the sizes the constants claim.
+    if fault[record + host["KICKFAULT_FLAGS"]:record + host["KICKFAULT_FLAGS"] + 2] != struct.pack(">H", 1 << host["KICKFAULT_FLAGBIT_CLEAR"]):
+        failures.append(f"{args.kickfault} offset {host['KICKFAULT_FLAGS']} of the record is not the flags word assembled with bit {host['KICKFAULT_FLAGBIT_CLEAR']} set")
+    blank = [n for n in range(4, host["KICKFAULTSIZE"]) if fault[record + n] and n not in (host["KICKFAULT_FLAGS"], host["KICKFAULT_FLAGS"] + 1)]
+    if blank:
+        failures.append(f"{args.kickfault} record is not zero except for its magic and flags, at offsets {blank}")
+    #init follows the record immediately, so a movem there is the proof KICKFAULTSIZE is the size the record actually assembles to.
+    if fault[record + host["KICKFAULTSIZE"]:record + host["KICKFAULTSIZE"] + 2] != bytes.fromhex("48E7"):
+        failures.append(f"{args.kickfault} offset {host['KICKFAULTSIZE']} of the record is not the movem init starts with, so KICKFAULTSIZE is not the assembled size")
+#Every fault entry starts subq.l #4,sp / movem.l d0-d7/a0-a6,-(sp) / moveq #n,d0, and carries its own index. Finding them by that shape means the check never has to know how long one is, which is the mistake being guarded against.
+entries = [i for i in range(len(fault) - 8) if fault[i:i + 7] == bytes.fromhex("598F48E7FFFE70")]
+if len(entries) != host["KICKFAULTVECTORS_HOOKED"]:
+    failures.append(f"{args.kickfault} has {len(entries)} fault entries but KICKFAULTVECTORS_HOOKED is {host['KICKFAULTVECTORS_HOOKED']}")
+elif [fault[i + 7] for i in entries] != list(range(len(entries))):
+    failures.append(f"{args.kickfault} fault entries carry indices {[fault[i + 7] for i in entries]}, not 0..{len(entries) - 1} in order")
+else:
+    #faulttable is (vector, offset from the first entry) pairs, and the offsets are what the install loop adds to reach an entry. Recomputing them from the entries themselves is the check: if the table and the code ever disagree again, this is where it shows.
+    offsets = bytes(i - entries[0] for i in entries)
+    at = [i for i in range(0, len(fault) - 2 * len(entries), 2) if bytes(fault[i + 1:i + 1 + 2 * len(entries):2]) == offsets]
+    if not at:
+        failures.append(f"{args.kickfault} has no faulttable whose entry offsets are {list(offsets)}, the ones its own entries assemble to")
+    else:
+        #Distinct and in range, NOT ascending: the table is ordered by what is proven rather than by number, because KICKFAULT_HOOKED installs a prefix of it and the safe vectors have to come first.
+        vectors = list(fault[at[0]:at[0] + 2 * len(entries):2])
+        if len(set(vectors)) != len(vectors) or min(vectors) < 2 or max(vectors) > 47:
+            failures.append(f"{args.kickfault} faulttable names vectors {vectors}, which are not distinct within 2..47")
 if failures:
     print("checkstublayout: " + "\ncheckstublayout: ".join(failures), file=sys.stderr)
     raise SystemExit(1)
-print(f"checkstublayout: {len(PAIRS)} layout values agree, the template matches the stub in {args.artifact}, and {args.arossad} and {args.nmiarm} match their offsets")
+print(f"checkstublayout: {len(PAIRS)} layout values agree, the template matches the stub in {args.artifact}, and {args.arossad}, {args.nmiarm}, {args.coldkick}, {args.kickresident}, {args.kickgary}, {args.kickclaim}, {args.kickguard} and {args.kickfault} match their offsets")

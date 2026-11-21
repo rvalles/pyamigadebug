@@ -1,0 +1,649 @@
+import gzip, os, struct
+from ..hunkfile import HUNK_BSS, HUNK_HEADER, MEMF_KICK, flatten, memflags, parse
+from ..kickfile import findtable, read, readtable, resolve
+from ..kickimage import EXTBASE, SIZEOFFSET, SUMOFFSET, imageversion, isaros, relocate, relocatepair, storedsum, validate
+from ..kickpatch import EXTROMBASE, WACKBANNER, applypatches, c0patches, c0sites, extrompatches, extromsites, insized, keymappatches, keymapsites, maskpatches, masksites, ovlpatches, wackmaskpatches, wackmasksites, ovlsites, resetpatches, resetsites, romfixpatches, romfixsites, warmgatepatches, warmgatesites
+from ..romutils import RomUtils, readrom, residents
+from ..softkick import ESCAPECHAR, ESCAPEFRAMES, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, SoftKick, earlyram, overlaid
+from ..stublayout import CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTPROGRESS, MEMHEADERSIZE
+from ._common import opensession
+from .info import AROSEXEC
+#Big enough that the per-chunk CRC is not the cost, small enough that one bad chunk does not redo the whole image.
+BLOCKSIZE = 0x10000
+def register(subparsers):
+    parser = subparsers.add_parser("softkick", help="Boot the Amiga from a kickstart image in RAM instead of from its ROM.")
+    sub = parser.add_subparsers(dest="softkickcommand", required=True)
+    kick = sub.add_parser("kick", help="Relocate an image into RAM and arm ColdCapture so the next reset boots it.")
+    kick.add_argument("image", help="Kickstart image: 256K or 512K as it would be burnt into a ROM, or 1 MB as emulators take it, the extended ROM first and the kickstart ROM second, kicked as IMAGE with --ext would be; a byte-swapped or word-swapped file is put back in the Amiga's order first. Or a hunk ROM such as AROS's aros.rom.gz, gzipped or not, which its own relocations place. AROS is kicked only in that form.")
+    kick.add_argument("--table", help="Relocation table for exactly this image, an SKick .RTB or an MKick .kick. A ROM image needs one unless --tables holds one for it, and a hunk ROM refuses one. Its header names the image checksum it belongs to and a mismatch is refused.")
+    kick.add_argument("--ext", metavar="FILE", help="The extended ROM of a 1 MB ROM, built for $E00000, kicked together with IMAGE as its kickstart ROM: one 1 MB image with this one first, each relocated by its own table, entered through this one's header as a 1 MB ROM is.")
+    kick.add_argument("--ext-table", metavar="FILE", help="Relocation table for the extended ROM, from --ext or a 1 MB IMAGE, an SKick .RTB or an MKick .kick, needed unless --tables holds one for it.")
+    kick.add_argument("--tables", metavar="DIR", default=os.environ.get("AMIGADEBUG_TABLES"), help="A directory of relocation tables, SKick .RTB and MKick .kick files, to take the table from for each ROM given no --table or --ext-table: the one whose checksum is that ROM's, as C:softkick finds one in DEVS:Kickstarts. Defaults to $AMIGADEBUG_TABLES.")
+    kick.add_argument("--patch", action="append", default=[], help="A patch set for exactly this image, an SKick .PAT or an MKick .kshd or .kick, applied after relocation and before the checksum is recomputed. Repeatable, and later sets win where they overlap. No kickstart needs one: the patches a kick depends on, 1.2's and 1.3's ExecBase gate among them, are found in the image and applied without a file. A .kshd's patch1 and patch2 are conditional on the HOST kickstart, not the image, so the running one decides.")
+    kick.add_argument("--dest", type=lambda text: int(text, 0), help="Where to put it. Defaults to the top of the memory chosen by --memtype, aligned to the image size, with the kick block immediately below.")
+    kick.add_argument("--memtype", choices=MEMTYPES, help=f"Force which kind of memory the image goes in. Automatic otherwise, preferring {' > '.join(MEMTYPES)} -- except that a persistent kick skips memory an expansion board provides, since the boot after a kick reaches ColdCapture before anything has given that board an address and the image is then nowhere in the address space.")
+    kick.add_argument("--frames", type=int, default=ESCAPEFRAMES, help=f"Vblanks the stub holds its escape window open for. Defaults to {ESCAPEFRAMES}.")
+    kick.add_argument("--escape-char", type=lambda t: int(t, 0), default=ESCAPECHAR, help=f"The character that makes the stub stand aside. Defaults to {ESCAPECHAR:#04x}, chosen above 0x80 because 0x7f and 0xed are poked at boot for other reasons.")
+    kick.add_argument("--serper", dest="kickserper", type=int, default=RAWIOSERPER, help=f"SERPER the stub sets before its escape window. Defaults to {RAWIOSERPER}, which is what RawIOInit sets and therefore what the debug link is using.")
+    kick.add_argument("--block", type=lambda t: int(t, 0), help="Put the kick block at this address instead of directly below the image. Chip RAM answers from reset, where autoconfig fast RAM only exists once expansion.library has configured it, so a block there is readable when ColdCapture runs whatever the expansion bus is doing.")
+    kick.add_argument("--stub-debug", action="store_true", help="Make the stub and the resident name every step of themselves on the serial port, since a boot that goes wrong afterwards leaves no other witness. Stub: K entered, R a check attempt failed, S the retries are spent, X stood aside, E handing back to the ROM, H jumping into the image. Resident: M the KickTag hook ran, A re-armed, N stood aside. Not Debug(): there is no task or stack for it that early, and calling it kills the machine.")
+    kick.add_argument("--cool-debug", action="store_true", help="Point CoolCapture at a Debug() in the kick block, so the KICKED kickstart drops into the debugger partway through its own startup: with exec up, the serial initialised, and before the resident walk. That is the window a kicked boot dies in, and ColdCapture is too early for Debug() to survive. Registers are preserved and the return taken properly, so resuming carries the boot on. NOTE it also fires on an ordinary ROM boot if the kick is escaped or refused, until softkick unkick.")
+    kick.add_argument("--retries", type=int, help=f"Check attempts beyond the first, when the image is somewhere that may not answer yet. A failure at ColdCapture usually means the memory is not there rather than that the image is bad. Defaults to {RETRIES} for an image in fast RAM and to 0 for one in chip or slow, which answer immediately.")
+    kick.add_argument("--retry-frames", type=int, default=RETRYFRAMES, help=f"Vblanks between check attempts. Defaults to {RETRYFRAMES}. The escape character and the left button are polled throughout, so retrying never makes the machine harder to reach.")
+    kick.add_argument("--one-shot", action="store_true", help="Boot the image once and then go back to the ROM. By default the kick is PERSISTENT: the resident puts the stub back in ColdCapture on every boot, so the machine keeps coming up on the image until it is unkicked, escaped or powered off. One-shot also clears the Kick triple, which persistence deliberately leaves in place.")
+    kick.add_argument("--noaddmem", action="store_true", help="Do not have the resident re-add the autoconfig memory. A kick then comes up with chip RAM only, as it did before the resident existed, and softkick restoremem is the way back.")
+    kick.add_argument("--nofix", action="store_true", help="Leave out our in-image fixes for ROM faults, which a kick of a kickstart 33 to 40 image otherwise writes (kickfile fix's): for an image burnt by an earlier --save, or to run the ROM's own code.")
+    method = kick.add_mutually_exclusive_group()
+    method.add_argument("--crc32", action="store_true", help="Check the image by CRC-32 at every reset, whatever the CPU. By default a 68000 or 68010 gets Fletcher-64W, about 1s per 512K at 7 MHz against CRC-32's 4s, and anything faster CRC-32.")
+    method.add_argument("--fletcher", action="store_true", help="Check the image by Fletcher-64W at every reset, whatever the CPU.")
+    inflash = kick.add_mutually_exclusive_group()
+    inflash.add_argument("--save", metavar="FILE", help="Write the image as this kick would place it at --dest, relocated and patched, to FILE and stop, changing nothing on the Amiga: for burning into flash that answers at --dest, then kicking with --inplace. Several patches depend on the host ROM, so save on the host that will run the kick.")
+    inflash.add_argument("--inplace", action="store_true", help="The image is already at --dest, burnt there from --save: check on the Amiga that it is exactly the image this kick would place, then build the block and arm without uploading anything. A kick from flash costs no RAM but the block.")
+    kick.add_argument("--reset", action="store_true", help="Reboot through the debugger once armed. Without it the machine is left halted in the debugger, which is where softkick loadmodule has to run before that reset.")
+    kick.set_defaults(run=runkick)
+    load = sub.add_parser("loadmodule", help="Put an m68k resident module in the kick block and register it, so it runs on every kicked boot. Run it AFTER softkick kick: arming rewrites the block and drops whatever was loaded.")
+    load.add_argument("module", help="An Amiga executable, or a flat position-independent binary. Either way it must contain a Resident structure -- the $4AFC matchword with rt_MatchTag pointing at itself -- and it is placed in the block's free space and relocated to where it lands.")
+    load.add_argument("--pri", type=int, help="Override rt_Pri. The KickTag list is merged into ResModules and re-sorted by priority, so this decides when the module runs. expansion.library is 110 on every kickstart we have, and our memory resident sits at 109 just under it.")
+    load.add_argument("--type", dest="modtype", type=int, help="Override rt_Type. 0 is NT_UNKNOWN, matching the ROM residents that merely run code.")
+    load.add_argument("--resident", help="Register the Resident with this rt_Name, for a file that carries more than one. The others stay in the body, unregistered.")
+    load.add_argument("--memtype", choices=MEMTYPES, help=f"Put the module's BODY in this kind of memory, on its own and named by nothing the incoming exec AllocAbs's, with its RomTag split off into memory exec can read at cold start. That is the only way to reach FAST, which is in no MemHeader when exec walks KickMemPtr: naming a region there fails one AllocAbs and discards every kick tag, silently. It lifts the block's ceiling for the other kinds too, since the body no longer has to fit the free space. The body is claimed on the next boot by a resident of ours at priority {KICKCLAIMPRI} -- one below the 109 that re-adds the board, two below expansion.library's 110 -- which caps a module placed this way at rt_Pri {KICKCLAIMPRI - 1}, because below that priority its body is still free memory. Omit it and the module goes where it always has: the kick block when a kick is armed, a chip chunk of its own against the ROM.")
+    load.add_argument("--stub-debug", action="store_true", help=f"Make the claimer say what it did on the serial port, which at RTF_COLDSTART is the only witness there is: {KICKCLAIMMARK:#04x} on entry, and {KICKCLAIMFAILMARK:#04x} if a body was already owned and its module had to be neutered. Against the ROM it also makes the module guard it installs send its marks at ColdCapture: Q on entry, V when every check matched, Z on an escape, D when a body's check did not match.")
+    check = load.add_mutually_exclusive_group()
+    check.add_argument("--nocheck", action="store_true", help="Against the ROM, leave this module's body out of the guard's check (Fletcher-64W on a 68000 or 68010, CRC-32 on anything faster), for a module that changes its own body, as kickfault and the faulty crashers do. The guard's escape still covers it. Ignored under a kick, which has no guard.")
+    check.add_argument("--crc32", action="store_true", help="Against the ROM, check bodies by CRC-32 whatever the CPU. It is the method of a guard this load installs; a guard already there checks every body its own way, and asking it for another is refused. Ignored under a kick, which has no guard.")
+    check.add_argument("--fletcher", action="store_true", help="Against the ROM, check bodies by Fletcher-64W whatever the CPU, as --crc32 does for CRC-32.")
+    load.set_defaults(run=runloadmodule)
+    prep = sub.add_parser("prepare", help="Reboot once with ExecBase moved into chip and MaxExtMem zeroed, so the machine comes back with NO external memory and the whole slow bank is free for an image to occupy outright. A 512K bank is exactly a 512K image, and only exec's own structures were ever in the way. It reboots through the debugger as soon as it is armed, since nothing else is meant to happen first. Only a 1.x socket ROM running a 1.x exec keeps the change: under 2.x or later it refuses and does not reboot.")
+    prep.add_argument("--chip", action="store_true", help="Cut chip instead, for a 1.x host with chip and nothing else: 1 MB or 2 MB to 512K, so a 512K image fits above, or 512K to 256K for a 256K one. 1.x keeps a MaxLocMem of $80000 or $40000, so the host comes back with its stack at $7E800 or $3E800 instead of on top of the only place the image fits, and the chip above in no MemHeader. The chip it hides is recorded under its old top, and kick puts the image at the top of it, with the block below when it fits there. No stub is armed, and the cut lasts until unkick or a hard reboot. A 2.x or 3.x host sizes chip itself on every boot and would not keep it, so it is refused there; it needs no prepare for this anyway.")
+    prep.add_argument("--block", type=lambda t: int(t, 0), help="Put the kick block here instead of at the top of chip. It cannot go in slow: that is the memory being taken away.")
+    prep.add_argument("--stub-debug", action="store_true", help="Make the stub name its steps on the serial port. A prepare boot sends K then P.")
+    prep.add_argument("--frames", type=int, default=ESCAPEFRAMES, help=f"Vblanks the escape window stays open. Defaults to {ESCAPEFRAMES}; holding the left button alone or sending the escape character during it stands the prepare aside.")
+    prep.add_argument("--escape-char", type=lambda t: int(t, 0), default=ESCAPECHAR)
+    prep.add_argument("--serper", dest="kickserper", type=int, default=RAWIOSERPER)
+    prep.set_defaults(run=runprepare)
+    unkick = sub.add_parser("unkick", help="Clear ColdCapture so the next reset boots the ROM again.")
+    unkick.set_defaults(run=rununkick)
+    status = sub.add_parser("status", help="Report where the running kickstart lives and whether a kick is armed.")
+    status.set_defaults(run=runstatus)
+    restore = sub.add_parser("restoremem", help="Re-add the autoconfig memory a kick loses, from the board table the kick left on the Amiga.")
+    restore.set_defaults(run=runrestore)
+    return parser
+def runrestore(args):
+    session = opensession(args)
+    try:
+        kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+        (block, info) = kicker.findstub()
+        if block is None:
+            raise SystemExit("no kick stub below the running kickstart, so there is no board table to restore from.")
+        (added, skipped, present) = kicker.restore(block, info["base"], info["size"])
+        for board in present:
+            print(f"left {board['base']:#010x}..{board['base'] + board['size']:#010x} alone: it is already in the memory list, and adding it again would hand its memory out twice")
+        for (board, top) in added:
+            print(f"re-added {board['base']:#010x}..{top:#010x} pri {board['pri']} attributes {board['attributes']:#06x} '{board['name']}'"
+                  + (f"   (truncated from {board['base'] + board['size']:#010x} to clear the image)" if top != board['base'] + board['size'] else ""))
+        for board in skipped:
+            print(f"skipped {board['base']:#010x}: nothing left of it once the image is cleared")
+        for head in kicker.executil.memheaders():
+            print(f"  memory now {head['lower']:#010x}..{head['upper']:#010x} free {head['free']:#x}")
+    finally:
+        session.close()
+    return 0
+def _report(session, kicker):
+    #exec's own name string is inside the running kickstart, so its 512K window is where the machine is executing from, and the image's own size says where in it.
+    window = kicker.runningkick()
+    (base, size) = kicker.runningimage()
+    medium = "the ROM" if base >= 0x00F80000 else "flash or extended ROM space, so a soft kick from it is live" if 0xE00000 <= base < 0xE80000 or 0xF00000 <= base < 0xF80000 else "RAM, so a soft kick is live"
+    print(f"running kickstart: {base:#x}{f', {size // 1024}K' if size else ''}, {medium}")
+    (vector, mine) = kicker.armed()
+    if not vector:
+        print("ColdCapture: clear, so the next reset boots normally")
+    elif (guard := kicker.guardinfo(vector - KICKGUARD_CAPTURE)):
+        print(f"ColdCapture: {vector:#x}, the module guard at {guard['base']:#x}, so the next reset opens its escape window and checks {guard['count']} body(s) by {kicker.checkname(guard['method'])}")
+    elif not mine:
+        print(f"ColdCapture: {vector:#x}, which is NOT one of our stubs")
+    else:
+        print(f"ColdCapture: {vector:#x}, armed for {mine['size'] // 1024}K at {mine['base']:#x}, escape {mine['escape']:#04x} for {mine['frames']} frames at serper {mine['serper']}")
+    #A boot that did not kick leaves its reason in the stub, which outlives ColdCapture because the reset clears the vector but not the block below the image.
+    (block, info) = kicker.findstub()
+    if info:
+        print(f"last kick attempt, from the stub at {block:#x}: {COLDKICKPROGRESS.get(info['progress'], info['progress'])} on entry {info['boots']} after {info['attempts']} {kicker.checkname(info['method'])} attempt(s) of {info['retries'] + 1}, ExecBase at handover {info['sysbase']:#x}, its ChkBase {info['chkbase']:#010x} ({'the ROM had it right' if info['chkbase'] == ((~info['sysbase']) & 0xFFFFFFFF) else 'NOT ~ExecBase'})")
+        #A board that has not been given an address answers in autoconfig space, which is what a fast-RAM image sitting on an unconfigured board looks like from inside the stub.
+        if info["configured"]:
+            print(f"  and gave {info['configured']} board(s) the address the kick recorded, before checking the image")
+        if (board := kicker.autoconfig(info["autocfg"])):
+            print(f"  $E80000 read {info['autocfg']:#010x} at ColdCapture: er_Type {board['type']:#04x}, a Zorro II"
+                  f" {'memory ' if board['memory'] else ''}board asking for {board['size'] // 1024}K and still waiting for an address")
+            if info["progress"] == 4:
+                print("  which is why the image failed its check: its memory does not exist yet. Retrying cannot reach an unconfigured board.")
+        if (resident := kicker.residentinfo(block)):
+            print(f"  its resident at {resident['base']:#x}: {KICKRESIDENTPROGRESS.get(resident['progress'], resident['progress'])}, tags {[hex(tag) for tag in kicker.kicktags(block + KICKBLOCK_TAGS)]}")
+        #Who put each recorded board in the memory list. Exec sometimes finds the board itself and registers it with MEMF_KICK, and adding it a second time lays a fresh header over memory already in use, which mangles the free list -- so the resident skips a board it finds already there. The attributes say which of the two happened, since the ones we replay are the ones we recorded.
+        for board in (kicker.loadboards(block) or []):
+            (base, top) = (board["base"], board["base"] + board["size"])
+            #The identity is what the stub matches a board by, so an entry carrying none can never be given an address and it is worth saying so rather than leaving two zeroes to be read as a board that just happens to be made by nobody.
+            identity = (f"manufacturer {board['manufacturer']:#06x} product {board['product']:#04x}"
+                        if board["manufacturer"] or board["product"] else "NO identity, so the stub will never configure it")
+            print(f"  board {base:#x}..{top:#x} {identity}")
+            covering = [h for h in kicker.executil.memheaders() if h["lower"] - MEMHEADERSIZE < top and base < h["upper"]]
+            if not covering:
+                print(f"  board {base:#x}..{top:#x} is not in the memory list, so the resident adds it on the next kicked boot")
+            elif covering[0]["lower"] - MEMHEADERSIZE <= info["base"] < covering[0]["upper"]:
+                #A header over the image is not the resident's, which ends at it: the exec built it, or it is the host's before the reset. What matters then is measured, whether anything took the image out.
+                free = kicker.imagefree(info["base"], info["span"])
+                print(f"  board {base:#x}..{top:#x} is in the memory list as {covering[0]['lower']:#x}..{covering[0]['upper']:#x} with the image inside, and " + (f"{free:#x} bytes of the image are FREE memory in it" if free else "the image is out of its free list"))
+            elif covering[0]["attributes"] == board["attributes"]:
+                print(f"  board {base:#x}..{top:#x} is in the memory list as {covering[0]['lower']:#x}..{covering[0]['upper']:#x} with the attributes {board['attributes']:#06x} we replay, so the resident added it")
+            else:
+                print(f"  board {base:#x}..{top:#x} is in the memory list as {covering[0]['lower']:#x}..{covering[0]['upper']:#x} with attributes {covering[0]['attributes']:#06x}, not the {board['attributes']:#06x} we replay, so exec registered it and the resident left it alone")
+        #Whichever boot crashed wrote this, not the one answering now: no boot ever clears it, and only loading kickfault afresh does.
+        if (record := kicker.findfault(block)) is not None and (fault := kicker.decodefault(record)):
+            print(f"  A FAULT WAS CAUGHT: {fault['what']} (vector {fault['vector']}) at PC {fault['pc']:#010x}, SR {fault['sr']:#06x}, SSP {fault['ssp']:#010x}, {fault['count']} in all")
+            if "accessed" in fault:
+                print(f"    dereferencing {fault['accessed']:#010x}, special status {fault['ssw']:#06x}, function code {fault['ssw'] & 7}")
+            print("    d " + " ".join(f"{v:08x}" for v in fault["d"]))
+            print("    a " + " ".join(f"{v:08x}" for v in fault["a"]))
+    return window
+def _reboot(session):
+    #The debugger's own reset, as `amigadebug reboot` sends it: an armed ColdCapture is read only by the next reset, so resuming would change nothing.
+    session.amiga.reboot()
+    #Not close(): writing a context back into a machine that is already resetting only stalls the link.
+    session.serial.close()
+    print("Reboot command sent.")
+def checkmethod(args, kicker):
+    return CHECKCRC32 if args.crc32 else CHECKFLETCHER if args.fletcher else kicker.checkmethod()
+def runloadmodule(args):
+    session = opensession(args)
+    try:
+        kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+        (block, info) = kicker.findstub()
+        raw = open(args.module, "rb").read()
+        #An Amiga executable needs its hunks laid out and relocated to wherever the block hands out; a flat binary is already position independent and goes down as it is.
+        ishunk = raw[:4] == struct.pack(">I", HUNK_HEADER)
+        hunks = parse(raw) if ishunk else None
+        #A BlizKick module is its first hunk alone, written position independent, so it is placed alone rather than with whatever data hunk follows.
+        blizkick = bool(ishunk and hunks[0][1] and struct.unpack_from(">I", hunks[0][1], 0)[0] == kicker.BKMODULE_ID)
+        laid = hunks[:1] if blizkick else hunks
+        #The size has to be known before the module has an address, since the address is what it is relocated to. Laying it out at zero costs nothing and answers that.
+        bare = len(flatten(laid, 0)[0]) if ishunk else len(raw)
+        #Two homes, and which one is decided by whether a kick is armed rather than by an option. Inside a kick block the module is covered by the reservation the kick already makes; against the ROM in the socket there is no block, so the module gets a chip chunk of its own carrying the MemList and tag array that name it.
+        #A --memtype is the third: the body goes in that memory on its own, outside everything KickMemPtr names, and the RomTag is split away from it. That is the only way to reach fast RAM, which is in no MemHeader when exec walks KickMemPtr, and it lifts the block's ceiling for the other kinds too.
+        onrom = info is None
+        split = args.memtype is not None
+        #The triple lives in ExecBase, and a 1.x cold start keeps ExecBase only while MaxLocMem is at most $80000 ($FC019A in 34.5); the guard steps past that test as SetPatch r's ColdCapture does, but only 1.2's and 1.3's cold start has the place it rejoins.
+        if onrom and session.execlib.version < 33 and (maxloc := session.amiga.peek32(session.execlib.base + session.execlib.MaxLocMem)) > 0x80000:
+            print(f"WARNING: exec {session.execlib.version} with MaxLocMem {maxloc:#x} rebuilds ExecBase at every reset, so this registration is lost at the next one: the guard's rejoin past that test knows only 1.2's and 1.3's cold start.")
+        #Against the ROM there is no kick stub and so no escape: a guard at ColdCapture gives the boot one, and checks each body before exec reads the triple.
+        guard = kicker.findguard() if onrom else None
+        method = checkmethod(args, kicker)
+        if guard is not None and (args.crc32 or args.fletcher) and guard["method"] != method:
+            raise ValueError(f"the guard already checks every body by {kicker.checkname(guard['method'])}, one method for all of them; softkick unkick and load again to check by {kicker.checkname(method)}.")
+        if onrom and guard is None and (vector := kicker.armed()[0]):
+            raise ValueError(f"ColdCapture already points at {vector:#x}, which is not our module guard, and a module registered against the ROM needs that vector for its escape. Refusing to overwrite it.")
+        tags = kicker.triple()[1] if onrom else block + KICKBLOCK_TAGS
+        if split:
+            where = kicker.allocmodule(bare, args.memtype)
+        elif onrom:
+            chunk = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + bare)
+            where = chunk + kicker.MODULECHUNK_IMAGE
+            print(f"no kick is armed, so this registers against the ROM at {kicker.runningkick():#x}: {kicker.MODULECHUNK_IMAGE + bare} bytes of chip at {chunk:#010x}")
+        else:
+            where = kicker.blockalloc(block, bare)
+        (image, addresses) = flatten(laid, where) if ishunk else (raw, [where])
+        image = bytearray(image)
+        if (biased := kicker.blizkicktag(image, where)) is not None:
+            found = [biased]
+            print(f"  BlizKick module: its Resident is not relocated in the file, so its fields are biased to {where + kicker.BKMODULE_RESIDENT:#x}")
+        else:
+            found = kicker.romtags(image, where)
+        if not found:
+            raise ValueError(f"{args.module} carries no Resident that names itself: no {session.execlib.RTC_MATCHWORD:#06x} whose rt_MatchTag points at its own address once placed at {where:#x}.")
+        names = [bytes(image[struct.unpack_from(">I", image, offset + session.execlib.rt_Name)[0] - where:]).split(b"\0")[0].decode("latin-1") for offset in found]
+        if args.resident is not None:
+            found = [offset for (offset, name) in zip(found, names) if name == args.resident]
+            if not found:
+                raise ValueError(f"{args.module} carries no Resident named {args.resident}; it has {', '.join(map(repr, names))}.")
+        elif len(found) > 1:
+            raise ValueError(f"{args.module} carries {len(found)} Residents ({', '.join(map(repr, names))}), and which one to register is not ours to guess: name it with --resident.")
+        name = args.resident if args.resident is not None else names[0]
+        romtag = where + found[0]
+        for (option, offset, label) in ((args.pri, session.execlib.rt_Pri, "rt_Pri"), (args.modtype, session.execlib.rt_Type, "rt_Type")):
+            if option is not None:
+                struct.pack_into(">b" if label == "rt_Pri" else ">B", image, found[0] + offset, option)
+        (version, pri, kind) = (image[found[0] + session.execlib.rt_Version], struct.unpack_from(">b", image, found[0] + session.execlib.rt_Pri)[0], image[found[0] + session.execlib.rt_Type])
+        #The whole cost of the split, and it is a hard one: the body is free memory until the claimer has run, so a module above that priority would execute on memory anything could still be handed.
+        if split and pri >= KICKCLAIMPRI:
+            raise ValueError(f"this module's rt_Pri is {pri}, and a body outside the block is not claimed until priority {KICKCLAIMPRI}: it would still be free memory when the module ran. Lower it with --pri, or drop --memtype and let it go where a kick already protects it.")
+        #Built before anything is uploaded, since it is what says whether the module's name can travel with its tag at all, and the answer costs nothing to learn early.
+        copy = kicker.tagcopy(0, bytes(image), found[0], where) if split else b""
+        kicker.upload(bytes(image), where)
+        if session.snip.amigakeysum(where, len(image)) != session.snip.keysum(bytes(image)):
+            raise BufferError(f"the module at {where:#x} does not read back as what was sent; nothing has been registered.")
+        if split:
+            #One claimer serves every body, so a second fast module extends the table in the one already registered rather than installing another.
+            claim = kicker.findclaim(tags) if tags else None
+            fresh = []
+            if claim is None:
+                if onrom:
+                    holder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + kicker.CLAIMSIZE)
+                    claimtag = kicker.installclaim(holder + kicker.MODULECHUNK_IMAGE, RAWIOSERPER, stubdebug=args.stub_debug)
+                    kicker.attachmodule(holder, kicker.MODULECHUNK_IMAGE + kicker.CLAIMSIZE, claimtag)
+                else:
+                    holder = kicker.blockalloc(block, kicker.CLAIMSIZE)
+                    kicker.writemodules(block, kicker.modules(block) + [(holder, kicker.CLAIMSIZE)])
+                    claimtag = kicker.installclaim(holder, RAWIOSERPER, stubdebug=args.stub_debug)
+                    fresh.append(claimtag)
+                claim = kicker.claiminfo(claimtag)
+                print(f"  claimer installed at {claim['base']:#010x} at priority {KICKCLAIMPRI}, registered as a kick tag of its own")
+            if onrom:
+                holder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + len(copy))
+                tagat = holder + kicker.MODULECHUNK_IMAGE
+                session.snip.verifiedwritemem(tagat, kicker.tagcopy(tagat, bytes(image), found[0], where))
+                (memlist, tagptr, total) = kicker.attachmodule(holder, kicker.MODULECHUNK_IMAGE + len(copy), tagat)
+                print(f"  triple now KickMemPtr {memlist:#010x} KickTagPtr {tagptr:#010x} KickCheckSum {total:#010x}")
+            else:
+                tagat = kicker.blockalloc(block, len(copy))
+                kicker.writemodules(block, kicker.modules(block) + [(tagat, len(copy))])
+                session.snip.verifiedwritemem(tagat, kicker.tagcopy(tagat, bytes(image), found[0], where))
+                kicker.writekicktags(block, kicker.kicktags(tags) + fresh + [tagat])
+            held = kicker.claimentry(claim["base"], where, len(image), tagat)
+            print(f"  body in {args.memtype} at {where:#010x}..{where + len(image):#010x}, deliberately named by nothing the incoming exec AllocAbs's")
+            print(f"  its RomTag copied to {tagat:#010x} with its name, and the body is body {held} of the {KICKCLAIMENTRIES} the claimer can hold")
+        elif onrom:
+            (memlist, tagptr, total) = kicker.attachmodule(chunk, kicker.MODULECHUNK_IMAGE + len(image), romtag)
+            print(f"  triple now KickMemPtr {memlist:#010x} KickTagPtr {tagptr:#010x} KickCheckSum {total:#010x}")
+        else:
+            kicker.writemodules(block, kicker.modules(block) + [(where, len(image))])
+            kicker.writekicktags(block, kicker.kicktags(block + KICKBLOCK_TAGS) + [romtag])
+        if onrom:
+            if guard is None:
+                holder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + kicker.guardspace(method))
+                kicker.attachmodule(holder, kicker.MODULECHUNK_IMAGE + kicker.guardspace(method), kicker.installguard(holder + kicker.MODULECHUNK_IMAGE, RAWIOSERPER, ESCAPEFRAMES, ESCAPECHAR, method, stubdebug=args.stub_debug))
+                guard = kicker.guardinfo(holder + kicker.MODULECHUNK_IMAGE)
+                print(f"  module guard installed at {guard['base']:#010x}: hold the left mouse button alone, or send {ESCAPECHAR:#04x}, in the first {ESCAPEFRAMES} frames of a boot to drop every module registered against the ROM")
+            kicker.armguard(guard["base"])
+        print(f"{args.module}: {len(image)} bytes at {where:#010x}, RomTag {romtag:#010x}, version {version} priority {pri} type {kind}")
+        #Exec keeps one Resident per name: a newcomer replaces the one already listed only with a higher rt_Version, or the same and an rt_Pri at least as high, both compared as SIGNED bytes ($FC09D4 in 34.5, $F80E90 in 40.63), so a version above 127 loses to every ROM module.
+        if onrom or info["base"] & KICKMASK == kicker.runningkick():
+            try:
+                rival = kicker.executil.resident(kicker.executil.findresident(name)[1])
+            except LookupError:
+                rival = None
+            signed = lambda byte: byte - 256 if byte > 127 else byte
+            if rival is None:
+                print(f"  the running kickstart has no {name}, so this adds a Resident rather than replacing one")
+            elif (signed(version), pri) >= (signed(rival["version"]), rival["pri"]):
+                print(f"  replaces the running kickstart's {name} at the next reset: version {version} priority {pri} outranks its {rival['version']} and {rival['pri']}")
+            else:
+                print(f"WARNING: the running kickstart's {name} is version {rival['version']} priority {rival['pri']}, which exec keeps over this one's {version} and {pri}: the next reset drops this module.")
+        else:
+            print("  the armed image is not running yet, so whether this replaces one of its Residents is not checked")
+        if ishunk:
+            print(f"  {len(parse(raw))} hunk(s) laid out contiguously at {' '.join(f'{a:#x}' for a in addresses)}")
+        if onrom:
+            #Only a body inside our own chunk: it starts past the chunk's pad, where exec's AllocAbs writes, and fast RAM is not readable at ColdCapture.
+            if args.nocheck:
+                print("  --nocheck: its body is not checked at boot, and only the guard's escape covers it")
+            elif split:
+                print(f"  its body is in {args.memtype}, outside the chunks the triple names, so the guard does not check it")
+            else:
+                check = kicker.check(bytes(image), guard["method"])
+                held = kicker.guardentry(guard["base"], where, len(image), check)
+                print(f"  its {kicker.checkname(guard['method'])} {check[0]:#010x} {check[1]:#010x} is checked at every boot before exec reads the triple, entry {held} of the guard's {KICKGUARDENTRIES}")
+        if onrom:
+            print(f"  registered: {len(kicker.kicktags(kicker.triple()[1]))} kick tag(s) reachable from KickTagPtr")
+            print("  The ROM processes the triple on its own cold start, so this runs on the next reset with nothing else armed.")
+            print("  NOTE this chip stays taken until a reboot, and softkick unkick clears the triple and with it every module registered this way.")
+        else:
+            #Asked of the allocator rather than computed from this module, since with a split the body is not in the block at all and only the directory knows where the free mark ended up.
+            print(f"  registered: {len(kicker.kicktags(block + KICKBLOCK_TAGS))} kick tag(s), and the block's free space now reaches {kicker.blockalloc(block, 0):#x} of {block + KICKBLOCKSIZE:#x}")
+            print("  The stub recomputes KickCheckSum at handover, so this needs no further arming; it runs on the next reset.")
+    finally:
+        session.close()
+    return 0
+def runstatus(args):
+    session = opensession(args)
+    try:
+        kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+        _report(session, kicker)
+        #Read whether or not the block itself could be found: when the stub is somewhere that was not readable at ColdCapture time, this is the only thing that can say so.
+        if (trail := kicker.trailinfo()):
+            print(f"chip trail at {COLDKICKTRAIL:#x}: {COLDKICKSTEP.get(trail['step'], trail['step'])} on boot {trail['boots']}, {trail['attempts']} attempt(s), stub at {trail['base']:#010x} reading {trail['head']:#010x}")
+        #Read from the live triple rather than from a block, since a module registered against the ROM has no block at all and is only reachable this way.
+        (memptr, tagptr, stored) = kicker.triple()
+        if tagptr:
+            #The running exec's sum, since a kick's stub writes the triple afresh for the image at every handover.
+            total = kicker.sumkickdata(tagptr, memptr, aros=session.execlib.version >= AROSEXEC)
+            print(f"Kick triple: KickMemPtr {memptr:#010x} KickTagPtr {tagptr:#010x} KickCheckSum {stored:#010x}"
+                  + ("" if total == stored else f" -- WHICH DOES NOT MATCH the {total:#010x} it sums to, so the ROM will run none of it"))
+            for tag in kicker.kicktags(tagptr):
+                name = session.amiga.readstr(session.amiga.peek32(tag + session.execlib.rt_Name))
+                print(f"  kick tag {tag:#010x} pri {session.amiga.speek8(tag + session.execlib.rt_Pri)} version {session.amiga.peek8(tag + session.execlib.rt_Version)} {name}")
+                if (guard := kicker.guardinfo(tag - KICKGUARD_ROMTAG)):
+                    print(f"    the module guard: entered on {guard['boots']} boot(s), last {KICKGUARDPROGRESS.get(guard['progress'], guard['progress'])}, checking {guard['count']} of {KICKGUARDENTRIES}")
+                    for (body, size, first, second) in kicker.guarded(guard["base"]):
+                        print(f"      body {body:#010x}..{body + size:#010x}, {kicker.checkname(guard['method'])} {first:#010x} {second:#010x}")
+                if (claim := kicker.claiminfo(tag)):
+                    print(f"    the body claimer: {KICKCLAIMPROGRESS.get(claim['progress'], claim['progress'])}, holding {claim['count']} of {KICKCLAIMENTRIES}")
+                    for (body, size, copy) in kicker.claimed(claim["base"]):
+                        #A zero rt_Flags is the claimer saying it could not have the memory, since InitCode masks that byte before it will run a module.
+                        print(f"      body {body:#010x}..{body + size:#010x}, RomTag copy {copy:#010x}"
+                              + ("" if session.amiga.peek8(copy + session.execlib.rt_Flags) else " -- NEUTERED: its rt_Flags is zero, so this boot skipped the module rather than run it on memory it does not own"))
+            if (record := kicker.faultmodule(tagptr)) is not None or (record := kicker.findfault()) is not None:
+                fault = kicker.decodefault(record)
+                print(f"  kickfault record at {record:#010x}: " + (f"{fault['what']} (vector {fault['vector']}) pc {fault['pc']:#010x} sr {fault['sr']:#06x}, {fault['count']} fault(s), SysBase was {fault['sysbase']:#010x}" if fault else "armed, nothing caught"))
+                if fault:
+                    print("    d " + " ".join(f"{v:08x}" for v in fault["d"]))
+                    print("    a " + " ".join(f"{v:08x}" for v in fault["a"]))
+                if (guru := kicker.guruinfo(record)):
+                    print(f"    and an alert was still pending when that boot started: LastAlert {guru['lastalert']:#010x} {guru['lastalert2']:#010x},"
+                          f" address 0 held {guru['help']:#010x}, AlertData {guru['alertdata']:#010x}, ThisTask {guru['task']:#010x}"
+                          + (", and LastAlert was cleared so alert.hook drew no guru" if guru["cleared"] else ", and it was left alone, so a guru was drawn"))
+            node = memptr
+            while node:
+                entry = node + MEMLIST_ME
+                print(f"  kick memory {session.amiga.peek32(entry):#010x}..{session.amiga.peek32(entry) + session.amiga.peek32(entry + 4):#010x}")
+                node = session.amiga.peek32(node)
+        #An escaped boot leaves the record in place with nothing pointing at it, which is exactly when the magic earns its keep.
+        if not tagptr and (record := kicker.findfault()) is not None:
+            fault = kicker.decodefault(record)
+            print(f"kickfault record at {record:#010x}, found by its magic since no triple points at it: "
+                  + (f"{fault['what']} (vector {fault['vector']}) pc {fault['pc']:#010x}, {fault['count']} fault(s)" if fault else "armed, nothing caught"))
+        if (block := kicker.findstub()[0]) is not None:
+            for (where, size) in kicker.modules(block):
+                print(f"  loaded module {where:#010x}..{where + size:#010x}")
+        for head in kicker.executil.memheaders():
+            print(f"  memory {head['lower']:#010x}..{head['upper']:#010x} attributes {head['attributes']:#06x} free {head['free']:#x}")
+    finally:
+        session.close()
+    return 0
+def runprepare(args):
+    session = opensession(args)
+    try:
+        kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+        _report(session, kicker)
+        maxextmem = session.amiga.peek32(session.execlib.base + session.execlib.MaxExtMem)
+        if args.chip:
+            maxlocmem = session.amiga.peek32(session.execlib.base + session.execlib.MaxLocMem)
+            if session.execlib.version >= 36:
+                print(f"exec is v{session.execlib.version}, which sizes chip itself on every boot whatever MaxLocMem it is handed, so --chip would change nothing; a 512K image goes at 0x80000 here without a prepare.")
+                session.close()
+                return 1
+            #$80000 mirrors $0 with only 512K of chip, and is the hidden chip of a 1 MB host already cut.
+            cut = 0x40000 if maxlocmem == 0x80000 and session.amiga.readmem(0x80000, 16) == session.amiga.readmem(0, 16) else 0x80000
+            if maxlocmem <= cut:
+                print(f"MaxLocMem is {maxlocmem:#x}: there is no chip above {cut // 1024}K to cut, so --chip would change nothing.")
+                session.close()
+                return 1
+            record = kicker.markhiddenchip(maxlocmem)
+            #No stub: on a chip-only machine ExecBase is already in chip, and 1.x keeps one whose MaxLocMem is $40000 to $80000 ($FC019A, $FC01A2), building its lists and its 6K stack from it.
+            session.amiga.poke32(session.execlib.base + session.execlib.MaxLocMem, cut)
+            session.execlib.sysvarschksum()
+            print(f"MaxLocMem cut from {maxlocmem:#x} to {cut:#x} and ExecBase's checksum refitted.")
+            print(f"  the host comes back with {cut // 1024}K of chip, its stack at {cut - 0x1800:#x}, and {cut:#x}..{maxlocmem:#x} in no MemHeader")
+            print(f"  recorded at {record:#x}, so kick finds that chip and puts the image at its top" if record else f"  NOT recorded (no record for a top of {maxlocmem:#x}, or that memory is taken), so kick needs --dest and --block by hand")
+            print("  it lasts as long as this ExecBase does: softkick unkick, a hard reboot or a power-off gives the chip back")
+        else:
+            #The socket ROM's cold start runs the stub: 2.x and later rebuild ExecBase and size slow again once it returns, and 1.x rejects a 2.x ExecBase.
+            socket = session.amiga.peek16(0xF8000C)
+            if socket >= 36 or session.execlib.version >= 36:
+                print(f"the socket ROM is v{socket} and exec v{session.execlib.version}: a 2.x or later cold start sizes slow RAM itself once ColdCapture returns, so a prepare boot would change nothing; nothing armed, no reboot.")
+                session.close()
+                return 1
+            if not maxextmem:
+                print("MaxExtMem is already zero: this machine has no external memory to take away, so a prepare boot would change nothing.")
+                session.close()
+                return 1
+            #Chip by name. The block has to be readable when ColdCapture runs AND has to survive the very change being made, which rules out the bank being removed.
+            block = args.block if args.block is not None else kicker.chooseblock(None, want="chip")
+            got = session.execlib.AllocAbs(KICKBLOCKSIZE, block)
+            if got != block:
+                raise MemoryError(f"AllocAbs of {KICKBLOCKSIZE:#x} at {block:#x} for the kick block answered {got:#x}: something already owns that memory.")
+            print(f"  kick block at {block:#010x}, in chip because slow is what is being taken away")
+            kicker.arm(block, 0, 0, serper=args.kickserper, frames=args.frames, escape=args.escape_char, stubdebug=args.stub_debug, retries=0, retryframes=1, prepare=True)
+            print(f"verified on the Amiga. ColdCapture armed at {block:#x}, escape {args.escape_char:#x} for {args.frames} frames at serper {args.kickserper}.")
+            print(f"  the next reset moves ExecBase into chip and zeroes MaxExtMem, which is {maxextmem:#x} now, and hands the machine straight back to the ROM")
+            print("  it comes back with external memory neither sized nor added, so the external bank is free, unknown and unwritten, and nothing of exec's is left in it")
+            print("  ONE BOOT ONLY: the ROM clears ColdCapture before calling the stub, so the boot after that is an ordinary one and the memory comes back")
+    except BaseException:
+        session.close()
+        raise
+    #Always: a prepare does nothing until the reset, and nothing is meant to happen before it.
+    _reboot(session)
+    return 0
+def rununkick(args):
+    session = opensession(args)
+    try:
+        kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+        (vector, cold) = kicker.disarm()
+        print(f"ColdCapture was {vector:#x} and is now clear." if vector else "ColdCapture was already clear.")
+        print("The Kick triple is cleared too, and ExecBase's checksum is deliberately wrong so the ROM rebuilds it. A kick that has already booted leaves its resident registered even with ColdCapture gone, so clearing the vector alone is not enough.")
+        if cold:
+            print("The cold-boot flag at $DE0002 is set, so this socket ROM takes the next reset as a cold boot: it drops ExecBase, and an A3000's turns off a 68030's MMU, which a reset out of AROS leaves on.")
+        elif cold is not None:
+            print("This socket ROM tests the cold-boot flag at $DE0002, but the flag reads back clear after being set. A reset out of AROS on a 68030 leaves its MMU on, and this ROM then does not come up without a power cycle.")
+    finally:
+        session.close()
+    return 0
+def _refusearos(path, image):
+    #Neither of its ROMs carries relocations, and tables for them can only be guessed, build by build.
+    if isaros(image):
+        raise SystemExit(f"{path} holds AROS's flat ROM, which is not kicked: use aros.rom.gz from the same build (boot/amiga/aros.rom.gz on its boot floppy), which carries its own relocations.")
+def looked(args, rom, name, kind):
+    #The table --tables holds for this kickstart or extended ROM, by the checksum every table names.
+    (what, option) = (f"{len(rom) // 1024}K {kind} ROM", "--ext-table" if kind == "extended" else "--table")
+    if not args.tables:
+        raise SystemExit(f"{name} needs a relocation table for its {what}: give {option}, or --tables naming a directory that holds one for checksum {storedsum(rom):#010x}.")
+    found = findtable(args.tables, storedsum(rom))
+    if found is None:
+        raise SystemExit(f"{args.tables} holds no table for {name}'s {what}, checksum {storedsum(rom):#010x}: give its table with {option}.")
+    (filename, (checksum, sites, bptrs)) = found
+    print(f"{name}: the {what}'s table from {args.tables}: {filename}, {len(sites)} sites" + (f" and {len(bptrs)} BCPL ones" if bptrs else ""))
+    return (checksum, sites, bptrs)
+def runkick(args):
+    image = open(args.image, "rb").read()
+    if image[:2] == b"\x1f\x8b":
+        image = gzip.decompress(image)
+    hunks = parse(image) if image[:4] == struct.pack(">I", HUNK_HEADER) else None
+    memtypes = memflags(image) if hunks else None
+    if (args.save or args.inplace) and args.dest is None:
+        raise SystemExit("--save and --inplace need --dest, the address the flash answers at.")
+    ext = None
+    if hunks:
+        if args.table or args.ext or args.ext_table or args.patch:
+            raise SystemExit(f"{args.image} is a hunk ROM, which carries its own relocations, so it takes no --table, --ext, --ext-table or --patch.")
+        image = flatten(hunks, 0)[0]
+        if image[0:2] not in (b"\x11\x11", b"\x11\x14") or image[2:4] != b"\x4e\xf9":
+            raise SystemExit(f"{args.image}'s first hunk does not start with a kickstart header, $1111 or $1114 and a jmp, so the stub has nothing to enter it by.")
+        #A power of two from 512K, since the image is placed aligned to its size, with the end clear for the checksum the ROM patches rewrite there.
+        size = 1 << max(19, (len(image) + SUMOFFSET - 1).bit_length())
+        print(f"{args.image}: a hunk ROM of {len(hunks)} hunks, {len(image)} bytes and {sum(len(offsets) for hunk in hunks for offsets in hunk[3].values())} relocations, kicked in a {size // 1024}K slot")
+        image = image.ljust(size, b"\0")
+    else:
+        (image, found) = readrom(image)
+        print(f"{args.image}: {found}")
+        if len(image) == 2 * RomUtils.EXTROMSIZE:
+            if args.ext:
+                raise SystemExit(f"{args.image} is a whole 1 MB ROM, extended ROM included, so it takes no --ext.")
+            (ext, image) = (image[:RomUtils.EXTROMSIZE], image[RomUtils.EXTROMSIZE:])
+            print("  kicked as its two ROMs, as IMAGE with --ext would be: --table is the kickstart ROM's, --ext-table the extended ROM's")
+        elif args.ext:
+            (ext, found) = readrom(open(args.ext, "rb").read())
+            print(f"{args.ext}: {found}")
+        if args.ext_table and not ext:
+            raise SystemExit("--ext-table goes with an extended ROM, from --ext or a 1 MB IMAGE.")
+        _refusearos(args.image, image)
+        if ext:
+            _refusearos(args.ext or args.image, ext)
+        (base, size, entry) = validate(image)
+        table = readtable(open(args.table, "rb").read()) if args.table else looked(args, image, args.image, "kickstart")
+        print(f"{args.image}: {size // 1024}K for {base:#x}, entry {entry:#010x}, checksum {storedsum(image):#010x}")
+    original = image
+    if ext:
+        validate(ext)
+        exttable = readtable(open(args.ext_table, "rb").read()) if args.ext_table else looked(args, ext, args.ext or args.image, "extended")
+        print(f"{args.ext or args.image}: the extended ROM, {len(ext) // 1024}K for {EXTBASE:#x}, entry {struct.unpack('>I', ext[4:8])[0]:#010x}, checksum {storedsum(ext):#010x}; kicked as one {(size + len(ext)) // 1024}K image, this ROM first")
+        (original, size) = (ext + image, size + len(ext))
+    #Before the machine is touched: kicked unpatched, ROM-Wack's line editor jumps on control characters, the host's own ^X included.
+    keymap = keymapsites(image) if WACKBANNER in image else []
+    if WACKBANNER in image and len(keymap) != 1:
+        raise ValueError(f"{args.image} carries ROM-Wack, but the end of its command keymap was found {len(keymap)} times rather than once, so it cannot be patched and would jump on control characters once kicked.")
+    session = opensession(args)
+    try:
+        kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+        _report(session, kicker)
+        #The TARGET's version, not the host's: below v36 it is what carves its stack off the top of chip or slow over our placements.
+        targetversion = imageversion(image)
+        #AROS calls itself 46 there, and differs from Commodore's ROMs in its stack and in how it sums the triple.
+        aros = isaros(image)
+        (dest, kind) = (args.dest, None) if args.dest is not None else kicker.choosedest(size, args.memtype, targetversion, aros, args.block)
+        if hunks:
+            ((flat, addresses), beyond) = (flatten(hunks, dest), [])
+            relocated = flat.ljust(size, b"\0")
+            #AROS scans only its .rom segment for residents, and AROSBootstrap hands it those of the MEMF_KICK one; KickTagPtr hands them over at the same point, RTF_COLDSTART.
+            kicktagged = [tag for (n, flags) in enumerate(memtypes) if flags & MEMF_KICK for tag in residents(flat[addresses[n] - dest:addresses[n] - dest + hunks[n][2]], addresses[n])]
+        else:
+            (relocated, beyond) = (relocatepair(ext, exttable, image, table, dest), []) if ext else relocate(image, table, dest)
+        #BSS is working memory every boot writes, so the check stops before it: MEASURED, AROS's .ss stack was the only hunk boot 1 changed.
+        checked = max(addresses[n] - dest + hunk[2] for (n, hunk) in enumerate(hunks) if hunk[0] != HUNK_BSS) if hunks else size
+        print(f"relocated to {dest:#x}: {sum(1 for (a, b) in zip(original, relocated) if a != b)} bytes differ" + ("" if hunks else f", new checksum {storedsum(relocated):#010x}"))
+        #Every patch is the kickstart ROM's, and each ROM sums alone: MEASURED, one 1 MB-wide pass put 3.2.2's keymap patch in workbench.library and exec ColdRebooted.
+        (head, relocated, at) = (relocated[:len(ext)], relocated[len(ext):], dest + len(ext)) if ext else (b"", relocated, dest)
+        for path in args.patch:
+            patchset = read(open(path, "rb").read(), path)
+            (patches, skipped) = resolve(patchset, kicker.runningkick() and session.execlib.version, at)
+            relocated = applypatches(relocated, image, patchset.checksum, patches)
+            print(f"  patched from {path}: {len(patches)} write(s), checksum now {storedsum(relocated):#010x}")
+            for (where, value, width) in patches:
+                print(f"    {where:#08x} <- {value:#0{width * 2 + 2}x}")
+            for what in skipped:
+                print(f"    not applied: {what}, which is for another host or for a kick to $C00000, whose sizer c0sites finds itself")
+        if (resets := resetsites(relocated)):
+            #The socket ROM's own bare reset, just before the start its header names, wherever its size at $FFFFEC puts that header: $FC00D0 under 1.2 and 1.3, $F800D0 under 2.04 and 3.1.
+            target = session.amiga.peek32(0x1000000 - session.amiga.peek32(0x1000000 - SIZEOFFSET) + 4) - 2
+            if session.amiga.peek16(target) == 0x4E70:
+                relocated = applypatches(relocated, image, storedsum(image), resetpatches(resets, target))
+                print(f"  reboot patch: {len(resets)} site(s), checksum now {storedsum(relocated):#010x}")
+                for site in resets:
+                    print(f"    {site:#08x}: the reset becomes jmp {target:#x}, so a reboot resets from the socket ROM rather than from this image, which a board loses at that reset")
+        #After relocation, since the zeroed longword is itself a relocation site, and at every destination, since even the ROM's own layout claims NUL.
+        if keymap:
+            relocated = applypatches(relocated, image, storedsum(image), keymappatches(keymap))
+            print(f"  keymap patch: ROM-Wack's command keymap now ends at its node at {keymap[0]:#08x}, so a control character it does not know falls through instead of jumping, checksum now {storedsum(relocated):#010x}")
+        #A pre-v36 target throws the handed-over ExecBase away, and the Kick triple with it, unless its own gate accepts both the version and the chip size -- MEASURED, fast RAM stayed out of the free list and the resident never ran until this was patched.
+        if (gates := warmgatesites(relocated)):
+            maxlocmem = session.amiga.peek32(session.execlib.base + session.execlib.MaxLocMem)
+            relocated = applypatches(relocated, image, storedsum(image), warmgatepatches(gates, maxlocmem))
+            print(f"  ExecBase gate patch: {len(gates)} site(s), checksum now {storedsum(relocated):#010x}")
+            for (where, bound) in gates:
+                print(f"    {where + 4:#08x}: the version check NOPped, and the MaxLocMem bound at {where + 12:#08x} widened from {bound:#x} to this machine's {maxlocmem:#x}")
+        if (masks := masksites(relocated)):
+            relocated = applypatches(relocated, image, storedsum(image), maskpatches(masks))
+            print(f"  alert mask patch: {len(masks)} site(s), checksum now {storedsum(relocated):#010x}")
+            for site in masks:
+                print(f"    {site:#08x}: andi.l #$00ff0001 becomes #$ff000001, so an alert takes the ExecBase coldkick moves into slow RAM rather than reboot for want of one")
+        if (wackmasks := wackmasksites(relocated)):
+            relocated = applypatches(relocated, image, storedsum(image), wackmaskpatches(wackmasks))
+            print(f"  ROM-Wack mask patch: {len(wackmasks)} site(s), checksum now {storedsum(relocated):#010x}")
+            for site in wackmasks:
+                print(f"    {site:#08x}: andi.l #$00ffffff becomes #$ffffffff, so ROM-Wack's keymap walk follows its own pointers above 16 MB")
+        (fixes, odd) = ([], []) if args.nofix else romfixsites(relocated)
+        if fixes:
+            relocated = applypatches(relocated, image, storedsum(image), romfixpatches(fixes))
+            print(f"  ROM fix patch: {len(fixes)} fix(es), checksum now {storedsum(relocated):#010x}")
+            for (name, sites, old, new) in fixes:
+                print(f"    {', '.join(f'{site:#08x}' for site in sites)}: {name}")
+        for (name, count, wanted) in odd:
+            print(f"  ROM fix patch: {name} left alone, its faulty run being found {count} time(s) rather than {wanted}")
+        #Only under a $1111 ROM at $F00000 that is not this image, the one place the jump is taken; every cold start reads that word, so reading it here is safe on any machine.
+        if session.amiga.peek16(EXTROMBASE) == 0x1111 and not dest <= EXTROMBASE < dest + size and (handoffs := extromsites(relocated)):
+            relocated = applypatches(relocated, image, storedsum(image), extrompatches(handoffs, relocated))
+            print(f"  extended ROM patch: {len(handoffs)} site(s), checksum now {storedsum(relocated):#010x}")
+            for site in handoffs:
+                print(f"    {site:#08x}: bne.s made bra.s, so the cold start no longer hands the machine to the $1111 ROM at {EXTROMBASE:#x} (a CDTV's extended ROM and its own exec)")
+        if overlaid(at):
+            sites = ovlsites(relocated)
+            if sites:
+                relocated = applypatches(relocated, image, storedsum(image), ovlpatches(sites))
+                print(f"  overlay patch: {len(sites)} /OVL release site(s) NOPped, checksum now {storedsum(relocated):#010x}")
+                for (where, length) in sites:
+                    print(f"    {where:#08x}: {length} bytes releasing CIA-A DDRA, which would put the host ROM over this image mid-instruction")
+            else:
+                print("  overlay patch: none needed, this image never floats CIA-A port A")
+        for (site, old, new) in beyond:
+            print(f"  past the ROM top, rewritten whole: {site:#x} {old:#010x} -> {new:#010x}")
+        #Only the image itself, never the 512K a ROM window spans: a 256K kickstart mirrors into the lower half on real hardware, but nothing reads the mirror. Its own range table covers $FC0000..$1000000 alone, and no relocation site in it names the lower half, so filling one costs 256K of fast RAM and buys nothing.
+        block = args.block if args.block is not None else kicker.chooseblock(dest, targetversion, aros=aros)
+        print(f"  image in {kind} at {dest:#010x}, kick block at {block:#010x}" if kind else f"  image at {dest:#010x} as asked, kick block at {block:#010x}")
+        if not args.one_shot and not earlyram(dest) and not args.inplace and not args.save:
+            print("  the image is on a board, so the stub gives it its address at ColdCapture from the recorded table before summing. A board that table does not name cannot be placed, and the kick falls back to the ROM rather than invent an address for it.")
+        #Placed after the block is chosen because the sizer's probe writes reach both: they walk $C00000 to $DC0000 every 256K whatever is living there, so an image or a block in slow is written over by the kicked image's own cold start, AFTER the stub has checksummed it and handed over. The boot that does it survives; the next one finds the image changed and refuses it.
+        if insized(dest) or insized(block):
+            sites = c0sites(relocated)
+            if sites:
+                maxextmem = session.amiga.peek32(session.execlib.base + session.execlib.MaxExtMem)
+                relocated = applypatches(relocated, image, storedsum(image), c0patches(sites, maxextmem))
+                print(f"  memory sizer patch: {len(sites)} site(s), checksum now {storedsum(relocated):#010x}")
+                for (bound, call, width) in sites:
+                    print(f"    {bound:#08x}: the $dc0000 bound becomes this machine's MaxExtMem {maxextmem:#x}, and the call at {call:#08x} becomes movea.l a1,a4, so the image takes that as the answer and never probes over itself")
+            else:
+                print("  memory sizer patch: none needed, this image does not size $c00000 for itself")
+        relocated = head + relocated
+        if args.save:
+            open(args.save, "wb").write(relocated)
+            print(f"  saved to {args.save} for {dest:#010x}, checksum {storedsum(relocated):#010x}; nothing on the Amiga was changed")
+            session.close()
+            return 0
+        #Checked on the Amiga rather than pulled back over serial, the same way a500flash verifies a bank; before anything is reserved, so a refusal changes nothing.
+        if args.inplace:
+            if session.snip.amigakeysum(dest, len(relocated)) != session.snip.keysum(relocated):
+                raise BufferError(f"the image at {dest:#x} is not the one this kick would place there; burn the --save output there first. Nothing on the Amiga was changed.")
+            print(f"  not uploaded: {dest:#010x} already holds exactly this image")
+        kicker.reserve(dest, size, block)
+        #Recorded now because the incoming exec will not see the boards at all: autoconfig answers once per power-on, so a board already configured stays silent through the second scan.
+        for head in kicker.saveboards(block):
+            print(f"  recorded board memory {head['lower']:#010x}..{head['upper']:#010x} attributes {head['attributes']:#06x} pri {head['pri']}")
+        if not args.inplace:
+            for offset in range(0, len(relocated), BLOCKSIZE):
+                kicker.upload(relocated[offset:offset + BLOCKSIZE], dest + offset)
+            print(f"  uploaded {size // 1024}K to {dest:#010x}")
+            if session.snip.amigakeysum(dest, len(relocated)) != session.snip.keysum(relocated):
+                raise BufferError(f"the image at {dest:#x} does not read back as what was sent; nothing has been armed.")
+        #What the stub checks the image against at every reset, computed from the very bytes just verified.
+        method = checkmethod(args, kicker)
+        check = kicker.check(bytes(relocated[:checked]), method)
+        #Flash answers from reset as chip does.
+        retries = args.retries if args.retries is not None else (0 if earlyram(dest) or args.inplace else RETRIES)
+        #Anything in chip or slow needs taking out of the incoming exec's free memory, since exec sizes those by probing and would otherwise hand the image straight back out. An expansion board is left out deliberately: one failed AllocAbs and no KickTag runs at all.
+        regions = kicker.kickregions(block, dest, size, targetversion)
+        memlist = kicker.writememlists(block, regions)
+        cool = kicker.installcool(block) if args.cool_debug else 0
+        resident = kicker.installresident(block, noaddmem=args.noaddmem, oneshot=args.one_shot, stubdebug=args.stub_debug, keepserper=aros)
+        if kicker.coldbootflag():
+            gary = kicker.installgary(block)
+            print(f"  this socket ROM takes a reset that finds the A3000/A4000 cold-boot flag set as a cold boot, so softkick.gary at {gary:#010x} sets it once this one-shot kick has booted: an A3000's then turns off a 68030's MMU, which a reset out of AROS leaves on" if args.one_shot else f"  this socket ROM drops ExecBase at a reset that finds the A3000/A4000 cold-boot flag set, which an A600 image's Gayle probe sets, so softkick.gary at {gary:#010x} clears it after the last probe")
+        if hunks and kicktagged:
+            kicker.writekicktags(block, kicker.kicktags(block + KICKBLOCK_TAGS) + kicktagged)
+            print(f"  {len(kicktagged)} RomTags of its MEMF_KICK hunks given to KickTagPtr, which is how the image gets them without AROSBootstrap")
+        print(f"  kick block {block:#010x}..{block + KICKBLOCKSIZE:#010x}, resident at {resident:#010x}, tags {[hex(tag) for tag in kicker.kicktags(block + KICKBLOCK_TAGS)]}, KickCheckSum {kicker.sumkickdata(block + KICKBLOCK_TAGS, memlist, aros):#010x}")
+        for (base, span) in regions:
+            print(f"  KickMemPtr reserves {base:#010x}..{base + span:#010x}, which the incoming exec AllocAbs's away before any KickTag runs")
+        #The vector last, so a fault part way through cannot leave a reset pointing at a half-built stub.
+        stub = kicker.arm(block, dest, checked, args.kickserper, args.frames, args.escape_char, stubdebug=args.stub_debug, retries=retries, retryframes=args.retry_frames, memlist=memlist, cool=cool, method=method, check=check, aros=aros, span=size)
+        print(f"verified on the Amiga. ColdCapture armed at {stub:#x}, escape {args.escape_char:#04x} for {args.frames} frames at serper {args.kickserper}.")
+        print(f"  every reset checks the image by {kicker.checkname(method)}, which must come to {check[0]:#010x} {check[1]:#010x}" + (f", up to {dest + checked:#x}, where its BSS begins" if checked != size else ""))
+        print(f"  {retries} check retries {args.retry_frames} frames apart" + (", since the image is in memory that may not have woken up when ColdCapture runs" if retries else ", since the image is in memory that answers from reset"))
+        print("  the memory the board lost to autoconfig comes back by itself" if not args.noaddmem else "  --noaddmem: the kick will come up with chip RAM only")
+        if args.stub_debug:
+            print("  --stub-debug: the stub sends 0x4b out of the serial port the moment it is entered")
+        if cool:
+            print(f"  --cool-debug: CoolCapture points at {cool:#x}, so the kicked image enters the debugger during its own startup, before the resident walk")
+        print("  --one-shot: the next reset after that returns to the ROM" if args.one_shot else "  PERSISTENT: every reset comes up on the image until you unkick, escape or power off")
+        print(f"The next reset boots {args.image} from {dest:#x}. Hold the left mouse button alone, or send {args.escape_char:#04x}, during the window to boot the ROM instead.")
+    except BaseException:
+        session.close()
+        raise
+    if args.reset:
+        _reboot(session)
+    else:
+        session.close()
+    return 0

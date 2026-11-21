@@ -11,15 +11,20 @@ checkstublayout = ../../../helpers/checkstublayout.py
 vpath %.S snippet boot exe
 vpath %.i include
 $(shell mkdir -p $(out))
-blobs = arossad nmiarm debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc32 crc32c crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w adler32 memrecv memsend memsend_bne callproxy runexit floppyxfer floppystep flashid flashprog flasherase vbr
+blobs = arossad nmiarm coldkick kickresident kickgary kickclaim kickguard kickfault coolcapture debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc32 crc32c crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w adler32 memrecv memsend memsend_bne callproxy runexit floppyxfer floppystep flashid flashprog flasherase vbr
 commands = debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus wbdepth wbmono checkcpu setvbr unsetvbr checkvbr vbrstatus
 bootblocks = dos debug optdebug debugstrap strapexit warmdos noboot
+#Deliberate crashers, one per vector kickfault is meant to catch. Built by `make faultymodules` and NOT part of artifacts: they are test fixtures, not something the package should ship.
+#2 needs a real BERR off the 84berry, and 15 and 24 come from the interrupt acknowledge cycle, so no source can raise them.
+#0 raises no exception: it calls Alert() with a deadend code, the only way to leave a pending alert on 1.3.
+#2 is bait: it spins until the 84berry asserts BERR, the only bus error this machine can have.
+faultyvectors = 0 2 3 4 5 6 7 10 11 14
 #The .desc sidecars and nativeobjs.list are read through the same resources shim as the artifacts, so they are copied in rather than looked up at their source.
 descs = $(patsubst boot/%,$(out)/%,$(wildcard boot/*.desc))
 artifacts = $(addsuffix .o,$(addprefix $(out)/,$(blobs))) $(addprefix $(out)/,$(commands)) $(addsuffix .dd,$(addprefix $(out)/bootblock_,$(bootblocks))) $(descs) $(out)/nativeobjs.list
 #All the -Fbin; they get copied/run at arbitrary addr w/o relocation. The hunk tools are relocated by the loader.
-picsources = $(addprefix snippet/,arossad.S nmiarm.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc32_nolut.S crc32.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S adler32.S memrecv.S memsend.S memsend_bne.S callproxy.S runexit.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S vbr.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
-.PHONY: all piccheck layoutcheck clean
+picsources = $(addprefix snippet/,arossad.S nmiarm.S coldkick.S kickresident.S kickgary.S kickclaim.S kickguard.S kickfault.S coolcapture.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc32_nolut.S crc32.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S adler32.S memrecv.S memsend.S memsend_bne.S callproxy.S runexit.S floppyxfer.S flashid.S flashprog.S flasherase.S floppystep.S vbr.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
+.PHONY: all piccheck layoutcheck faultymodules clean
 #all leads because the first target is what a bare make builds: with piccheck first, make ran the checks and built nothing.
 all: piccheck $(artifacts)
 	@$(MAKE) --no-print-directory layoutcheck
@@ -27,15 +32,41 @@ piccheck:
 	@echo "* checking every -Fbin source is position independent..."
 	@python3 $(checkpic) --as $(as) --flags "$(asflags)" $(picsources)
 	@python3 $(checkpic) --as $(as) --flags "$(asflags) -Dcrc32c" snippet/crc32.S snippet/crc32_1lut.S snippet/crc32_nolut.S
-layoutcheck: include/stublayout.i $(out)/bootblock_optdebug.dd $(out)/arossad.o $(out)/nmiarm.o $(out)/runexit.o
+	@for v in $(faultyvectors); do python3 $(checkpic) --as $(as) --flags "$(asflags) -DFAULTVEC=$$v" snippet/faultymodule.S || exit 1; done
+layoutcheck: include/stublayout.i $(out)/bootblock_optdebug.dd $(out)/arossad.o $(out)/nmiarm.o $(out)/coldkick.o $(out)/kickresident.o $(out)/kickgary.o $(out)/kickclaim.o $(out)/kickguard.o $(out)/kickfault.o $(out)/runexit.o
 	@echo "* checking the stub layouts agree with the host's and with the assembled stubs..."
-	@python3 $(checkstublayout) --include include/stublayout.i --module ../stublayout.py --artifact $(out)/bootblock_optdebug.dd --arossad $(out)/arossad.o --nmiarm $(out)/nmiarm.o --runexit $(out)/runexit.o
+	@python3 $(checkstublayout) --include include/stublayout.i --module ../stublayout.py --artifact $(out)/bootblock_optdebug.dd --arossad $(out)/arossad.o --nmiarm $(out)/nmiarm.o --coldkick $(out)/coldkick.o --kickresident $(out)/kickresident.o --kickgary $(out)/kickgary.o --kickclaim $(out)/kickclaim.o --kickguard $(out)/kickguard.o --kickfault $(out)/kickfault.o --runexit $(out)/runexit.o
+faultymodules: $(addsuffix .o,$(addprefix $(out)/faulty,$(faultyvectors)))
+$(out)/faulty%.o: snippet/faultymodule.S
+	@echo "* assembling faultymodule for vector $*..."
+	$(as) $(asflags) -DFAULTVEC=$* $< -o $@
 $(out)/%.desc: boot/%.desc
 	@echo "* copying $* bootblock description..."
 	@cp $< $@
 $(out)/nativeobjs.list: nativeobjs.list
 	@echo "* copying the GUI's native object list..."
 	@cp $< $@
+$(out)/coldkick.o: coldkick.S stublayout.i fletcher64w.i crc32sliced.i
+	@echo "* assembling coldkick (ColdCapture stub that hands a reset over to a kickstart image in RAM)..."
+	$(as) $(asflags) $< -o $@
+$(out)/kickresident.o: kickresident.S stublayout.i
+	@echo "* assembling kickresident (the module a kicked exec runs to re-add the memory autoconfig will not offer twice)..."
+	$(as) $(asflags) $< -o $@
+$(out)/kickgary.o: kickgary.S stublayout.i
+	@echo "* assembling kickgary (the late resident that clears the A3000/A4000 cold-boot flag an A600 image's Gayle probe sets)..."
+	$(as) $(asflags) $< -o $@
+$(out)/kickclaim.o: kickclaim.S stublayout.i
+	@echo "* assembling kickclaim (the module that claims a loadmodule body KickMemPtr cannot name, so a body can live in fast RAM)..."
+	$(as) $(asflags) $< -o $@
+$(out)/kickguard.o: kickguard.S stublayout.i fletcher64w.i crc32sliced.i
+	@echo "* assembling kickguard (the ColdCapture escape window and CRC check for modules registered against the socket ROM)..."
+	$(as) $(asflags) $< -o $@
+$(out)/kickfault.o: kickfault.S stublayout.i
+	@echo "* assembling kickfault (the fault recorder, as a module loadmodule installs like any other)..."
+	$(as) $(asflags) $< -o $@
+$(out)/coolcapture.o: coolcapture.S
+	@echo "* assembling coolcapture (the capture vector a kicked boot can be diagnosed from, since ColdCapture is too early for Debug)..."
+	$(as) $(asflags) $< -o $@
 $(out)/arossad.o: arossad.S stublayout.i
 	@echo "* assembling arossad (entry stub for AROS's own debugger, which builds the frame AROS will not give us)..."
 	$(as) $(asflags) $< -o $@

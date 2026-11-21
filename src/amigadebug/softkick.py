@@ -1,0 +1,803 @@
+import struct, zlib
+from .checksum import Checksum
+from .crc import Crc
+from .executils import SLOWRAM, ExecUtils
+from .expansionlibrary import ExpansionLibrary
+from .kickimage import SIZEOFFSET
+from .resources import asmdata
+from .stublayout import CHECKCRC32, CHECKFLETCHER, COLDKICKMAGIC, COLDKICKPROGRESS, COLDKICKSTUBSIZE, COLDKICK_BASE, COLDKICK_CACR, COLDKICK_CHECK, COLDKICK_METHOD, COLDKICK_TABLES, KICKBLOCK_TABLES, KICKGUARD_METHOD, KICKGUARD_TABLES, COLDKICK_ESCAPE, COLDKICK_FRAMES, COLDKICK_MAGIC, COLDKICK_PROGRESS, COLDKICKTRAIL, COLDKICKTRAILMAGIC, COLDKICKTRAILSIZE, COLDKICKTRAIL_ATTEMPTS, COLDKICKTRAIL_BASE, COLDKICKTRAIL_BOOTS, COLDKICKTRAIL_HEAD, COLDKICKTRAIL_STEP, COLDKICK_ATTEMPTS, COLDKICK_BOOTS, COLDKICK_CHKBASE, COLDKICK_DEBUG, COLDKICK_ADKCON, COLDKICK_AUTOCFG, COLDKICK_CONFIGURED, COLDKICK_MEMLIST, COLDKICK_PREPARE, COLDKICK_AROSSUM, COLDKICK_RETRIES, COLDKICK_RETRYFRAMES, COLDKICK_SERPER, COLDKICK_SIZE, COLDKICK_SPAN, COLDKICK_MMU, KICKMMU68030, KICKMMU68040, COLDKICK_SYSBASE, COOLCAPTURESTUBSIZE, KICKBLOCKSIZE, KICKBLOCK_BOARDS, KICKBLOCK_COOL, KICKBLOCK_COPPER, KICKBLOCK_FREE, KICKBLOCK_MEMLIST, KICKBLOCK_MODULES, KICKMODULEENTRY, KICKBLOCK_RESIDENT, KICKBLOCK_STRINGS, KICKBLOCK_TAGS, KICKBLOCK_GARY, KICKGARYSTUBSIZE, KICKGARY_ENDSKIP, KICKGARY_ENTRY, KICKGARY_IDSTRING, KICKGARY_INIT, KICKGARY_MATCHTAG, KICKGARY_NAME, KICKGARY_ROMTAG, KICKBOARDENTRY, KICKBOARDMAGIC, KICKBOARD_NAME, KICKBOARD_MANUFACTURER, KICKBOARD_PRODUCT, KICKMASK, KICKFAULTMAGIC, KICKFAULTSIZE, KICKFAULTVECTORS, KICKFAULT_COUNT, KICKFAULT_FRAME, KICKFAULT_FRAMESIZE, KICKFAULT_MAGIC, KICKFAULT_ORIG, KICKFAULT_REGS, KICKFAULT_SSP, KICKFAULT_SYSBASE, KICKFAULT_VECTOR, KICKFAULT_FLAGS, KICKFAULT_HELP, KICKFAULT_ALERTDATA, KICKFAULT_GURUTASK, KICKFAULT_LASTALERT, KICKFAULT_TASK, KICKFAULT_TASKTYPE, KICKFAULT_TASKPRI, KICKFAULT_TASKNAME, KICKFAULT_SPLOWER, KICKFAULT_SPUPPER, KICKFAULT_SYSSTKLOWER, KICKFAULT_SYSSTKUPPER, KICKFAULTHELP, KICKFAULTVECTORS_HOOKED, KICKFAULT_FLAGBIT_CLEAR, KICKFAULT_FLAGBIT_TOOK, KICKRESIDENTMAGIC, KICKRESIDENTDEBUG, KICKRESIDENTKEEPSERPER, KICKRESIDENTNOADDMEM, KICKRESIDENTONESHOT, KICKRESIDENTSTUBSIZE, KICKRESIDENT_ENDSKIP, KICKRESIDENT_ENTRY, KICKRESIDENT_FLAGS, KICKRESIDENT_IDSTRING, KICKRESIDENT_INIT, KICKRESIDENT_MAGIC, KICKRESIDENT_MATCHTAG, KICKRESIDENT_NAME, KICKRESIDENT_PROGRESS, COPPERSTOP, KICKRESIDENT_ROMTAG, KICKCLAIMMAGIC, KICKCLAIMSTUBSIZE, KICKCLAIMPRI, KICKCLAIMENTRIES, KICKCLAIMENTRY, KICKCLAIMDEBUG, KICKCLAIM_MAGIC, KICKCLAIM_FLAGS, KICKCLAIM_PROGRESS, KICKCLAIM_COUNT, KICKCLAIM_SERPER, KICKCLAIM_TABLE, KICKCLAIM_ROMTAG, KICKCLAIM_MATCHTAG, KICKCLAIM_ENDSKIP, KICKCLAIM_NAME, KICKCLAIM_IDSTRING, KICKCLAIM_INIT, KICKCLAIM_ENTRY, KICKGUARDMAGIC, KICKGUARDSTUBSIZE, KICKGUARDENTRIES, KICKGUARDENTRY, KICKGUARDDEBUG, KICKGUARD_MAGIC, KICKGUARD_FLAGS, KICKGUARD_PROGRESS, KICKGUARD_COUNT, KICKGUARD_SERPER, KICKGUARD_BOOTS, KICKGUARD_FAILED, KICKGUARD_FOUND, KICKGUARD_TABLE, KICKGUARD_ROMTAG, KICKGUARD_MATCHTAG, KICKGUARD_ENDSKIP, KICKGUARD_NAME, KICKGUARD_IDSTRING, KICKGUARD_INIT, KICKGUARD_ENTRY, KICKGUARD_CAPTURE, MEMHEADERSIZE, MEMLISTENTRY, MEMLIST_ME, MEMLIST_NUMENTRIES, NT_MEMORY
+#The escape window and the host's poke cadence are one parameter seen from two ends. crashstrap pokes every 0.3s, so two frames would miss nine times in ten; 25 is half a second, which a boot will not miss.
+ESCAPEFRAMES = 25
+#What RawIOInit() sets, and what ROM-Wack, SAD and AROS therefore all talk at, so it is the rate the host will be poking at during the boot. Deriving one from a nominal 9600 gives 368 and is wrong by four.
+RAWIOSERPER = 372
+#Deliberately above $80: 0x7f is poked at boot to catch optdebug and 0xed to wake setrbf, and neither may abort a kick by being mistaken for the escape.
+ESCAPECHAR = 0xE7
+#An autoconfig board is not necessarily answering when ColdCapture runs, so a checksum failure there means "not there yet" more often than "bad image". Five attempts half a second apart is enough for a board that is merely slow; one that has no address at all is a different fault, which stubinfo's autocfg field names.
+(RETRIES, RETRYFRAMES) = (5, 25)
+#The names the resident is given. They live in the block rather than in the artifact, so editing the code cannot move them, and a RomTag's name pointer has to stay valid for as long as the module does.
+(RESIDENTNAME, RESIDENTID) = (b"softkick.resident\0", b"softkick.resident 1.0\r\n\0")
+(GARYNAME, GARYID) = (b"softkick.gary\0", b"softkick.gary 1.0\r\n\0")
+#btst #7,$DE0002: an A3000 or A4000 socket ROM testing the cold-boot flag early in its cold start, before it looks at $4.
+GARYTEST = bytes.fromhex("0839000700DE0002")
+GARYCOLDBOOT = 0xDE0002
+#The address window a kickstart ROM answers in, which is 512K whatever the image size. Only the granularity KICKMASK works at, and what findstub has to probe both halves of: a 256K image is NOT mirrored into the lower half, since nothing ever reads it, and a kicked one may share its window with other RAM.
+KICKWINDOW = 0x80000
+#prepare --chip's record of the chip it hides from a 1.x host. It sits under the old top, which the cut host never touches, and is only ever read back: with less chip the higher tops mirror live memory, which the recorded top tells apart.
+HIDDENCHIPMAGIC = 0x48434850
+#Old top to the MaxLocMem the cut leaves: 1 MB and 2 MB come back as 512K, with a 512K image's room above; 512K as 256K, with a 256K image's, which 1.x's gates still keep ($FC01A2 in 34.5).
+HIDDENCHIPCUTS = {0x200000: 0x80000, 0x100000: 0x80000, 0x80000: 0x40000}
+#The inline node name, which is whatever is left of an entry past the four fixed fields.
+BOARDNAME = KICKBOARDENTRY - KICKBOARD_NAME
+#The kinds of memory a kick cares about, in the order an automatic choice prefers them: widest bus first, and the two the motherboard decodes last, since those are the scarce ones.
+MEMTYPES = ("fast32", "fast", "slow", "chip")
+def earlyram(addr):
+    #Memory that answers the moment the CPU runs, because the motherboard decodes it: chip below 2 MB, and the slow RAM at $C00000. Everything else is an autoconfig board, which on the boot after a kick has not been given an address yet -- MEASURED, $E80000 reads $E02A002A there.
+    return addr < 0x200000 or SLOWRAM[0] <= addr < SLOWRAM[1]
+def overlaid(addr):
+    #The region the ROM overlay covers. While /OVL is high NO chip RAM answers the CPU anywhere in the low 2 MB -- MEASURED at eight points, $000000 and $180000 both reading the host ROM's version longword and the rest reading the reading instruction's own opcode off a floating bus.
+    return addr < 0x200000
+class SoftKick(object):
+    def __init__(self, **kwargs):
+        self.amiga = kwargs["debugger"]
+        self.execlib = kwargs["execlib"]
+        self.snip = kwargs["snippets"]
+        self.executil = ExecUtils(debugger=self.amiga, execlib=self.execlib)
+        (self.hiddenread, self.hidden) = (False, None)
+        return
+    def readmem(self, addr, size):
+        #The record and the recorded tables must be readable with NO snippet transport, because that transport is the thing under test whenever a kicked boot is being diagnosed: bringing it up to read the evidence can be killed by the very crash it exists to measure, and was. MEASURED 2026-09-16.
+        return self.snip.verifiedreadmem(addr, size) if self.snip else self.amiga.readmem(addr, size)
+    def runningkick(self):
+        #exec's own name string lives inside the running kickstart, wherever that was mapped, so one peek says where the machine is executing from without knowing anything else about it. bootblock_optdebug uses the same trick to tell a ROM vector from a patched one.
+        return self.amiga.peek32(self.execlib.base + self.execlib.ln_Name) & KICKMASK
+    def runningimage(self):
+        #Base and size, for a 256K image sharing runningkick's window with RAM that is not part of it: a kickstart carries its own size just below its top.
+        name = self.amiga.peek32(self.execlib.base + self.execlib.ln_Name)
+        for size in (KICKWINDOW, KICKWINDOW // 2):
+            base = name & ~(size - 1)
+            if self.amiga.peek32(base + size - SIZEOFFSET) == size:
+                return (base, size)
+        return (name & KICKMASK, None)
+    def choosedest(self, size, want=None, targetversion=None, aros=False, block=None):
+        #The image and the block together, since when both land in the same region they sit at its top as one run: the image aligned to its own size because a kickstart's address arithmetic assumes it, and the block immediately below.
+        heads = self.executil.memheaders()
+        #Hidden chip only has to hold the image, since chooseblock puts the block back in host chip when it does not fit above it.
+        if (hidden := self.hiddenchip()):
+            heads.append({"type": "chip", "lower": hidden[0], "upper": hidden[1], "hidden": True})
+        wide = [head for head in heads if head["upper"] - head["lower"] >= size + (0 if head.get("hidden") else KICKBLOCKSIZE)]
+        if want is not None:
+            wide = [head for head in wide if head["type"] == want]
+            if not wide:
+                raise MemoryError(f"no {want} region is {(size + KICKBLOCKSIZE) // 1024}K wide, so --memtype {want} cannot be honoured.")
+        if not wide:
+            raise MemoryError(f"no memory region is {(size + KICKBLOCKSIZE) // 1024}K wide, so there is nowhere to put the image and its block.")
+        #Every candidate in preference order rather than the best one alone: wide enough is not the same as holding an aligned placement once the margin is taken, and refusing on the preferred region while a workable one sits lower is a refusal the machine did not earn -- MEASURED on 512K of slow, where a 256K image misses by the 32 bytes AddMemList keeps at the base for the MemHeader.
+        tried = []
+        for head in sorted(wide, key=lambda head: (MEMTYPES.index(head["type"]), -head["upper"])):
+            #The same supervisor-stack margin chooseblock keeps, because kickregions names the IMAGE too when it lands in memory the motherboard decodes -- so an image at the very top of chip fails its AllocAbs for exactly the reason a block there did, and takes every KickTag with it. The image still lands as high as its alignment allows underneath that.
+            #No margin in hidden chip: no host stack is up there, and a 1.x target keeps the cut MaxLocMem and puts its own below.
+            top = head["upper"] - (0 if head.get("hidden") else self.stackmargin(targetversion, aros) if earlyram(head["lower"]) else self.STACKMARGIN if aros and self.boardless(head) else 0)
+            #Aligning down from the limit is not the same as fitting under it: a 256K image under a top of $1fe000 aligns to $1c0000 and then ENDS at $200000, back over the very supervisor stack the margin was subtracted to avoid. Step a whole image down when that happens.
+            dest = top & ~(size - 1)
+            if dest + size > top:
+                dest -= size
+            first = dest
+            #Down a slot at a time rather than refused at the top: the running system can hold the top of a region, as a CD32's 40.60 holds its last 256K of chip, while a slot below is free.
+            while dest >= head["lower"]:
+                if self.takeable(dest, size) and (block is not None or self.blockfree(dest, targetversion, aros)):
+                    return (dest, head["type"])
+                dest -= size
+            tried.append(f"{head['type']} {head['lower']:#x}..{head['upper']:#x} would start at {first:#x}" + (", and no slot below it is free" if first >= head["lower"] else ""))
+        raise MemoryError(f"no region holds a {size // 1024}K image aligned to itself and kept clear of the top: {'; '.join(tried)}.")
+    #The top of chip and of slow is the next exec's supervisor stack. 1.3 carves 6K there by arithmetic, out of its own free list and over whatever is reserved, so a KickMem region in it fails its AllocAbs and every KickTag goes with it, silently.
+    #2.04 and 3.1 allocate theirs after KickMemPtr's regions are taken (3.1 without fast RAM from the top of what is left: $76800..$78000 under a block at $78000, measured), so the image and the block, which KickMemPtr names, need the margin only under a pre-v36 target.
+    #AROS takes $2000 for its own off the top of the highest-priority memory, slow before chip, ahead of the KickMem AllocAbs at RTF_COLDSTART, so its version 46 is charged too.
+    #On an A3000 or A4000 that memory is the motherboard RAM its expansion.library has found by then (MEASURED 2026-11-10: supervisor stack $07FFE000..$08000000), so an AROS image keeps the margin in any memory no board provides; the resident's AllocAbs of the image needs the whole slot free.
+    #allocmodule charges it always, since a --memtype body is free memory until the claimer runs. $2000 clears the $1800 both take, and an unknown target is charged too.
+    STACKMARGIN = 0x2000
+    STACKMARGINBELOW = 36
+    def stackmargin(self, targetversion, aros=False):
+        return self.STACKMARGIN if aros or targetversion is None or targetversion < self.STACKMARGINBELOW else 0
+    def boardless(self, head):
+        #Memory no autoconfig board provides, which an exec can size without being told: motherboard RAM on an A3000 or A4000.
+        base = head["lower"] - MEMHEADERSIZE
+        return not any(base <= dev["base"] < head["upper"] or dev["base"] <= base < dev["base"] + dev["size"] for dev in self.configdevs())
+    def markhiddenchip(self, top):
+        #Before the cut, while the host still owns this memory; the AllocAbs keeps everything else off it until the reset.
+        where = top - self.STACKMARGIN
+        if top not in HIDDENCHIPCUTS or self.execlib.AllocAbs(16, where) != where:
+            return None
+        self.snip.verifiedwritemem(where, struct.pack(">IIII", HIDDENCHIPMAGIC, top, ~top & 0xFFFFFFFF, 0))
+        return where
+    def hiddenchip(self):
+        #(lower, upper) of the chip prepare --chip took from this 1.x host, or None. The recorded top must match the one looked under, since 1 MB of chip mirrors its record into the 2 MB slot.
+        if not self.hiddenread:
+            self.hiddenread = True
+            cut = self.amiga.peek32(self.execlib.base + self.execlib.MaxLocMem) if self.execlib.version < 36 else None
+            if cut and not self.covered(cut, 4):
+                for (top, made) in HIDDENCHIPCUTS.items():
+                    if made != cut:
+                        continue
+                    (magic, recorded, check) = struct.unpack(">III", self.readmem(top - self.STACKMARGIN, 12))
+                    if magic == HIDDENCHIPMAGIC and recorded == top and check == ~top & 0xFFFFFFFF:
+                        self.hidden = (cut, top)
+                        break
+        return self.hidden
+    def chooseblock(self, dest, targetversion=None, want=None, aros=False):
+        #Under an image in hidden chip when it fits there, but only for a v36+ target: a 1.x one keeps the cut MaxLocMem, so its AllocAbs of a block above that fails and drops every KickTag.
+        hidden = self.hiddenchip() if dest is not None else None
+        if hidden and hidden[0] + KICKBLOCKSIZE <= dest < hidden[1] and (targetversion or 0) >= 36:
+            return dest - KICKBLOCKSIZE
+        #The block must be readable the moment ColdCapture runs, so it goes in memory the motherboard decodes: slow if there is any, else chip.
+        early = [head for head in self.executil.memheaders() if earlyram(head["lower"]) and head["upper"] - head["lower"] >= KICKBLOCKSIZE]
+        #A prepare boot asks for chip by name, since the memory it is about to take away is the other kind.
+        if want is not None:
+            early = [head for head in early if head["type"] == want]
+        if not early:
+            raise MemoryError("no chip or slow RAM wide enough for the kick block, and nowhere else answers when ColdCapture runs.")
+        best = min(early, key=lambda head: (MEMTYPES.index(head["type"]), -head["upper"]))
+        #Directly below the image when the image is in that same region, so the two are one contiguous reservation under one trimmed mh_Upper.
+        #Not merely because the image is in early memory, which is what used to decide it: an image in chip would drag the block into chip alongside it even where slow RAM existed, spending 32K of the only memory the chipset can reach and parking the block where a stale copper list can execute it. Slow is beyond the chipset entirely.
+        if dest is not None and best["lower"] <= dest < best["upper"]:
+            return dest - KICKBLOCKSIZE
+        top = best["upper"] - self.stackmargin(targetversion, aros)
+        if self.takeable(top - KICKBLOCKSIZE, KICKBLOCKSIZE):
+            return top - KICKBLOCKSIZE
+        #The top of the highest free run under the margin, when the running system holds the region's own top.
+        fits = [min(base + span, top) for (base, span) in self.freeruns(best) if base + KICKBLOCKSIZE <= min(base + span, top)]
+        if not fits:
+            raise MemoryError(f"no free run in {best['type']} {best['lower']:#x}..{top:#x} holds the {KICKBLOCKSIZE // 1024}K kick block.")
+        return (max(fits) - KICKBLOCKSIZE) & ~7
+    def blockfree(self, dest, targetversion, aros):
+        #Only the block chooseblock puts directly below the image needs the image's slot to free it; one at the top of another region is placed by its own free run.
+        block = self.chooseblock(dest, targetversion, aros=aros)
+        return block != dest - KICKBLOCKSIZE or self.takeable(block, KICKBLOCKSIZE)
+    def freeruns(self, head):
+        (runs, node) = ([], self.amiga.peek32(head["node"] + self.execlib.mh_First))
+        while node:
+            runs.append((node, self.amiga.peek32(node + self.execlib.mc_Bytes)))
+            node = self.amiga.peek32(node + self.execlib.mc_Next)
+        return runs
+    def takeable(self, addr, size):
+        #What reserve can take: a live KickMem region or memory no MemHeader covers needs no AllocAbs, and AllocAbs takes only what one free run holds whole.
+        if any(base <= addr and addr + size <= base + length for (base, length) in self.livekickmem()):
+            return True
+        heads = [head for head in self.executil.memheaders() if head["lower"] <= addr and addr + size <= head["upper"]]
+        if not heads:
+            return True
+        return any(base <= addr and addr + size <= base + span for (base, span) in self.freeruns(heads[0]))
+    def livekickmem(self):
+        #The regions the RUNNING system already took out of its own free memory when it processed KickMemPtr at cold start. A second AllocAbs over one of those fails, and that failure means the protection worked rather than that something else owns the memory.
+        (regions, node) = ([], self.amiga.peek32(self.execlib.base + self.execlib.KickMemPtr))
+        while node:
+            for n in range(self.amiga.peek16(node + MEMLIST_NUMENTRIES)):
+                entry = node + MEMLIST_ME + n * 8
+                regions.append((self.amiga.peek32(entry), self.amiga.peek32(entry + 4)))
+            node = self.amiga.peek32(node)
+        return regions
+    def imagefree(self, dest, size):
+        #How much of an image the running exec holds as free memory: all of it where that exec sized the region for itself and nothing took the image out, and then whatever it allocates top-down lands on its own kickstart.
+        heads = [head for head in self.executil.memheaders() if head["lower"] < dest + size and dest < head["upper"]]
+        return sum(min(run + span, dest + size) - max(run, dest) for head in heads for (run, span) in self.freeruns(head) if run < dest + size and dest < run + span)
+    def answers(self, addr, size):
+        #Whether memory is certain to be there, for a read nobody asked for: chip and slow as exec sized them, a MemHeader's span, or a region KickMemPtr took. An MMU that maps only what its exec lists, as AROS's does on an A3000 and on any 68040, turns one read elsewhere into a bus fault the session does not survive (MEASURED 2026-11-10 at $200004).
+        (chip, slow) = (self.amiga.peek32(self.execlib.base + self.execlib.MaxLocMem), self.amiga.peek32(self.execlib.base + self.execlib.MaxExtMem))
+        return addr + size <= chip or SLOWRAM[0] <= addr and addr + size <= slow or self.covered(addr, size) or any(base <= addr and addr + size <= base + length for (base, length) in self.livekickmem())
+    def covered(self, addr, size):
+        #Whether any MemHeader spans it, which is not the same question as whether memory answers there: a prepare boot leaves the external bank present and out of every MemHeader, and that is exactly the state an image needs to occupy a whole bank.
+        return any(head["lower"] <= addr and addr + size <= head["upper"] for head in self.executil.memheaders())
+    def reserve(self, dest, size, block=None):
+        #Only to stop the RUNNING system handing the region out before the reset. Afterwards the image is protected by its own ROM range table, which relocated with everything else, and the block by KickMemPtr.
+        #The two are reserved SEPARATELY even when they are adjacent. Merging them into one AllocAbs looks tidier and is wrong: KickMemPtr names the block alone, so a merged range is never contained in what the running system already holds, and the call fails over the half it does hold.
+        if block is None:
+            block = dest - KICKBLOCKSIZE
+        live = self.livekickmem()
+        for (addr, span, what) in ((dest, size, "the image"), (block, KICKBLOCKSIZE, "the kick block")):
+            if any(base <= addr and addr + span <= base + length for (base, length) in live):
+                continue
+            #Memory in no MemHeader cannot be handed out, so there is nothing to take it out of, and AllocAbs there fails on memory that is perfectly good.
+            if not self.covered(addr, span):
+                continue
+            got = self.execlib.AllocAbs(span, addr)
+            if got != addr:
+                raise MemoryError(f"AllocAbs of {span:#x} at {addr:#x} for {what} answered {got:#x}: something already owns that memory.")
+        return block
+    def configdevs(self):
+        #The identity cannot be read off the bus here: a board that has been given an address stops answering at $E80000, and by the time a kick is armed every board has one. expansion.library kept a decoded copy of what it read at configuration time, and that is the only surviving source.
+        base = self.execlib.OldOpenLibrary(self.snip.getaddrstr("expansion.library"))
+        if not base:
+            return []
+        try:
+            return ExpansionLibrary(debugger=self.amiga, base=base, execlib=self.execlib).configdevs()
+        finally:
+            self.execlib.CloseLibrary(base)
+    def saveboards(self, page):
+        #Recorded from the MemHeaders while they still exist. Memory the motherboard decodes is skipped: it is sized by the ROM every boot and comes back on its own, where an autoconfig board does not.
+        #Chip and slow both, not chip alone. Slow RAM is not MEMF_CHIP, so the old test recorded it as a board -- MEASURED, "recorded board memory 0x00c00020..0x00d80000" on the first kick that ever had slow to record. That matters beyond tidiness: configboards used to match the recorded table BY SIZE, so a real Zorro II board asking for as many bytes as the slow region would be handed $C00000 and mapped over motherboard RAM.
+        #Still recorded from the MemHeaders rather than from the ConfigDev list, because the table's other consumer is kickresident.S's AddMemList re-add, which must cover memory that has no ConfigDev at all, such as a region somebody AddMem'd.
+        heads = [head for head in self.executil.memheaders() if not earlyram(head["lower"])]
+        boards = self.configdevs()
+        entries = []
+        for head in heads:
+            base = head["lower"] - MEMHEADERSIZE
+            name = self.amiga.peek32(head["node"] + self.execlib.ln_Name)
+            text = self.snip.verifiedreadmem(name, BOARDNAME).split(b"\0")[0] if name else b""
+            #V36+ expansion.library merges adjacent memory boards into one MemHeader, and the stub configures boards, not regions, so every board inside one gets an entry of its own.
+            inside = [dev for dev in boards if base <= dev["base"] < head["upper"]]
+            if inside:
+                for dev in inside:
+                    entries.append((boards.index(dev), struct.pack(">IIHhHH", dev["base"], dev["size"], head["attributes"], head["pri"], dev["manufacturer"], dev["product"]) + text[:BOARDNAME - 1].ljust(BOARDNAME, b"\0")))
+                continue
+            #Containment rather than an exact base match: AddMemList puts the MemHeader at the board's start, but a region added any other way can sit further in, and board ranges do not overlap so this stays unambiguous.
+            #No match leaves both fields zero, which configboards treats as "we do not know where this belongs" and refuses to configure. That is the right answer for memory no board provides: it must not be given an address.
+            owner = [dev for dev in boards if dev["base"] <= base < dev["base"] + dev["size"]]
+            (manufacturer, product) = (owner[0]["manufacturer"], owner[0]["product"]) if owner else (0, 0)
+            entries.append((len(boards), struct.pack(">IIHhHH", base, head["upper"] - base, head["attributes"], head["pri"], manufacturer, product) + text[:BOARDNAME - 1].ljust(BOARDNAME, b"\0")))
+        #In the order the boards were configured, which is the order they ask again after a reset, so identical boards take their entries in turn.
+        entries.sort(key=lambda entry: entry[0])
+        table = struct.pack(">IH", KICKBOARDMAGIC, len(entries)) + b"".join(record for (order, record) in entries)
+        self.snip.verifiedwritemem(page + KICKBLOCK_BOARDS, table)
+        return heads
+    def loadboards(self, page):
+        if self.amiga.peek32(page + KICKBLOCK_BOARDS) != KICKBOARDMAGIC:
+            return None
+        count = self.amiga.peek16(page + KICKBLOCK_BOARDS + 4)
+        raw = self.readmem(page + KICKBLOCK_BOARDS + 6, count * KICKBOARDENTRY)
+        boards = []
+        for n in range(count):
+            entry = raw[n * KICKBOARDENTRY:(n + 1) * KICKBOARDENTRY]
+            (base, size, attributes, pri, manufacturer, product) = struct.unpack(">IIHhHH", entry[:KICKBOARD_NAME])
+            boards.append({"base": base, "size": size, "attributes": attributes, "pri": pri,
+                           "manufacturer": manufacturer, "product": product,
+                           "name": entry[KICKBOARD_NAME:].split(b"\0")[0].decode("latin-1"),
+                           "nameaddr": page + KICKBLOCK_BOARDS + 6 + n * KICKBOARDENTRY + KICKBOARD_NAME})
+        return boards
+    def restore(self, page, dest, size):
+        #Neither the image nor the block may be handed out, and the two are truncated against SEPARATELY because they need not be adjacent: the block belongs in memory that answers from reset, which is rarely where the image wants to live. kickresident.S does the same arithmetic on the Amiga.
+        boards = self.loadboards(page)
+        if not boards:
+            raise ValueError(f"no board table at {page + KICKBLOCK_BOARDS:#x}; this page was not written by a kick.")
+        heads = self.executil.memheaders()
+        (added, skipped, present) = ([], [], [])
+        for board in boards:
+            top = board["base"] + board["size"]
+            #kickresident.S's test, on the whole recorded range: a second AddMemList marks memory in use as free, and exec then hands the same addresses out twice.
+            if any(head["lower"] < top and board["base"] < head["upper"] for head in heads):
+                present.append(board)
+                continue
+            for (base, span) in ((dest, size), (page, KICKBLOCKSIZE)):
+                if board["base"] < base + span and top > base:
+                    top = base
+            if top - board["base"] <= MEMHEADERSIZE:
+                skipped.append(board)
+                continue
+            self.execlib.AddMemList(top - board["base"], board["attributes"], board["pri"], board["base"], board["nameaddr"])
+            added.append((board, top))
+        return (added, skipped, present)
+    def upload(self, image, dest):
+        self.snip.verifiedwritemem(dest, image)
+        return dest
+    def stubinfo(self, addr):
+        #The stub records where it put the image, so nothing downstream has to recompute a destination. That matters because choosedest reads the memory list, and a kick is exactly what breaks it.
+        if addr & 1 or self.amiga.peek32(addr + COLDKICK_MAGIC) != COLDKICKMAGIC:
+            return None
+        return {"base": self.amiga.peek32(addr + COLDKICK_BASE),
+                "size": self.amiga.peek32(addr + COLDKICK_SIZE),
+                "span": self.amiga.peek32(addr + COLDKICK_SPAN),
+                "serper": self.amiga.peek16(addr + COLDKICK_SERPER),
+                "frames": self.amiga.peek16(addr + COLDKICK_FRAMES),
+                "escape": self.amiga.peek16(addr + COLDKICK_ESCAPE) & 0xFF,
+                "progress": self.amiga.peek16(addr + COLDKICK_PROGRESS),
+                "sysbase": self.amiga.peek32(addr + COLDKICK_SYSBASE),
+                "chkbase": self.amiga.peek32(addr + COLDKICK_CHKBASE),
+                "boots": self.amiga.peek16(addr + COLDKICK_BOOTS),
+                "retries": self.amiga.peek16(addr + COLDKICK_RETRIES),
+                "retryframes": self.amiga.peek16(addr + COLDKICK_RETRYFRAMES),
+                "attempts": self.amiga.peek16(addr + COLDKICK_ATTEMPTS),
+                #$E80000 as the stub read it on the last failed attempt: a board still waiting for an address answers there, where a configured one has shifted out and leaves floating bus.
+                "autocfg": self.amiga.peek32(addr + COLDKICK_AUTOCFG),
+                "configured": self.amiga.peek16(addr + COLDKICK_CONFIGURED),
+                #ADKCON as the stub found it. Bit 11 set means Paula was holding TXD low, so any marker it sent went nowhere.
+                "adkcon": self.amiga.peek16(addr + COLDKICK_ADKCON),
+                "method": self.amiga.peek16(addr + COLDKICK_METHOD),
+                "check": (self.amiga.peek32(addr + COLDKICK_CHECK), self.amiga.peek32(addr + COLDKICK_CHECK + 4))}
+    def trailinfo(self):
+        #The chip-RAM copy, which is the only witness left when the block itself could not be read at ColdCapture time. That is not hypothetical: it is how the fast-RAM wake-up race was found at all.
+        if self.amiga.peek32(COLDKICKTRAIL) != COLDKICKTRAILMAGIC:
+            return None
+        return {"step": self.amiga.peek16(COLDKICKTRAIL + COLDKICKTRAIL_STEP),
+                "boots": self.amiga.peek16(COLDKICKTRAIL + COLDKICKTRAIL_BOOTS),
+                "base": self.amiga.peek32(COLDKICKTRAIL + COLDKICKTRAIL_BASE),
+                "head": self.amiga.peek32(COLDKICKTRAIL + COLDKICKTRAIL_HEAD),
+                "attempts": self.amiga.peek16(COLDKICKTRAIL + COLDKICKTRAIL_ATTEMPTS)}
+    def findstub(self):
+        #Located from the RUNNING kickstart, never from the memory list. KICKMASK is 512K, so a 256K image sits in the upper half of the window it answers with, and both pages are worth a look.
+        window = self.runningkick()
+        #The window at 0 holds a 256K image at $40000, the only place one fits in 512K of chip, and has nothing below it.
+        blocks = [block for block in (window - KICKBLOCKSIZE, window + 0x40000 - KICKBLOCKSIZE) if block >= 0]
+        #And the top of every region that answers from reset, because a block placed away from the image sits exactly there: the region was trimmed to end at it, so mh_Upper names it.
+        blocks += [head["upper"] for head in self.executil.memheaders() if earlyram(head["lower"])]
+        #A stub is only the live one if the image it names holds the kickstart now running, which for a 1 MB ROM is its kickstart ROM, the upper 512K. Without that test an earlier kick's stub, left in RAM and still carrying its magic, answers first and hands out its own stale base.
+        #Each candidate is read only where memory is certain: mh_Upper of 2 MB of chip is $200000, which nothing decodes on an A3000 or A4000.
+        for block in blocks:
+            if self.answers(block, COLDKICKSTUBSIZE) and (info := self.stubinfo(block)) and info["base"] & KICKMASK <= window < info["base"] + info["size"]:
+                return (block, info)
+        #A kick that is armed but has not booted yet names an image the running kickstart is not, so the test above cannot match it. ColdCapture holds the block in exactly that state, which is the one loadmodule works in.
+        (vector, mine) = self.armed()
+        return (vector, mine) if mine else (None, None)
+    def armed(self):
+        #A vector that is not ours is reported rather than overwritten, the same care unsetnmi and the traps tools take.
+        vector = self.amiga.peek32(self.execlib.base + self.execlib.ColdCapture)
+        if not vector:
+            return (vector, None)
+        return (vector, self.stubinfo(vector))
+    def writekicktags(self, block, tags):
+        #The array KickTagPtr names: Resident pointers, null terminated. Written whole rather than appended to, so the terminator is never momentarily missing on a machine that could reset mid-write.
+        room = (KICKBLOCK_RESIDENT - KICKBLOCK_TAGS) // 4 - 1
+        if len(tags) > room:
+            raise ValueError(f"{len(tags)} kick tags will not fit: the block has room for {room}.")
+        self.snip.verifiedwritemem(block + KICKBLOCK_TAGS, struct.pack(f">{len(tags) + 1}I", *tags, 0))
+        return tags
+    def kicktags(self, tags):
+        return [romtag for (slot, romtag) in self.executil.romtags(tags)]
+    def modules(self, block):
+        #The directory loadmodule keeps: (address, size) per entry, ended by a zero address. It is what the bump allocator counts from, so a module placed by an earlier run is never handed out twice.
+        (found, addr) = ([], block + KICKBLOCK_MODULES)
+        while addr < block + KICKBLOCK_FREE and (where := self.amiga.peek32(addr)):
+            found.append((where, self.amiga.peek32(addr + 4)))
+            addr += KICKMODULEENTRY
+        return found
+    def writemodules(self, block, entries):
+        room = (KICKBLOCK_FREE - KICKBLOCK_MODULES) // KICKMODULEENTRY - 1
+        if len(entries) > room:
+            raise ValueError(f"{len(entries)} loaded modules will not fit the directory: it has room for {room}.")
+        packed = b"".join(struct.pack(">II", where, size) for (where, size) in entries)
+        self.snip.verifiedwritemem(block + KICKBLOCK_MODULES, packed + bytes(KICKMODULEENTRY))
+    def blockalloc(self, block, size, align=4):
+        #Modules are packed upward from the free mark, so where the next one goes is decided by what the directory already holds rather than by any stored pointer.
+        top = max([block + KICKBLOCK_FREE] + [where + length for (where, length) in self.modules(block)])
+        where = (top + align - 1) & ~(align - 1)
+        if where + size > block + KICKBLOCK_TABLES:
+            raise MemoryError(f"a {size} byte module does not fit: the free space ends at {block + KICKBLOCK_TABLES:#x}, below CRC-32's tables, and already reaches {top:#x}.")
+        return where
+    def checkmethod(self):
+        #What coldkick checks an image and kickguard a body with: Fletcher-64W on a 68000 or 68010, about 1s per 512K at 7 MHz where CRC-32 takes 4; CRC-32 on anything faster, 0.9s at 14 MHz. Either runs on any CPU, so a board added or pulled before the reset only changes the time.
+        return CHECKFLETCHER if self.execlib.cputype() in ("68000", "68010") else CHECKCRC32
+    def check(self, data, method):
+        #The two longwords the stubs compare: fletcher64w.i's a and b, or crc32sliced.i's CRC and zero.
+        return Checksum().fletcher64w(data) if method == CHECKFLETCHER else (zlib.crc32(data), 0)
+    @staticmethod
+    def checkname(method):
+        return "Fletcher-64W" if method == CHECKFLETCHER else "CRC-32"
+    #crc32sliced.i's four tables, as the stubs read them.
+    CRCTABLES = b"".join(struct.pack(">I", value) for table in Crc("CRC-32/ISO-HDLC").sliced() for value in table)
+    def romtags(self, image, base):
+        #A Resident is found the way exec finds one: the $4AFC matchword whose rt_MatchTag points back at itself. Scanned on even addresses only, since that is the only place exec would look.
+        found = []
+        for offset in range(0, len(image) - self.execlib.rt_sizeof + 1, 2):
+            if struct.unpack_from(">H", image, offset)[0] != self.execlib.RTC_MATCHWORD:
+                continue
+            if struct.unpack_from(">I", image, offset + self.execlib.rt_MatchTag)[0] == base + offset:
+                found.append(offset)
+        return found
+    #BlizKick's own module format, from the blizkickmodule.i its package publishes for third-party module authors: a longword id that is also valid code, a flags word, and then a Resident the header marks "not relocated".
+    #Its pointer fields are offsets from the RESIDENT rather than from the module, which two fields pin exactly -- BBlank's rt_EndSkip $52 and MoveVBR's $9a are their hunks' lengths once 6 is added, and rt_Name lands on the name string only with the same bias.
+    (BKMODULE_ID, BKMODULE_RESIDENT, RTF_AUTOINIT) = (0x707A4E75, 6, 0x80)
+    def blizkicktag(self, image, base):
+        #Returns the RomTag offset with the module's fields biased to where it landed, or None when this is not one. A BlizKick "patch" carries BKEP_ID $4e71 there instead of a matchword: it is code for editing a ROM image, not a resident, and nothing here can run it.
+        if len(image) < self.BKMODULE_RESIDENT + self.execlib.rt_sizeof or struct.unpack_from(">I", image, 0)[0] != self.BKMODULE_ID:
+            return None
+        offset = self.BKMODULE_RESIDENT
+        if struct.unpack_from(">H", image, offset)[0] != self.execlib.RTC_MATCHWORD:
+            return None
+        auto = image[offset + self.execlib.rt_Flags] & self.RTF_AUTOINIT
+        table = offset + struct.unpack_from(">I", image, offset + self.execlib.rt_Init)[0]
+        if auto and table + 16 > len(image):
+            raise ValueError(f"the module is a BlizKick auto-init one whose init table, at offset {table:#x}, lies outside its {len(image):#x} bytes: the file is damaged.")
+        for field in (self.execlib.rt_MatchTag, self.execlib.rt_EndSkip, self.execlib.rt_Name, self.execlib.rt_IdString, self.execlib.rt_Init):
+            (value,) = struct.unpack_from(">I", image, offset + field)
+            struct.pack_into(">I", image, offset + field, value + base + offset)
+        if auto:
+            #An auto-init module's table holds its function table, structure initialiser and init routine the same way; its first longword is a size, and a pointer left zero is one it does not have.
+            for slot in (4, 8, 12):
+                (value,) = struct.unpack_from(">I", image, table + slot)
+                if value:
+                    struct.pack_into(">I", image, table + slot, value + base + offset)
+        return offset
+    #A module registered against the ROM in the socket needs no kick at all: KickMemPtr and KickTagPtr are ExecBase fields the ROM's OWN cold start processes, so one chunk of chip RAM, a RomTag and the triple are the whole mechanism. This is what LoadModule 1.1 does, and what it was written for -- loading scsi.device or a FastFileSystem into a machine whose ROM has neither.
+    #The chunk carries its own MemList and KickTag array ahead of the module, so nothing outside it has to be found again: [exec's 8][MemList 24][tags 8][module].
+    #THE FIRST 8 BYTES OF A KickMem REGION ARE EXEC'S: an AllocAbs that leaves free memory above what it took writes a MemChunk header, mc_Next then mc_Bytes, at the end of the block, which is the start of the region above, and first links that remainder through the old header, which is the block's own start when the block began the chunk ($F81DAA-$F81DB2 in 37.175, $F81FBA in 40.63, $FC18E0 in 34.5). The cold start sums the nodes BEFORE that walk and never again, so with the node at offset 0 the boot after refused the whole triple. MEASURED 2026-09-22: the crasher's chunk directly below kickfault's put 0x2f8, the free bytes above it, into ln_Pred; on 40.63 kickfault's own AllocAbs put 0x1fe800 into ln_Succ as well.
+    (MODULECHUNK_MEMLIST, MODULECHUNK_TAGS, MODULECHUNK_IMAGE) = (8, 8 + MEMLISTENTRY, 8 + MEMLISTENTRY + 8)
+    def triple(self):
+        return tuple(self.amiga.peek32(self.execlib.base + off) for off in (self.execlib.KickMemPtr, self.execlib.KickTagPtr, self.execlib.KickCheckSum))
+    def allocmodule(self, size, want="chip", align=8):
+        #Chip by default, because the incoming exec AllocAbs's a KickMem region before expansion.library has given any board an address -- the same reason the kick block is never on one. A body claimed by kickclaim instead is not in that list at all, which is what lets it name a board here. Never freed: a reboot is the only way the memory comes back, which is what LoadModule's own docs say of its own allocations too.
+        #Placed from the TOP downward rather than wherever AllocMem lands. MEASURED: a chunk AllocMem gave at $c58 came back after the reset with the triple zeroed and nothing run, because the incoming exec builds its own early structures in low chip and wins the race for it. The kick block at the top of chip has never lost that AllocAbs once.
+        #Walking the free list is also what keeps this clear of the image and the block: both are AllocAbs'd before any module is placed, so neither is in a run to be handed out.
+        regions = [head for head in self.executil.memheaders() if head["type"] == want]
+        if not regions:
+            raise MemoryError(f"no {want} RAM to put a module in.")
+        head = max(regions, key=lambda one: one["upper"])
+        #Read the free list and place at the top of the HIGHEST run that fits, rather than stepping down asking AllocAbs each time: the running system holds chip in scattered pieces and that walk was hundreds of serial round trips. MEMF_REVERSE would do the same in one call but only on v36 and later, and the ROM in the socket is exactly what this must not assume.
+        (runs, node) = ([], self.amiga.peek32(head["node"] + self.execlib.mh_First))
+        while node:
+            runs.append((node, self.amiga.peek32(node + self.execlib.mc_Bytes)))
+            node = self.amiga.peek32(node + self.execlib.mc_Next)
+        limit = head["upper"] - (self.STACKMARGIN if earlyram(head["lower"]) else 0)
+        fits = [(base, min(base + span, limit)) for (base, span) in runs if base + size <= min(base + span, limit)]
+        if not fits:
+            raise MemoryError(f"no free run in {want} below {limit:#x} takes a {size} byte module; the largest of {len(runs)} is {max((span for (base, span) in runs), default=0):#x}.")
+        (base, top) = max(fits, key=lambda run: run[1])
+        where = (top - size) & ~(align - 1)
+        if (got := self.execlib.AllocAbs(size, where)) != where:
+            raise MemoryError(f"AllocAbs of {size} at {where:#x}, the top of the highest free {want} run, answered {got:#x}.")
+        return where
+    def sysvarsvalid(self):
+        #Gate 1, read-only. The ROM harvests the triple out of the outgoing ExecBase only if this checksum still matches what it covers, so a module registered into an ExecBase that fails it is silently dropped at the reset. softkick unkick INVALIDATES it deliberately, which makes "unkick then loadmodule" a trap worth naming rather than discovering.
+        stored = self.amiga.peek16(self.execlib.base + self.execlib.ChkSum)
+        return (stored, self.execlib.execchksum(self.amiga.readmem(self.execlib.base + self.execlib.SoftVer, 48)))
+    def attachmodule(self, chunk, size, romtag):
+        #Chained onto whatever the triple already names rather than replacing it, so a second module does not evict the first: the MemList links through ln_Succ, and the tag array through the bit-31 continuation the 1.3 autodocs document under SumKickData.
+        (stored, wanted) = self.sysvarsvalid()
+        if stored != wanted:
+            raise ValueError(f"the running ExecBase's sysvars checksum is {stored:#06x} where its contents sum to {wanted:#06x}, so the ROM will rebuild ExecBase at the next reset and discard the triple with it. A softkick unkick does this on purpose; reset once and try again.")
+        (oldmem, oldtags, oldsum) = self.triple()
+        if oldtags and self.sumkickdata(oldtags, oldmem) != oldsum:
+            raise ValueError(f"the triple already in ExecBase does not check out ({self.sumkickdata(oldtags, oldmem):#010x} against {oldsum:#010x}), so adding to it would only make a bad list longer.")
+        (memlist, tags) = (chunk + self.MODULECHUNK_MEMLIST, chunk + self.MODULECHUNK_TAGS)
+        self.snip.verifiedwritemem(memlist, struct.pack(">IIBBIHII", oldmem, 0, NT_MEMORY, 0, 0, 1, chunk, size))
+        self.snip.verifiedwritemem(tags, struct.pack(">II", romtag, (0x80000000 | oldtags) if oldtags else 0))
+        total = self.sumkickdata(tags, memlist)
+        for (offset, value) in ((self.execlib.KickMemPtr, memlist), (self.execlib.KickTagPtr, tags), (self.execlib.KickCheckSum, total)):
+            self.amiga.poke32(self.execlib.base + offset, value)
+        #No sysvars checksum work: 546, 550 and 554 are outside the words it covers, which is why this needs nothing else done to a running machine.
+        return (memlist, tags, total)
+    #libraries/configregs: only one nibble per 16-bit word carries information, and it sits in D15-D12. So the longword the stub reads at $E80000 holds er_Type's high nibble in its top word and the low nibble in its bottom word, which is the whole safety gate for configuring a board -- type, and the size it is asking for.
+    (ERT_TYPEMASK, ERT_NEWBOARD, ERTF_MEMLIST, ERT_MEMMASK) = (0xC0, 0xC0, 0x20, 0x07)
+    #er_Type's low three bits, as the sizes they mean. Zero is the largest, which is the one place this encoding is not the obvious one.
+    ERT_MEMSIZES = {0: 0x800000, 1: 0x10000, 2: 0x20000, 3: 0x40000, 4: 0x80000, 5: 0x100000, 6: 0x200000, 7: 0x400000}
+    def autoconfig(self, reading):
+        #Decoded from the one longword rather than from a fresh read, because the only moment this matters is ColdCapture and only the stub is there for it.
+        kind = ((reading >> 24) & 0xF0) | ((reading >> 12) & 0x0F)
+        if kind & self.ERT_TYPEMASK != self.ERT_NEWBOARD:
+            return None
+        return {"type": kind, "memory": bool(kind & self.ERTF_MEMLIST), "size": self.ERT_MEMSIZES[kind & self.ERT_MEMMASK]}
+    def kickregions(self, block, dest, size, targetversion=None):
+        #The block always, and the image too when it is in memory the motherboard decodes. Both halves of that are MEASURED and they pull against each other, so this is a trade rather than a rule: naming the image is what stops an ordinary HOST boot handing that chip RAM out, which wiped a 512K image at $180000 twice; but under the KICKED image that same range is excluded from exec's free list by the image's own relocated ROM range table, so the AllocAbs cannot succeed there, and one failure means no KickTag runs at all. Surviving wins, since without the image there is nothing to kick.
+        #An expansion board stays out regardless: on the boot after a kick it has no address yet.
+        #And only when a MemHeader covers it: after a prepare boot the bank holding the image is in none, so the incoming exec cannot allocate it either, and naming it is the one failed AllocAbs that drops every KickTag.
+        #The exception is chip that prepare --chip hid from the host: a v36+ exec sizes all of chip itself whatever MaxLocMem it is handed (MEASURED 2026-10-13), so there it allocates.
+        named = earlyram(dest) and (self.covered(dest, size) or (dest + size <= 0x200000 and (targetversion or 0) >= 36))
+        regions = sorted([(block, KICKBLOCKSIZE)] + ([(dest, size)] if named else []))
+        merged = []
+        for (base, span) in regions:
+            if merged and merged[-1][0] + merged[-1][1] == base:
+                merged[-1] = (merged[-1][0], merged[-1][1] + span)
+            else:
+                merged.append((base, span))
+        return merged if earlyram(block) else []
+    def writememlists(self, block, regions):
+        #Written whole rather than appended to, so a machine that resets mid-write never sees a half-built chain. One MemEntry per MemList, which keeps each structure a fixed 24 bytes and the arithmetic obvious.
+        if not regions:
+            return 0
+        room = (KICKBLOCK_FREE - KICKBLOCK_MEMLIST) // MEMLISTENTRY
+        if len(regions) > room:
+            raise ValueError(f"{len(regions)} kick memory regions will not fit: the block has room for {room}.")
+        blob = b""
+        for (n, (base, span)) in enumerate(regions):
+            succ = block + KICKBLOCK_MEMLIST + (n + 1) * MEMLISTENTRY if n + 1 < len(regions) else 0
+            blob += struct.pack(">IIBBIHII", succ, 0, NT_MEMORY, 0, 0, 1, base, span)
+        self.snip.verifiedwritemem(block + KICKBLOCK_MEMLIST, blob)
+        return block + KICKBLOCK_MEMLIST
+    def sumkickdata(self, tags, memlist=0, aros=False):
+        #What the receiving exec recomputes to decide whether to honour the triple at all, mirrored here so a registration can be checked without a reset. Disassembled out of 34.5, 37.175 and 40.63, which agree: the accumulator starts at -1, and each MemList contributes 2*ml_NumEntries+4 longwords of ITSELF, ln_Succ included.
+        #AROS's exec starts at 0, takes six longwords of every MemList whatever its count, adds the continuation links too, and answers -1 for a zero sum of anything at all.
+        total = 0 if aros else 0xFFFFFFFF
+        node = memlist
+        while node:
+            for n in range(MEMLISTENTRY // 4 if aros else 2 * self.amiga.peek16(node + MEMLIST_NUMENTRIES) + 4):
+                total = (total + self.amiga.peek32(node + n * 4)) & 0xFFFFFFFF
+            node = self.amiga.peek32(node)
+        #The raw view rather than romtags(), since the array's own shape is what is summed -- but a continuation longword is NOT part of it. Exec tests bit 31 BEFORE it adds, at FC0A76 in 34.5, and follows the link without counting it.
+        #MEASURED, and it cost a boot to find: a chained array whose link was summed made exec's own sum disagree, and a mismatch there is SILENT -- FC092E merely skips the memory and the tags, leaving the triple in place and nothing run.
+        #The other way to trip it is two adjacent chunks with the node at the region's start, which exec's own AllocAbs then overwrites: see MODULECHUNK_MEMLIST.
+        entries = list(self.executil.resarray(tags))
+        for (slot, entry) in entries:
+            if entry & 0x80000000 and not aros:
+                continue
+            total = (total + entry) & 0xFFFFFFFF
+        if aros and not total and (memlist or any(not entry & 0x80000000 for (slot, entry) in entries)):
+            return 0xFFFFFFFF
+        return total
+    def installresident(self, block, noaddmem=False, oneshot=False, stubdebug=False, keepserper=False):
+        #Every RomTag pointer is absolute and only the host knows where the block landed, so all of them are patched here rather than computed on the Amiga.
+        resident = bytearray(asmdata("kickresident.o"))
+        if len(resident) != KICKRESIDENTSTUBSIZE:
+            raise ValueError(f"kickresident.o is {len(resident)} bytes, not the {KICKRESIDENTSTUBSIZE} the layout records.")
+        (base, strings) = (block + KICKBLOCK_RESIDENT, block + KICKBLOCK_STRINGS)
+        flags = ((1 << KICKRESIDENTNOADDMEM) if noaddmem else 0) | ((1 << KICKRESIDENTONESHOT) if oneshot else 0) | ((1 << KICKRESIDENTDEBUG) if stubdebug else 0) | ((1 << KICKRESIDENTKEEPSERPER) if keepserper else 0)
+        struct.pack_into(">H", resident, KICKRESIDENT_FLAGS, flags)
+        struct.pack_into(">I", resident, KICKRESIDENT_MATCHTAG, base + KICKRESIDENT_ROMTAG)
+        struct.pack_into(">I", resident, KICKRESIDENT_ENDSKIP, base + KICKRESIDENTSTUBSIZE)
+        struct.pack_into(">I", resident, KICKRESIDENT_NAME, strings)
+        struct.pack_into(">I", resident, KICKRESIDENT_IDSTRING, strings + len(RESIDENTNAME))
+        struct.pack_into(">I", resident, KICKRESIDENT_INIT, base + KICKRESIDENT_ENTRY)
+        self.snip.verifiedwritemem(strings, RESIDENTNAME + RESIDENTID)
+        self.snip.verifiedwritemem(base, bytes(resident))
+        self.writekicktags(block, [base + KICKRESIDENT_ROMTAG])
+        #The block is ours again from here, so anything loadmodule placed in the free space is gone and the directory must say so or the allocator would count space nothing occupies.
+        self.writemodules(block, [])
+        return base
+    def coldbootflag(self):
+        #Only a socket that tests the flag drops a kick over it, and clearing the flag is what such a socket does itself on every boot.
+        start = 0x1000000 - self.amiga.peek32(0x1000000 - SIZEOFFSET)
+        return GARYTEST in self.readmem(start, 0x400)
+    def coldboot(self, cold):
+        #Sets or clears the cold-boot flag where the socket tests one, and answers it as read back, or None. Set, that ROM takes the next reset as a cold boot: it drops ExecBase, and an A3000's turns off a 68030's MMU.
+        if not self.coldbootflag():
+            return None
+        self.amiga.poke8(GARYCOLDBOOT, self.amiga.peek8(GARYCOLDBOOT) & 0x7F | (0x80 if cold else 0))
+        return bool(self.amiga.peek8(GARYCOLDBOOT) & 0x80)
+    def installgary(self, block):
+        #After our resident in KickTagPtr's array, at the priority that runs it after the image's last Gayle probe.
+        gary = bytearray(asmdata("kickgary.o"))
+        if len(gary) != KICKGARYSTUBSIZE:
+            raise ValueError(f"kickgary.o is {len(gary)} bytes, not the {KICKGARYSTUBSIZE} the layout records.")
+        base = block + KICKBLOCK_GARY
+        strings = base + KICKGARYSTUBSIZE
+        struct.pack_into(">I", gary, KICKGARY_MATCHTAG, base + KICKGARY_ROMTAG)
+        struct.pack_into(">I", gary, KICKGARY_ENDSKIP, strings + len(GARYNAME) + len(GARYID))
+        struct.pack_into(">I", gary, KICKGARY_NAME, strings)
+        struct.pack_into(">I", gary, KICKGARY_IDSTRING, strings + len(GARYNAME))
+        struct.pack_into(">I", gary, KICKGARY_INIT, base + KICKGARY_ENTRY)
+        self.snip.verifiedwritemem(base, bytes(gary) + GARYNAME + GARYID)
+        self.writekicktags(block, self.kicktags(block + KICKBLOCK_TAGS) + [base + KICKGARY_ROMTAG])
+        return base + KICKGARY_ROMTAG
+    #The claimer's own strings ride immediately after its stub rather than in the block, since it is installed against a plain ROM too and there is no block to put them in then.
+    (CLAIMNAME, CLAIMID) = (b"softkick.claim\0", b"softkick.claim 1.0\r\n\0")
+    CLAIMSIZE = KICKCLAIMSTUBSIZE + len(CLAIMNAME) + len(CLAIMID)
+    def tagcopy(self, where, image, offset, base):
+        #The Resident AND its name go into memory exec has from the start of its cold start, where its KickTag walk reads both; the body they belong to stays wherever it was placed.
+        #The name is not optional and this is the one non-obvious thing in the whole split: exec's KickTag walk hands rt_Name straight to FindName and compares it byte by byte against every RomTag found so far, and that happens before any resident has run and therefore before fast RAM exists at all -- disassembled at FC0984 in 34.5, reached from the KickTag walk at FC0A28.
+        #rt_IdString and rt_Init are left pointing into the body, since nothing reads either until the module itself runs, which is after the claim. rt_MatchTag becomes the copy's own address so our own scanners still recognise it; exec never checks it for a KickTag entry.
+        copy = bytearray(image[offset:offset + self.execlib.rt_sizeof])
+        (nameptr,) = struct.unpack_from(">I", copy, self.execlib.rt_Name)
+        if not base <= nameptr < base + len(image):
+            raise ValueError(f"this module's rt_Name points at {nameptr:#x}, outside the {len(image)} bytes placed at {base:#x}, so its name cannot travel with its tag into memory exec can read at cold start.")
+        name = image[nameptr - base:].split(b"\0")[0] + b"\0"
+        struct.pack_into(">I", copy, self.execlib.rt_MatchTag, where)
+        struct.pack_into(">I", copy, self.execlib.rt_Name, where + self.execlib.rt_sizeof)
+        return bytes(copy) + name
+    def claiminfo(self, romtag):
+        #Recognised from its RomTag the way findstub recognises a stub from ColdCapture, so a second fast module extends the claimer already registered instead of installing another.
+        base = romtag - KICKCLAIM_ROMTAG
+        if base < 0 or self.amiga.peek32(base + KICKCLAIM_MAGIC) != KICKCLAIMMAGIC:
+            return None
+        return {"base": base, "count": self.amiga.peek16(base + KICKCLAIM_COUNT), "progress": self.amiga.peek16(base + KICKCLAIM_PROGRESS)}
+    def findclaim(self, tags):
+        for romtag in self.kicktags(tags):
+            if (info := self.claiminfo(romtag)):
+                return info
+        return None
+    def installclaim(self, where, serper, stubdebug=False):
+        claim = bytearray(asmdata("kickclaim.o"))
+        if len(claim) != KICKCLAIMSTUBSIZE:
+            raise ValueError(f"kickclaim.o is {len(claim)} bytes, not the {KICKCLAIMSTUBSIZE} the layout records.")
+        strings = where + KICKCLAIMSTUBSIZE
+        struct.pack_into(">H", claim, KICKCLAIM_FLAGS, (1 << KICKCLAIMDEBUG) if stubdebug else 0)
+        struct.pack_into(">H", claim, KICKCLAIM_SERPER, serper)
+        struct.pack_into(">I", claim, KICKCLAIM_MATCHTAG, where + KICKCLAIM_ROMTAG)
+        struct.pack_into(">I", claim, KICKCLAIM_ENDSKIP, where + self.CLAIMSIZE)
+        struct.pack_into(">I", claim, KICKCLAIM_NAME, strings)
+        struct.pack_into(">I", claim, KICKCLAIM_IDSTRING, strings + len(self.CLAIMNAME))
+        struct.pack_into(">I", claim, KICKCLAIM_INIT, where + KICKCLAIM_ENTRY)
+        self.snip.verifiedwritemem(where, bytes(claim) + self.CLAIMNAME + self.CLAIMID)
+        return where + KICKCLAIM_ROMTAG
+    def claimed(self, base):
+        #What the claimer will AllocAbs on the next boot, and what it already did on this one, read back the same way the module directory is.
+        return [struct.unpack(">III", self.readmem(base + KICKCLAIM_TABLE + n * KICKCLAIMENTRY, 12)) for n in range(self.amiga.peek16(base + KICKCLAIM_COUNT))]
+    def claimentry(self, base, body, size, romtag):
+        #Appended rather than rewritten, so a second fast module joins the first instead of evicting it, and the count is raised LAST so a reset mid-write never leaves the claimer walking an entry that is not there.
+        count = self.amiga.peek16(base + KICKCLAIM_COUNT)
+        if count >= KICKCLAIMENTRIES:
+            raise ValueError(f"the claimer already holds {count} bodies, which is all its table has room for.")
+        self.snip.verifiedwritemem(base + KICKCLAIM_TABLE + count * KICKCLAIMENTRY, struct.pack(">III", body, size, romtag))
+        self.amiga.poke16(base + KICKCLAIM_COUNT, count + 1)
+        return count + 1
+    #The guard's strings ride after its stub for the claimer's reason: there is no block to put them in.
+    (GUARDNAME, GUARDID) = (b"softkick.guard\0", b"softkick.guard 1.0\r\n\0")
+    GUARDSIZE = KICKGUARDSTUBSIZE + len(GUARDNAME) + len(GUARDID)
+    def guardinfo(self, base):
+        if base <= 0 or self.amiga.peek32(base + KICKGUARD_MAGIC) != KICKGUARDMAGIC:
+            return None
+        (progress, count) = (self.amiga.peek16(base + KICKGUARD_PROGRESS), self.amiga.peek16(base + KICKGUARD_COUNT))
+        return {"base": base, "progress": progress, "count": count, "boots": self.amiga.peek16(base + KICKGUARD_BOOTS), "failed": self.amiga.peek16(base + KICKGUARD_FAILED), "found": self.amiga.peek32(base + KICKGUARD_FOUND), "method": self.amiga.peek16(base + KICKGUARD_METHOD)}
+    def findguard(self):
+        #From ColdCapture while armed, else through the triple, which still names it on a boot whose ColdCapture exec has just cleared.
+        vector = self.amiga.peek32(self.execlib.base + self.execlib.ColdCapture)
+        if vector and (info := self.guardinfo(vector - KICKGUARD_CAPTURE)):
+            return info
+        for romtag in self.kicktags(self.triple()[1]):
+            if (info := self.guardinfo(romtag - KICKGUARD_ROMTAG)):
+                return info
+        return None
+    def guardspace(self, method):
+        #The guard and its strings, and for CRC-32 its tables after them on a longword boundary, all in the one chunk the triple reserves.
+        return (self.GUARDSIZE + 3 & ~3) + (len(self.CRCTABLES) if method == CHECKCRC32 else 0)
+    def installguard(self, where, serper, frames, escape, method, stubdebug=False):
+        guard = bytearray(asmdata("kickguard.o"))
+        if len(guard) != KICKGUARDSTUBSIZE:
+            raise ValueError(f"kickguard.o is {len(guard)} bytes, not the {KICKGUARDSTUBSIZE} the layout records.")
+        strings = where + KICKGUARDSTUBSIZE
+        tables = where + (self.GUARDSIZE + 3 & ~3)
+        struct.pack_into(">HI", guard, KICKGUARD_METHOD, method, tables if method == CHECKCRC32 else 0)
+        if method == CHECKCRC32:
+            self.snip.verifiedwritemem(tables, self.CRCTABLES)
+        struct.pack_into(">H", guard, KICKGUARD_FLAGS, (1 << KICKGUARDDEBUG) if stubdebug else 0)
+        #Never zero frames: the window's counter is decrement-then-test, so a zero would hold it open for 65536.
+        struct.pack_into(">HHH", guard, KICKGUARD_SERPER, serper, max(frames, 1), escape)
+        struct.pack_into(">I", guard, KICKGUARD_MATCHTAG, where + KICKGUARD_ROMTAG)
+        struct.pack_into(">I", guard, KICKGUARD_ENDSKIP, where + self.GUARDSIZE)
+        struct.pack_into(">I", guard, KICKGUARD_NAME, strings)
+        struct.pack_into(">I", guard, KICKGUARD_IDSTRING, strings + len(self.GUARDNAME))
+        struct.pack_into(">I", guard, KICKGUARD_INIT, where + KICKGUARD_ENTRY)
+        self.snip.verifiedwritemem(where, bytes(guard) + self.GUARDNAME + self.GUARDID)
+        return where + KICKGUARD_ROMTAG
+    def armguard(self, base):
+        #For the first reset only; from then on the guard's own resident puts it back on every boot.
+        self.amiga.poke32(self.execlib.base + self.execlib.ColdCapture, base + KICKGUARD_CAPTURE)
+        #An unkick leaves the cold-boot flag set, over which the socket would drop this ExecBase and the vector with it.
+        self.coldboot(False)
+        self.execlib.sysvarschksum()
+    def guarded(self, base):
+        return [struct.unpack(">IIII", self.readmem(base + KICKGUARD_TABLE + n * KICKGUARDENTRY, KICKGUARDENTRY)) for n in range(self.amiga.peek16(base + KICKGUARD_COUNT))]
+    def guardentry(self, base, body, size, check):
+        #The count is raised last, as the claimer's is, so a reset mid-write never has the guard sum an entry that is not there.
+        count = self.amiga.peek16(base + KICKGUARD_COUNT)
+        if count >= KICKGUARDENTRIES:
+            raise ValueError(f"the guard already checks {count} bodies, which is all its table has room for; load this one with --nocheck.")
+        self.snip.verifiedwritemem(base + KICKGUARD_TABLE + count * KICKGUARDENTRY, struct.pack(">IIII", body, size, *check))
+        self.amiga.poke16(base + KICKGUARD_COUNT, count + 1)
+        return count + 1
+    def findfault(self, block=None):
+        #The record carries its magic assembled in, so it can be FOUND rather than remembered -- which is the point of putting a magic there at all. The kick block is the bounded place to look, and the chip trail still names it after an escape has cleared the triple and with it every pointer that would otherwise lead here.
+        if block is None:
+            block = self.findstub()[0]
+        if block is None and (trail := self.trailinfo()):
+            block = trail["base"]
+        if block is None:
+            return None
+        #From the free space only, never from the whole block: kickresident carries the same magic as the IMMEDIATE OPERAND of its own compare, and a scan from the block base finds that instruction instead of a record. Measured -- it answered $178af6, inside kickresident's code, for a record that was at $179020.
+        raw = self.snip.verifiedreadmem(block + KICKBLOCK_FREE, KICKBLOCKSIZE - KICKBLOCK_FREE)
+        at = raw.find(struct.pack(">I", KICKFAULTMAGIC))
+        if at >= 0:
+            return block + KICKBLOCK_FREE + at
+        return None
+    def faultmodule(self, tags):
+        #kickfault's record sits immediately after its Resident, so the RomTag address the KickTag array already gives us locates it with no scanning: the module is assembled that way and the magic confirms it.
+        for tag in self.kicktags(tags):
+            if self.amiga.peek32(tag + self.execlib.rt_Name) and self.amiga.readstr(self.amiga.peek32(tag + self.execlib.rt_Name)) == b"kickfault":
+                record = tag + self.execlib.rt_sizeof
+                if self.amiga.peek32(record + KICKFAULT_MAGIC) == KICKFAULTMAGIC:
+                    return record
+        return None
+    def decodefault(self, base):
+        #kickfault assembles its magic in rather than writing it on the first fault, so that the host can find the record at all; whether anything was caught is what the count says.
+        if not self.amiga.peek16(base + KICKFAULT_COUNT):
+            return None
+        raw = self.readmem(base, KICKFAULTSIZE)
+        (count, vector) = struct.unpack_from(">HH", raw, KICKFAULT_COUNT)
+        regs = struct.unpack_from(">15I", raw, KICKFAULT_REGS)
+        frame = raw[KICKFAULT_FRAME:KICKFAULT_FRAME + KICKFAULT_FRAMESIZE]
+        #A 68010 puts SR, PC and a format/vector word at the top of EVERY frame; a plain 68000 does that only for the short ones and shapes bus and address errors as function code, access address, instruction register, SR, PC.
+        #WHICH SHAPE A FRAME HAS IS DECIDED BY THE FRAME, NOT BY AttnFlags. This asked exec what CPU it thought it had and chose the layout from the answer, and on a soft-kicked 1.3 that read a 68000-shaped group 0 frame as a 68010 one: it reported the faulted address as the PC, the instruction as the format word and the special status word as the SR, and every number in the record was wrong but plausible.
+        #A 68010 stacks format $8 for a group 0 fault, so the word at +6 is $8 followed by the vector offset.
+        #A 68000 stacks SSW, access address, INSTRUCTION, SR, PC, so its word at +6 is whatever it was executing. The top nibble tells them apart; the vector the word names is then a SEPARATE check, and it has to stay separate because that check is what caught the entry-stride bug.
+        marker = struct.unpack_from(">H", frame, 6)[0]
+        longframe = vector in (2, 3) and marker >> 12 != 8
+        if not longframe:
+            (sr, pc) = struct.unpack_from(">HI", frame, 0)
+            extra = {"frameshape": f"68010 format {marker >> 12}" if marker >> 12 or vector not in (2, 3) else "68000 short"}
+            if self.execlib.cputype() != "68000" or marker >> 12 == 8:
+                extra["format"] = marker
+                #The format word names the vector outright, so the record can be checked against itself rather than believed. A mismatch means the frame is not the one the hooked vector belongs to, which is what a vector installed at the wrong address looks like from here, and is how kickfault's own 10-vs-12 byte entry stride was caught after it had faked 32 identical records.
+                extra["vectoragrees"] = (marker & 0xFFF) // 4 == vector
+                #A 68010 bus or address error carries the special status word and the address that faulted, which is the one number that says WHAT was dereferenced.
+                if vector in (2, 3):
+                    (extra["ssw"], extra["accessed"]) = struct.unpack_from(">HI", frame, 8)
+        else:
+            (sr, pc) = struct.unpack_from(">HI", frame, 8)
+            #The 68000 group 0 frame has no format word and so nothing to check itself against; the instruction at +6 is reported instead, since it is what the faulted access belonged to.
+            extra = {"frameshape": "68000 group 0", "instruction": marker,
+                     "ssw": struct.unpack_from(">H", frame, 0)[0], "accessed": struct.unpack_from(">I", frame, 2)[0]}
+        task = struct.unpack_from(">I", raw, KICKFAULT_TASK)[0]
+        return {"task": task, "tasktype": raw[KICKFAULT_TASKTYPE], "taskpri": struct.unpack_from(">b", raw, KICKFAULT_TASKPRI)[0],
+                "taskname": struct.unpack_from(">I", raw, KICKFAULT_TASKNAME)[0],
+                "splower": struct.unpack_from(">I", raw, KICKFAULT_SPLOWER)[0],
+                "sysstklower": struct.unpack_from(">I", raw, KICKFAULT_SYSSTKLOWER)[0],
+                "sysstkupper": struct.unpack_from(">I", raw, KICKFAULT_SYSSTKUPPER)[0],
+                "spupper": struct.unpack_from(">I", raw, KICKFAULT_SPUPPER)[0],
+                "base": base, "count": count, "vector": vector, "what": KICKFAULTVECTORS.get(vector, "?"),
+                "sr": sr, "pc": pc, "ssp": struct.unpack_from(">I", raw, KICKFAULT_SSP)[0],
+                "d": regs[:8], "a": regs[8:], "frame": frame,
+                "orig": struct.unpack_from(">%dI" % KICKFAULTVECTORS_HOOKED, raw, KICKFAULT_ORIG),
+                "sysbase": struct.unpack_from(">I", raw, KICKFAULT_SYSBASE)[0], **extra}
+    def guruinfo(self, record):
+        #Bank 1: what the boot BEFORE this one was still holding a guru about, which is LastAlert and not the marker at address 0. Gated on the module's own flag bit rather than on any recorded value, since on 1.3 every one of them can legitimately be zero.
+        if not self.amiga.peek16(record + KICKFAULT_FLAGS) & (1 << KICKFAULT_FLAGBIT_TOOK):
+            return None
+        return {"help": self.amiga.peek32(record + KICKFAULT_HELP),
+                "alertdata": self.amiga.peek32(record + KICKFAULT_ALERTDATA),
+                "task": self.amiga.peek32(record + KICKFAULT_GURUTASK),
+                "cleared": bool(self.amiga.peek16(record + KICKFAULT_FLAGS) & (1 << KICKFAULT_FLAGBIT_CLEAR)),
+                "lastalert": self.amiga.peek32(record + KICKFAULT_LASTALERT),
+                "lastalert2": self.amiga.peek32(record + KICKFAULT_LASTALERT + 4)}
+    def residentinfo(self, block):
+        base = block + KICKBLOCK_RESIDENT
+        if self.amiga.peek32(base + KICKRESIDENT_MAGIC) != KICKRESIDENTMAGIC:
+            return None
+        return {"base": base, "romtag": base + KICKRESIDENT_ROMTAG,
+                "flags": self.amiga.peek16(base + KICKRESIDENT_FLAGS),
+                "progress": self.amiga.peek16(base + KICKRESIDENT_PROGRESS)}
+    def installcool(self, block):
+        #Points CoolCapture at a Debug() in the kick block. ColdCapture is too early for Debug -- measured, it kills the machine -- but CoolCapture is called with exec up and before the resident walk, which is the window a kicked boot has been dying in. It rides in the ExecBase the host is running on, so the host ROM harvests it, the stub leaves it alone, and the KICKED exec harvests it in turn and calls it.
+        cool = bytearray(asmdata("coolcapture.o"))
+        if len(cool) != COOLCAPTURESTUBSIZE:
+            raise ValueError(f"coolcapture.o is {len(cool)} bytes, not the {COOLCAPTURESTUBSIZE} the layout records.")
+        self.snip.verifiedwritemem(block + KICKBLOCK_COOL, bytes(cool))
+        return block + KICKBLOCK_COOL
+    def arm(self, block, dest, size, serper=RAWIOSERPER, frames=ESCAPEFRAMES, escape=ESCAPECHAR, stubdebug=False, retries=RETRIES, retryframes=RETRYFRAMES, memlist=0, cool=0, prepare=False, method=CHECKFLETCHER, check=(0, 0), aros=False, span=0):
+        (vector, mine) = self.armed()
+        if vector and not mine:
+            raise ValueError(f"ColdCapture already points at {vector:#x}, which is not one of our stubs. Refusing to overwrite it.")
+        stub = bytearray(asmdata("coldkick.o"))
+        if len(stub) != COLDKICKSTUBSIZE:
+            raise ValueError(f"coldkick.o is {len(stub)} bytes, not the {COLDKICKSTUBSIZE} the layout records.")
+        struct.pack_into(">II", stub, COLDKICK_BASE, dest, size)
+        struct.pack_into(">HHHH", stub, COLDKICK_SERPER, serper, frames, escape, 0)
+        struct.pack_into(">H", stub, COLDKICK_DEBUG, 1 if stubdebug else 0)
+        #Never zero, whatever was asked for: the delay counter is decrement-then-test, so a zero would spin for 65536 frames.
+        struct.pack_into(">HH", stub, COLDKICK_RETRIES, retries, max(retryframes, 1))
+        struct.pack_into(">I", stub, COLDKICK_MEMLIST, memlist)
+        #A prepare boot takes no image and hands the machine straight back to the ROM, so base and size are unread.
+        struct.pack_into(">H", stub, COLDKICK_PREPARE, 1 if prepare else 0)
+        struct.pack_into(">H", stub, COLDKICK_AROSSUM, 1 if aros else 0)
+        #The slot the image was reserved in, which for a hunk image runs past the size checked: its BSS is the incoming exec's working memory.
+        struct.pack_into(">I", stub, COLDKICK_SPAN, span)
+        #Only a 68020's or 68030's CACR takes these bits; a 68040's has other ones, and its caches go off with its MMU below.
+        struct.pack_into(">I", stub, COLDKICK_CACR, 0x0808 if self.execlib.cputype() in ("68020", "68030") else 0)
+        #By AttnFlags, so a 68030 or 68040 under a 1.x exec, which knows neither, keeps its MMU as found.
+        struct.pack_into(">H", stub, COLDKICK_MMU, {"68030": KICKMMU68030, "68040": KICKMMU68040, "68060": KICKMMU68040}.get(self.execlib.cputype(), 0))
+        #The tables before the stub that names them, as everything else is written before the vector.
+        if method == CHECKCRC32:
+            self.snip.verifiedwritemem(block + KICKBLOCK_TABLES, self.CRCTABLES)
+        struct.pack_into(">HIII", stub, COLDKICK_METHOD, method, *check, block + KICKBLOCK_TABLES if method == CHECKCRC32 else 0)
+        addr = block
+        self.snip.verifiedwritemem(addr, bytes(stub))
+        #The safe copper list the stub points COP1LC at, written before the vector is armed so it can never be reached half-built.
+        self.snip.verifiedwritemem(block + KICKBLOCK_COPPER, struct.pack(">II", COPPERSTOP, COPPERSTOP))
+        #Cleared here so the trail's own counter starts from zero and cannot be read as an earlier run's.
+        self.snip.verifiedwritemem(COLDKICKTRAIL, bytes(COLDKICKTRAILSIZE))
+        self.amiga.poke32(self.execlib.base + self.execlib.ColdCapture, addr)
+        #An unkick leaves the cold-boot flag set, over which the socket would drop this ExecBase and the vector with it.
+        self.coldboot(False)
+        #Both vectors go in together, since one sysvarschksum covers them and CoolCapture is inside the same 24 words.
+        self.amiga.poke32(self.execlib.base + self.execlib.CoolCapture, cool)
+        #Without this the reset's own integrity check fails, exec is rebuilt from scratch, and the vector just planted goes with it. crashstrap arms CoolCapture the same way.
+        self.execlib.sysvarschksum()
+        #exec's alert path marks address 0 with 'HELP' while it runs, and leaving it set makes the next alert read as a recursive one.
+        self.amiga.poke32(0, 0)
+        return addr
+    def disarm(self):
+        (vector, mine) = self.armed()
+        base = self.execlib.base
+        self.amiga.poke32(base + self.execlib.ColdCapture, 0)
+        #CoolCapture too: a diagnostic kick leaves a Debug() there, and a machine that drops into the debugger on every ordinary boot is worse than one that does not kick.
+        self.amiga.poke32(base + self.execlib.CoolCapture, 0)
+        #The triple as well, and NOT only when ColdCapture was set. An accepted one is written back into every ExecBase the machine builds afterwards and survives each warm reset, so a kick that has already booted leaves its resident registered even though its own vector is long gone. That is what turned a one-shot kick into a machine that ran the resident on every ROM boot until the free list came apart.
+        for offset in (self.execlib.KickMemPtr, self.execlib.KickTagPtr, self.execlib.KickCheckSum):
+            self.amiga.poke32(base + offset, 0)
+        #Not sysvarschksum(): a checksum that cannot match is what forces the ROM to rebuild ExecBase, and with it anything still living there.
+        self.execlib.invalidatesysvars()
+        #Nothing of ours runs at the next reset, so where the socket has a cold-boot flag it is what turns off an MMU the running system leaves on.
+        return (vector, self.coldboot(True))

@@ -6,6 +6,7 @@ import struct
 #Bits 30 and 31 of a size or type longword ask for CHIP or FAST; both set means an extra longword of MEMF_ flags follows. We place the hunks ourselves, so the request is read and discarded rather than honoured.
 (HUNKF_CHIP, HUNKF_FAST) = (1 << 30, 1 << 31)
 SIZEMASK = 0x3FFFFFFF
+(MEMF_CHIP, MEMF_FAST, MEMF_KICK) = (1 << 1, 1 << 2, 1 << 10)
 class HunkError(ValueError):
     pass
 class _Reader(object):
@@ -49,6 +50,19 @@ def _reloc32short(reader):
     if (reader.pos - start) % 4:
         reader.word()
     return entries
+def memflags(data):
+    #Each hunk's MEMF_ request from the header, the explicit longword when there is one; AROS's RAM ROM marks the segment its own scan never reaches MEMF_KICK.
+    reader = _Reader(data)
+    if reader.long() != HUNK_HEADER:
+        raise HunkError("this does not start with HUNK_HEADER, so it is not an Amiga executable.")
+    reader.skipstrings()
+    (table, first, last) = (reader.long(), reader.long(), reader.long())
+    flags = []
+    for n in range(last - first + 1):
+        value = reader.long()
+        both = value & HUNKF_CHIP and value & HUNKF_FAST
+        flags.append(reader.long() if both else (MEMF_CHIP if value & HUNKF_CHIP else 0) | (MEMF_FAST if value & HUNKF_FAST else 0))
+    return flags
 def parse(data):
     #Returns the hunks as (type, contents, allocated size, {target hunk: [offsets]}). Contents is empty for BSS, whose size is still allocated and must be zeroed.
     reader = _Reader(data)
