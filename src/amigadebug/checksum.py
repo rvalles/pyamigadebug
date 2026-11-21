@@ -20,7 +20,8 @@ class Checksum(object):
             a = (a+d) % 0xff
             b = (b+a) % 0xff
         return (b<<8)|a
-    #as per https://github.com/gchq/CyberChef/blob/master/src/core/operations/Fletcher8Checksum.mjs
+    #Fletcher-8, which no standard defines: whole bytes summed mod 15 into a, a into b, both from 0, b<<4|a
+    #matches https://github.com/gchq/CyberChef/blob/master/src/core/operations/Fletcher8Checksum.mjs
     #matches https://www.convertcase.com/hashing/fletcher-checksum
     def fletcher8(self, data):
         a = b = 0
@@ -48,6 +49,7 @@ class Checksum(object):
             b = (b+a)
         b %= 0xffff
         return (b<<16)|a
+    #Adler-8, which no standard defines: Adler-32's two sums mod 13, the largest prime below 16, b<<4|a
     #matches https://www.convertcase.com/hashing/adler-checksum
     def adler8(self, data):
         a = 1
@@ -57,6 +59,7 @@ class Checksum(object):
             b = (b+a)
         b %= 13
         return (b<<4)+a
+    #Adler-16, which no standard defines: Adler-32's two sums mod 251, the largest prime below 256, b<<8|a
     #matches https://www.convertcase.com/hashing/adler-checksum
     #AIUI adler16 is stronger than fletcher16
     def adler16(self, data):
@@ -67,7 +70,8 @@ class Checksum(object):
             b = (b+a)
         b %= 251
         return (b<<8)+a
-    #as per https://github.com/gchq/CyberChef/blob/master/src/core/operations/Adler32Checksum.mjs
+    #Adler-32 (RFC 1950)
+    #matches https://github.com/gchq/CyberChef/blob/master/src/core/operations/Adler32Checksum.mjs
     #matches https://www.convertcase.com/hashing/adler-checksum
     def adler32(self, data):
         a = 1
@@ -107,8 +111,8 @@ class Checksum(object):
         self.test(self.fletcher32le, b"1234567890", 0x0f0a050a) #CyberChef
         self.test(self.fletcher32le, b"123456789", 0xdf09d509) #CyberChef
         self.test(self.fletcher32b, b"123456789", 0x091501dd) #convertcase
-        self.test(self.adler8, b"123456789", 0x7a) #CyberChef+convertcase
-        self.test(self.adler16, b"123456789", 0x4be3) #CyberChef+convertcase
+        self.test(self.adler8, b"123456789", 0x7a) #convertcase
+        self.test(self.adler16, b"123456789", 0x4be3) #convertcase
         self.test(self.adler32, b"123456789", 0x091e01de) #CyberChef+convertcase
         self.test(lambda data: (lambda ab: ab[0] << 32 | ab[1])(self.fletcher64w(data)), b"123456789", 0x013e12c90a49f666) #our own definition, pinned so the host and the Amiga cannot drift apart
 if __name__ == '__main__':

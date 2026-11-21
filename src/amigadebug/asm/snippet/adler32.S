@@ -1,4 +1,4 @@
-;Adler-32 (RFC 1950), zlib's adler32(): each byte summed mod 65521 into a, from 1, and a summed mod 65521 into b, from 0
+;Adler-32 (RFC 1950): each byte summed mod 65521 into a, from 1, and a summed mod 65521 into b, from 0
 ;a0 addr, d0 size. Returns b<<16|a in d0.
 ;The sums run unreduced over blocks of 4096 bytes, eight bytes a turn, and one divu each reduces them: b stays under 65521*65536
 adler32:

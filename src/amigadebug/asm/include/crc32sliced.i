@@ -1,7 +1,7 @@
-;CRC-32 sliced by four, zlib's crc32(), as snippet/crc32.S runs it. crc.py's sliced() makes the tables.
+;A reflected CRC-32 sliced by four, as snippet/crc32.S runs it, of the polynomial its tables are for. crc.py's sliced() makes the tables.
 ;*** CODE: it assembles where it is included, so an includer puts it past its own entry.
 ;The CRC is kept byte-reversed, so a longword of data XORs straight onto it, and four 1 KB tables of byte-reversed entries give the next one with no 24-clock lsr.l #8 per byte.
-;a0 = data, d0 = bytes, d1 = the CRC so far as zlib's crc32() takes it (0 to start), a1 = the four tables; d0 = the CRC, a0 past the data.
+;a0 = data, d0 = bytes, d1 = the CRC of the data before (0 to start), a1 = the four tables; d0 = the CRC, a0 past the data.
 crc32sliced:
     movem.l d2-d5/a2-a4,-(sp)
     lea.l 1024(a1),a2
