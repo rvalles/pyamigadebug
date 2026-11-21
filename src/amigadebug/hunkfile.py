@@ -77,10 +77,11 @@ def parse(data):
             block = reader.long() & SIZEMASK
             if block == HUNK_END:
                 break
-            if block in (HUNK_RELOC32, HUNK_DREL32):
+            if block == HUNK_RELOC32:
                 for (target, offsets) in _reloc32(reader):
                     relocs.setdefault(target, []).extend(offsets)
-            elif block == HUNK_RELOC32SHORT:
+            #In a load file 1015 is the short form too: V37's LoadSeg took it for that, and files meant to load under V37 are written with it.
+            elif block in (HUNK_RELOC32SHORT, HUNK_DREL32):
                 for (target, offsets) in _reloc32short(reader):
                     relocs.setdefault(target, []).extend(offsets)
             elif block == HUNK_SYMBOL:
