@@ -1,0 +1,489 @@
+;The kick block, built as softkick.py's saveboards, installresident, installcool and arm build it, from the same stub images the host installs.
+_LVOCopyMem equ -624
+cd_Rom equ 16
+er_Product equ 1
+er_Manufacturer equ 4
+cd_BoardAddr equ 32
+cd_BoardSize equ 36
+;Records the autoconfig memory in the block's board table, which the incoming exec cannot rediscover since autoconfig answers once per power-on.
+;From the MemHeaders, chip and slow left out as the ROM sizes them itself; a board's identity from expansion.library's ConfigDevs, every board in a merged header given an entry of its own, in configuration order.
+saveboards:
+    movem.l d0-d7/a0-a4,-(sp)
+    bsr snapcds
+    movea.l k_block(a5),a2
+    lea.l KICKBLOCK_BOARDS+KICKBOARD_FIRST(a2),a2
+    moveq.l #0,d7
+    lea.l k_cds(a5),a3
+    move.w k_ncds(a5),d6
+    bra.b .cdin
+.cd
+    movea.l (a3)+,a4
+    move.l cd_BoardAddr(a4),d5
+    lea.l g_heads(a5),a0
+    move.w g_nheads(a5),d4
+    bra.b .insidein
+.inside
+    move.l HD_LOWER(a0),d0
+    bsr earlyram
+    bne.b .notinside
+    move.l HD_LOWER(a0),d0
+    subi.l #MEMHEADER_SIZE,d0
+    cmp.l d0,d5
+    blo.b .notinside
+    cmp.l HD_UPPER(a0),d5
+    bhs.b .notinside
+    move.l d5,KICKBOARD_BASE(a2)
+    move.l cd_BoardSize(a4),KICKBOARD_SIZE(a2)
+    bsr .identity
+    addq.w #1,d7
+    lea.l KICKBOARD_ENTRY(a2),a2
+    bra.b .cdin
+.notinside
+    lea.l HD_SIZE(a0),a0
+.insidein
+    dbra d4,.inside
+.cdin
+    dbra d6,.cd
+    lea.l g_heads(a5),a0
+    move.w g_nheads(a5),d4
+    bra .headin
+.head
+    move.l HD_LOWER(a0),d0
+    bsr earlyram
+    bne .nexthead
+    lea.l g_args(a5),a1
+    move.l HD_LOWER(a0),(a1)+
+    move.l HD_UPPER(a0),(a1)+
+    moveq.l #0,d0
+    move.w HD_ATTRIBUTES(a0),d0
+    move.l d0,(a1)+
+    move.b HD_PRI(a0),d0
+    ext.w d0
+    ext.l d0
+    move.l d0,(a1)+
+    move.l a0,-(sp)
+    lea.l recordedmsg(pc),a0
+    bsr printargs
+    movea.l (sp)+,a0
+    move.l HD_LOWER(a0),d5
+    subi.l #MEMHEADER_SIZE,d5
+    lea.l k_cds(a5),a3
+    move.w k_ncds(a5),d6
+    bra.b .claimedin
+.claimed
+    movea.l (a3)+,a4
+    move.l cd_BoardAddr(a4),d0
+    cmp.l d5,d0
+    blo.b .claimedin
+    cmp.l HD_UPPER(a0),d0
+    blo .nexthead
+.claimedin
+    dbra d6,.claimed
+    suba.l a4,a4
+    lea.l k_cds(a5),a3
+    move.w k_ncds(a5),d6
+    bra.b .ownerin
+.owner
+    movea.l (a3)+,a1
+    move.l cd_BoardAddr(a1),d0
+    cmp.l d0,d5
+    blo.b .ownerin
+    add.l cd_BoardSize(a1),d0
+    cmp.l d0,d5
+    bhs.b .ownerin
+    movea.l a1,a4
+    bra.b .owned
+.ownerin
+    dbra d6,.owner
+.owned
+    move.l d5,KICKBOARD_BASE(a2)
+    move.l HD_UPPER(a0),d0
+    sub.l d5,d0
+    move.l d0,KICKBOARD_SIZE(a2)
+    bsr .identity
+    addq.w #1,d7
+    lea.l KICKBOARD_ENTRY(a2),a2
+.nexthead
+    lea.l HD_SIZE(a0),a0
+.headin
+    dbra d4,.head
+    movea.l k_block(a5),a2
+    lea.l KICKBLOCK_BOARDS(a2),a2
+    move.l #KICKBOARD_MAGIC,(a2)
+    move.w d7,KICKBOARD_COUNT(a2)
+    movem.l (sp)+,d0-d7/a0-a4
+    rts
+;a2 = an entry, a0 = its MemHeader's copy, a4 = its ConfigDev or 0; fills in all but the range: attributes, priority, identity and the header's name. Keeps a3, the ConfigDev walk's.
+.identity
+    move.l a3,-(sp)
+    move.w HD_ATTRIBUTES(a0),KICKBOARD_ATTRIBUTES(a2)
+    move.b HD_PRI(a0),d0
+    ext.w d0
+    move.w d0,KICKBOARD_PRI(a2)
+    clr.l KICKBOARD_MANUFACTURER(a2)
+    move.l a4,d0
+    beq.b .anonymous
+    move.w cd_Rom+er_Manufacturer(a4),KICKBOARD_MANUFACTURER(a2)
+    moveq.l #0,d0
+    move.b cd_Rom+er_Product(a4),d0
+    move.w d0,KICKBOARD_PRODUCT(a2)
+.anonymous
+    lea.l KICKBOARD_NAME(a2),a1
+    moveq.l #KICKBOARD_ENTRY-KICKBOARD_NAME-1,d1
+    move.l HD_NAME(a0),d0
+    beq.b .pad
+    movea.l d0,a3
+.name
+    move.b (a3)+,d0
+    beq.b .pad
+    move.b d0,(a1)+
+    dbra d1,.name
+    subq.l #1,a1
+    moveq.l #0,d1
+.pad
+    clr.b (a1)+
+    dbra d1,.pad
+    movea.l (sp)+,a3
+    rts
+;k_cds and k_ncds = expansion.library's ConfigDevs, in the order they were configured.
+snapcds:
+    movem.l d0-d1/a0-a1/a3-a4,-(sp)
+    clr.w k_ncds(a5)
+    lea.l expansionname(pc),a1
+    jsr _LVOOldOpenLibrary(a6)
+    tst.l d0
+    beq.b .nodevs
+    movea.l d0,a4
+    lea.l k_cds(a5),a3
+    suba.l a0,a0
+.dev
+    cmpi.w #32,k_ncds(a5)
+    bhs.b .devs
+    moveq.l #-1,d0
+    moveq.l #-1,d1
+    exg.l a4,a6
+    jsr _LVOFindConfigDev(a6)
+    exg.l a4,a6
+    tst.l d0
+    beq.b .devs
+    move.l d0,(a3)+
+    addq.w #1,k_ncds(a5)
+    movea.l d0,a0
+    bra.b .dev
+.devs
+    movea.l a4,a1
+    jsr _LVOCloseLibrary(a6)
+.nodevs
+    movem.l (sp)+,d0-d1/a0-a1/a3-a4
+    rts
+;a0 = a MemHeader's copy; Z clear when no ConfigDev lies in it or holds it: memory an exec can size without autoconfig, as an A3000's or A4000's motherboard RAM. From snapcds' list.
+boardless:
+    movem.l d1-d3/a1-a2,-(sp)
+    move.l HD_LOWER(a0),d2
+    subi.l #MEMHEADER_SIZE,d2
+    lea.l k_cds(a5),a1
+    move.w k_ncds(a5),d3
+    bra.b .cdin
+.cd
+    movea.l (a1)+,a2
+    move.l cd_BoardAddr(a2),d0
+    cmp.l d2,d0
+    blo.b .holds
+    cmp.l HD_UPPER(a0),d0
+    blo.b .claimed
+    bra.b .cdin
+.holds
+    add.l cd_BoardSize(a2),d0
+    cmp.l d0,d2
+    blo.b .claimed
+.cdin
+    dbra d3,.cd
+    moveq.l #-1,d0
+    bra.b .done
+.claimed
+    moveq.l #0,d0
+.done
+    movem.l (sp)+,d1-d3/a1-a2
+    tst.l d0
+    rts
+;The resident the kicked exec runs from KickTagPtr: its RomTag's pointers patched to where the block is, its strings in the block, and the KickTag array naming it alone.
+installresident:
+    movem.l d0-d1/a0-a2,-(sp)
+    movea.l k_block(a5),a2
+    lea.l kickresidentstub(pc),a0
+    lea.l KICKBLOCK_RESIDENT(a2),a1
+    move.l #KICKRESIDENT_STUBSIZE,d0
+    jsr _LVOCopyMem(a6)
+    lea.l KICKBLOCK_RESIDENT(a2),a1
+    moveq.l #0,d0
+    tst.w o_noaddmem(a5)
+    beq.b .addmem
+    bset.l #KICKRESIDENT_NOADDMEM,d0
+.addmem
+    tst.w o_oneshot(a5)
+    beq.b .persistent
+    bset.l #KICKRESIDENT_ONESHOT,d0
+.persistent
+    tst.w o_stubdebug(a5)
+    beq.b .quiet
+    bset.l #KICKRESIDENT_DEBUG,d0
+.quiet
+    tst.w k_aros(a5)
+    beq.b .rate
+    bset.l #KICKRESIDENT_KEEPSERPER,d0
+.rate
+    move.w d0,KICKRESIDENT_OFF_FLAGS(a1)
+    lea.l KICKRESIDENT_OFF_ROMTAG(a1),a0
+    move.l a0,KICKRESIDENT_OFF_MATCHTAG(a1)
+    lea.l KICKRESIDENT_STUBSIZE(a1),a0
+    move.l a0,KICKRESIDENT_OFF_ENDSKIP(a1)
+    lea.l KICKBLOCK_STRINGS(a2),a0
+    move.l a0,KICKRESIDENT_OFF_NAME(a1)
+    lea.l residentid-residentname(a0),a0
+    move.l a0,KICKRESIDENT_OFF_IDSTRING(a1)
+    lea.l KICKRESIDENT_OFF_ENTRY(a1),a0
+    move.l a0,KICKRESIDENT_OFF_INIT(a1)
+    lea.l residentname(pc),a0
+    lea.l KICKBLOCK_STRINGS(a2),a1
+.string
+    cmpa.l #residentend,a0
+    beq.b .strung
+    move.b (a0)+,(a1)+
+    bra.b .string
+.strung
+    lea.l KICKBLOCK_RESIDENT+KICKRESIDENT_OFF_ROMTAG(a2),a0
+    move.l a0,KICKBLOCK_TAGS(a2)
+    clr.l KICKBLOCK_TAGS+4(a2)
+    clr.l KICKBLOCK_MODULES(a2)
+    clr.l KICKBLOCK_MODULES+4(a2)
+    movem.l (sp)+,d0-d1/a0-a2
+    rts
+;softkick.gary after our resident in KickTagPtr's array, when the socket ROM tests the A3000/A4000 cold-boot flag that an A600 image's Gayle probe sets.
+installgary:
+    movem.l d0-d1/a0-a2,-(sp)
+    bsr coldbootflag
+    beq.b .done
+    movea.l k_block(a5),a2
+    lea.l kickgarystub(pc),a0
+    lea.l KICKBLOCK_GARY(a2),a1
+    move.l #KICKGARY_STUBSIZE,d0
+    jsr _LVOCopyMem(a6)
+    lea.l KICKBLOCK_GARY(a2),a1
+    lea.l KICKGARY_OFF_ROMTAG(a1),a0
+    move.l a0,KICKGARY_OFF_MATCHTAG(a1)
+    lea.l KICKGARY_STUBSIZE+garyend-garyname(a1),a0
+    move.l a0,KICKGARY_OFF_ENDSKIP(a1)
+    lea.l KICKGARY_STUBSIZE(a1),a0
+    move.l a0,KICKGARY_OFF_NAME(a1)
+    lea.l KICKGARY_STUBSIZE+garyid-garyname(a1),a0
+    move.l a0,KICKGARY_OFF_IDSTRING(a1)
+    lea.l KICKGARY_OFF_ENTRY(a1),a0
+    move.l a0,KICKGARY_OFF_INIT(a1)
+    lea.l garyname(pc),a0
+    lea.l KICKGARY_STUBSIZE(a1),a1
+    moveq.l #garyend-garyname-1,d0
+.string
+    move.b (a0)+,(a1)+
+    dbra d0,.string
+    lea.l KICKBLOCK_GARY+KICKGARY_OFF_ROMTAG(a2),a0
+    move.l a0,KICKBLOCK_TAGS+4(a2)
+    clr.l KICKBLOCK_TAGS+8(a2)
+    lea.l KICKBLOCK_GARY(a2),a0
+    move.l a0,g_args(a5)
+    lea.l garymsg(pc),a0
+    tst.w o_oneshot(a5)
+    beq.b .say
+    lea.l garyonemsg(pc),a0
+.say
+    bsr printargs
+.done
+    movem.l (sp)+,d0-d1/a0-a2
+    rts
+;k_cool = the CoolCapture Debug() in the block for COOLDEBUG, or 0.
+installcool:
+    movem.l d0-d1/a0-a1,-(sp)
+    clr.l k_cool(a5)
+    tst.w o_cooldebug(a5)
+    beq.b .done
+    movea.l k_block(a5),a1
+    lea.l KICKBLOCK_COOL(a1),a1
+    move.l a1,k_cool(a5)
+    lea.l coolcapturestub(pc),a0
+    moveq.l #COOLCAPTURE_STUBSIZE,d0
+    jsr _LVOCopyMem(a6)
+.done
+    movem.l (sp)+,d0-d1/a0-a1
+    rts
+;d0 = the SERPER, d1 = the escape window's frames, d2 = the escape character, d3 = the retries, d4 = the frames between them, d5 = non-zero for a prepare.
+;Writes coldkick into the block with every field the host patches, the copper stop list and a cleared trail, and only then the vectors, under Disable, so a reset never meets a half-built stub.
+armstub:
+    movem.l d0-d7/a0-a2,-(sp)
+    movem.l d0-d2,-(sp)
+    movea.l k_block(a5),a2
+    lea.l coldkickstub(pc),a0
+    movea.l a2,a1
+    move.l #COLDKICK_STUBSIZE,d0
+    jsr _LVOCopyMem(a6)
+    movem.l (sp)+,d0-d2
+    move.l k_dest(a5),COLDKICK_OFF_BASE(a2)
+    move.l k_checked(a5),COLDKICK_OFF_SIZE(a2)
+    move.l k_size(a5),COLDKICK_OFF_SPAN(a2)
+    move.w d0,COLDKICK_OFF_SERPER(a2)
+    move.w d1,COLDKICK_OFF_FRAMES(a2)
+    move.w d2,COLDKICK_OFF_ESCAPE(a2)
+    clr.w COLDKICK_OFF_PROGRESS(a2)
+    moveq.l #0,d0
+    tst.w o_stubdebug(a5)
+    beq.b .debug
+    moveq.l #1,d0
+.debug
+    move.w d0,COLDKICK_OFF_DEBUG(a2)
+    move.w d3,COLDKICK_OFF_RETRIES(a2)
+    tst.w d4
+    bne.b .frames
+    moveq.l #1,d4
+.frames
+    move.w d4,COLDKICK_OFF_RETRYFRAMES(a2)
+    move.l k_memlist(a5),COLDKICK_OFF_MEMLIST(a2)
+    moveq.l #0,d0
+    tst.l d5
+    beq.b .kick
+    moveq.l #1,d0
+.kick
+    move.w d0,COLDKICK_OFF_PREPARE(a2)
+    move.w k_aros(a5),d0
+    sne.b d0
+    andi.w #1,d0
+    move.w d0,COLDKICK_OFF_AROSSUM(a2)
+    bsr cpu
+    moveq.l #0,d1
+    cmpi.w #2,d0
+    blo.b .cacr
+    cmpi.w #3,d0
+    bhi.b .cacr
+    move.l #$0808,d1
+.cacr
+    move.l d1,COLDKICK_OFF_CACR(a2)
+;By AttnFlags, so a 68030 or 68040 under a 1.x exec, which knows neither, keeps its MMU as found.
+    moveq.l #0,d1
+    cmpi.w #3,d0
+    blo.b .mmu
+    beq.b .mmu030
+    moveq.l #KICKMMU_68040,d1
+    bra.b .mmu
+.mmu030
+    moveq.l #KICKMMU_68030,d1
+.mmu
+    move.w d1,COLDKICK_OFF_MMU(a2)
+    move.w k_method(a5),COLDKICK_OFF_METHOD(a2)
+    move.l k_checka(a5),COLDKICK_OFF_CHECK(a2)
+    move.l k_checkb(a5),COLDKICK_OFF_CHECK+4(a2)
+    moveq.l #0,d0
+    tst.w k_method(a5)
+    beq.b .tables
+    lea.l KICKBLOCK_TABLES(a2),a0
+    move.l a0,d0
+.tables
+    move.l d0,COLDKICK_OFF_TABLES(a2)
+    move.l #COPPERSTOP,KICKBLOCK_COPPER(a2)
+    move.l #COPPERSTOP,KICKBLOCK_COPPER+4(a2)
+    lea.l COLDKICK_TRAIL.w,a0
+    moveq.l #COLDKICK_TRAILSIZE/2-1,d0
+.trail
+    clr.w (a0)+
+    dbra d0,.trail
+    bsr flushcache
+    bsr warmboot
+    jsr _LVODisable(a6)
+    move.l a2,ColdCapture(a6)
+    move.l k_cool(a5),CoolCapture(a6)
+    bsr setsysvars
+    clr.l 0.w
+    jsr _LVOEnable(a6)
+    movem.l (sp)+,d0-d7/a0-a2
+    rts
+;Makes everything written reach memory, which a 68040's copyback data cache would otherwise hold across the reset; CacheClearU is exec 37's.
+flushcache:
+    movem.l d0-d1/a0-a1,-(sp)
+    cmpi.w #37,LIB_VERSION(a6)
+    blo.b .old
+    jsr _LVOCacheClearU(a6)
+.old
+    movem.l (sp)+,d0-d1/a0-a1
+    rts
+;Reboots now: ColdReboot from 36 on, and below it the socket ROM's own entry behind an aligned reset, whose jmp is already prefetched when the reset fires, as softreset.S does.
+rebootnow:
+    cmpi.w #36,LIB_VERSION(a6)
+    blo.b .old
+    jsr _LVOColdReboot(a6)
+.old
+    lea.l .super(pc),a5
+    jsr _LVOSupervisor(a6)
+.super
+    move.l $FFFFEC,d0
+    lea.l $1000000,a0
+    suba.l d0,a0
+    movea.l 4(a0),a0
+    move.w #$2700,sr
+    cnop 0,4
+    reset
+    jmp (a0)
+expansionname:
+    dc.b "expansion.library",0
+recordedmsg:
+    dc.b "  recorded board memory $%08lx..$%08lx attributes $%04lx pri %ld",10,0
+garymsg:
+    dc.b "  softkick.gary at $%08lx clears the cold-boot flag an A600 image's Gayle probe sets, over which this socket ROM drops ExecBase",10,0
+garyonemsg:
+    dc.b "  softkick.gary at $%08lx sets the cold-boot flag once this one-shot kick has booted, so the reset after it is a cold boot to this socket ROM: an A3000's turns off a 68030's MMU, which a reset out of AROS leaves on",10,0
+;The residents' names and id strings, which the block carries so editing a stub cannot move them.
+residentname:
+    dc.b "softkick.resident",0
+residentid:
+    dc.b "softkick.resident 1.0",13,10,0
+residentend:
+garyname:
+    dc.b "softkick.gary",0
+garyid:
+    dc.b "softkick.gary 1.0",13,10,0
+garyend:
+    cnop 0,4
+coldkickstub:
+    incbin "coldkick.o"
+coldkickend:
+    ifne coldkickend-coldkickstub-COLDKICK_STUBSIZE
+    fail "coldkick.o is not the size stublayout.i records"
+    endc
+kickresidentstub:
+    incbin "kickresident.o"
+kickresidentend:
+    ifne kickresidentend-kickresidentstub-KICKRESIDENT_STUBSIZE
+    fail "kickresident.o is not the size stublayout.i records"
+    endc
+kickgarystub:
+    incbin "kickgary.o"
+kickgaryend:
+    ifne kickgaryend-kickgarystub-KICKGARY_STUBSIZE
+    fail "kickgary.o is not the size stublayout.i records"
+    endc
+coolcapturestub:
+    incbin "coolcapture.o"
+coolcaptureend:
+    ifne coolcaptureend-coolcapturestub-COOLCAPTURE_STUBSIZE
+    fail "coolcapture.o is not the size stublayout.i records"
+    endc
+    cnop 0,4
+kickclaimstub:
+    incbin "kickclaim.o"
+kickclaimend:
+    ifne kickclaimend-kickclaimstub-KICKCLAIM_STUBSIZE
+    fail "kickclaim.o is not the size stublayout.i records"
+    endc
+    cnop 0,4
+kickguardstub:
+    incbin "kickguard.o"
+kickguardend:
+    ifne kickguardend-kickguardstub-KICKGUARD_STUBSIZE
+    fail "kickguard.o is not the size stublayout.i records"
+    endc
+    even

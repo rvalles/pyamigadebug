@@ -133,6 +133,8 @@ parser.add_argument("--kickclaim", required=True, help="the assembled kickclaim.
 parser.add_argument("--kickgary", required=True, help="the assembled kickgary.o, likewise")
 parser.add_argument("--kickguard", required=True, help="the assembled kickguard.o, likewise")
 parser.add_argument("--kickfault", required=True, help="the assembled kickfault.o, whose record and fault entries are checked directly")
+parser.add_argument("--kickpatch", required=True, help="kickpatch.py, whose ROMFIXES C:softkick carries as romfixtable")
+parser.add_argument("--softkick", required=True, help="the assembled C:softkick, which must hold romfixtable as ROMFIXES serializes")
 args = parser.parse_args()
 asm = readinclude(args.include)
 host = readmodule(args.module)
@@ -321,6 +323,15 @@ else:
         vectors = list(fault[at[0]:at[0] + 2 * len(entries):2])
         if len(set(vectors)) != len(vectors) or min(vectors) < 2 or max(vectors) > 47:
             failures.append(f"{args.kickfault} faulttable names vectors {vectors}, which are not distinct within 2..47")
+#Read as the literal it is, since kickpatch.py's relative imports keep it from running alone.
+fixes = [ast.literal_eval(node.value) for node in ast.parse(open(args.kickpatch).read()).body if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == "ROMFIXES"][0]
+table = b"".join(struct.pack(">6HIH", length, wanted, first, last, anchorat, int(anchor, 16), crc, len(steps) // 2) + bytes.fromhex(steps) + b"\0" * (len(steps) // 2 & 1) for (name, first, last, wanted, length, anchorat, anchor, crc, steps) in fixes) + b"\0\0"
+if (count := open(args.softkick, "rb").read().count(table)) != 1:
+    failures.append(f"{args.softkick} holds kickpatch.py's ROMFIXES as its romfixtable {count} times rather than once")
+sites = [ast.literal_eval(node.value) for node in ast.parse(open(args.kickpatch).read()).body if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == "ROMSITES"][0]
+table = b"".join(struct.pack(">H", int(first, 16)) + b"".join(struct.pack(">2H", off, length) for (off, length) in chunks) + struct.pack(">2HI", 0, 0, crc) for (first, chunks, crc) in sites.values())
+if (count := open(args.softkick, "rb").read().count(table)) != 1:
+    failures.append(f"{args.softkick} holds kickpatch.py's ROMSITES as its romsitetable {count} times rather than once")
 if failures:
     print("checkstublayout: " + "\ncheckstublayout: ".join(failures), file=sys.stderr)
     raise SystemExit(1)

@@ -1,0 +1,1165 @@
+;KICK, cli/softkick.py's runkick on the Amiga: a 256K, 512K or 1 MB ROM image, or a hunk ROM such as AROS's, gzipped or not; refused before anything is reserved wherever it can be.
+;The table is matched to the image three ways: its checksum is the image's stored one, the image sums to -1, and every site holds an address in the ROM.
+kickopts:
+    dc.b OPT_STRING,0
+    dc.w o_table
+    dc.b "TABLE",0
+    even
+    dc.b OPT_STRING,0
+    dc.w o_tables
+    dc.b "TABLES",0
+    even
+    dc.b OPT_STRING,0
+    dc.w o_ext
+    dc.b "EXT",0
+    even
+    dc.b OPT_STRING,0
+    dc.w o_exttable
+    dc.b "EXTTABLE",0
+    even
+    dc.b OPT_MULTI,0
+    dc.w o_patch
+    dc.b "PATCH",0
+    even
+    dc.b OPT_NUMBER,0
+    dc.w o_dest
+    dc.b "DEST",0
+    even
+    dc.b OPT_NUMBER,0
+    dc.w o_block
+    dc.b "BLOCK",0
+    even
+    dc.b OPT_STRING,0
+    dc.w o_memtype
+    dc.b "MEMTYPE",0
+    even
+    dc.b OPT_NUMBER,0
+    dc.w o_frames
+    dc.b "FRAMES",0
+    even
+    dc.b OPT_NUMBER,0
+    dc.w o_escape
+    dc.b "ESCAPE",0
+    even
+    dc.b OPT_NUMBER,0
+    dc.w o_serper
+    dc.b "SERPER",0
+    even
+    dc.b OPT_NUMBER,0
+    dc.w o_retries
+    dc.b "RETRIES",0
+    even
+    dc.b OPT_NUMBER,0
+    dc.w o_retryframes
+    dc.b "RETRYFRAMES",0
+    even
+    dc.b OPT_SWITCH,0
+    dc.w o_oneshot
+    dc.b "ONESHOT",0
+    even
+    dc.b OPT_SWITCH,0
+    dc.w o_noaddmem
+    dc.b "NOADDMEM",0
+    even
+    dc.b OPT_SWITCH,0
+    dc.w o_nofix
+    dc.b "NOFIX",0
+    even
+    dc.b OPT_SWITCH,0
+    dc.w o_crc32
+    dc.b "CRC32",0
+    even
+    dc.b OPT_SWITCH,0
+    dc.w o_fletcher
+    dc.b "FLETCHER",0
+    even
+    dc.b OPT_SWITCH,0
+    dc.w o_stubdebug
+    dc.b "STUBDEBUG",0
+    even
+    dc.b OPT_SWITCH,0
+    dc.w o_cooldebug
+    dc.b "COOLDEBUG",0
+    even
+    dc.b OPT_STRING,0
+    dc.w o_save
+    dc.b "SAVE",0
+    even
+    dc.b OPT_SWITCH,0
+    dc.w o_inplace
+    dc.b "INPLACE",0
+    even
+    dc.b OPT_SWITCH,0
+    dc.w o_reset
+    dc.b "RESET",0
+    even
+    dc.b 0
+    even
+;The escape window and the host's poke cadence are one parameter: 25 frames is half a second, which a boot will not miss. 372 is what RawIOInit sets, so the debug link's rate. $E7 is above the $7F and $ED poked at boot for other reasons.
+ESCAPEFRAMES equ 25
+RAWIOSERPER equ 372
+ESCAPECHAR equ $E7
+RETRIES equ 5
+RETRYFRAMES equ 25
+runkick:
+    movem.l d2-d7/a2-a4,-(sp)
+    move.l o_pos(a5),d0
+    bne.b .image
+    lea.l noimagemsg(pc),a0
+    bra refuse0
+.image
+    tst.l o_save(a5)
+    bne.b .needdest
+    tst.w o_inplace(a5)
+    beq.b .options
+.needdest
+    tst.w o_destgiven(a5)
+    bne.b .options
+    lea.l needdestmsg(pc),a0
+    bra refuse0
+.options
+    tst.l o_save(a5)
+    beq.b .onesave
+    tst.w o_inplace(a5)
+    beq.b .onesave
+    lea.l saveinplacemsg(pc),a0
+    bra refuse0
+.onesave
+    tst.w o_crc32(a5)
+    beq.b .onecheck
+    tst.w o_fletcher(a5)
+    beq.b .onecheck
+    lea.l twochecksmsg(pc),a0
+    bra refuse0
+.onecheck
+    bsr memtypeoption
+    move.l d0,k_want(a5)
+    tst.l o_save(a5)
+    bne.b .notarmed
+    bsr armed
+    tst.l d0
+    beq.b .notarmed
+    tst.l d1
+    bne.b .notarmed
+    move.l d0,g_args(a5)
+    lea.l notoursvectormsg(pc),a0
+    bra refuseargs
+.notarmed
+    bsr snapheads
+    clr.l k_xsize(a5)
+    clr.w k_ishunk(a5)
+    move.w #-1,g_nkeymap(a5)
+    movea.l o_pos(a5),a0
+    lea.l k_src(a5),a2
+    bsr opensource
+    moveq.l #4,d2
+    cmp.l SR_SIZE(a2),d2
+    bhi.b .rom
+    moveq.l #0,d1
+    lea.l g_scratch(a5),a0
+    bsr fetch
+    cmpi.l #HUNK_HEADER,g_scratch(a5)
+    bne.b .rom
+    bsr kickhunk
+    bra.b .built
+.rom
+    bsr kickrom
+.built
+    bsr kickreport
+    tst.l o_save(a5)
+    beq.b .notsave
+    movea.l o_save(a5),a0
+    movea.l k_buf(a5),a1
+    move.l k_total(a5),d0
+    bsr writefile
+    lea.l g_args(a5),a1
+    move.l o_save(a5),(a1)+
+    move.l k_dest(a5),(a1)+
+    movea.l k_buf(a5),a0
+    adda.l k_total(a5),a0
+    move.l -SUMOFFSET(a0),(a1)+
+    lea.l savedmsg(pc),a0
+    bsr printargs
+    bra .done
+.notsave
+    tst.w o_inplace(a5)
+    beq.b .armnow
+    movea.l k_buf(a5),a0
+    movea.l k_dest(a5),a1
+    move.l k_total(a5),d0
+    lsr.l #2,d0
+    bra.b .comparein
+.compare
+    cmpm.l (a0)+,(a1)+
+    bne.b .different
+.comparein
+    subq.l #1,d0
+    bpl.b .compare
+    move.l k_dest(a5),g_args(a5)
+    lea.l inplacemsg(pc),a0
+    bsr printargs
+    bsr reserveboth
+    bra.b .armnow
+.different
+    move.l k_dest(a5),g_args(a5)
+    lea.l notinplacemsg(pc),a0
+    bra refuseargs
+.armnow
+    bsr armkick
+    tst.w o_reset(a5)
+    beq.b .done
+    lea.l resettingmsg(pc),a0
+    bsr puts
+    bsr rebootnow
+.done
+    movem.l (sp)+,d2-d7/a2-a4
+    moveq.l #0,d0
+    rts
+;A ROM image: a 256K or 512K kickstart, or the extended ROM and the kickstart of a 1 MB file or of IMAGE with EXT, each matched to its own table before anything is reserved.
+;Then each is read into place in the Amiga's byte order and must sum to -1, then relocated; the patches are the kickstart ROM's alone, and each ROM sums on its own.
+kickrom:
+    movem.l d0-d3/a0-a2,-(sp)
+    lea.l k_src(a5),a2
+    move.l SR_SIZE(a2),d0
+    cmpi.l #$100000,d0
+    beq.b .whole
+    cmpi.l #$40000,d0
+    beq.b .single
+    cmpi.l #$80000,d0
+    beq.b .single
+    lea.l g_args(a5),a1
+    move.l o_pos(a5),(a1)+
+    move.l d0,(a1)+
+    lea.l notromsizemsg(pc),a0
+    bra refuseargs
+.whole
+    tst.l o_ext(a5)
+    beq.b .split
+    move.l o_pos(a5),g_args(a5)
+    lea.l wholeextmsg(pc),a0
+    bra refuseargs
+.split
+    lea.l x_src(a5),a1
+    moveq.l #SR_SIZEOF/4-1,d0
+.copy
+    move.l (a2)+,(a1)+
+    dbra d0,.copy
+    lea.l k_src(a5),a2
+    move.l #$80000,d0
+    move.l d0,SR_OFF(a2)
+    move.l d0,SR_SIZE(a2)
+    move.l d0,x_src+SR_SIZE(a5)
+    bra.b .ext
+.single
+    move.l o_ext(a5),d0
+    bne.b .extfile
+    tst.l o_exttable(a5)
+    beq .kick
+    lea.l exttablemsg(pc),a0
+    bra refuse0
+.extfile
+    movea.l d0,a0
+    lea.l x_src(a5),a2
+    bsr opensource
+    cmpi.l #$80000,SR_SIZE(a2)
+    beq.b .ext
+    lea.l g_args(a5),a1
+    move.l SR_PATH(a2),(a1)+
+    move.l SR_SIZE(a2),(a1)+
+    lea.l notextsizemsg(pc),a0
+    bra refuseargs
+.ext
+    lea.l x_src(a5),a2
+    move.l #$80000,k_size(a5)
+    bsr romhead
+    move.l #EXTBASE,k_base(a5)
+    move.l o_exttable(a5),d0
+    lea.l g_exttable(a5),a1
+    bsr findtable
+    lea.l g_exttable(a5),a0
+    bsr matchtable
+    move.l k_sum(a5),x_sum(a5)
+    move.w k_order(a5),x_order(a5)
+    move.l #$80000,k_xsize(a5)
+.kick
+    lea.l k_src(a5),a2
+    move.l SR_SIZE(a2),k_size(a5)
+    tst.l k_xsize(a5)
+    beq.b .paired
+    cmpi.l #$80000,k_size(a5)
+    beq.b .paired
+    move.l o_pos(a5),g_args(a5)
+    lea.l notpairmsg(pc),a0
+    bra refuseargs
+.paired
+    bsr romhead
+    bsr imagerelease
+    move.l o_table(a5),d0
+    lea.l g_table(a5),a1
+    bsr findtable
+    lea.l g_table(a5),a0
+    bsr matchtable
+    lea.l o_patch(a5),a1
+    move.w o_npatch(a5),d2
+    bra.b .patchin
+.patch
+    movea.l (a1)+,a0
+    move.l k_sum(a5),d0
+    bsr loadpatch
+.patchin
+    dbra d2,.patch
+    move.l k_size(a5),d0
+    move.l d0,k_align(a5)
+    move.l k_xsize(a5),d1
+    beq.b .alone
+    move.l d1,k_align(a5)
+.alone
+    add.l d1,d0
+    move.l d0,k_total(a5)
+    bsr kickplace
+    move.l k_xsize(a5),d2
+    beq.b .kickread
+    lea.l x_src(a5),a2
+    moveq.l #0,d1
+    movea.l k_buf(a5),a0
+    bsr fetch
+    move.l d2,d0
+    move.w x_order(a5),d1
+    bsr undo
+    move.l x_sum(a5),d1
+    bsr intact
+.kickread
+    lea.l k_src(a5),a2
+    moveq.l #0,d1
+    movea.l k_buf(a5),a0
+    adda.l k_xsize(a5),a0
+    move.l k_size(a5),d2
+    bsr fetch
+    move.l d2,d0
+    bsr undoorder
+    move.l k_sum(a5),d1
+    bsr intact
+    bsr closesources
+    move.l k_base(a5),d1
+    bsr keymapsites
+    move.w g_nkeymap(a5),d0
+    bmi.b .nowack
+    cmpi.w #1,d0
+    beq.b .nowack
+    ext.l d0
+    move.l d0,g_args(a5)
+    lea.l keymapmsg(pc),a0
+    bra refuseargs
+.nowack
+    lea.l g_ranges(a5),a0
+    tst.l k_xsize(a5)
+    bne.b .pair
+    move.l k_base(a5),d0
+    move.l d0,RG_LO(a0)
+    add.l k_size(a5),d0
+    addi.l #PASTTOP,d0
+    move.l d0,RG_HI(a0)
+    move.l k_dest(a5),d0
+    sub.l k_base(a5),d0
+    move.l d0,RG_DELTA(a0)
+    move.w #1,g_nranges(a5)
+    bra.b .ranged
+;Either ROM points into either, so a site moves by the delta of the ROM its value lies in, as kickimage.relocatepair moves it.
+.pair
+    move.l #EXTBASE,d0
+    move.l d0,RG_LO(a0)
+    add.l k_xsize(a5),d0
+    move.l d0,RG_HI(a0)
+    move.l k_dest(a5),d0
+    subi.l #EXTBASE,d0
+    move.l d0,RG_DELTA(a0)
+    move.l k_base(a5),d0
+    move.l d0,RG_SIZEOF+RG_LO(a0)
+    add.l k_size(a5),d0
+    move.l d0,RG_SIZEOF+RG_HI(a0)
+    move.l k_dest(a5),d0
+    add.l k_xsize(a5),d0
+    sub.l k_base(a5),d0
+    move.l d0,RG_SIZEOF+RG_DELTA(a0)
+    move.w #2,g_nranges(a5)
+    movea.l k_buf(a5),a0
+    lea.l g_exttable(a5),a1
+    move.l k_xsize(a5),d0
+    move.l #EXTBASE,d1
+    move.l k_dest(a5),d2
+    sub.l d1,d2
+    bsr relocate
+    bsr resum
+.ranged
+    movea.l k_buf(a5),a0
+    adda.l k_xsize(a5),a0
+    lea.l g_table(a5),a1
+    move.l k_size(a5),d0
+    move.l k_base(a5),d1
+    move.l k_dest(a5),d2
+    add.l k_xsize(a5),d2
+    sub.l d1,d2
+    bsr relocate
+;A table made for the kickstart ROM kicked alone leaves its pointers into the extended ROM where they are, and the pair would then look for that ROM in its socket.
+    tst.l k_xsize(a5)
+    beq.b .tied
+    tst.w g_infirst(a5)
+    bne.b .tied
+    lea.l g_table(a5),a1
+    move.l TB_NAME(a1),g_args(a5)
+    lea.l alonemsg(pc),a0
+    bra refuseargs
+.tied
+    move.l k_dest(a5),d1
+    add.l k_xsize(a5),d1
+    bsr applypatchfiles
+    move.l k_block(a5),d2
+    bsr decodepatches
+    move.w g_nkeymap(a5),d0
+    cmpi.w #1,d0
+    bne.b .nokeymap
+    move.l g_keymap(a5),d0
+    clr.l 0(a0,d0.l)
+.nokeymap
+    move.l k_size(a5),d0
+    bsr resum
+    move.l k_total(a5),k_checked(a5)
+    movem.l (sp)+,d0-d3/a0-a2
+    rts
+;A hunk ROM, AROS's: it carries its own relocations, so it takes no table and no PATCH; laid out at its destination, its MEMF_KICK hunks' RomTags gathered, and summed only where a decoded patch landed.
+kickhunk:
+    movem.l d0-d2/a0-a2,-(sp)
+    tst.l o_table(a5)
+    bne.b .tabled
+    tst.l o_ext(a5)
+    bne.b .tabled
+    tst.l o_exttable(a5)
+    bne.b .tabled
+    tst.w o_npatch(a5)
+    beq.b .alone
+.tabled
+    move.l o_pos(a5),g_args(a5)
+    lea.l hunktablemsg(pc),a0
+    bra refuseargs
+.alone
+    move.w #1,k_ishunk(a5)
+    lea.l k_src(a5),a2
+    bsr inmemory
+    movea.l SR_MEM(a2),a0
+    move.l SR_SIZE(a2),d0
+    bsr hunkscan
+    move.l d0,k_flat(a5)
+    lea.l g_head(a5),a0
+    moveq.l #32/4-1,d0
+.clear
+    clr.l (a0)+
+    dbra d0,.clear
+    lea.l g_hunks(a5),a1
+    move.l HK_DATALEN(a1),d0
+    beq.b .headed
+    moveq.l #32,d1
+    cmp.l d1,d0
+    bls.b .short
+    move.l d1,d0
+.short
+    movea.l SR_MEM(a2),a0
+    adda.l HK_DATA(a1),a0
+    lea.l g_head(a5),a1
+    jsr _LVOCopyMem(a6)
+.headed
+    move.w g_head(a5),d0
+    cmpi.w #$1111,d0
+    beq.b .magic
+    cmpi.w #$1114,d0
+    bne.b .noheader
+.magic
+    cmpi.w #$4EF9,g_head+2(a5)
+    beq.b .header
+.noheader
+    move.l o_pos(a5),g_args(a5)
+    lea.l hunkheadermsg(pc),a0
+    bra refuseargs
+.header
+    bsr imagerelease
+    clr.w k_aros(a5)
+    cmpi.l #'AROS',g_head+$18(a5)
+    bne.b .commodore
+    move.w #1,k_aros(a5)
+;A power of two from 512K, since the image is placed aligned to its size, with the end clear for the checksum a patch rewrites there.
+.commodore
+    move.l k_flat(a5),d0
+    addi.l #SUMOFFSET-1,d0
+    cmpi.l #$1000000,d0
+    blo.b .fits
+    lea.l g_args(a5),a1
+    move.l o_pos(a5),(a1)+
+    move.l k_flat(a5),(a1)+
+    lea.l hunkbigmsg(pc),a0
+    bra refuseargs
+.fits
+    move.l #$80000,d1
+.grow
+    cmp.l d0,d1
+    bhi.b .grown
+    add.l d1,d1
+    bra.b .grow
+.grown
+    move.l d1,k_size(a5)
+    move.l d1,k_total(a5)
+    moveq.l #4,d0
+    move.l d0,k_align(a5)
+    bsr kickplace
+    movea.l k_buf(a5),a0
+    move.l k_dest(a5),d0
+    move.l k_total(a5),d1
+    bsr hunkflatten
+    bsr hunktags
+    movea.l k_buf(a5),a0
+    move.l k_total(a5),d0
+    move.l k_dest(a5),d1
+    move.l k_block(a5),d2
+    bsr decodepatches
+    move.w g_nreset(a5),d0
+    or.w g_ngate(a5),d0
+    or.w g_novl(a5),d0
+    or.w g_nc0(a5),d0
+    or.w g_nmask(a5),d0
+    or.w g_nwackmask(a5),d0
+    or.w g_nromfix(a5),d0
+    or.w g_nextrom(a5),d0
+    beq.b .unpatched
+    move.l k_total(a5),d0
+    bsr resum
+.unpatched
+    movem.l (sp)+,d0-d2/a0-a2
+    rts
+;k_total and k_align set; k_dest, k_kind and k_block = where the image and its block go, and k_buf where the image is built: its destination, reserved, or for SAVE and INPLACE a buffer.
+kickplace:
+    movem.l d0-d1/a0-a1,-(sp)
+    tst.w o_destgiven(a5)
+    beq.b .choose
+    move.l o_dest(a5),d0
+    move.l d0,k_dest(a5)
+    move.w #-1,k_kind(a5)
+    move.l k_align(a5),d1
+    subq.l #1,d1
+    and.l d1,d0
+    beq.b .placed
+    lea.l g_args(a5),a1
+    move.l k_dest(a5),(a1)+
+    move.l k_align(a5),(a1)+
+    lea.l unalignedmsg2(pc),a0
+    bra refuseargs
+.choose
+    move.l k_total(a5),d0
+    move.l k_want(a5),d1
+    bsr choosedest
+.placed
+    move.l o_block(a5),d0
+    tst.w o_blockgiven(a5)
+    bne.b .blocked
+    move.l k_dest(a5),d0
+    moveq.l #-1,d1
+    bsr chooseblock
+.blocked
+    move.l d0,k_block(a5)
+    tst.l o_save(a5)
+    bne.b .buffer
+    tst.w o_inplace(a5)
+    bne.b .buffer
+    bsr reserveboth
+    move.l k_dest(a5),k_buf(a5)
+    bra.b .done
+.buffer
+    move.l k_total(a5),d0
+    moveq.l #0,d1
+    bsr tempalloc
+    move.l d0,k_buf(a5)
+.done
+    movem.l (sp)+,d0-d1/a0-a1
+    rts
+reserveboth:
+    movem.l d0-d1/a0,-(sp)
+    move.l k_dest(a5),d0
+    move.l k_total(a5),d1
+    lea.l imagewhat(pc),a0
+    bsr reserve
+    move.l k_block(a5),d0
+    move.l #KICKBLOCK_SIZE,d1
+    lea.l blockwhat(pc),a0
+    bsr reserve
+    movem.l (sp)+,d0-d1/a0
+    rts
+;a2 = a ROM's source, k_size its size; g_head and g_tail = its first and last 32 bytes in the Amiga's byte order, checked as a kickstart's header, and k_sum its stored checksum.
+romhead:
+    movem.l d1-d2/a0,-(sp)
+    moveq.l #0,d1
+    lea.l g_head(a5),a0
+    moveq.l #32,d2
+    bsr fetch
+    move.l k_size(a5),d1
+    sub.l d2,d1
+    lea.l g_tail(a5),a0
+    bsr fetch
+    bsr byteorder
+    bsr validate
+    move.l g_tail+32-SUMOFFSET(a5),k_sum(a5)
+    movem.l (sp)+,d1-d2/a0
+    rts
+;d0 = TABLE's path or 0, a1 = the table to fill, a2 = the ROM's source, k_sum its stored checksum; the table loaded, or looked up by that checksum.
+findtable:
+    movem.l d0/a0,-(sp)
+    tst.l d0
+    beq.b .look
+    movea.l d0,a0
+    bsr loadtable
+    bra.b .done
+.look
+    move.l k_sum(a5),d0
+    movea.l SR_PATH(a2),a0
+    bsr looktable
+.done
+    movem.l (sp)+,d0/a0
+    rts
+;a0 = a ROM as read, d0 = its size, d1 = its stored checksum, a2 = its source; refuses unless it sums to -1, so whole and unpatched.
+intact:
+    movem.l d0/a1,-(sp)
+    bsr romsum
+    cmpi.l #-1,d0
+    bne.b .damaged
+    movem.l (sp)+,d0/a1
+    rts
+.damaged
+    lea.l g_args(a5),a1
+    move.l SR_PATH(a2),(a1)+
+    move.l d1,(a1)+
+    lea.l damagedmsg(pc),a0
+    bra refuseargs
+;The MEMF_KICK hunks' RomTags after our residents in KickTagPtr's array, which is how the image gets them with no AROSBootstrap.
+writekicktags:
+    movem.l d0-d1/a0-a1,-(sp)
+    move.w g_nkicktags(a5),d0
+    beq.b .done
+    movea.l k_block(a5),a0
+    lea.l KICKBLOCK_TAGS(a0),a0
+.end
+    tst.l (a0)+
+    bne.b .end
+    subq.l #4,a0
+    lea.l g_kicktags(a5),a1
+    bra.b .in
+.tag
+    move.l (a1)+,(a0)+
+.in
+    dbra d0,.tag
+    clr.l (a0)
+    moveq.l #0,d0
+    move.w g_nkicktags(a5),d0
+    move.l d0,g_args(a5)
+    lea.l kicktagsmsg(pc),a0
+    bsr printargs
+.done
+    movem.l (sp)+,d0-d1/a0-a1
+    rts
+;Everything after the image is in place: the board table, the check, KickMemPtr, the resident and the stub, then what was armed.
+armkick:
+    movem.l d0-d7/a0-a2,-(sp)
+    bsr saveboards
+    moveq.l #CHECK_CRC32,d0
+    tst.w o_crc32(a5)
+    bne.b .method
+    moveq.l #CHECK_FLETCHER,d0
+    tst.w o_fletcher(a5)
+    bne.b .method
+    bsr checkmethod
+.method
+    move.w d0,k_method(a5)
+    movea.l k_block(a5),a1
+    lea.l KICKBLOCK_TABLES(a1),a1
+    tst.w d0
+    beq.b .summed
+    movea.l a1,a0
+    bsr crctables
+.summed
+    movea.l k_dest(a5),a0
+    move.l k_checked(a5),d0
+    move.w k_method(a5),d1
+    bsr check
+    move.l d0,k_checka(a5)
+    move.l d1,k_checkb(a5)
+    move.l o_retries(a5),d3
+    tst.w o_retriesgiven(a5)
+    bne.b .retries
+    moveq.l #0,d3
+    tst.w o_inplace(a5)
+    bne.b .retries
+    move.l k_dest(a5),d0
+    bsr earlyram
+    bne.b .retries
+    moveq.l #RETRIES,d3
+.retries
+    move.l d3,k_retries(a5)
+    bsr kickregions
+    bsr writememlists
+    bsr installcool
+    bsr installresident
+    bsr installgary
+    bsr writekicktags
+    move.l #RAWIOSERPER,d0
+    tst.w o_serpergiven(a5)
+    beq.b .serper
+    move.l o_serper(a5),d0
+.serper
+    moveq.l #ESCAPEFRAMES,d1
+    tst.w o_framesgiven(a5)
+    beq.b .frames
+    move.l o_frames(a5),d1
+.frames
+    move.l #ESCAPECHAR,d2
+    tst.w o_escapegiven(a5)
+    beq.b .escape
+    move.l o_escape(a5),d2
+.escape
+    moveq.l #RETRYFRAMES,d4
+    tst.w o_retryframesgiven(a5)
+    beq.b .retryframes
+    move.l o_retryframes(a5),d4
+.retryframes
+    moveq.l #0,d5
+    movem.l d0-d2,-(sp)
+    bsr armstub
+    movem.l (sp)+,d0-d2
+    lea.l k_regions(a5),a2
+    move.w k_nregions(a5),d3
+    bra.b .regionin
+.region
+    lea.l g_args(a5),a1
+    move.l (a2)+,d6
+    move.l d6,(a1)+
+    add.l (a2)+,d6
+    move.l d6,(a1)+
+    lea.l regionmsg(pc),a0
+    movem.l d0-d2,-(sp)
+    bsr printargs
+    movem.l (sp)+,d0-d2
+.regionin
+    dbra d3,.region
+    lea.l g_args(a5),a1
+    move.l k_block(a5),(a1)+
+    move.l d2,(a1)+
+    move.l d1,(a1)+
+    move.l d0,(a1)+
+    move.w k_method(a5),d0
+    bsr checkname
+    lea.l g_args+16(a5),a1
+    move.l a0,(a1)+
+    move.l k_checka(a5),(a1)+
+    move.l k_checkb(a5),(a1)+
+    move.l k_retries(a5),(a1)+
+    move.l d4,(a1)+
+    lea.l armedkickmsg(pc),a0
+    bsr printargs
+    lea.l persistentmsg(pc),a0
+    tst.w o_oneshot(a5)
+    beq.b .shot
+    lea.l oneshotmsg(pc),a0
+.shot
+    bsr puts
+    lea.l g_args(a5),a1
+    move.l o_pos(a5),(a1)+
+    move.l k_dest(a5),(a1)+
+    move.l d2,(a1)+
+    lea.l nextresetmsg(pc),a0
+    bsr printargs
+    movem.l (sp)+,d0-d7/a0-a2
+    rts
+;What the image is, where it goes, and what relocation and the patches did.
+kickreport:
+    movem.l d0-d1/a0-a1,-(sp)
+    tst.w k_ishunk(a5)
+    beq.b .rom
+    lea.l g_args(a5),a1
+    move.l o_pos(a5),(a1)+
+    moveq.l #0,d0
+    move.w g_nhunks(a5),d0
+    move.l d0,(a1)+
+    move.l k_flat(a5),(a1)+
+    move.l g_nrelocs(a5),(a1)+
+    move.l k_total(a5),d0
+    moveq.l #10,d1
+    lsr.l d1,d0
+    move.l d0,(a1)+
+    lea.l hunkimagemsg(pc),a0
+    bsr printargs
+    bra.b .placed
+.rom
+    tst.l k_xsize(a5)
+    beq.b .kick
+    lea.l g_args(a5),a1
+    move.l x_src+SR_PATH(a5),(a1)+
+    move.l x_sum(a5),(a1)+
+    move.l g_exttable+TB_NAME(a5),(a1)+
+    lea.l extimagemsg(pc),a0
+    bsr printargs
+.kick
+    lea.l g_args(a5),a1
+    move.l o_pos(a5),(a1)+
+    move.l k_size(a5),d0
+    moveq.l #10,d1
+    lsr.l d1,d0
+    move.l d0,(a1)+
+    move.l k_version(a5),(a1)+
+    move.l k_release(a5),d0
+    andi.l #$FFFF,d0
+    move.l d0,(a1)+
+    move.l k_base(a5),(a1)+
+    move.l k_sum(a5),(a1)+
+    move.l g_table+TB_NAME(a5),(a1)+
+    lea.l asisname(pc),a0
+    tst.w k_order(a5)
+    beq.b .order
+    lea.l swappedname(pc),a0
+.order
+    move.l a0,(a1)+
+    lea.l imagemsg(pc),a0
+    bsr printargs
+.placed
+    lea.l g_args(a5),a1
+    move.l k_dest(a5),(a1)+
+    move.l k_block(a5),(a1)+
+    moveq.l #0,d0
+    move.w g_nreset(a5),d0
+    move.l d0,(a1)+
+    move.w g_nkeymap(a5),d0
+    bpl.b .wack
+    moveq.l #0,d0
+.wack
+    move.l d0,(a1)+
+    moveq.l #0,d0
+    move.w g_ngate(a5),d0
+    move.l d0,(a1)+
+    move.w g_nmask(a5),d0
+    move.l d0,(a1)+
+    move.w g_nwackmask(a5),d0
+    move.l d0,(a1)+
+    move.w g_nromfix(a5),d0
+    move.l d0,(a1)+
+    move.w g_nextrom(a5),d0
+    move.l d0,(a1)+
+    move.w g_novl(a5),d0
+    move.l d0,(a1)+
+    move.w g_nc0(a5),d0
+    move.l d0,(a1)+
+    move.w g_nfilewrites(a5),d0
+    move.l d0,(a1)+
+    lea.l relocatedmsg(pc),a0
+    bsr printargs
+    movem.l (sp)+,d0-d1/a0-a1
+    rts
+;d0 = MEMTYPE as its index in MEMTYPES' order, or -1 when not given.
+memtypeoption:
+    movem.l d1-d2/a0-a2,-(sp)
+    moveq.l #-1,d0
+    move.l o_memtype(a5),d1
+    beq.b .done
+    movea.l d1,a2
+    moveq.l #0,d2
+.name
+    move.l d2,d0
+    lea.l memtypenames(pc),a0
+    bsr pickname
+    movea.l a2,a1
+    bsr sameword
+    beq.b .found
+    addq.l #1,d2
+    cmpi.l #4,d2
+    blo.b .name
+    move.l a2,g_args(a5)
+    lea.l badmemtypemsg(pc),a0
+    bra refuseargs
+.found
+    move.l d2,d0
+.done
+    movem.l (sp)+,d1-d2/a0-a2
+    rts
+;k_order = the byte order g_head and g_tail are in, as romutils.readrom finds it: a kickstart's first word and its last fourteen bytes, the autovectors, tell; both copies are put back in the Amiga's order.
+byteorder:
+    movem.l d0-d2/a0-a1,-(sp)
+    clr.w k_order(a5)
+    moveq.l #0,d2
+.order
+    lea.l g_head(a5),a0
+    lea.l g_scratch(a5),a1
+    moveq.l #64/4-1,d0
+.copy
+    move.l (a0)+,(a1)+
+    dbra d0,.copy
+    lea.l g_scratch(a5),a0
+    moveq.l #64,d0
+    move.w d2,d1
+    bsr undo
+    move.w g_scratch(a5),d0
+    cmpi.w #$1111,d0
+    beq.b .start
+    cmpi.w #$1114,d0
+    bne.b .next
+.start
+    lea.l g_scratch+64-14(a5),a0
+    lea.l autovectors(pc),a1
+    moveq.l #14-1,d0
+.vector
+    cmpm.b (a0)+,(a1)+
+    dbne d0,.vector
+    bne.b .next
+    move.w d2,k_order(a5)
+    lea.l g_scratch(a5),a0
+    lea.l g_head(a5),a1
+    moveq.l #64/4-1,d0
+.back
+    move.l (a0)+,(a1)+
+    dbra d0,.back
+    bra.b .done
+.next
+    addq.w #1,d2
+    cmpi.w #3,d2
+    blo.b .order
+.done
+    movem.l (sp)+,d0-d2/a0-a1
+    rts
+;a0 = data, d0 = bytes; k_order's swap undone in place.
+undoorder:
+    move.w k_order(a5),d1
+;a0 = data, d0 = bytes, a multiple of 4, d1 = 0 as is, 1 byte-swapped, 2 word-swapped; undone in place, each swap being its own inverse.
+undo:
+    movem.l d0-d1/a0,-(sp)
+    lsr.l #2,d0
+    tst.w d1
+    beq.b .done
+    cmpi.w #1,d1
+    bne.b .words
+    bra.b .swabin
+.swab
+    move.l (a0),d1
+    ror.w #8,d1
+    swap d1
+    ror.w #8,d1
+    swap d1
+    move.l d1,(a0)+
+.swabin
+    subq.l #1,d0
+    bpl.b .swab
+    bra.b .done
+.words
+    bra.b .wordsin
+.word
+    move.l (a0),d1
+    swap d1
+    move.l d1,(a0)+
+.wordsin
+    subq.l #1,d0
+    bpl.b .word
+.done
+    movem.l (sp)+,d0-d1/a0
+    rts
+;Checks the header g_head and g_tail hold, as kickimage.validate does without the whole sum; k_base, k_size and k_entry from it. AROS's flat ROM is refused, for its hunk ROM.
+validate:
+    movem.l d0-d2/a0-a1,-(sp)
+    lea.l g_head(a5),a0
+    move.w (a0),d0
+    move.l #$FC0000,d1
+    move.l #$40000,d2
+    cmpi.w #$1111,d0
+    beq.b .layout
+    move.l #$F80000,d1
+    move.l #$80000,d2
+    cmpi.w #$1114,d0
+    beq.b .layout
+    andi.l #$FFFF,d0
+    move.l d0,g_args(a5)
+    lea.l notkickmsg2(pc),a0
+    bra refuseargs
+.layout
+    move.l d1,k_base(a5)
+    cmp.l k_size(a5),d2
+    beq.b .size
+    lea.l g_args(a5),a1
+    lsr.l #8,d2
+    lsr.l #2,d2
+    move.l d2,(a1)+
+    move.l k_size(a5),d0
+    lsr.l #8,d0
+    lsr.l #2,d0
+    move.l d0,(a1)+
+    lea.l headersizemsg(pc),a0
+    bra refuseargs
+.size
+    cmpi.l #'AROS',$18(a0)
+    bne.b .commodore
+    move.l SR_PATH(a2),g_args(a5)
+    lea.l arosflatmsg(pc),a0
+    bra refuseargs
+.commodore
+    cmpi.w #$4EF9,2(a0)
+    beq.b .jmp
+    moveq.l #0,d0
+    move.w 2(a0),d0
+    move.l d0,g_args(a5)
+    lea.l nojmpmsg(pc),a0
+    bra refuseargs
+.jmp
+    move.l g_tail+32-SIZEOFFSET(a5),d0
+    cmp.l k_size(a5),d0
+    beq.b .claimed
+    lea.l g_args(a5),a1
+    move.l d0,(a1)+
+    move.l k_size(a5),(a1)+
+    lea.l sizefieldmsg(pc),a0
+    bra refuseargs
+.claimed
+    move.l 4(a0),d0
+    move.l d0,k_entry(a5)
+    sub.l k_base(a5),d0
+    cmp.l k_size(a5),d0
+    blo.b .entry
+    lea.l g_args(a5),a1
+    move.l k_entry(a5),(a1)+
+    move.l k_size(a5),(a1)+
+    move.l k_base(a5),(a1)+
+    lea.l entrymsg(pc),a0
+    bra refuseargs
+.entry
+    movem.l (sp)+,d0-d2/a0-a1
+    rts
+;k_version = the image's version, and k_release it with its revision in the low word: exec's own for the earliest images, which leave the kickstart's $FFFF.
+imagerelease:
+    move.l g_head+$C(a5),d0
+    cmpi.w #$FFFF,g_head+$C(a5)
+    bne.b .release
+    move.l g_head+$10(a5),d0
+.release
+    move.l d0,k_release(a5)
+    clr.w d0
+    swap d0
+    move.l d0,k_version(a5)
+    rts
+;a0 = the image's table; refuses unless it names the image: its checksum, and a .kick's KSHD address and length too.
+matchtable:
+    movem.l d0/a0-a1,-(sp)
+    move.l TB_SUM(a0),d0
+    cmp.l k_sum(a5),d0
+    beq.b .summed
+    lea.l g_args(a5),a1
+    move.l TB_NAME(a0),(a1)+
+    move.l d0,(a1)+
+    move.l SR_PATH(a2),(a1)+
+    move.l k_sum(a5),(a1)+
+    lea.l wrongtablemsg(pc),a0
+    bra refuseargs
+.summed
+    tst.w TB_KICK(a0)
+    beq.b .matched
+    move.l TB_ADDR(a0),d0
+    cmp.l k_base(a5),d0
+    bne.b .header
+    move.l TB_LENGTH(a0),d0
+    cmp.l k_size(a5),d0
+    beq.b .matched
+.header
+    lea.l g_args(a5),a1
+    move.l TB_NAME(a0),(a1)+
+    move.l TB_ADDR(a0),(a1)+
+    move.l TB_LENGTH(a0),(a1)+
+    move.l k_base(a5),(a1)+
+    move.l k_size(a5),(a1)+
+    lea.l wrongheadermsg(pc),a0
+    bra refuseargs
+.matched
+    movem.l (sp)+,d0/a0-a1
+    rts
+autovectors:
+    dc.w $19,$1A,$1B,$1C,$1D,$1E,$1F
+noimagemsg:
+    dc.b "KICK needs the image's path",10,0
+needdestmsg:
+    dc.b "SAVE and INPLACE need DEST, the address the flash answers at",10,0
+saveinplacemsg:
+    dc.b "SAVE and INPLACE do not go together",10,0
+twochecksmsg:
+    dc.b "CRC32 and FLETCHER do not go together",10,0
+notoursvectormsg:
+    dc.b "ColdCapture already points at $%08lx, which is not one of our stubs; refusing to overwrite it",10,0
+notromsizemsg:
+    dc.b "%s is %ld bytes, not a 256K, 512K or 1 MB kickstart image, nor a hunk ROM",10,0
+wholeextmsg:
+    dc.b "%s is a whole 1 MB ROM, extended ROM included, so it takes no EXT",10,0
+exttablemsg:
+    dc.b "EXTTABLE goes with an extended ROM, from EXT or a 1 MB image",10,0
+alonemsg:
+    dc.b "%s moves nothing that points into the extended ROM, so kicked with it the kickstart would still look for that ROM at $E00000: this table is for the kickstart ROM kicked alone",10,0
+notpairmsg:
+    dc.b "%s is a 256K kickstart ROM, and an extended ROM goes with a 512K one, as in every 1 MB ROM",10,0
+notextsizemsg:
+    dc.b "%s is %ld bytes, not a 512K extended ROM",10,0
+hunktablemsg:
+    dc.b "%s is a hunk ROM, which carries its own relocations, so it takes no TABLE, EXT, EXTTABLE or PATCH",10,0
+hunkheadermsg:
+    dc.b "%s's first hunk does not start with a kickstart header, $1111 or $1114 and a jmp, so the stub has nothing to enter it by",10,0
+hunkbigmsg:
+    dc.b "%s lays out to %ld bytes, more than any slot a kick can place",10,0
+badmemtypemsg:
+    dc.b "MEMTYPE takes CHIP, SLOW, FAST or FAST32, not %s",10,0
+notkickmsg2:
+    dc.b "not a kickstart image: it starts $%04lx, and every one starts $1111 or $1114",10,0
+headersizemsg:
+    dc.b "the header calls this a %ldK image but the file is %ldK",10,0
+arosflatmsg:
+    dc.b "%s holds AROS's flat ROM, which is not kicked: use aros.rom.gz from the same build, which carries its own relocations",10,0
+nojmpmsg:
+    dc.b "the header is not the 4EF9 jmp every kickstart starts with, but $%04lx",10,0
+sizefieldmsg:
+    dc.b "the image's own size field says $%lx, not $%lx",10,0
+entrymsg:
+    dc.b "entry $%08lx is outside the $%lx bytes at $%08lx, so this image was not built for that address",10,0
+wrongtablemsg:
+    dc.b "%s is for the image whose checksum is $%08lx, and %s's is $%08lx",10,0
+wrongheadermsg:
+    dc.b "%s names an image for $%08lx, $%lx bytes long, and this one is for $%08lx, $%lx bytes long",10,0
+unalignedmsg2:
+    dc.b "$%08lx is not $%lx aligned, and a kickstart's own address arithmetic assumes it is",10,0
+damagedmsg:
+    dc.b "%s does not sum to -1 with its checksum $%08lx: the image is damaged or already patched",10,0
+keymapmsg:
+    dc.b "the image carries ROM-Wack, but the end of its command keymap was found %ld times rather than once, so it cannot be patched and would jump on control characters once kicked",10,0
+hunkimagemsg:
+    dc.b "%s: a hunk ROM of %ld hunks, %ld bytes and %ld relocations, kicked in a %ldK slot",10,0
+extimagemsg:
+    dc.b "%s: the extended ROM, 512K for $00E00000, checksum $%08lx, table %s",10,0
+imagemsg:
+    dc.b "%s: %ldK, version %ld.%ld, for $%08lx, checksum $%08lx, table %s, %s",10,0
+asisname:
+    dc.b "in the Amiga's byte order",0
+swappedname:
+    dc.b "put back in the Amiga's byte order",0
+relocatedmsg:
+    dc.b "  relocated to $%08lx, kick block at $%08lx; patched: reset %ld, keymap %ld, ExecBase gate %ld, alert mask %ld, ROM-Wack mask %ld, ROM fixes %ld, extended ROM %ld, overlay %ld, sizer %ld, %ld write(s) from PATCH files",10,0
+savedmsg:
+    dc.b "  saved to %s for $%08lx, checksum $%08lx; nothing on the Amiga was changed",10,0
+inplacemsg:
+    dc.b "  not read in: $%08lx already holds exactly this image",10,0
+notinplacemsg:
+    dc.b "the image at $%08lx is not the one this kick would place there; burn the SAVE output there first. Nothing was changed",10,0
+regionmsg:
+    dc.b "  KickMemPtr reserves $%08lx..$%08lx, which the incoming exec AllocAbs's before any KickTag runs",10,0
+armedkickmsg:
+    dc.b "armed: ColdCapture $%08lx, escape $%02lx for %ld frames at serper %ld; every reset checks the image by %s, which must come to $%08lx $%08lx, %ld retries %ld frames apart",10,0
+persistentmsg:
+    dc.b "  PERSISTENT: every reset comes up on the image until UNKICK, an escape or a power-off",10,0
+oneshotmsg:
+    dc.b "  ONESHOT: the reset after that returns to the ROM",10,0
+nextresetmsg:
+    dc.b "The next reset boots %s from $%08lx. Hold the left mouse button alone, or send $%02lx, during the window to boot the ROM instead.",10,0
+kicktagsmsg:
+    dc.b "  %ld RomTags of its MEMF_KICK hunks given to KickTagPtr, which is how the image gets them without AROSBootstrap",10,0
+resettingmsg:
+    dc.b "Resetting.",10,0
+    even

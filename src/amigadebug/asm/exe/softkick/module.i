@@ -1,0 +1,1268 @@
+;LOADMODULE, cli/softkick.py's runloadmodule: a resident module registered to run on every kicked boot, or against the ROM in the socket on every boot behind the module guard.
+;Three homes: the kick block's free space when a kick is armed, a chip chunk of its own carrying a MemList and tag array against the ROM, or with MEMTYPE a body apart, claimed at boot by kickclaim.
+moduleopts:
+    dc.b OPT_NUMBER,0
+    dc.w o_pri
+    dc.b "PRI",0
+    even
+    dc.b OPT_NUMBER,0
+    dc.w o_type
+    dc.b "TYPE",0
+    even
+    dc.b OPT_STRING,0
+    dc.w o_resident
+    dc.b "RESIDENT",0
+    even
+    dc.b OPT_STRING,0
+    dc.w o_memtype
+    dc.b "MEMTYPE",0
+    even
+    dc.b OPT_SWITCH,0
+    dc.w o_stubdebug
+    dc.b "STUBDEBUG",0
+    even
+    dc.b OPT_SWITCH,0
+    dc.w o_nocheck
+    dc.b "NOCHECK",0
+    even
+    dc.b OPT_SWITCH,0
+    dc.w o_crc32
+    dc.b "CRC32",0
+    even
+    dc.b OPT_SWITCH,0
+    dc.w o_fletcher
+    dc.b "FLETCHER",0
+    even
+    dc.b 0
+    even
+runloadmodule:
+    movem.l d2-d7/a2-a4,-(sp)
+    tst.l o_pos(a5)
+    bne.b .named
+    lea.l nomodulemsg(pc),a0
+    bra refuse0
+.named
+    moveq.l #0,d0
+    add.w o_nocheck(a5),d0
+    add.w o_crc32(a5),d0
+    add.w o_fletcher(a5),d0
+    cmpi.w #1,d0
+    bls.b .onecheck
+    lea.l threechecksmsg(pc),a0
+    bra refuse0
+.onecheck
+    bsr memtypeoption
+    move.l d0,k_want(a5)
+    bsr snapheads
+    bsr findstub
+    move.l a0,m_block(a5)
+    movea.l o_pos(a5),a0
+    bsr loadfile
+    move.l a0,m_file(a5)
+    move.l d0,m_filesize(a5)
+    move.l d0,m_size(a5)
+    cmpi.l #4,d0
+    blo.b .sized
+    cmpi.l #HUNK_HEADER,(a0)
+    bne.b .flatfile
+    move.w #1,m_ishunk(a5)
+    move.l a0,k_src+SR_MEM(a5)
+    move.l d0,k_src+SR_SIZE(a5)
+    move.l o_pos(a5),k_src+SR_PATH(a5)
+    bsr hunkscan
+    move.l d0,m_size(a5)
+;BlizKick documents that only its first hunk is used and must be PC-relative, so it is laid out alone.
+    lea.l g_hunks(a5),a1
+    cmpi.l #4,HK_DATALEN(a1)
+    blo.b .sized
+    movea.l m_file(a5),a0
+    adda.l HK_DATA(a1),a0
+    cmpi.l #BKMODULE_ID,(a0)
+    bne.b .sized
+    move.w #1,m_blizkick(a5)
+    move.w #1,g_nhunks(a5)
+    move.l HK_SIZE(a1),m_size(a5)
+    bra.b .sized
+;A flat file is a BlizKick module when it starts with the id, as the host's blizkicktag reads one.
+.flatfile
+    cmpi.l #BKMODULE_ID,(a0)
+    bne.b .sized
+    move.w #1,m_blizkick(a5)
+.sized
+    tst.l m_block(a5)
+    bne.b .strong
+    cmpi.w #33,LIB_VERSION(a6)
+    bhs.b .strong
+    move.l MaxLocMem(a6),d0
+    cmpi.l #$80000,d0
+    bls.b .strong
+    lea.l g_args(a5),a1
+    moveq.l #0,d1
+    move.w LIB_VERSION(a6),d1
+    move.l d1,(a1)+
+    move.l d0,(a1)+
+    lea.l weakmsg(pc),a0
+    bsr printargs
+.strong
+    clr.l m_guard(a5)
+    tst.l m_block(a5)
+    bne.b .noguard
+    bsr findguard
+    move.l a0,m_guard(a5)
+.noguard
+    moveq.l #CHECK_CRC32,d0
+    tst.w o_crc32(a5)
+    bne.b .method
+    moveq.l #CHECK_FLETCHER,d0
+    tst.w o_fletcher(a5)
+    bne.b .method
+    bsr checkmethod
+.method
+    move.w d0,m_method(a5)
+    move.l m_guard(a5),d1
+    beq.b .samemethod
+    move.w o_crc32(a5),d2
+    or.w o_fletcher(a5),d2
+    beq.b .samemethod
+    movea.l d1,a0
+    cmp.w KICKGUARD_OFF_METHOD(a0),d0
+    beq.b .samemethod
+    move.w KICKGUARD_OFF_METHOD(a0),d0
+    bsr checkname
+    move.l a0,g_args(a5)
+    move.w m_method(a5),d0
+    bsr checkname
+    move.l a0,g_args+4(a5)
+    lea.l guardmethodmsg(pc),a0
+    bra refuseargs
+.samemethod
+    tst.l m_block(a5)
+    bne.b .vector
+    tst.l m_guard(a5)
+    bne.b .vector
+    bsr armed
+    tst.l d0
+    beq.b .vector
+    move.l d0,g_args(a5)
+    lea.l notguardmsg(pc),a0
+    bra refuseargs
+.vector
+    move.l KickTagPtr(a6),d0
+    move.l m_block(a5),d1
+    beq.b .tags
+    addi.l #KICKBLOCK_TAGS,d1
+    move.l d1,d0
+.tags
+    move.l d0,m_tags(a5)
+    move.l m_size(a5),d0
+    move.l k_want(a5),d1
+    bmi.b .home
+    bsr allocmodule
+    bra.b .placed
+.home
+    tst.l m_block(a5)
+    bne.b .inblock
+    addi.l #MODULECHUNK_IMAGE,d0
+    moveq.l #3,d1
+    bsr allocmodule
+    move.l d0,m_chunk(a5)
+    lea.l g_args(a5),a1
+    move.l d0,-(sp)
+    bsr runningkick
+    move.l d0,(a1)+
+    move.l m_size(a5),d0
+    addi.l #MODULECHUNK_IMAGE,d0
+    move.l d0,(a1)+
+    move.l (sp)+,d0
+    move.l d0,(a1)+
+    addi.l #MODULECHUNK_IMAGE,d0
+    move.l d0,-(sp)
+    lea.l onrommsg(pc),a0
+    bsr printargs
+    move.l (sp)+,d0
+    bra.b .placed
+.inblock
+    bsr blockalloc
+.placed
+    move.l d0,m_where(a5)
+    tst.w m_ishunk(a5)
+    beq.b .flat
+    movea.l d0,a0
+    move.l m_size(a5),d1
+    bsr hunkflatten
+    bra.b .laid
+.flat
+    movea.l m_file(a5),a0
+    movea.l d0,a1
+    move.l m_size(a5),d0
+    jsr _LVOCopyMem(a6)
+.laid
+    bsr findresidents
+    bsr pickresident
+    movea.l m_tag(a5),a2
+    tst.w o_prigiven(a5)
+    beq.b .pri
+    move.b o_pri+3(a5),RT_PRI(a2)
+.pri
+    tst.w o_typegiven(a5)
+    beq.b .type
+    move.b o_type+3(a5),RT_TYPE(a2)
+.type
+;The cost of the split: the body is free memory until the claimer has run, so a module above its priority would run on memory anything could still be handed.
+    tst.l k_want(a5)
+    bmi.b .register
+    move.b RT_PRI(a2),d0
+    ext.w d0
+    cmpi.w #KICKCLAIM_PRI,d0
+    blt.b .claimable
+    ext.l d0
+    lea.l g_args(a5),a1
+    move.l d0,(a1)+
+    move.l #KICKCLAIM_PRI,(a1)+
+    lea.l splitprimsg(pc),a0
+    bra refuseargs
+.claimable
+    move.l RT_NAME(a2),d0
+    move.l m_where(a5),d1
+    cmp.l d1,d0
+    blo.b .nameout
+    add.l m_size(a5),d1
+    cmp.l d1,d0
+    blo.b .namein
+.nameout
+    lea.l g_args(a5),a1
+    move.l d0,(a1)+
+    move.l m_size(a5),(a1)+
+    move.l m_where(a5),(a1)+
+    lea.l nameoutmsg(pc),a0
+    bra refuseargs
+.namein
+    movea.l d0,a0
+    moveq.l #RT_SIZEOF+1,d0
+.length
+    tst.b (a0)+
+    beq.b .measured
+    addq.l #1,d0
+    bra.b .length
+.measured
+    move.l d0,m_copy(a5)
+    bsr preregister
+    bsr splitmodule
+    bra.b .guard
+.register
+    bsr preregister
+    tst.l m_block(a5)
+    bne.b .blockmodule
+    move.l m_chunk(a5),d0
+    move.l m_size(a5),d1
+    addi.l #MODULECHUNK_IMAGE,d1
+    move.l m_tag(a5),d2
+    bsr attachmodule
+    bra.b .guard
+.blockmodule
+    move.l m_where(a5),d0
+    move.l m_size(a5),d1
+    bsr addmodule
+    move.l m_tag(a5),d0
+    bsr addkicktag
+.guard
+    tst.l m_block(a5)
+    bne .summary
+    tst.l m_guard(a5)
+    bne.b .guarded
+    move.l m_guardsize(a5),d4
+    move.l m_guardchunk(a5),d5
+    move.l d5,d0
+    addi.l #MODULECHUNK_IMAGE,d0
+    move.l d0,m_guard(a5)
+    movea.l d0,a0
+    bsr installguard
+    move.l d0,d2
+    move.l d5,d0
+    move.l d4,d1
+    bsr attachmodule
+    lea.l g_args(a5),a1
+    move.l m_guard(a5),(a1)+
+    move.l #ESCAPECHAR,(a1)+
+    move.l #ESCAPEFRAMES,(a1)+
+    lea.l guardedmsg(pc),a0
+    bsr printargs
+.guarded
+    bsr warmboot
+    movea.l m_guard(a5),a0
+    jsr _LVODisable(a6)
+    lea.l KICKGUARD_OFF_CAPTURE(a0),a1
+    move.l a1,ColdCapture(a6)
+    bsr setsysvars
+    jsr _LVOEnable(a6)
+.summary
+    movea.l m_tag(a5),a2
+    lea.l g_args(a5),a1
+    move.l o_pos(a5),(a1)+
+    move.l m_size(a5),(a1)+
+    move.l m_where(a5),(a1)+
+    move.l a2,(a1)+
+    moveq.l #0,d0
+    move.b RT_VERSION(a2),d0
+    move.l d0,(a1)+
+    move.b RT_PRI(a2),d0
+    ext.w d0
+    ext.l d0
+    move.l d0,(a1)+
+    moveq.l #0,d0
+    move.b RT_TYPE(a2),d0
+    move.l d0,(a1)+
+    lea.l loadedmsg(pc),a0
+    bsr printargs
+    bsr rival
+    tst.w m_ishunk(a5)
+    beq.b .nohunks
+    lea.l g_args(a5),a1
+    moveq.l #0,d0
+    move.w g_nhunks(a5),d0
+    move.l d0,(a1)+
+    move.l m_where(a5),(a1)+
+    lea.l hunksmsg(pc),a0
+    bsr printargs
+.nohunks
+    tst.l m_block(a5)
+    bne .blocknotes
+    tst.w o_nocheck(a5)
+    beq.b .check
+    lea.l nocheckmsg(pc),a0
+    bsr puts
+    bra.b .romnotes
+.check
+    move.l k_want(a5),d0
+    bmi.b .guardcheck
+    lea.l memtypenames(pc),a0
+    bsr pickname
+    move.l a0,g_args(a5)
+    lea.l splitnocheckmsg(pc),a0
+    bsr printargs
+    bra.b .romnotes
+.guardcheck
+    movea.l m_guard(a5),a2
+    movea.l m_where(a5),a0
+    move.l m_size(a5),d0
+    move.w KICKGUARD_OFF_METHOD(a2),d1
+    movea.l KICKGUARD_OFF_TABLES(a2),a1
+    bsr check
+    move.l d0,d2
+    move.l d1,d3
+    move.l m_where(a5),d0
+    move.l m_size(a5),d1
+    bsr guardentry
+    move.l d0,d4
+    move.w KICKGUARD_OFF_METHOD(a2),d0
+    bsr checkname
+    lea.l g_args(a5),a1
+    move.l a0,(a1)+
+    move.l d2,(a1)+
+    move.l d3,(a1)+
+    move.l d4,(a1)+
+    move.l #KICKGUARD_ENTRIES,(a1)+
+    lea.l checkedmsg(pc),a0
+    bsr printargs
+.romnotes
+    movea.l KickTagPtr(a6),a0
+    moveq.l #0,d2
+.count
+    bsr nexttag
+    beq.b .counted
+    addq.l #1,d2
+    bra.b .count
+.counted
+    move.l d2,g_args(a5)
+    lea.l romnotesmsg(pc),a0
+    bsr printargs
+    bra.b .done
+.blocknotes
+    movea.l m_tags(a5),a0
+    moveq.l #0,d2
+.blockcount
+    bsr nexttag
+    beq.b .blockcounted
+    addq.l #1,d2
+    bra.b .blockcount
+.blockcounted
+    lea.l g_args(a5),a1
+    move.l d2,(a1)+
+    moveq.l #0,d0
+    bsr blockalloc
+    move.l d0,(a1)+
+    move.l m_block(a5),d0
+    addi.l #KICKBLOCK_SIZE,d0
+    move.l d0,(a1)+
+    lea.l blocknotesmsg(pc),a0
+    bsr printargs
+.done
+    movem.l (sp)+,d2-d7/a2-a4
+    moveq.l #0,d0
+    rts
+;g_scratch and m_nfound = every Resident in the module as laid out at m_where, found as exec finds one: $4AFC whose rt_MatchTag names itself, on an even address; a BlizKick module's fields are biased to where it landed first.
+findresidents:
+    movem.l d0-d3/a0-a2,-(sp)
+    clr.w m_nfound(a5)
+    movea.l m_where(a5),a0
+    move.l m_size(a5),d3
+    tst.w m_blizkick(a5)
+    beq.b .scan
+    cmpi.l #BKMODULE_RESIDENT+RT_SIZEOF,d3
+    blo.b .scan
+    cmpi.w #RTC_MATCHWORD,BKMODULE_RESIDENT(a0)
+    bne.b .scan
+    lea.l BKMODULE_RESIDENT(a0),a1
+    move.l a1,d0
+;An auto-init module's table is reached through rt_Init, so one lying outside the module is refused before anything is written through it.
+    tst.b RT_FLAGS(a1)
+    bpl.b .fields
+    move.l RT_INIT(a1),d1
+    add.l d0,d1
+    sub.l a0,d1
+    move.l d3,d2
+    subi.l #4*4,d2
+    cmp.l d2,d1
+    bls.b .fields
+    lea.l g_args(a5),a1
+    move.l o_pos(a5),(a1)+
+    lea.l badtablemsg(pc),a0
+    bra refuseargs
+.fields
+    add.l d0,RT_MATCHTAG(a1)
+    add.l d0,RT_ENDSKIP(a1)
+    add.l d0,RT_NAME(a1)
+    add.l d0,RT_IDSTRING(a1)
+    add.l d0,RT_INIT(a1)
+;An auto-init module's table holds its function table, structure initialiser and init routine the same way; its first longword is a size, and a pointer left zero is one it does not have.
+    tst.b RT_FLAGS(a1)
+    bpl.b .plain
+    movea.l RT_INIT(a1),a2
+    moveq.l #3-1,d1
+.pointer
+    addq.l #4,a2
+    tst.l (a2)
+    beq.b .absent
+    add.l d0,(a2)
+.absent
+    dbra d1,.pointer
+.plain
+    move.l a1,g_scratch(a5)
+    move.w #1,m_nfound(a5)
+    move.l d0,g_args(a5)
+    lea.l blizkickmsg(pc),a0
+    bsr printargs
+    bra.b .done
+.scan
+    subi.l #RT_SIZEOF,d3
+    bmi.b .done
+    lea.l g_scratch(a5),a2
+    moveq.l #0,d2
+.word
+    cmpi.w #RTC_MATCHWORD,0(a0,d2.l)
+    bne.b .next
+    lea.l 0(a0,d2.l),a1
+    cmpa.l RT_MATCHTAG(a1),a1
+    bne.b .next
+    cmpi.w #64/4,m_nfound(a5)
+    bhs.b .next
+    move.l a1,(a2)+
+    addq.w #1,m_nfound(a5)
+.next
+    addq.l #2,d2
+    cmp.l d3,d2
+    bls.b .word
+.done
+    movem.l (sp)+,d0-d3/a0-a2
+    rts
+;m_tag = the one Resident to register: the one RESIDENT names, or the only one there is.
+pickresident:
+    movem.l d0-d2/a0-a3,-(sp)
+    move.w m_nfound(a5),d2
+    bne.b .some
+    lea.l g_args(a5),a1
+    move.l o_pos(a5),(a1)+
+    move.l m_where(a5),(a1)+
+    lea.l noresidentmsg(pc),a0
+    bra refuseargs
+.some
+    lea.l g_scratch(a5),a2
+    move.l o_resident(a5),d0
+    bne.b .byname
+    cmpi.w #1,d2
+    beq.b .picked
+    bsr.b .list
+    lea.l g_args(a5),a1
+    move.l o_pos(a5),(a1)+
+    moveq.l #0,d0
+    move.w m_nfound(a5),d0
+    move.l d0,(a1)+
+    lea.l manymsg(pc),a0
+    bra refuseargs
+.byname
+    movea.l (a2),a3
+    movea.l RT_NAME(a3),a0
+    movea.l o_resident(a5),a1
+.char
+    cmpm.b (a0)+,(a1)+
+    bne.b .other
+    tst.b -1(a0)
+    bne.b .char
+    bra.b .picked
+.other
+    addq.l #4,a2
+    subq.w #1,d2
+    bne.b .byname
+    bsr.b .list
+    lea.l g_args(a5),a1
+    move.l o_pos(a5),(a1)+
+    move.l o_resident(a5),(a1)+
+    lea.l nonamedmsg(pc),a0
+    bra refuseargs
+.picked
+    move.l (a2),m_tag(a5)
+    movem.l (sp)+,d0-d2/a0-a3
+    rts
+.list
+    lea.l g_scratch(a5),a3
+    move.w m_nfound(a5),d2
+    bra.b .listin
+.line
+    movea.l (a3)+,a0
+    lea.l g_args(a5),a1
+    move.l RT_NAME(a0),(a1)+
+    move.l a0,(a1)+
+    lea.l residentlinemsg(pc),a0
+    bsr printargs
+.listin
+    dbra d2,.line
+    rts
+;The body apart, in MEMTYPE: its RomTag and name copied where exec reads them at cold start, the claimer installed or extended to claim the body before anything else is handed it.
+splitmodule:
+    movem.l d0-d4/a0-a2,-(sp)
+    clr.l m_fresh(a5)
+    tst.l m_claim(a5)
+    bne .claimer
+    tst.l m_block(a5)
+    bne.b .blockclaim
+    move.l #MODULECHUNK_IMAGE+CLAIMSIZE,d4
+    move.l m_claimchunk(a5),d3
+    move.l d3,d0
+    addi.l #MODULECHUNK_IMAGE,d0
+    movea.l d0,a0
+    bsr installclaim
+    move.l d0,d2
+    move.l d3,d0
+    move.l d4,d1
+    bsr attachmodule
+    bra.b .claimed
+.blockclaim
+    move.l #CLAIMSIZE,d0
+    bsr blockalloc
+    move.l d0,d3
+    move.l #CLAIMSIZE,d1
+    bsr addmodule
+    movea.l d3,a0
+    bsr installclaim
+    move.l d0,m_fresh(a5)
+    move.l d0,d2
+.claimed
+    subi.l #KICKCLAIM_OFF_ROMTAG,d2
+    move.l d2,m_claim(a5)
+    lea.l g_args(a5),a1
+    move.l d2,(a1)+
+    move.l #KICKCLAIM_PRI,(a1)+
+    lea.l claimermsg(pc),a0
+    bsr printargs
+.claimer
+    tst.l m_block(a5)
+    bne.b .blocktag
+    move.l m_copy(a5),d4
+    addi.l #MODULECHUNK_IMAGE,d4
+    move.l m_tagchunk(a5),d3
+    move.l d3,d0
+    addi.l #MODULECHUNK_IMAGE,d0
+    move.l d0,m_tagat(a5)
+    bsr tagcopy
+    move.l d3,d0
+    move.l d4,d1
+    move.l m_tagat(a5),d2
+    bsr attachmodule
+    bra.b .entry
+.blocktag
+    move.l m_copy(a5),d0
+    bsr blockalloc
+    move.l d0,m_tagat(a5)
+    move.l m_copy(a5),d1
+    bsr addmodule
+    bsr tagcopy
+    move.l m_fresh(a5),d0
+    beq.b .nofresh
+    bsr addkicktag
+.nofresh
+    move.l m_tagat(a5),d0
+    bsr addkicktag
+.entry
+    movea.l m_claim(a5),a0
+    move.w KICKCLAIM_OFF_COUNT(a0),d0
+    mulu.w #KICKCLAIM_ENTRY,d0
+    lea.l KICKCLAIM_OFF_TABLE(a0,d0.l),a1
+    move.l m_where(a5),(a1)+
+    move.l m_size(a5),(a1)+
+    move.l m_tagat(a5),(a1)
+    addq.w #1,KICKCLAIM_OFF_COUNT(a0)
+    moveq.l #0,d4
+    move.w KICKCLAIM_OFF_COUNT(a0),d4
+    move.l k_want(a5),d0
+    lea.l memtypenames(pc),a0
+    bsr pickname
+    lea.l g_args(a5),a1
+    move.l a0,(a1)+
+    move.l m_where(a5),d0
+    move.l d0,(a1)+
+    add.l m_size(a5),d0
+    move.l d0,(a1)+
+    move.l m_tagat(a5),(a1)+
+    move.l d4,(a1)+
+    move.l #KICKCLAIM_ENTRIES,(a1)+
+    lea.l bodymsg(pc),a0
+    bsr printargs
+    movem.l (sp)+,d0-d4/a0-a2
+    rts
+;Everything a registration can refuse, met before it writes anything: the guard's and the claimer's room, and every chunk allocated, since a refusal frees them and the triple must never be left naming freed memory.
+preregister:
+    movem.l d0-d1/a0,-(sp)
+    clr.l m_claim(a5)
+    tst.l k_want(a5)
+    bmi.b .guard
+    movea.l m_tags(a5),a0
+    bsr findclaim
+    move.l a0,m_claim(a5)
+    beq.b .noclaim
+    cmpi.w #KICKCLAIM_ENTRIES,KICKCLAIM_OFF_COUNT(a0)
+    blo.b .guard
+    move.l #KICKCLAIM_ENTRIES,g_args(a5)
+    lea.l claimfullmsg(pc),a0
+    bra refuseargs
+.noclaim
+    tst.l m_block(a5)
+    bne.b .guard
+    move.l #MODULECHUNK_IMAGE+CLAIMSIZE,d0
+    moveq.l #3,d1
+    bsr allocmodule
+    move.l d0,m_claimchunk(a5)
+.guard
+    tst.l m_block(a5)
+    bne.b .done
+    tst.l k_want(a5)
+    bmi.b .chipbody
+    move.l m_copy(a5),d0
+    addi.l #MODULECHUNK_IMAGE,d0
+    moveq.l #3,d1
+    bsr allocmodule
+    move.l d0,m_tagchunk(a5)
+.chipbody
+    move.l m_guard(a5),d0
+    bne.b .room
+    move.w m_method(a5),d0
+    bsr guardspace
+    addi.l #MODULECHUNK_IMAGE,d0
+    move.l d0,m_guardsize(a5)
+    moveq.l #3,d1
+    bsr allocmodule
+    move.l d0,m_guardchunk(a5)
+    bra.b .done
+.room
+    tst.w o_nocheck(a5)
+    bne.b .done
+    tst.l k_want(a5)
+    bpl.b .done
+    movea.l d0,a0
+    cmpi.w #KICKGUARD_ENTRIES,KICKGUARD_OFF_COUNT(a0)
+    blo.b .done
+    move.l #KICKGUARD_ENTRIES,g_args(a5)
+    lea.l guardfullmsg(pc),a0
+    bra refuseargs
+.done
+    movem.l (sp)+,d0-d1/a0
+    rts
+;The Resident and its name copied to m_tagat, memory exec has from the start of its cold start: its KickTag walk hands rt_Name to FindName before the claim has run. rt_IdString and rt_Init stay in the body.
+tagcopy:
+    movem.l d0/a0-a2,-(sp)
+    movea.l m_tag(a5),a0
+    movea.l m_tagat(a5),a1
+    movea.l a1,a2
+    moveq.l #RT_SIZEOF-1,d0
+.copy
+    move.b (a0)+,(a1)+
+    dbra d0,.copy
+    movea.l m_tag(a5),a0
+    movea.l RT_NAME(a0),a0
+.name
+    move.b (a0)+,(a1)+
+    bne.b .name
+    move.l a2,RT_MATCHTAG(a2)
+    lea.l RT_SIZEOF(a2),a0
+    move.l a0,RT_NAME(a2)
+    movem.l (sp)+,d0/a0-a2
+    rts
+;d0 = bytes, d1 = the MEMTYPE index; d0 = where they were AllocAbs'd: the top of the highest free run of the highest region of that kind, 8-aligned and clear of the stack margin in memory the motherboard decodes.
+;From the top: a chunk AllocMem gave low in chip came back after the reset with the triple zeroed, as the incoming exec builds its early structures there.
+allocmodule:
+    movem.l d1-d7/a0-a2,-(sp)
+    move.l d0,d7
+    move.l d1,d6
+    suba.l a2,a2
+    lea.l g_heads(a5),a0
+    move.w g_nheads(a5),d2
+    bra.b .headin
+.head
+    cmp.b HD_TYPE(a0),d6
+    bne.b .nexthead
+    tst.l HD_NODE(a0)
+    beq.b .nexthead
+    move.l a2,d0
+    beq.b .better
+    move.l HD_UPPER(a0),d0
+    cmp.l HD_UPPER(a2),d0
+    bls.b .nexthead
+.better
+    movea.l a0,a2
+.nexthead
+    lea.l HD_SIZE(a0),a0
+.headin
+    dbra d2,.head
+    move.l a2,d0
+    bne.b .region
+    move.l d6,d0
+    lea.l memtypenames(pc),a0
+    bsr pickname
+    move.l a0,g_args(a5)
+    lea.l noregionmsg(pc),a0
+    bra refuseargs
+.region
+    move.l HD_LOWER(a2),d0
+    bsr earlyram
+    move.l HD_UPPER(a2),d4
+    tst.l d1
+    beq.b .limited
+    subi.l #STACKMARGIN,d4
+.limited
+    moveq.l #0,d5
+    jsr _LVOForbid(a6)
+    movea.l HD_NODE(a2),a0
+    movea.l MH_FIRST(a0),a0
+.run
+    move.l a0,d0
+    beq.b .runs
+    move.l a0,d1
+    add.l 4(a0),d1
+    cmp.l d4,d1
+    bls.b .capped
+    move.l d4,d1
+.capped
+    move.l a0,d0
+    add.l d7,d0
+    cmp.l d1,d0
+    bhi.b .nextrun
+    cmp.l d5,d1
+    bls.b .nextrun
+    move.l d1,d5
+.nextrun
+    movea.l (a0),a0
+    bra.b .run
+.runs
+    tst.l d5
+    bne.b .fits
+    jsr _LVOPermit(a6)
+    move.l d6,d0
+    lea.l memtypenames(pc),a0
+    bsr pickname
+    lea.l g_args(a5),a1
+    move.l a0,(a1)+
+    move.l d4,(a1)+
+    move.l d7,(a1)+
+    lea.l norunmsg(pc),a0
+    bra refuseargs
+.fits
+    sub.l d7,d5
+    andi.w #-8,d5
+    movea.l d5,a1
+    move.l d7,d0
+    jsr _LVOAllocAbs(a6)
+    jsr _LVOPermit(a6)
+    cmp.l d5,d0
+    beq.b .got
+    move.l d0,d3
+    move.l d6,d0
+    lea.l memtypenames(pc),a0
+    bsr pickname
+    lea.l g_args(a5),a1
+    move.l d7,(a1)+
+    move.l d5,(a1)+
+    move.l a0,(a1)+
+    move.l d3,(a1)+
+    lea.l allocabsmsg(pc),a0
+    bra refuseargs
+.got
+    move.l d7,d1
+    bsr reserved
+    movem.l (sp)+,d1-d7/a0-a2
+    rts
+;d0 = bytes; d0 = where in the kick block's free space they go: past everything its module directory holds, 4-aligned, refused past the CRC tables.
+blockalloc:
+    movem.l d1-d3/a0-a1,-(sp)
+    movea.l m_block(a5),a0
+    move.l a0,d1
+    addi.l #KICKBLOCK_FREE,d1
+    move.l d1,d3
+    lea.l KICKBLOCK_MODULES(a0),a1
+.entry
+    cmpa.l d3,a1
+    bhs.b .top
+    move.l (a1)+,d2
+    beq.b .top
+    add.l (a1)+,d2
+    cmp.l d2,d1
+    bhs.b .entry
+    move.l d2,d1
+    bra.b .entry
+.top
+    addq.l #3,d1
+    andi.w #-4,d1
+    move.l d1,d2
+    add.l d0,d2
+    move.l a0,d3
+    addi.l #KICKBLOCK_TABLES,d3
+    cmp.l d3,d2
+    bls.b .fits
+    lea.l g_args(a5),a1
+    move.l d0,(a1)+
+    move.l d3,(a1)+
+    move.l d1,(a1)+
+    lea.l nofitmsg(pc),a0
+    bra refuseargs
+.fits
+    move.l d1,d0
+    movem.l (sp)+,d1-d3/a0-a1
+    rts
+;d0 = an address, d1 = bytes; the kick block's module directory names them too, the terminator written first so a reset mid-write never walks an entry that is not there.
+addmodule:
+    movem.l d2/a0,-(sp)
+    movea.l m_block(a5),a0
+    lea.l KICKBLOCK_MODULES(a0),a0
+    moveq.l #(KICKBLOCK_FREE-KICKBLOCK_MODULES)/KICKMODULE_ENTRY-2,d2
+.entry
+    tst.l (a0)
+    beq.b .end
+    addq.l #KICKMODULE_ENTRY,a0
+    dbra d2,.entry
+    lea.l g_args(a5),a1
+    move.l #(KICKBLOCK_FREE-KICKBLOCK_MODULES)/KICKMODULE_ENTRY,(a1)+
+    move.l #(KICKBLOCK_FREE-KICKBLOCK_MODULES)/KICKMODULE_ENTRY-1,(a1)+
+    lea.l dirfullmsg(pc),a0
+    bra refuseargs
+.end
+    clr.l KICKMODULE_ENTRY(a0)
+    move.l d1,4(a0)
+    move.l d0,(a0)
+    movem.l (sp)+,d2/a0
+    rts
+;d0 = a Resident; the kick block's KickTagPtr array names it after the rest, its terminator written first.
+addkicktag:
+    movem.l d2/a0,-(sp)
+    movea.l m_block(a5),a0
+    lea.l KICKBLOCK_TAGS(a0),a0
+    moveq.l #(KICKBLOCK_RESIDENT-KICKBLOCK_TAGS)/4-2,d2
+.tag
+    tst.l (a0)
+    beq.b .end
+    addq.l #4,a0
+    dbra d2,.tag
+    lea.l g_args(a5),a1
+    move.l #(KICKBLOCK_RESIDENT-KICKBLOCK_TAGS)/4,(a1)+
+    move.l #(KICKBLOCK_RESIDENT-KICKBLOCK_TAGS)/4-1,(a1)+
+    lea.l tagsfullmsg(pc),a0
+    bra refuseargs
+.end
+    clr.l 4(a0)
+    move.l d0,(a0)
+    movem.l (sp)+,d2/a0
+    rts
+;d0 = a chunk allocmodule gave, d1 = its bytes, d2 = the Resident in it; the triple chained onto rather than replaced: the MemList through ln_Succ, the tag array through the bit-31 continuation.
+attachmodule:
+    movem.l d0-d5/a0-a1,-(sp)
+    move.l d0,d3
+    move.l d1,d4
+    move.l d2,d5
+    bsr sysvarsum
+    cmp.w ChkSum(a6),d0
+    beq.b .valid
+    lea.l g_args(a5),a1
+    moveq.l #0,d1
+    move.w ChkSum(a6),d1
+    move.l d1,(a1)+
+    andi.l #$FFFF,d0
+    move.l d0,(a1)+
+    lea.l sysvarsmsg(pc),a0
+    bra refuseargs
+.valid
+    movea.l KickTagPtr(a6),a0
+    move.l a0,d0
+    beq.b .fresh
+    movea.l KickMemPtr(a6),a1
+    bsr sumkick
+    cmp.l KickCheckSum(a6),d0
+    beq.b .fresh
+    lea.l g_args(a5),a1
+    move.l d0,(a1)+
+    move.l KickCheckSum(a6),(a1)+
+    lea.l chaintriplemsg(pc),a0
+    bra refuseargs
+.fresh
+    movea.l d3,a1
+    addq.l #MODULECHUNK_MEMLIST,a1
+    move.l KickMemPtr(a6),(a1)+
+    clr.l (a1)+
+    move.b #NT_MEMORY,(a1)+
+    clr.b (a1)+
+    clr.l (a1)+
+    move.w #1,(a1)+
+    move.l d3,(a1)+
+    move.l d4,(a1)+
+    move.l d5,(a1)+
+    move.l KickTagPtr(a6),d0
+    beq.b .last
+    bset.l #31,d0
+.last
+    move.l d0,(a1)
+    movea.l d3,a0
+    lea.l MODULECHUNK_TAGS(a0),a0
+    movea.l d3,a1
+    addq.l #MODULECHUNK_MEMLIST,a1
+    bsr sumkick
+    jsr _LVODisable(a6)
+    move.l a1,KickMemPtr(a6)
+    move.l a0,KickTagPtr(a6)
+    move.l d0,KickCheckSum(a6)
+    jsr _LVOEnable(a6)
+    lea.l g_args(a5),a1
+    move.l KickMemPtr(a6),(a1)+
+    move.l KickTagPtr(a6),(a1)+
+    move.l d0,(a1)+
+    lea.l triplemsg(pc),a0
+    bsr printargs
+    movem.l (sp)+,d0-d5/a0-a1
+    rts
+;a0 = the module guard, from ColdCapture while it is armed, else through the triple, which still names it on a boot whose ColdCapture exec has cleared; 0 when there is none.
+findguard:
+    movem.l d0-d1,-(sp)
+    move.l ColdCapture(a6),d0
+    beq.b .tags
+    movea.l d0,a0
+    suba.w #KICKGUARD_OFF_CAPTURE,a0
+    bsr guardinfo
+    bne.b .done
+.tags
+    movea.l KickTagPtr(a6),a0
+.tag
+    bsr nexttag
+    beq.b .none
+    move.l a0,-(sp)
+    movea.l d0,a0
+    suba.w #KICKGUARD_OFF_ROMTAG,a0
+    bsr guardinfo
+    beq.b .notguard
+    addq.l #4,sp
+    bra.b .done
+.notguard
+    movea.l (sp)+,a0
+    bra.b .tag
+.none
+    suba.l a0,a0
+.done
+    movem.l (sp)+,d0-d1
+    rts
+;a0 = a KickTag array or 0; a0 = the claimer one of its tags belongs to, or 0, with the flags set from it.
+findclaim:
+    movem.l d0-d1/a1,-(sp)
+.tag
+    bsr nexttag
+    beq.b .none
+    movea.l a0,a1
+    movea.l d0,a0
+    bsr claiminfo
+    bne.b .done
+    movea.l a1,a0
+    bra.b .tag
+.none
+    suba.l a0,a0
+.done
+    movem.l (sp)+,d0-d1/a1
+    move.l a0,-(sp)
+    tst.l (sp)+
+    rts
+;a0 = where; kickclaim.o put there with its strings after it; d0 = its RomTag.
+installclaim:
+    movem.l d1/a0-a2,-(sp)
+    movea.l a0,a2
+    lea.l kickclaimstub(pc),a0
+    movea.l a2,a1
+    move.l #KICKCLAIM_STUBSIZE,d0
+    jsr _LVOCopyMem(a6)
+    lea.l claimname(pc),a0
+    lea.l KICKCLAIM_STUBSIZE(a2),a1
+    moveq.l #claimnameend-claimname-1,d0
+.string
+    move.b (a0)+,(a1)+
+    dbra d0,.string
+    moveq.l #0,d0
+    tst.w o_stubdebug(a5)
+    beq.b .quiet
+    bset.l #KICKCLAIM_DEBUG,d0
+.quiet
+    move.w d0,KICKCLAIM_OFF_FLAGS(a2)
+    move.w #RAWIOSERPER,KICKCLAIM_OFF_SERPER(a2)
+    lea.l KICKCLAIM_OFF_ROMTAG(a2),a0
+    move.l a0,KICKCLAIM_OFF_MATCHTAG(a2)
+    lea.l CLAIMSIZE(a2),a0
+    move.l a0,KICKCLAIM_OFF_ENDSKIP(a2)
+    lea.l KICKCLAIM_STUBSIZE(a2),a0
+    move.l a0,KICKCLAIM_OFF_NAME(a2)
+    lea.l claimid-claimname(a0),a0
+    move.l a0,KICKCLAIM_OFF_IDSTRING(a2)
+    lea.l KICKCLAIM_OFF_ENTRY(a2),a0
+    move.l a0,KICKCLAIM_OFF_INIT(a2)
+    lea.l KICKCLAIM_OFF_ROMTAG(a2),a0
+    move.l a0,d0
+    movem.l (sp)+,d1/a0-a2
+    rts
+;d0 = a CHECK_ method; d0 = the bytes a guard takes with its strings, and for CRC-32 its tables after them on a longword boundary.
+guardspace:
+    move.l d0,-(sp)
+    move.l #(GUARDSIZE+3)&-4,d0
+    tst.w 2(sp)
+    beq.b .done
+    addi.l #4096,d0
+.done
+    addq.l #4,sp
+    rts
+;a0 = where; kickguard.o put there with its strings and, for m_method CRC-32, its tables; d0 = its RomTag.
+installguard:
+    movem.l d1/a0-a2,-(sp)
+    movea.l a0,a2
+    lea.l kickguardstub(pc),a0
+    movea.l a2,a1
+    move.l #KICKGUARD_STUBSIZE,d0
+    jsr _LVOCopyMem(a6)
+    lea.l guardname(pc),a0
+    lea.l KICKGUARD_STUBSIZE(a2),a1
+    moveq.l #guardnameend-guardname-1,d0
+.string
+    move.b (a0)+,(a1)+
+    dbra d0,.string
+    move.w m_method(a5),KICKGUARD_OFF_METHOD(a2)
+    moveq.l #0,d0
+    tst.w m_method(a5)
+    beq.b .tables
+    lea.l (GUARDSIZE+3)&-4(a2),a0
+    bsr crctables
+    move.l a0,d0
+.tables
+    move.l d0,KICKGUARD_OFF_TABLES(a2)
+    moveq.l #0,d0
+    tst.w o_stubdebug(a5)
+    beq.b .quiet
+    bset.l #KICKGUARD_DEBUG,d0
+.quiet
+    move.w d0,KICKGUARD_OFF_FLAGS(a2)
+    move.w #RAWIOSERPER,KICKGUARD_OFF_SERPER(a2)
+    move.w #ESCAPEFRAMES,KICKGUARD_OFF_FRAMES(a2)
+    move.w #ESCAPECHAR,KICKGUARD_OFF_ESCAPE(a2)
+    lea.l KICKGUARD_OFF_ROMTAG(a2),a0
+    move.l a0,KICKGUARD_OFF_MATCHTAG(a2)
+    lea.l GUARDSIZE(a2),a0
+    move.l a0,KICKGUARD_OFF_ENDSKIP(a2)
+    lea.l KICKGUARD_STUBSIZE(a2),a0
+    move.l a0,KICKGUARD_OFF_NAME(a2)
+    lea.l guardid-guardname(a0),a0
+    move.l a0,KICKGUARD_OFF_IDSTRING(a2)
+    lea.l KICKGUARD_OFF_ENTRY(a2),a0
+    move.l a0,KICKGUARD_OFF_INIT(a2)
+    lea.l KICKGUARD_OFF_ROMTAG(a2),a0
+    move.l a0,d0
+    movem.l (sp)+,d1/a0-a2
+    rts
+;d0 = a body, d1 = its bytes, d2 and d3 = its check; the guard checks it at every boot; d0 = its entry. The count is raised last, so a reset mid-write never sums an entry that is not there.
+guardentry:
+    movem.l d4/a0-a1,-(sp)
+    movea.l m_guard(a5),a0
+    moveq.l #0,d4
+    move.w KICKGUARD_OFF_COUNT(a0),d4
+    move.l d4,-(sp)
+    lsl.l #4,d4
+    lea.l KICKGUARD_OFF_TABLE(a0,d4.l),a1
+    move.l d0,(a1)+
+    move.l d1,(a1)+
+    move.l d2,(a1)+
+    move.l d3,(a1)
+    move.l (sp)+,d0
+    addq.l #1,d0
+    move.w d0,KICKGUARD_OFF_COUNT(a0)
+    movem.l (sp)+,d4/a0-a1
+    rts
+;Whether the running kickstart keeps its own Resident of this name: exec keeps one per name, and a newcomer wins with a higher rt_Version, or the same and an rt_Pri at least as high, both signed bytes.
+rival:
+    movem.l d0-d3/a0-a2,-(sp)
+    movea.l m_tag(a5),a2
+    move.l m_block(a5),d0
+    beq.b .running
+    movea.l d0,a0
+    move.l COLDKICK_OFF_BASE(a0),d1
+    andi.l #KICKMASK,d1
+    bsr runningkick
+    cmp.l d0,d1
+    beq.b .running
+    lea.l notrunningmsg(pc),a0
+    bsr puts
+    bra .done
+.running
+    movea.l RT_NAME(a2),a1
+    jsr _LVOFindResident(a6)
+    tst.l d0
+    bne.b .rival
+    move.l RT_NAME(a2),g_args(a5)
+    lea.l norivalmsg(pc),a0
+    bsr printargs
+    bra.b .done
+.rival
+    movea.l d0,a0
+    lea.l g_args(a5),a1
+    move.l RT_NAME(a2),(a1)+
+    move.b RT_VERSION(a2),d0
+    ext.w d0
+    ext.l d0
+    move.b RT_PRI(a2),d1
+    ext.w d1
+    ext.l d1
+    move.b RT_VERSION(a0),d2
+    ext.w d2
+    ext.l d2
+    move.b RT_PRI(a0),d3
+    ext.w d3
+    ext.l d3
+    lea.l replacesmsg(pc),a0
+    cmp.l d2,d0
+    bgt.b .wins
+    blt.b .loses
+    cmp.l d3,d1
+    bge.b .wins
+.loses
+    lea.l losesmsg(pc),a0
+    move.l d2,(a1)+
+    move.l d3,(a1)+
+    move.l d0,(a1)+
+    move.l d1,(a1)+
+    bra.b .say
+.wins
+    move.l d0,(a1)+
+    move.l d1,(a1)+
+    move.l d2,(a1)+
+    move.l d3,(a1)+
+.say
+    bsr printargs
+.done
+    movem.l (sp)+,d0-d3/a0-a2
+    rts
+;The claimer's and the guard's strings ride after their stubs, since against a plain ROM there is no block to put them in.
+claimname:
+    dc.b "softkick.claim",0
+claimid:
+    dc.b "softkick.claim 1.0",13,10,0
+claimnameend:
+guardname:
+    dc.b "softkick.guard",0
+guardid:
+    dc.b "softkick.guard 1.0",13,10,0
+guardnameend:
+nomodulemsg:
+    dc.b "LOADMODULE needs the module's path",10,0
+threechecksmsg:
+    dc.b "NOCHECK, CRC32 and FLETCHER do not go together",10,0
+weakmsg:
+    dc.b "WARNING: exec %ld with MaxLocMem $%lx rebuilds ExecBase at every reset, so this registration is lost at the next one: the guard's rejoin past that test knows only 1.2's and 1.3's cold start",10,0
+guardmethodmsg:
+    dc.b "the guard already checks every body by %s, one method for all of them; UNKICK and load again to check by %s",10,0
+notguardmsg:
+    dc.b "ColdCapture already points at $%08lx, which is not our module guard, and a module registered against the ROM needs that vector for its escape; refusing to overwrite it",10,0
+onrommsg:
+    dc.b "no kick is armed, so this registers against the ROM at $%08lx: %ld bytes of chip at $%08lx",10,0
+badtablemsg:
+    dc.b "%s is a BlizKick auto-init module whose init table lies outside it: the file is damaged",10,0
+blizkickmsg:
+    dc.b "  BlizKick module: its Resident is not relocated in the file, so its fields are biased to $%08lx",10,0
+noresidentmsg:
+    dc.b "%s carries no Resident that names itself: no $4AFC whose rt_MatchTag points at its own address once placed at $%08lx",10,0
+residentlinemsg:
+    dc.b "  Resident %s at $%08lx",10,0
+manymsg:
+    dc.b "%s carries %ld Residents, and which one to register is not ours to guess: name it with RESIDENT",10,0
+nonamedmsg:
+    dc.b "%s carries no Resident named %s",10,0
+splitprimsg:
+    dc.b "this module's rt_Pri is %ld, and a body outside the block is not claimed until priority %ld: it would still be free memory when the module ran; lower it with PRI, or drop MEMTYPE",10,0
+nameoutmsg:
+    dc.b "this module's rt_Name points at $%08lx, outside the %ld bytes placed at $%08lx, so its name cannot travel with its tag into memory exec can read at cold start",10,0
+claimermsg:
+    dc.b "  claimer installed at $%08lx at priority %ld, registered as a kick tag of its own",10,0
+claimfullmsg:
+    dc.b "the claimer already holds %ld bodies, which is all its table has room for",10,0
+bodymsg:
+    dc.b "  body in %s at $%08lx..$%08lx, deliberately named by nothing the incoming exec AllocAbs's",10
+    dc.b "  its RomTag copied to $%08lx with its name, and the body is body %ld of the %ld the claimer can hold",10,0
+guardedmsg:
+    dc.b "  module guard installed at $%08lx: hold the left mouse button alone, or send $%02lx, in the first %ld frames of a boot to drop every module registered against the ROM",10,0
+loadedmsg:
+    dc.b "%s: %ld bytes at $%08lx, RomTag $%08lx, version %ld priority %ld type %ld",10,0
+notrunningmsg:
+    dc.b "  the armed image is not running yet, so whether this replaces one of its Residents is not checked",10,0
+norivalmsg:
+    dc.b "  the running kickstart has no %s, so this adds a Resident rather than replacing one",10,0
+replacesmsg:
+    dc.b "  replaces the running kickstart's %s at the next reset: version %ld priority %ld outranks its %ld and %ld",10,0
+losesmsg:
+    dc.b "WARNING: the running kickstart's %s is version %ld priority %ld, which exec keeps over this one's %ld and %ld: the next reset drops this module",10,0
+hunksmsg:
+    dc.b "  %ld hunk(s) laid out contiguously from $%08lx",10,0
+nocheckmsg:
+    dc.b "  NOCHECK: its body is not checked at boot, and only the guard's escape covers it",10,0
+splitnocheckmsg:
+    dc.b "  its body is in %s, outside the chunks the triple names, so the guard does not check it",10,0
+checkedmsg:
+    dc.b "  its %s $%08lx $%08lx is checked at every boot before exec reads the triple, entry %ld of the guard's %ld",10,0
+guardfullmsg:
+    dc.b "the guard already checks %ld bodies, which is all its table has room for; load this one with NOCHECK",10,0
+romnotesmsg:
+    dc.b "  registered: %ld kick tag(s) reachable from KickTagPtr",10
+    dc.b "  The ROM processes the triple on its own cold start, so this runs on the next reset with nothing else armed.",10
+    dc.b "  NOTE this chip stays taken until a reboot, and UNKICK clears the triple and with it every module registered this way.",10,0
+blocknotesmsg:
+    dc.b "  registered: %ld kick tag(s), and the block's free space now reaches $%lx of $%lx",10
+    dc.b "  The stub recomputes KickCheckSum at handover, so this needs no further arming; it runs on the next reset.",10,0
+noregionmsg:
+    dc.b "no %s RAM to put a module in",10,0
+norunmsg:
+    dc.b "no free run in %s below $%lx takes a %ld byte module",10,0
+allocabsmsg:
+    dc.b "AllocAbs of %ld at $%08lx, the top of the highest free %s run, answered $%08lx",10,0
+nofitmsg:
+    dc.b "a %ld byte module does not fit: the free space ends at $%08lx, below CRC-32's tables, and already reaches $%08lx",10,0
+dirfullmsg:
+    dc.b "%ld loaded modules will not fit the directory: it has room for %ld",10,0
+tagsfullmsg:
+    dc.b "%ld kick tags will not fit: the block has room for %ld",10,0
+sysvarsmsg:
+    dc.b "the running ExecBase's sysvars checksum is $%04lx where its contents sum to $%04lx, so the ROM will rebuild ExecBase at the next reset and discard the triple with it; an UNKICK does this on purpose, so reset once and try again",10,0
+chaintriplemsg:
+    dc.b "the triple already in ExecBase does not check out ($%08lx against $%08lx), so adding to it would only make a bad list longer",10,0
+    even

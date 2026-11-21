@@ -1,0 +1,480 @@
+;Reading the kick state the host's SoftKick reads: the memory list, the running kickstart, the stub, its block and the Kick triple. a6 is ExecBase on entry to every routine here and on exit.
+;d0 = an address; d1 = -1 for memory the motherboard decodes (chip below 2 MB, slow), which answers before autoconfig, else 0.
+earlyram:
+    cmpi.l #$200000,d0
+    blo.b .yes
+    cmpi.l #SLOWBASE,d0
+    blo.b .no
+    cmpi.l #SLOWEND,d0
+    bhs.b .no
+.yes
+    moveq.l #-1,d1
+    rts
+.no
+    moveq.l #0,d1
+    rts
+;a0 = a MemHeader; d0 = its kind as an index into MEMTYPES' order: 0 fast32, 1 fast, 2 slow, 3 chip. From the list alone, as executils.memtype decides it.
+memtype:
+    moveq.l #3,d0
+    btst.b #1,MH_ATTRIBUTES+1(a0)
+    bne.b .typed
+    moveq.l #0,d0
+    cmpi.l #$1000000,MH_LOWER(a0)
+    bhs.b .typed
+    moveq.l #1,d0
+    cmpi.l #SLOWBASE,MH_LOWER(a0)
+    blo.b .typed
+    cmpi.l #SLOWEND,MH_LOWER(a0)
+    bhs.b .typed
+    moveq.l #2,d0
+.typed
+    rts
+;d0 = an address, d1 = a size; d0 = -1 when one MemHeader spans the whole range, else 0. Not the same as memory answering there: a prepare boot leaves the bank present and in no MemHeader.
+covered:
+    movem.l d2/a0,-(sp)
+    move.l d0,d2
+    add.l d1,d2
+    jsr _LVOForbid(a6)
+    movea.l EXECMEMLIST(a6),a0
+.head
+    tst.l LN_SUCC(a0)
+    beq.b .none
+    cmp.l MH_LOWER(a0),d0
+    blo.b .on
+    cmp.l MH_UPPER(a0),d2
+    bhi.b .on
+    jsr _LVOPermit(a6)
+    moveq.l #-1,d0
+    bra.b .done
+.on
+    movea.l LN_SUCC(a0),a0
+    bra.b .head
+.none
+    jsr _LVOPermit(a6)
+    moveq.l #0,d0
+.done
+    movem.l (sp)+,d2/a0
+    tst.l d0
+    rts
+;d0 = the 512K window the running kickstart answers in, from exec's own name string, which lives inside it.
+runningkick:
+    move.l LN_NAME(a6),d0
+    andi.l #KICKMASK,d0
+    rts
+;d0 = the running image's base, d1 = its size, or 0 when neither size's own size field agrees, in which case d0 is the window.
+runningimage:
+    movem.l d2-d3/a0,-(sp)
+    move.l LN_NAME(a6),d2
+    move.l #KICKWINDOW,d1
+.size
+    move.l d1,d3
+    subq.l #1,d3
+    not.l d3
+    move.l d2,d0
+    and.l d3,d0
+    movea.l d0,a0
+    adda.l d1,a0
+    cmp.l -SIZEOFFSET(a0),d1
+    beq.b .found
+    lsr.l #1,d1
+    cmpi.l #KICKWINDOW/2,d1
+    bhs.b .size
+    move.l d2,d0
+    andi.l #KICKMASK,d0
+    moveq.l #0,d1
+.found
+    movem.l (sp)+,d2-d3/a0
+    rts
+;a0 = an address; d0 = a0 when a coldkick stub starts there, else 0, with the flags set from it.
+stubinfo:
+    move.l a0,d0
+    btst.l #0,d0
+    bne.b .not
+    cmpi.l #COLDKICK_MAGIC,COLDKICK_OFF_MAGIC(a0)
+    beq.b .is
+.not
+    moveq.l #0,d0
+.is
+    tst.l d0
+    rts
+;d0 = what ColdCapture holds, d1 = the same when it is one of our stubs, else 0.
+armed:
+    move.l a0,-(sp)
+    move.l ColdCapture(a6),d0
+    moveq.l #0,d1
+    tst.l d0
+    beq.b .done
+    movea.l d0,a0
+    move.l d0,-(sp)
+    bsr stubinfo
+    move.l d0,d1
+    move.l (sp)+,d0
+.done
+    movea.l (sp)+,a0
+    rts
+;a0 = the kick block whose stub names the running image, found as findstub finds it, or ColdCapture's stub when a kick is armed but not yet booted; 0 when neither.
+;Only candidates in chip and slow as exec sized them are read, where every block the host or this tool places lives: the window's neighbours of a ROM kickstart are I/O and ROM space, and under an MMU that maps only what its exec lists, as AROS's does, a read past the end of either is a bus fault.
+findstub:
+    movem.l d0-d4/a1,-(sp)
+    bsr runningkick
+    move.l d0,d3
+    move.l d0,d4
+    subi.l #KICKBLOCK_SIZE,d4
+    bsr.b .try
+    move.l d3,d4
+    addi.l #KICKWINDOW/2-KICKBLOCK_SIZE,d4
+    bsr.b .try
+    jsr _LVOForbid(a6)
+    movea.l EXECMEMLIST(a6),a1
+.head
+    tst.l LN_SUCC(a1)
+    beq.b .heads
+    move.l MH_LOWER(a1),d0
+    bsr earlyram
+    beq.b .nexthead
+    move.l MH_UPPER(a1),d4
+    jsr _LVOPermit(a6)
+    bsr.b .try
+    jsr _LVOForbid(a6)
+.nexthead
+    movea.l LN_SUCC(a1),a1
+    bra.b .head
+.heads
+    jsr _LVOPermit(a6)
+    bsr armed
+    movea.l d1,a0
+    bra.b .done
+.try
+    move.l d4,d0
+    bmi.b .tried
+    addi.l #KICKBLOCK_SIZE,d0
+    cmp.l MaxLocMem(a6),d0
+    bls.b .ram
+    cmpi.l #SLOWBASE,d4
+    blo.b .tried
+    cmp.l MaxExtMem(a6),d0
+    bhi.b .tried
+.ram
+    movea.l d4,a0
+    bsr stubinfo
+    beq.b .tried
+    move.l COLDKICK_OFF_BASE(a0),d0
+    andi.l #KICKMASK,d0
+    cmp.l d0,d3
+    blo.b .tried
+    move.l COLDKICK_OFF_BASE(a0),d0
+    add.l COLDKICK_OFF_SIZE(a0),d0
+    cmp.l d0,d3
+    bhs.b .tried
+    addq.l #4,sp
+.done
+    movem.l (sp)+,d0-d4/a1
+    move.l a0,-(sp)
+    tst.l (sp)+
+    rts
+.tried
+    rts
+;Copies the memory list into g_heads under Forbid, so it can be read while printing, which breaks a Forbid; g_nheads = how many.
+snapheads:
+    movem.l d0-d1/a0-a1,-(sp)
+    lea.l g_heads(a5),a1
+    moveq.l #0,d1
+    jsr _LVOForbid(a6)
+    movea.l EXECMEMLIST(a6),a0
+.head
+    tst.l LN_SUCC(a0)
+    beq.b .heads
+    cmpi.w #MAXHEADS,d1
+    bhs.b .heads
+    move.l a0,HD_NODE(a1)
+    move.l MH_LOWER(a0),HD_LOWER(a1)
+    move.l MH_UPPER(a0),HD_UPPER(a1)
+    move.l MH_FREE(a0),HD_FREE(a1)
+    move.w MH_ATTRIBUTES(a0),HD_ATTRIBUTES(a1)
+    move.b LN_PRI(a0),HD_PRI(a1)
+    move.l LN_NAME(a0),HD_NAME(a1)
+    bsr memtype
+    move.b d0,HD_TYPE(a1)
+    lea.l HD_SIZE(a1),a1
+    addq.w #1,d1
+    movea.l LN_SUCC(a0),a0
+    bra.b .head
+.heads
+    jsr _LVOPermit(a6)
+    move.w d1,g_nheads(a5)
+    movem.l (sp)+,d0-d1/a0-a1
+    rts
+;a0 = a module guard's base; d0 = -1 when one is there, else 0.
+guardinfo:
+    moveq.l #0,d0
+    move.l a0,d1
+    ble.b .not
+    btst.l #0,d1
+    bne.b .not
+    cmpi.l #KICKGUARD_MAGIC,KICKGUARD_OFF_MAGIC(a0)
+    bne.b .not
+    moveq.l #-1,d0
+.not
+    tst.l d0
+    rts
+;a0 = a RomTag; a0 = the claimer it belongs to and d0 = -1, or d0 = 0.
+claiminfo:
+    moveq.l #0,d0
+    move.l a0,d1
+    subi.l #KICKCLAIM_OFF_ROMTAG,d1
+    bmi.b .not
+    btst.l #0,d1
+    bne.b .not
+    movea.l d1,a0
+    cmpi.l #KICKCLAIM_MAGIC,KICKCLAIM_OFF_MAGIC(a0)
+    bne.b .not
+    moveq.l #-1,d0
+.not
+    tst.l d0
+    rts
+;a0 = a cursor into a KickTag array; d0 = the next Resident, 0 at the end, a0 past it. A set bit 31 continues the array at the rest of the longword, which is the link and not a Resident.
+nexttag:
+    move.l a0,d0
+    beq.b .end
+.next
+    move.l (a0)+,d0
+    beq.b .end
+    bclr.l #31,d0
+    beq.b .tag
+    movea.l d0,a0
+    bra.b .next
+.tag
+    tst.l d0
+    rts
+.end
+    suba.l a0,a0
+    moveq.l #0,d0
+    rts
+;a0 = KickTagPtr, a1 = KickMemPtr; d0 = the sum the receiving exec compares with KickCheckSum. Commodore's: from -1, each MemList's own 2*ml_NumEntries+4 longwords, then every Resident and never a continuation.
+sumkick:
+    movem.l d1-d2/a0-a2,-(sp)
+    moveq.l #-1,d0
+.list
+    move.l a1,d1
+    beq.b .tags
+    movea.l a1,a2
+    move.w MEMLIST_NUMENTRIES(a1),d1
+    add.w d1,d1
+    addq.w #4-1,d1
+.long
+    add.l (a2)+,d0
+    dbra d1,.long
+    movea.l (a1),a1
+    bra.b .list
+.tags
+    move.l d0,d2
+.tag
+    bsr nexttag
+    add.l d0,d2
+    tst.l d0
+    bne.b .tag
+    move.l d2,d0
+    movem.l (sp)+,d1-d2/a0-a2
+    rts
+;The same for AROS (rom/exec/sumkickdata.c): from 0, every longword of the array, links included, then six longwords of each MemList, and a zero total with anything summed becomes -1.
+sumkickaros:
+    movem.l d1-d2/a0-a1,-(sp)
+    moveq.l #0,d0
+    moveq.l #0,d2
+    move.l a0,d1
+    beq.b .lists
+.entry
+    move.l (a0)+,d1
+    beq.b .lists
+    add.l d1,d0
+    bclr.l #31,d1
+    bne.b .link
+    moveq.l #-1,d2
+    bra.b .entry
+.link
+    movea.l d1,a0
+    bra.b .entry
+.lists
+    move.l a1,d1
+    beq.b .summed
+    moveq.l #-1,d2
+    moveq.l #MEMLIST_ENTRY/4-1,d1
+.long
+    add.l (a1)+,d0
+    dbra d1,.long
+    movea.l -MEMLIST_ENTRY(a1),a1
+    bra.b .lists
+.summed
+    tst.l d2
+    beq.b .done
+    tst.l d0
+    bne.b .done
+    moveq.l #-1,d0
+.done
+    movem.l (sp)+,d1-d2/a0-a1
+    rts
+;d0 = the sum KickCheckSum must hold for the running triple, Commodore's or AROS's by the running exec.
+triplesum:
+    movem.l a0-a1,-(sp)
+    movea.l KickTagPtr(a6),a0
+    movea.l KickMemPtr(a6),a1
+    cmpi.w #AROSEXEC,LIB_VERSION(a6)
+    bhs.b .aros
+    bsr sumkick
+    bra.b .done
+.aros
+    bsr sumkickaros
+.done
+    movem.l (sp)+,a0-a1
+    rts
+;d0 = the complement of the word sum of the 24 words from SoftVer, which is what ChkSum must hold for the next reset to keep this ExecBase.
+sysvarsum:
+    move.l a0,-(sp)
+    lea.l SoftVer(a6),a0
+    moveq.l #0,d0
+    moveq.l #24-1,d1
+.word
+    add.w (a0)+,d0
+    dbra d1,.word
+    not.w d0
+    movea.l (sp)+,a0
+    rts
+;Refits ChkSum after the captures or MaxLocMem change. Below 36 with CoolCapture set, MaxLocMem above 512K is first held at $80000, as the host does, since a 1.x exec rebuilds itself otherwise.
+setsysvars:
+    cmpi.w #36,LIB_VERSION(a6)
+    bhs.b .sum
+    tst.l CoolCapture(a6)
+    beq.b .sum
+    cmpi.l #$80000,MaxLocMem(a6)
+    bls.b .sum
+    move.l #$80000,MaxLocMem(a6)
+.sum
+    bsr.b sysvarsum
+    move.w d0,ChkSum(a6)
+    rts
+;Leaves ChkSum wrong by construction, so the next reset rebuilds ExecBase and everything still living there goes with it.
+spoilsysvars:
+    bsr.b sysvarsum
+    not.w d0
+    move.w d0,ChkSum(a6)
+    rts
+;Z clear when the socket ROM tests the A3000's and A4000's cold-boot flag in its first $400 bytes, as btst #7,$DE0002. d0 = that answer.
+coldbootflag:
+    movem.l d1/a0,-(sp)
+    move.l #$1000000,d1
+    sub.l $FFFFEC,d1
+    movea.l d1,a0
+    move.w #($400-8)/2,d1
+    moveq.l #1,d0
+.scan
+    cmpi.l #$08390007,(a0)
+    bne.b .next
+    cmpi.l #GARYCOLDBOOT,4(a0)
+    beq.b .done
+.next
+    addq.l #2,a0
+    dbra d1,.scan
+    moveq.l #0,d0
+.done
+    movem.l (sp)+,d1/a0
+    tst.l d0
+    rts
+;Clears the cold-boot flag an unkick leaves set, over which a socket that tests it would drop ExecBase and whatever was just armed in it.
+warmboot:
+    move.l d0,-(sp)
+    bsr.b coldbootflag
+    beq.b .none
+    bclr.b #7,GARYCOLDBOOT
+.none
+    move.l (sp)+,d0
+    rts
+;d0 = the CPU from AttnFlags: 0 for a 68000, 1 a 68010, 2 a 68020, 3 a 68030, 4 a 68040, 5 a 68060.
+cpu:
+    move.w AttnFlags(a6),d1
+    moveq.l #5,d0
+    btst.l #7,d1
+    bne.b .is
+    moveq.l #4,d0
+    btst.l #3,d1
+    bne.b .is
+    moveq.l #3,d0
+    btst.l #2,d1
+    bne.b .is
+    moveq.l #2,d0
+    btst.l #1,d1
+    bne.b .is
+    moveq.l #1,d0
+    btst.l #0,d1
+    bne.b .is
+    moveq.l #0,d0
+.is
+    rts
+;d0 = the check coldkick and kickguard use here: Fletcher-64W on a 68000 or 68010, CRC-32 on anything faster.
+checkmethod:
+    bsr.b cpu
+    cmpi.w #2,d0
+    blo.b .fletcher
+    moveq.l #CHECK_CRC32,d0
+    rts
+.fletcher
+    moveq.l #CHECK_FLETCHER,d0
+    rts
+;a0 = a kick block, or 0 to use the running one's; a0 = the kickfault record found by its magic in the block's free space, or 0. Only the free space: kickresident carries the magic as its compare's operand.
+findfault:
+    movem.l d0-d1,-(sp)
+    move.l a0,d0
+    bne.b .block
+    bsr findstub
+    move.l a0,d0
+    bne.b .block
+    cmpi.l #COLDKICK_TRAILMAGIC,COLDKICK_TRAIL.w
+    bne.b .none
+    move.l COLDKICK_TRAIL+COLDKICK_TRAIL_BASE.w,d0
+    beq.b .none
+.block
+    movea.l d0,a0
+    bsr earlyram
+    beq.b .none
+    lea.l KICKBLOCK_FREE(a0),a0
+    move.w #(KICKBLOCK_SIZE-KICKBLOCK_FREE)/2-2,d1
+.scan
+    cmpi.l #KICKFAULT_MAGIC,(a0)
+    beq.b .found
+    addq.l #2,a0
+    dbra d1,.scan
+.none
+    suba.l a0,a0
+.found
+    movem.l (sp)+,d0-d1
+    rts
+;a0 = a KickTag array; a0 = the record kickfault keeps straight after its Resident, when one of the tags is kickfault and the magic is there, else 0.
+faultmodule:
+    movem.l d0-d1/a1-a2,-(sp)
+.tag
+    bsr nexttag
+    tst.l d0
+    beq.b .none
+    movea.l d0,a1
+    move.l RT_NAME(a1),d1
+    beq.b .tag
+    movea.l d1,a2
+    lea.l kickfaultname(pc),a1
+.char
+    cmpm.b (a1)+,(a2)+
+    bne.b .tag
+    tst.b -1(a1)
+    bne.b .char
+    movea.l d0,a1
+    lea.l RT_SIZEOF(a1),a1
+    cmpi.l #KICKFAULT_MAGIC,KICKFAULT_OFF_MAGIC(a1)
+    bne.b .tag
+    movea.l a1,a0
+    bra.b .done
+.none
+    suba.l a0,a0
+.done
+    movem.l (sp)+,d0-d1/a1-a2
+    rts
+kickfaultname:
+    dc.b "kickfault",0
+    even
