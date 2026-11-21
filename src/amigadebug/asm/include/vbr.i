@@ -8,11 +8,17 @@ MemList equ 322
     ifnd mh_Attributes
 mh_Attributes equ 14
     endif
+    ifnd mh_First
+mh_First equ 16
+    endif
     ifnd mh_Lower
 mh_Lower equ 20
     endif
     ifnd mh_Upper
 mh_Upper equ 24
+    endif
+    ifnd mc_Bytes
+mc_Bytes equ 4
     endif
     ifnd LIB_VERSION
 LIB_VERSION equ 20
@@ -29,8 +35,8 @@ _LVOForbid equ -132
     ifnd _LVOPermit
 _LVOPermit equ -138
     endif
-    ifnd _LVOAllocate
-_LVOAllocate equ -186
+    ifnd _LVOAllocAbs
+_LVOAllocAbs equ -204
     endif
     ifnd _LVOFreeMem
 _LVOFreeMem equ -210
@@ -51,6 +57,7 @@ VBR_PORT equ 0 ;a MsgPort, PA_IGNORE, never sent to
 VBR_NAME equ 34 ;its name, inside the block because the tool that made it is unloaded
 VBR_TABLE equ 64
 VBR_BLOCK equ VBR_TABLE+1024
+VBR_MARGIN equ 256 ;the block sits this far inside its chunk, as AROS's mungwall walls an allocation on both sides (72 bytes before, 32 after)
 VBR_SLOW equ $C00000 ;$C00000-$DBFFFF is fast to exec but sits on the chip bus
 VBR_SLOWEND equ $DC0000
 ;d0 into VBR. a6 = ExecBase, kept.
@@ -116,10 +123,20 @@ vbralloc:
 .next
     movea.l (a2),a2
     bra.b .region
+;AllocAbs, not Allocate: AROS's Allocate leaves its allocator's index pointing into the block it hands out
 .take
-    movea.l a2,a0
+    movea.l mh_First(a2),a1
+.chunk
+    move.l a1,d0
+    beq.b .next
+    cmpi.l #VBR_BLOCK+2*VBR_MARGIN,mc_Bytes(a1)
+    bhs.b .abs
+    movea.l (a1),a1
+    bra.b .chunk
+.abs
+    lea.l VBR_MARGIN(a1),a1
     move.l #VBR_BLOCK,d0
-    jsr _LVOAllocate(a6)
+    jsr _LVOAllocAbs(a6)
     tst.l d0
     beq.b .next
     bra.b .got
