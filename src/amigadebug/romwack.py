@@ -289,14 +289,18 @@ class RomWack(AmigaDebugger):
             here = int(fields[0], 16)
         except (IndexError, ValueError):
             raise DebuggerLinkError(f"RomWack: {what}: unparseable value prompt {fields!r}") from None
-        if here != addr:
+        if here != self._shown(addr, fields[0]):
             raise DebuggerLinkError(f"RomWack: {what}: the value prompt is at {here:#x}, not {addr:#x}")
         return
+    @staticmethod
+    def _shown(addr, field):
+        #Six digits are the low 24 bits of the address it acted on: a 1.x image kicked above 16 MB reads and writes the whole address and prints only those.
+        return addr & 0xFFFFFF if len(field) == 6 else addr
     def _dumpfields(self, line, addr, what):
         #The dump repeats the address it was given, so this is what tells a reply to the current request apart from one an earlier command left behind. Only even addresses reach here, since peek16 and peek32 split an odd one first.
         #Compared as a value rather than as text: 34.5 prints six digits where 37 and later print eight, and a prefix test would let 00000400 pass for 000004.
         fields = line.split(b' ')
-        if not re.fullmatch(rb'[0-9A-F]{6,8}', fields[0]) or int(fields[0], 16) != addr:
+        if not re.fullmatch(rb'[0-9A-F]{6,8}', fields[0]) or int(fields[0], 16) != self._shown(addr, fields[0]):
             raise DebuggerLinkError(f"Unparseable {what}: wanted the dump of {addr:08X}, got {line!r}")
         return fields
     def _matchregs(self, regexp, what, exact=False):
