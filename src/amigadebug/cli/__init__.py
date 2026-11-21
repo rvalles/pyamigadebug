@@ -3,13 +3,13 @@ import os
 import signal
 from ..callproxy import ProxyMismatch
 from ..session import DEBUGGERS
-from . import a500flash, assign, berry, breakcmd, clock, crashstrap, dshell, files, hxcda, floppy, gdb, info, inputcmd, memory, mount, nmi, power, regs, resident, rom, run, softkick, traps
+from . import a500flash, assign, berry, breakcmd, clock, crashstrap, dshell, files, hxcda, floppy, gdb, info, inputcmd, kickfile, memory, mount, nmi, power, regs, resident, rom, run, softkick, traps
 def main(argv=None):
     #As Ctrl-C, so a kill or a timeout still runs the finally that closes the session instead of leaving a call half done in the frame.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     parser = argparse.ArgumentParser(prog="amigadebug", description="Drive an Amiga through its kickstart ROM debugger over a serial port. The Amiga must already be halted in the debugger, which is what crashstrap is for when nothing else can put it there.")
     #No fallback device: with two adapters plugged in, /dev/ttyUSB0 can be another machine's console.
-    parser.add_argument("-s", "--serial", default=os.environ.get("AMIGADEBUG_SERIAL"), help="Serial device, or an rfc2217:// or socket:// URL. Defaults to $AMIGADEBUG_SERIAL; every group but berry needs one of the two.")
+    parser.add_argument("-s", "--serial", default=os.environ.get("AMIGADEBUG_SERIAL"), help="Serial device, or an rfc2217:// or socket:// URL. Defaults to $AMIGADEBUG_SERIAL; every group but berry and kickfile needs one of the two.")
     parser.add_argument("--debugger", choices=sorted(DEBUGGERS), default="romwack", help="Which debugger is listening. romwack and sad are the Commodore ROMs; arossad is AROS's own, which is unrelated and runs at 115200. Defaults to romwack.")
     parser.add_argument("--sync-timeout", type=float, default=None, help="Seconds to wait for the debugger to answer. Defaults to whatever the chosen debugger asks for.")
     parser.add_argument("--serper", type=int, default=int(os.environ.get("AMIGADEBUG_SERPER", 29)), metavar="N", help="SERPER for bulk snippet transfers. The host is set to the bitrate it actually produces, clock/(N+1) for the machine's own PAL or NTSC clock, so the two ends match exactly. Defaults to $AMIGADEBUG_SERPER, then 29. The debugger link itself stays at its own rate.")
@@ -20,10 +20,10 @@ def main(argv=None):
     parser.add_argument("--nosettime", dest="settime", action="store_false", help="Leave the Amiga's system time as the session left it, stopped for as long as the session held the machine. By default a session that lets the machine run again, through the call proxy, sets it from the battery-backed clock, or else to the host's time at the Amiga's own offset from it.")
     parser.add_argument("--debug", action="store_true", help="Verbose debugger protocol output.")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for module in (info, memory, regs, resident, assign, mount, breakcmd, inputcmd, power, crashstrap, nmi, traps, floppy, hxcda, files, rom, run, dshell, softkick, clock, gdb, a500flash, berry):
+    for module in (info, memory, regs, resident, assign, mount, breakcmd, inputcmd, power, crashstrap, nmi, traps, floppy, hxcda, files, rom, run, dshell, softkick, kickfile, clock, gdb, a500flash, berry):
         module.register(subparsers)
     args = parser.parse_args(argv)
-    if args.serial is None and args.command != "berry":
+    if args.serial is None and args.command not in ("berry", "kickfile"):
         parser.error("no serial port: give -s, or set AMIGADEBUG_SERIAL")
     try:
         return args.run(args)
