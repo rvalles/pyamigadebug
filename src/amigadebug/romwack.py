@@ -38,6 +38,8 @@ class RomWack(AmigaDebugger):
     #34.5 and later cancel the typed line with ^X, which also backs out of a value prompt or alter mode without answering it.
     #0.7 has no line-cancel and makes ^X single step, so there a CR has to run the '_' as a command instead.
     SYNCESCAPES = (b'_\x18', b'_\r')
+    #A letter after the '_' tells one ping's echo from another's. None is a hex digit and no symbol starts with one, so a ping that loses its '_' still runs nothing.
+    PINGMARKS = b'hjkmnopqtvwxyz'
     #Attempts per escape before trying the next: a ROM that knows one answers it at once.
     escaperetries = 4
     #Same dialect split: 34.5 and later step on TAB, which 0.7 does not know, and 0.7 steps on ^X.
@@ -91,6 +93,7 @@ class RomWack(AmigaDebugger):
         self._intena = None
         self._intenadirty = False
         self.syncescape = None
+        (self.pingmark, self.pinged) = (0, b'_')
         self.linkrtt = 0.0
         #Positional, because MicroPython's deque rejects maxlen as a keyword and this spelling is valid on both.
         self.rttwindow = collections.deque((), self.SYNCRTTSAMPLES)
@@ -121,8 +124,8 @@ class RomWack(AmigaDebugger):
             raise
     def _ping(self, what):
         #'_' is echoed only by the line editor, never by RawPutChar's output loop, and the escape that follows it answers one line terminator at the main prompt at any frame size.
-        #Sent as one unit the reply is a marker only our own exchange can have produced, and swallowing either half just costs another round.
-        #A bare '_' ping is not a synchronisation point on its own: a retried one leaves a second echo in flight, and the next ping matches that instead.
+        #Sent as one unit the reply is a marker only our own exchange can have produced, and swallowing any part of it just costs another round.
+        #A bare '_' is not a synchronisation point on its own: one ping's echo is another's to the letter, so an answer still on its way passes for the next ping's. The mark makes each echo its own ping's.
         #Match the LF alone and let the caller check what precedes it, since 37.175 terminates a line with CR CR LF and Hyperion 47.111 with CR LF.
         #Once an escape has answered, stay on it: sending the ^X one to 0.7 single steps the target.
         candidates = (self.syncescape,) if self.syncescape else self.SYNCESCAPES
@@ -131,24 +134,28 @@ class RomWack(AmigaDebugger):
             for escape in candidates:
                 outstanding = 0
                 for _attempt in range(self.escaperetries):
+                    #The line cancel takes the mark; 0.7's CR would run it as a word, so there the '_' goes alone.
+                    self.pingmark = (self.pingmark + 1) % len(self.PINGMARKS)
+                    self.pinged = b'_' + (self.PINGMARKS[self.pingmark:self.pingmark + 1] if escape.endswith(b'\x18') else b'')
                     sent = time.monotonic()
-                    self.serial.write(escape)
+                    self.serial.write(self.pinged + escape[1:])
                     self.serial.flush()
                     outstanding += 1
                     try:
-                        echoed = self._readuntil(b'\n', what, self._pingtimeout())[:-1]
+                        #Whatever comes before this ping's own echo is older, the tail of a reply or the answer to a ping given up on: a silence does not show a reply is over where a link holds part of it back.
+                        while True:
+                            echoed = self._readuntil(b'\n', what, self._pingtimeout())[:-1]
+                            if echoed.rstrip(b'\r').endswith(self.pinged) or self._isbanner(echoed):
+                                break
                     except DebuggerLinkError:
                         #No answer means the machine is running, not that the link is bad, so this is a poll interval and not a deadline.
                         continue
                     if self._isbanner(echoed):
-                        #The machine re-entered while pinging: nothing more goes out until its banner is over, and this escape stays outstanding, so its answer is drained rather than timed.
+                        #The machine re-entered while pinging: nothing more goes out until its banner is over.
                         self._finishbanner(echoed + b'\n')
                         continue
-                    if outstanding > 1:
-                        #A timed-out escape was late, not lost, and still owes an echo: returning with one in flight lands the caller's next command inside the ROM's printing window, where RawPutChar discards it.
-                        self._drain(self._syncsettle())
-                    else:
-                        #Only an unambiguous exchange times the link: a reply matched to the wrong escape reads as impossibly fast and would drag the window down.
+                    if outstanding == 1:
+                        #Only a ping answered at the first asking times the link.
                         self.rttwindow.append(time.monotonic() - sent)
                         self.linkrtt = max(self.rttwindow)
                     self.syncescape = escape
@@ -213,7 +220,7 @@ class RomWack(AmigaDebugger):
         self._drain(self._syncsettle())
         #Both ROMs end a line with one or more CRs then the LF, never a bare LF, so requiring a CR is what catches a spurious one: matching the LF alone would take the injected LF as the terminator.
         echoed = self._ping("sync terminator")
-        if (typed := echoed.rstrip(b'\r')) == echoed or typed.strip(b'_'):
+        if (typed := echoed.rstrip(b'\r')) == echoed or typed != self.pinged:
             return False
         self.needsync = False
         return True
