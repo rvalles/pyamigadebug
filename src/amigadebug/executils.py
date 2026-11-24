@@ -39,16 +39,17 @@ class ExecUtils(object):
     def resmodules(self):
         return self.amiga.peek32(self.execlib.base + self.execlib.ResModules)
     def resident(self, romtag):
-        idstring = self.amiga.peek32(romtag + self.execlib.rt_IdString)
+        #One read from rt_EndSkip to the tag's end: a peek per field is an exchange each under ROM-Wack.
+        (endskip, flags, version, kind, pri, name, idstring, init) = struct.unpack(">IBBBbIII", self.amiga.readmem(romtag + self.execlib.rt_EndSkip, 20))
         return {"addr": romtag,
-                "name": self.amiga.readstr(self.amiga.peek32(romtag + self.execlib.rt_Name)),
-                "flags": self.amiga.peek8(romtag + self.execlib.rt_Flags),
-                "version": self.amiga.peek8(romtag + self.execlib.rt_Version),
-                "type": self.amiga.peek8(romtag + self.execlib.rt_Type),
-                "pri": self.amiga.speek8(romtag + self.execlib.rt_Pri),
-                "init": self.amiga.peek32(romtag + self.execlib.rt_Init),
+                "name": self.amiga.readstr(name),
+                "flags": flags,
+                "version": version,
+                "type": kind,
+                "pri": pri,
+                "init": init,
                 "idstring": self.amiga.readstr(idstring) if idstring else None,
-                "endskip": self.amiga.peek32(romtag + self.execlib.rt_EndSkip)}
+                "endskip": endskip}
     def residents(self):
         for (slot, romtag) in self.romtags(self.resmodules()):
             #Pairs rather than a ** merge, for the same portability reason as RomWack's REGINDEX.
