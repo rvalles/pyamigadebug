@@ -320,7 +320,7 @@ class AmigaDebugger(object):
             self.writecontext()
         return
     def _holdinterrupts(self):
-        #INTEN, since the mask SAD runs at is the entry's own SR and nothing on the wire can raise it.
+        #For SAD and ROM-Wack at their attach: both poll Paula's one-byte receive buffer at the entry's own mask, which nothing on the wire can raise, so INTEN it is. AROS's stub masks interrupts at the CPU itself.
         if self.peek16(self.INTENAR) & self.INTEN:
             #Flagged first: a write whose acknowledge is lost has still landed.
             self._intenheld = True

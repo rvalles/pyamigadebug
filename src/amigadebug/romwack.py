@@ -104,11 +104,22 @@ class RomWack(AmigaDebugger):
         #A host killed between a word and its CR leaves the word open, and the sync escape's ^X would make an open ':' dump with that host's last address.
         self._endword("attach")
         self.sync()
-        self.execbase = self.peek32(0x4)
-        self.execdebug = self.execbase - 114
-        self._snapshot()
-        self._checknestcounts()
-        self._checkstrandedpad()
+        #ROM-Wack polls Paula's one-byte receive buffer at the entry's own mask, as SAD does, so an interrupt server outlasting a byte time loses a typed character.
+        #The frame size change after its read of INTENAR dumps from there, at most that and INTREQR, which read without effect.
+        self._holdinterrupts()
+        try:
+            self.execbase = self.peek32(0x4)
+            self.execdebug = self.execbase - 114
+            self._snapshot()
+            self._checknestcounts()
+            self._checkstrandedpad()
+        except BaseException:
+            #No object reaches the caller to release them through.
+            try:
+                self.releaseinterrupts()
+            except Exception as error:
+                print(f"NOTE: RomWack: the attach failed and so did switching interrupts back on: {error}")
+            raise
         return
     def _ready(self):
         #RawPutChar keeps only XOFF and DEL of what it polls while printing, so a command issued before the re-entry banner is out gets swallowed. sync() is the only proof the line editor is listening.
@@ -604,6 +615,7 @@ class RomWack(AmigaDebugger):
             self.poke16(self._intenaslot(), self._intena | self.INTENA_SET)
         #The machine runs as it was found, so the next entry's saved word is the true one again.
         (self._intena, self._intenadirty) = (None, False)
+        self.releaseinterrupts()
         #Typed whole, as go is: a resume short of a letter only answers "unknown symbol", and the machine stays parked.
         self._insist("type resume", lambda: self._typedwhole(b'resume', "resume echo", cr=False), fatal=DebuggerLinkError)
         self._lonecr()
@@ -763,6 +775,7 @@ class RomWack(AmigaDebugger):
         self._ready()
         self._captureintena()
         self._intenadirty = True
+        #A step comes back to talk, as a call does, so interrupts stay held: given back here inside a session's Disable, one is served there and exec switches INTEN off again.
         self.serial.write(self.STEPCHARS.get(self.syncescape, b'\t'))
         self.serial.flush()
         self._ssp = None

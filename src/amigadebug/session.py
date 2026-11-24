@@ -391,6 +391,8 @@ class Session(object):
             self.amiga.resume(registers=not self.execlib)
         else:
             self.amiga.restorecontext(registers=not self.execlib)
+            #Left parked, the next attach has to find INTEN as this one did, or it never switches them back on.
+            self.amiga.releaseinterrupts()
         if not keeplink:
             self.serial.close()
         return
