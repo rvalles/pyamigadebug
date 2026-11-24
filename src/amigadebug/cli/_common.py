@@ -1,8 +1,8 @@
 import argparse
 from ..session import Session
 def opensession(args, **kwargs):
-    #The proxy is uploaded and spoken to through the snippets, so a verb that does without them goes without it.
-    proxy = args.proxy and kwargs.get("snippets", True)
+    #A verb that needs the debugger itself passes proxy=False. Any other uses the proxy unless --noproxy: one without snippets keeps the proxy a wake finds, and installs nothing where there is none.
+    proxy = kwargs.pop("proxy", True) and args.proxy
     kwargs.setdefault("wake", getattr(args, "wake", False))
     kwargs.setdefault("settime", getattr(args, "settime", True))
     return Session(port=args.serial, debugger=args.debugger, debug=args.debug, synctimeout=args.sync_timeout, serper=args.serper, rate=args.rate, proxy=proxy, **kwargs)

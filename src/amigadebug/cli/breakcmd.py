@@ -17,8 +17,8 @@ def _taskname(session, task):
     return session.amiga.readmem(name, 32).split(b"\0")[0].decode("latin-1") if name else ""
 def run(args):
     mask = SIGNALS[args.signal]
-    #Only --cli needs dos.library, and with it the snippet transport to place its name; the default target is a peek.
-    session = opensession(args, snippets=args.cli is not None)
+    #Only --cli needs dos.library, and with it the snippet transport to place its name; the default target is the task the debugger interrupted, which only the debugger knows.
+    session = opensession(args, snippets=args.cli is not None, proxy=args.cli is not None)
     try:
         if args.cli is None:
             #The process the debugger interrupted. At a maybedebug entry that IS the shell running the startup-sequence, since an AmigaDOS command runs inside the shell's own process rather than one of its own.

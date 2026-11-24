@@ -31,7 +31,7 @@ def run(args):
         print("Touch BERR to GND for an instant now. The contact bounces, and that is what the procedure needs: the second fault lands during alert handling and takes the blink-then-reboot path instead of a guru only a mouse can answer.")
         if not waitforentry(args.serial, args.entry_timeout, args.debugger, poke=True):
             raise SystemExit(f"Nothing from the Amiga in {args.entry_timeout:g} seconds.")
-    session = opensession(args, snippets=False)
+    session = opensession(args, snippets=False, proxy=False)
     execbase = session.amiga.execbase
     try:
         _reportentry("crash entry", session)
@@ -44,7 +44,7 @@ def run(args):
     print("Rebooted. CoolCapture runs before the resident walk, so the debugger should come back on its own.")
     if not waitforentry(args.serial, args.entry_timeout, args.debugger):
         raise SystemExit(f"No debugger in {args.entry_timeout:g} seconds after the reboot; the reboot went cold and rebuilt ExecBase, taking CoolCapture with it.")
-    session = opensession(args, snippets=False)
+    session = opensession(args, snippets=False, proxy=False)
     resume = False
     try:
         _reportentry("CoolCapture entry", session)
@@ -60,7 +60,7 @@ def run(args):
         session.close(resume=resume)
     if not waitforentry(args.serial, args.entry_timeout, args.debugger):
         raise SystemExit(f"No debugger in {args.entry_timeout:g} seconds after the release; strap was not taken out of the walk, so the boot carried on without us.")
-    session = opensession(args, snippets=False)
+    session = opensession(args, snippets=False, proxy=False)
     try:
         _reportentry("clean entry", session)
     finally:

@@ -499,15 +499,17 @@ class ExecLibrary(Library):
         rate = ((second - first) & 0xffffff) / (((before + time.time()) / 2) - start)
         pal = abs(rate - PALCLOCK / COLOURCLOCKSPERLINE) < abs(rate - NTSCCLOCK / COLOURCLOCKSPERLINE)
         return (pal, rate)
-    def is_pal(self):
+    def is_pal(self, quiet=False):
         if self.version >= 36:
             eclockfreq = self.amiga.peek32(self.base+self.ex_EClockFrequency)
-            print(f"EClockFreq: {eclockfreq}")
+            if not quiet:
+                print(f"EClockFreq: {eclockfreq}")
             #timer.device fills this in during the resident walk, so an entry taken before that reads zero, and zero is below the threshold: answering from it would call every machine PAL. Fall through to the fields and the measurements instead.
             if eclockfreq:
                 return eclockfreq < 712644
         vblankfreq = self.amiga.peek8(self.base+self.VBlankFrequency)
-        print(f"VBlankFreq: {vblankfreq}")
+        if not quiet:
+            print(f"VBlankFreq: {vblankfreq}")
         if vblankfreq in (50, 60):
             return vblankfreq == 50
         #Nothing in exec answers here, either because this kickstart predates the fields or because it has not filled them in yet, and answering NTSC would be a guess dressed as fact.

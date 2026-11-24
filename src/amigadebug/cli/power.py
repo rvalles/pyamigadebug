@@ -15,7 +15,7 @@ def register(subparsers):
     reboot.set_defaults(run=runreboot)
     return None
 def runresume(args):
-    session = opensession(args, execlib=False, snippets=False)
+    session = opensession(args, execlib=False, snippets=False, proxy=False)
     amiga = session.amiga
     #One resume peels exactly one pending Debug() entry, and a pending one is visible at USP, so this needs no retries and no timeouts. A leftover call frame is self-describing, its return address pointing at the stub four bytes above it; a plain Debug() entry shows a known entry address.
     entries = {amiga.execdebug, amiga.execbase - 114}
@@ -36,7 +36,7 @@ def runresume(args):
     print(f"Resumed{f' with d0 {args.d0:#010x}' if args.d0 is not None else ''} after peeling {peeled} pending Debug() entr{'y' if peeled == 1 else 'ies'}.")
     return 0
 def runreboot(args):
-    session = opensession(args, execlib=args.hard, snippets=False)
+    session = opensession(args, execlib=args.hard, snippets=False, proxy=False)
     if args.hard:
         session.execlib.invalidatesysvars()
     session.amiga.reboot()

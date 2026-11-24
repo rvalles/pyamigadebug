@@ -75,7 +75,7 @@ def _readbootblock(session, floppy):
         execlib.FreeMem(bufaddr, 1024)
 def runbootblockread(args):
     #Reading a bootblock is library calls the whole way down, so the transport is only in the way for a backend that has none.
-    session = opensession(args, snippets=args.debugger != "arossad")
+    session = opensession(args, snippets=args.debugger != "arossad", proxy=args.debugger != "arossad")
     try:
         (floppy, ioaddr, msgport) = _openfloppy(session, args.unit)
         try:

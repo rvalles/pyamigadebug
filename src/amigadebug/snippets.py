@@ -122,7 +122,8 @@ class AmigaSnippets(object):
             #self.memsend = self.getaddrasm("memsend_bne.o")
             self.amiga.readmem = self.readmem
         self.amiga.execdebug = self.getaddrasm("debug.o")
-        print(f"snip execdebug @ {hex(self.amiga.execdebug)}")
+        if not kwargs.get("quiet"):
+            print(f"snip execdebug @ {hex(self.amiga.execdebug)}")
         return
     def keysum(self, data):
         return self.crc.crc(data)

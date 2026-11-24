@@ -15,7 +15,8 @@ def register(subparsers):
     return parser
 def run(args):
     #No snippets, for the reasons peek gives; exec matters more here, since the frame these reach through is the one #39 was about.
-    session = opensession(args, snippets=False)
+    #And no proxy: the frame is the debugger's.
+    session = opensession(args, snippets=False, proxy=False)
     try:
         if args.value is None:
             value = session.amiga.getreg(args.name)

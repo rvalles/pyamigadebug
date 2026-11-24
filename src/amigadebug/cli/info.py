@@ -26,7 +26,8 @@ def register(subparsers):
     return parser
 def run(args):
     #No snippets: everything here is a handful of peeks, and bootstrapping the transport would allocate memory for nothing. Attaching disables interrupts either way, which the wire needs.
-    session = opensession(args, snippets=False)
+    #No proxy either: the debugger and the machine state it stopped are what this prints.
+    session = opensession(args, snippets=False, proxy=False)
     try:
         amiga = session.amiga
         execlib = session.execlib
@@ -57,6 +58,7 @@ def run(args):
     print(left(session))
     return 0
 def _runprinter(args, printer):
+    #Peeks only, so no snippets: a wake the proxy answers is read through it in milliseconds, and any other session peeks through the debugger and installs nothing.
     session = opensession(args, snippets=False)
     try:
         printer(ExecUtils(debugger=session.amiga, execlib=session.execlib))

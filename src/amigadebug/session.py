@@ -12,7 +12,7 @@ from .sad import SAD
 from .arossad import AROSSAD
 from .execlibrary import ExecLibrary
 from .snippets import AmigaSnippets
-from .callproxy import CallProxy, Woken, untargetinto
+from .callproxy import CallProxy, ProxyMismatch, Woken, untargetinto
 from .serialrate import rateforserper, serperforrate, usablerate
 from .systime import ZONEMAX, ZONESTEP, SysTime, hostutc, hostzone, rememberedzone, rememberzone, zonename
 #A registry rather than a chain of comparisons: the old form fell back to RomWack for any name it did not know, so a typo attached the wrong protocol to a live machine.
@@ -56,8 +56,6 @@ def prompttcp(port):
 class Session(object):
     #Everything a script needs before it can do anything: the serial port, a synced debugger, exec.library, and the snippet transport.
     def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False, wake=False, settime=True, syncabort=None):
-        if proxy and not snippets:
-            raise ValueError("The call proxy is uploaded and spoken to through the snippet transport, so it needs snippets.")
         #The rate arithmetic these feed runs inside _startsnippets, by which point exec is Disabled and a raise leaves no object to close.
         for (name, value) in (("serper", serper), ("readserper", readserper), ("writeserper", writeserper)):
             if value is not None and not 0 <= value <= 0xFFFF:
@@ -75,7 +73,10 @@ class Session(object):
         self.paranoid = paranoid
         #Where the snippets and their buffers land. The flasher needs MEMF_CHIP so the programming loop's own fetches contend with DMA.
         self.memflags = memflags
+        #snippets says whether the transport is NEEDED, and so installed where it is missing; proxy says whether the call proxy may be USED. Without snippets a session keeps the proxy a wake finds and installs nothing where there is none.
         self.wantexeclib = execlib or snippets
+        #A verb that asked for no transport says nothing of the one it finds, so its output is its own answer; --debug shows it.
+        self.quiet = not snippets and not debug
         self.wantsnippets = snippets
         self.proxy = proxy
         #The caller's own bound on the sync in place of the timer, for a GUI that waits until its user cancels.
@@ -105,6 +106,10 @@ class Session(object):
         try:
             self.amiga = self._wake(synctimeout) if wake else self._sync(synctimeout)
             attached = hostutc()
+            if not snippets:
+                self.wantsnippets = self.proxy = proxy = bool(proxy) and isinstance(self.amiga, CallProxy)
+                #The proxy is spoken to through exec's library, whatever the verb asked for.
+                self.wantexeclib = self.wantexeclib or proxy
             #Wrapped before ExecLibrary and the snippets take hold of it, so they reach the proxy while it runs; the debugger's own code never does.
             if proxy and not isinstance(self.amiga, CallProxy):
                 self.amiga = CallProxy(self.amiga)
@@ -126,7 +131,14 @@ class Session(object):
                     #Disabled from attaching rather than from whenever the transport starts: every backend is unreliable at wire speed with interrupts on, on a 7MHz 000/010, and a peek-only session runs the same wire.
                     self.execlib.sessiondisable()
             if self.wantsnippets:
-                self._startsnippets()
+                try:
+                    self._startsnippets()
+                except ProxyMismatch:
+                    if snippets:
+                        raise
+                    #Another build's proxy answered and has gone to the debugger, where this session carries on with nothing of ours.
+                    self.wantsnippets = self.proxy = proxy = False
+                    self._handedover()
             if proxy:
                 self.amiga.start(self.snip)
             if self.fresh and self._owestime():
@@ -156,6 +168,10 @@ class Session(object):
             self.settime = False
             print(f"NOTE: the system time could not be read, so this session leaves it alone: {error}")
         return
+    def _say(self, text):
+        if not self.quiet:
+            print(text)
+        return
     def _givetime(self):
         #Set from a function read as late as the write allows; what follows holds the clock again only for the rest of the hand-back.
         if not self._owestime():
@@ -169,20 +185,20 @@ class Session(object):
             if clock is not None:
                 with SysTime(self) as systime:
                     got = systime.set(lambda: BattClock.when(clock.read()))
-                print(f"System time set from the battery clock: {got}")
+                self._say(f"System time set from the battery clock: {got}")
                 return
             if self.neverset:
                 with SysTime(self) as systime:
                     got = systime.set(datetime.datetime.now)
                 rememberzone(self.port, hostzone())
-                print(f"System time set to the host's local time, as it had never been set: {got}")
+                self._say(f"System time set to the host's local time, as it had never been set: {got}")
                 return
             if (zone := self.zone if self.zone is not None else rememberedzone(self.port)) is None:
-                print("System time left alone: no battery clock, and no offset from the host known for this port.")
+                self._say("System time left alone: no battery clock, and no offset from the host known for this port.")
                 return
             with SysTime(self) as systime:
                 got = systime.set(lambda: hostutc() + datetime.timedelta(seconds=zone))
-            print(f"System time set to the host's at {zonename(zone)}: {got}")
+            self._say(f"System time set to the host's at {zonename(zone)}: {got}")
         except (Exception, SystemExit) as error:
             #Never allowed to stop the close, which has the Enable still to do.
             print(f"NOTE: the system time could not be set: {error}")
@@ -288,7 +304,7 @@ class Session(object):
         if self.amiga.debugger == "SAD" and not woken:
             self.execlib.enterdebugloop()
             self.indebugloop = True
-        pal = self.execlib.is_pal()
+        pal = self.execlib.is_pal(self.quiet)
         serper = self.serper if self.rate is None else serperforrate(self.rate, pal)
         readserper = serper if self.readserper is None else self.readserper
         writeserper = serper if self.writeserper is None else self.writeserper
@@ -298,7 +314,7 @@ class Session(object):
             if each not in rates:
                 rates[each] = usablerate(self.serial, rateforserper(each, pal))
         (baudrate, readbaudrate, writebaudrate) = (rates[serper], rates[readserper], rates[writeserper])
-        print(f"{'PAL' if pal else 'NTSC'} clock, serper {serper} -> {baudrate} baud")
+        self._say(f"{'PAL' if pal else 'NTSC'} clock, serper {serper} -> {baudrate} baud")
         if woken:
             self.amiga.rate(serper, baudrate)
         self.snip = AmigaSnippets(
@@ -309,6 +325,7 @@ class Session(object):
             verifyupload=self.verifyupload,
             verifyuse=self.paranoid,
             debug=self.debug,
+            quiet=self.quiet,
             serper=serper,
             baudrate=baudrate,
             readmemserper=readserper,

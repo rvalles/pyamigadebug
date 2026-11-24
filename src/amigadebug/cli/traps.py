@@ -35,8 +35,8 @@ def _note(amiga, table, defaults, region, vector):
     #OFFLADDER's sit off the ladder by design; anything else off it and still in the kickstart is in use.
     return "exec default" if vector in OFFLADDER else "in use"
 def runstatus(args):
-    #Snippets only to keep a woken session in the proxy, whose handover enters a debugger that zeroes VBR on 1.3, 2.04 and 3.1.4, or for vectorbase() to ask 3.2's CPU; otherwise one 256 byte read and a handful of peeks.
-    session = opensession(args, snippets=args.wake and args.proxy)
+    #No snippets: one 256 byte read and a handful of peeks, and vectorbase() starts the transport itself where only 3.2's CPU can say. A woken session stays in the proxy that answers, since the handover enters a debugger that zeroes VBR on 1.3, 2.04 and 3.1.4.
+    session = opensession(args, snippets=False)
     try:
         (amiga, execlib) = (session.amiga, session.execlib)
         region = kickregion(amiga, execlib)
@@ -69,8 +69,8 @@ def runhook(args):
     print(left(session))
     return 0
 def rununhook(args):
-    #Snippets only to keep a woken session in the proxy, as for status; otherwise peeks and one FreeMem per stub, and no ROM scan.
-    session = opensession(args, snippets=args.wake and args.proxy)
+    #No snippets, as for status: peeks and one FreeMem per stub, and no ROM scan.
+    session = opensession(args, snippets=False)
     try:
         vectors = args.vectors if args.vectors else range(2, 64)
         (freed, base) = unhooktraps(session, vectors)
