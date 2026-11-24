@@ -438,7 +438,8 @@ class RomWack(AmigaDebugger):
             what = f"readmem dump line {i}"
             line = self._readline(what, 1)
             if first is None:
-                first = start if self._hex(line.split(b' ')[:1], line, what, 1) == start else addr
+                shown = line.split(b' ')[:1]
+                first = start if self._hex(shown, line, what, 1) == self._shown(start, shown[0]) else addr
             words = self._dumpfields(line, first + 16 * i, what)[1:]
             for j in range(0, min(8, totalwords - 8 * i)):
                 value = self._hex(words[j:j + 1], line, what, 1)
