@@ -91,6 +91,13 @@ class AROSSAD(AmigaDebugger):
         self.serial.flush()
         return True
     def _sendline(self, text, at=None):
+        try:
+            return self._typeline(text, at)
+        except KeyboardInterrupt:
+            #A break leaves the line half typed, where the next command's CR would commit it; the sync it now owes erases it first.
+            self.needsync = True
+            raise
+    def _typeline(self, text, at=None):
         #One character at a time, each waiting for its own echo. GetK polls RawMayGetChar with no buffering and the receive register holds a single byte, so anything sent while the debugger echoes the previous character is dropped.
         #With at, a time.time(), the CR that makes the line act is held until half the last echo's round trip before it, and how late it went is answered.
         accepted = 0
@@ -136,6 +143,10 @@ class AROSSAD(AmigaDebugger):
                     #The prompt carries SysBase's two nesting counters on every command, so nothing has to ask for them separately.
                     self.nestprompt = (int(found.group(2)), int(found.group(1)))
                     return buf[:found.start()]
+        except KeyboardInterrupt:
+            #The rest of this reply would be read as the next command's echo.
+            self.needsync = True
+            raise
         finally:
             self._settimeout(old)
     def _command(self, text, what=None, timeout=None):
