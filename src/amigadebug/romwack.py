@@ -112,6 +112,13 @@ class RomWack(AmigaDebugger):
         if self.needsync:
             self.sync()
         return
+    def _insist(self, what, fn, fatal=DebuggerCallError):
+        try:
+            return super()._insist(what, fn, fatal)
+        except KeyboardInterrupt:
+            #A break leaves a reply unread or a value prompt open, and the next command would take the one for its echo and type into the other.
+            self.needsync = True
+            raise
     def _ping(self, what):
         #'_' is echoed only by the line editor, never by RawPutChar's output loop, and the escape that follows it answers one line terminator at the main prompt at any frame size.
         #Sent as one unit the reply is a marker only our own exchange can have produced, and swallowing either half just costs another round.
