@@ -125,7 +125,7 @@ class AROSSAD(AmigaDebugger):
         self.serial.write(b'\r')
         self.serial.flush()
         return late
-    def _readprompt(self, what, timeout=None):
+    def _readprompt(self, what, timeout=None, deadline=None):
         old = self._bounded(timeout)
         buf = b''
         try:
@@ -134,6 +134,9 @@ class AROSSAD(AmigaDebugger):
                 chunk = self.serial.read(1)
                 if not chunk:
                     raise DebuggerLinkError(f"AROSSAD: no prompt after {what} in {len(buf)} bytes, ending {buf[-32:]!r}")
+                #A peer that keeps sending something else never lets the timeout run out.
+                if deadline is not None and time.monotonic() > deadline:
+                    raise DebuggerLinkError(f"AROSSAD: no prompt after {what} in time, among {len(buf)} bytes of something else ending {buf[-32:]!r}")
                 if waiting := self.serial.in_waiting:
                     chunk += self.serial.read(waiting)
                 buf += chunk
@@ -167,7 +170,7 @@ class AROSSAD(AmigaDebugger):
             except DebuggerLinkError:
                 break
         self._sendline("")
-        reply = self._readprompt("sync", self.synctimeout)
+        reply = self._readprompt("sync", self.synctimeout, deadline=time.monotonic() + self.synctimeout)
         if b"Type HE for help" not in reply:
             raise DebuggerLinkError(f"AROSSAD: a bare CR answered {reply[-64:]!r} rather than the unknown-command line, so this is not an AROS SAD prompt.")
         self.needsync = False

@@ -155,7 +155,7 @@ class RomWack(AmigaDebugger):
                     try:
                         #Whatever comes before this ping's own echo is older, the tail of a reply or the answer to a ping given up on: a silence does not show a reply is over where a link holds part of it back.
                         while True:
-                            echoed = self._readuntil(b'\n', what, self._pingtimeout())[:-1]
+                            echoed = self._readuntil(b'\n', what, self._pingtimeout(), deadline=sent + self._pingtimeout())[:-1]
                             if echoed.rstrip(b'\r').endswith(self.pinged) or self._isbanner(echoed):
                                 break
                     except DebuggerLinkError:
@@ -303,7 +303,7 @@ class RomWack(AmigaDebugger):
             self.serial.write(byte)
             self.serial.flush()
             try:
-                self._readuntil(reply, what, self._pingtimeout())
+                self._readuntil(reply, what, self._pingtimeout(), deadline=time.monotonic() + self._pingtimeout())
                 return True
             except DebuggerLinkError:
                 pass

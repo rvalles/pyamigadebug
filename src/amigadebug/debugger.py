@@ -14,6 +14,9 @@ class AmigaDebugger(object):
     iotimeout = 5.0
     #syncabort is armed for the attach and cancelled once it lands, so the sync loops need a bound of their own.
     syncdeadline = 60.0
+    syncabort = False
+    #Set once a drain has met a silence, which a machine that only ever sends never grants.
+    paused = False
     #Every marker read is a prompt, an echo or one line; this far past one the stream is not what the caller thinks.
     readlimit = 4096
     BREAKOPCODE = 0x4E4F
@@ -117,8 +120,9 @@ class AmigaDebugger(object):
         finally:
             self._settimeout(old)
         return buf
-    def _readuntil(self, marker, what, timeout=None, who=None):
+    def _readuntil(self, marker, what, timeout=None, who=None, deadline=None):
         #who names whatever is actually talking, since a running snippet leaves the debugger out of the picture entirely.
+        #The timeout bounds each silence, which a peer that keeps sending something else never lets run out; a deadline, a time.monotonic(), bounds the wait whatever arrives.
         old = self._bounded(timeout)
         buf = b''
         try:
@@ -126,6 +130,8 @@ class AmigaDebugger(object):
                 c = self.serial.read(1)
                 if not c:
                     raise DebuggerLinkError(f"{who or self.debugger}: link stalled waiting for {marker!r} in {what} after {len(buf)} bytes, ending {buf[-16:]!r}")
+                if deadline is not None and time.monotonic() > deadline:
+                    raise DebuggerLinkError(f"{who or self.debugger}: no {marker!r} in {what} in time, among {len(buf)} bytes of something else ending {buf[-16:]!r}")
                 buf += c
                 if len(buf) > self.readlimit:
                     raise DebuggerLinkError(f"{who or self.debugger}: {len(buf)} bytes and no {marker!r} in {what}, ending {buf[-16:]!r}")
@@ -152,8 +158,12 @@ class AmigaDebugger(object):
                 if time.monotonic() > giveup:
                     self.flooded = f"{self.debugger}: the machine has sent for {self.DRAINLIMIT:.0f}s without a pause, ending {buf[-40:]!r}. Nothing sent stops a dump that long: reset it."
                     raise DebuggerLinkError(self.flooded)
+                #The caller's bound on an attach holds for its first drain: what has not paused once since is no debugger at its prompt. Later drains meet an abort that fired on an attach already answering, which a paced link makes slower than the bound.
+                if not self.paused and self.syncabort and self.syncabort.is_set():
+                    raise DebuggerLinkError(f"{self.debugger}: the machine was still sending when the sync was aborted, ending {buf[-40:]!r}. It is not parked in the debugger.")
         finally:
             self._settimeout(old)
+        self.paused = True
         return buf
     def _fallbackreadmem(self, addr, size):
         print(f"AmigaDebugger Fallback readmem {addr} {size}")
