@@ -46,8 +46,11 @@ class AmigaDebugger(object):
     flooded = None
     #exec's Disable() is move.w #$4000,$dff09a / addq.b #1,294(a6), which is where these live.
     INTENA = 0xDFF09A
+    INTENAR = 0xDFF01C
     INTEN = 0x4000
     INTENA_SET = 0x8000
+    #Set while a backend holds INTEN off from its attach to its hand-back.
+    _intenheld = False
     IDNESTCNT = 294
     TDNESTCNT = 295
     nestcounts = None
@@ -316,15 +319,26 @@ class AmigaDebugger(object):
         if registers:
             self.writecontext()
         return
+    def _holdinterrupts(self):
+        #INTEN, since the mask SAD runs at is the entry's own SR and nothing on the wire can raise it.
+        if self.peek16(self.INTENAR) & self.INTEN:
+            #Flagged first: a write whose acknowledge is lost has still landed.
+            self._intenheld = True
+            self.poke16(self.INTENA, self.INTEN)
+        return
     def releaseinterrupts(self):
-        #Only SAD switches interrupts off at its attach, so only SAD has them to give back.
+        if self._intenheld:
+            self.poke16(self.INTENA, self.INTENA_SET | self.INTEN)
+            self._intenheld = False
         return
     def disableinterrupts(self):
         #exec/ables.i's DISABLE and ENABLE write INTENA directly, as exec's own Disable() and Enable() do.
         self.poke16(self.INTENA, self.INTEN)
         return
     def enableinterrupts(self):
-        self.poke16(self.INTENA, self.INTENA_SET | self.INTEN)
+        #While INTEN is held its release at the hand-back is the switch, so no command goes to the debugger with interrupts on before it.
+        if not self._intenheld:
+            self.poke16(self.INTENA, self.INTENA_SET | self.INTEN)
         return
     def _borrowedstacktop(self):
         #The interrupted code's own stack, usable for a pad only where it was in user mode: a supervisor entry's USP is not a high-water mark.

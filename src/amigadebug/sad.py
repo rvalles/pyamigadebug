@@ -53,7 +53,6 @@ class SAD(AmigaDebugger):
     VEC_TRACE = 0x24
     VEC_TRAP15 = 0xBC
     MEMF_PUBLIC = 1
-    INTENAR = 0xDFF01C
     def __init__(self, **kwargs):
         super().__init__()
         self.debugger = "SAD"
@@ -73,7 +72,6 @@ class SAD(AmigaDebugger):
         self.entry = None
         self._oldtrap15 = None
         self._sadstub = None
-        self._intenheld = False
         self.serial.baudrate = self.baudrate
         #self.serial.stopbits = 1
         self.needsync = False
@@ -103,23 +101,6 @@ class SAD(AmigaDebugger):
             except Exception as error:
                 print(f"NOTE: SAD: the attach failed and so did switching interrupts back on: {error}")
             raise
-        return
-    def _holdinterrupts(self):
-        #INTEN, since the mask SAD runs at is the entry's own SR and nothing on the wire can raise it.
-        if self.peek16(self.INTENAR) & self.INTEN:
-            #Flagged first: a write whose acknowledge is lost has still landed.
-            self._intenheld = True
-            self.poke16(self.INTENA, self.INTEN)
-        return
-    def releaseinterrupts(self):
-        if self._intenheld:
-            self.poke16(self.INTENA, self.INTENA_SET | self.INTEN)
-            self._intenheld = False
-        return
-    def enableinterrupts(self):
-        #While INTEN is held its release at the hand-back is the switch, so no command goes to SAD with interrupts on before it.
-        if not self._intenheld:
-            super().enableinterrupts()
         return
     def _sync(self, timeout=None, prompt=False):
         #Scanning rather than framed, so only for joining mid-flight: attach, a re-entry owed by resume(), and _waitstop(). Everything else uses _banner().
