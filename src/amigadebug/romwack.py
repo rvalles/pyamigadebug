@@ -84,6 +84,7 @@ class RomWack(AmigaDebugger):
         self.regsre3 = re.compile(r'AR:+((?: [0-9A-F]{8}){7})')
         self.readmem = self._readmem
         self.writemem = self._writemem
+        self.readstr = self._readstr
         self.serial.baudrate = self.baudrate
         self.needsync = False
         self.frameptroff = None
@@ -450,6 +451,14 @@ class RomWack(AmigaDebugger):
         if len(buf) == (size + 1):
             buf = buf[:-1]
         return buf
+    def _readstr(self, addr):
+        #As the call proxy reads one, to the next 64-byte boundary at a time: a peek8 per character is a whole exchange each.
+        s = b''
+        while True:
+            chunk = self.readmem(addr, 64 - (addr & 63))
+            if b'\0' in chunk:
+                return s + chunk.split(b'\0', 1)[0]
+            (s, addr) = (s + chunk, addr + len(chunk))
     #The whole exchange retries rather than the read inside it, because a garble leaves ROM-Wack mid-alter and only _synconce's ^X gets it back to a prompt; writing the same bytes twice is harmless.
     #A link error rather than _insist's default call error, since Session.__init__'s first calls write their pads through it and cli/run.py's _attached decides whether a machine is parked at all by catching that and nothing else.
     def _writemem(self, addr, buf):
