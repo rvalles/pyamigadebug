@@ -82,7 +82,7 @@ class Woken(AmigaDebugger):
         return
 class CallProxy(object):
     #Session's debugger while --proxy is on: memory access and synchronous calls go to callproxy.o while it runs, anything else exits it first and goes to the debugger, whose own internals never see the proxy.
-    OWN = frozenset(("_debugger", "live", "snip", "serial", "limit", "seq", "regs", "resting", "crc", "retries", "retried", "exits", "noise", "heard", "noisecap", "proxy", "work", "woken", "attach", "hooked"))
+    OWN = frozenset(("_debugger", "live", "snip", "serial", "limit", "seq", "regs", "resting", "crc", "retries", "retried", "exits", "noise", "heard", "noisecap", "proxy", "work", "woken", "attach", "hooked", "price", "spent", "move"))
     #What a session sets on its debugger, carried to the one a woken session is handed over to.
     CARRIED = ("readmem", "writemem", "execdebug", "maxpc", "cacheclear")
     def __init__(self, debugger, attach=None):
@@ -94,7 +94,23 @@ class CallProxy(object):
         (self.proxy, self.work, self.woken, self.attach) = (None, None, False, attach)
         #The record and return code of the run whose exit greeted, where the greeting came from one and not from setrbf.
         self.hooked = None
+        #What arm() sets for a session that may move onto a transport it finds: the exchanges that buy the move, those spent so far, and the session's move.
+        (self.price, self.spent, self.move) = (None, 0, None)
         return
+    def arm(self, move):
+        #A debugger with no price never moves.
+        (self.price, self.spent, self.move) = (self._debugger.MOVEAFTER, 0, move)
+        return
+    def _ondebugger(self, cost=1):
+        #Whether this access is the debugger's. An armed session counts what it sends that way and moves before the access that would pass the price: until then nobody knows whether the session is long enough to earn it back.
+        if not self.live and self.price is not None:
+            self.spent += cost
+            if self.spent > self.price:
+                (self.price, move) = (None, self.move)
+                move()
+        return not self.live
+    def _sized(self, size):
+        return 1 + size // self._debugger.EXCHANGEBYTES
     def __getattr__(self, name):
         if name == "_debugger":
             raise AttributeError(name)
@@ -131,6 +147,12 @@ class CallProxy(object):
             raise ProxyMismatch("callproxy: the call proxy on the Amiga is another build's, not this tool's callproxy.o. It was sent to the debugger and the Amiga is halted there: file ls without --wake starts this build's, then resume lets the Amiga run.")
         if self.live or not matched:
             return
+        self._launch(snip, limit, *(addr for (key, addr, size) in snip.pinned))
+        return
+    def startfound(self, snip, limit=4096):
+        #For a session that needs no transport and came upon a directory: another build's is left as it is, where startpinned's caller goes on to place its own.
+        if [(key, size) for (key, addr, size) in snip.pinned] != self._needs(snip, limit):
+            raise ProxyMismatch("callproxy: the directory found on the Amiga pins another build's call proxy.")
         self._launch(snip, limit, *(addr for (key, addr, size) in snip.pinned))
         return
     def places(self, limit=4096):
@@ -431,25 +453,25 @@ class CallProxy(object):
             self._transact(WRITE8, struct.pack(">I", addr + start) + data[start:start + self.limit - 4], 0)
         return
     def peek8(self, addr):
-        if not self.live:
+        if self._ondebugger():
             return self._debugger.peek8(addr)
         return self._fetch(addr, 1)[0]
     def peek16(self, addr):
-        if not self.live:
+        if self._ondebugger():
             return self._debugger.peek16(addr)
         #A 68000 or 68010 takes an address error on an odd word (#337), so those go as bytes, as ROM-Wack's peek16 splits them.
         return struct.unpack(">H", self._fetch(addr, 2) if addr & 1 else self._transact(READ16, struct.pack(">I", addr), 2))[0]
     def peek32(self, addr):
-        if not self.live:
+        if self._ondebugger():
             return self._debugger.peek32(addr)
         return struct.unpack(">I", self._fetch(addr, 4) if addr & 1 else self._transact(READ32, struct.pack(">I", addr), 4))[0]
     def poke8(self, addr, value):
-        if not self.live:
+        if self._ondebugger():
             return self._debugger.poke8(addr, value)
         self._store(addr, bytes([value & 0xFF]))
         return
     def poke16(self, addr, value):
-        if not self.live:
+        if self._ondebugger():
             return self._debugger.poke16(addr, value)
         if addr & 1:
             self._store(addr, struct.pack(">H", value & 0xFFFF))
@@ -457,7 +479,7 @@ class CallProxy(object):
             self._transact(WRITE16, struct.pack(">IH", addr, value & 0xFFFF), 0)
         return
     def poke32(self, addr, value):
-        if not self.live:
+        if self._ondebugger():
             return self._debugger.poke32(addr, value)
         if addr & 1:
             self._store(addr, struct.pack(">I", value & 0xFFFFFFFF))
@@ -472,26 +494,27 @@ class CallProxy(object):
     getregs = AmigaDebugger.getregs
     libcall = AmigaDebugger.libcall
     def readmem(self, addr, size):
-        if not self.live:
+        if self._ondebugger(self._sized(size)):
             return self._debugger.readmem(addr, size)
         return self._fetch(addr, size)
     def writemem(self, addr, data):
-        if not self.live:
+        if self._ondebugger(self._sized(len(data))):
             return self._debugger.writemem(addr, data)
         self._store(addr, bytes(data))
         return
     def _readmem(self, addr, size):
-        if not self.live:
+        if self._ondebugger(self._sized(size)):
             return self._debugger._readmem(addr, size)
         return self._fetch(addr, size)
     def _writemem(self, addr, data):
-        if not self.live:
+        if self._ondebugger(self._sized(len(data))):
             return self._debugger._writemem(addr, data)
         self._store(addr, bytes(data))
         return
     def readstr(self, addr):
         if not self.live:
-            return self._debugger.readstr(addr)
+            #The debugger's own way with a string, run on this object: each read it makes is counted, and those after a move go through the proxy.
+            return self._debugger.readstr.__func__(self, addr)
         #To the next 64-byte boundary at a time, so a read never runs into whatever is mapped past the region the string is in.
         s = b""
         while True:
@@ -511,7 +534,7 @@ class CallProxy(object):
         carried = b"".join(data + bytes(len(data) & 1) for data in carry.values())
         if self.live and (kwargs.get("wait") is False or kwargs.get("ipl") is not None or 64 + len(carried) > self.limit or self._debugger.codedirty or not set(regs) <= set(REGS)):
             self._leave("callargs")
-        if not self.live:
+        if self._ondebugger(self._debugger.CALLEXCHANGES):
             return self._debugger.callargs(**kwargs)
         at = self.work + CARRYOFF
         for (reg, data) in carry.items():

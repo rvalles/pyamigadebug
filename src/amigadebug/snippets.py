@@ -11,10 +11,19 @@ DIRMAGIC = 0x50414453
 #Pinned are the call proxy's code, its CRC and its workspace, so the proxy can start before the table is read and the table come through it (#339).
 (DIRNAMEOFF, DIRHEADOFF, DIRPINOFF, DIRENTRYOFF, DIRENTRYSIZE) = (34, 64, 72, 108, 12)
 DIRPINNED = 3
+#The ports the ROMs, SetPatch and our shells add sit at 0 or below, so AddPort, which keeps exec's list in priority order, puts the directory's first, where finddirectory() looks.
+DIRPRI = 1
 DIRBLOCKSIZE = 1024
 #Where the snippet transport starts beating AROS SAD's own memory commands, measured on a local port 2026-09-02.
 #Both paths pay about 0.8s to start a snippet, so the crossover is wherever the debugger's own cost passes that: reads cost about 0.9ms per byte through RA and cross at ~930, writes about 15.7ms per byte through WL and cross at ~50.
 (AROSSAD_READ_THRESHOLD, AROSSAD_WRITE_THRESHOLD) = (896, 48)
+def finddirectory(amiga, execlib):
+    #By reads alone, where FindPort is a call through the debugger: only the list's head is looked at, so a directory an earlier build made at priority 0 is not found this way.
+    node = amiga.peek32(execlib.base + execlib.PortList)
+    (succ, pred, kind, pri, name) = struct.unpack(">IIBbI", amiga.readmem(node, 14))
+    if not succ or name != node + DIRNAMEOFF or amiga.readmem(name, len(DIRPORTNAME)) != DIRPORTNAME:
+        return None
+    return node
 class AmigaSnippets(object):
     def __init__(self, **kwargs):
         if not "allocmem" in kwargs or not "debugger" in kwargs:
@@ -83,7 +92,7 @@ class AmigaSnippets(object):
         self.dirstale = False
         self.pinned = []
         if self.execlib:
-            (self.dirport, count) = self._dirfind()
+            (self.dirport, count) = self._dirfind(kwargs.get("dirport"))
             #Session's hook on the head just read: it starts the call proxy from the pinned entries, before the table it would otherwise wait on, or refuses a woken one they do not name, before anything is written through it.
             if kwargs.get("early"):
                 kwargs["early"](self)
@@ -169,9 +178,10 @@ class AmigaSnippets(object):
         self.amiga.writemem(addr, data)
         self.execlib.ClearCacheU()
         return addr
-    def _dirfind(self):
+    def _dirfind(self, port=None):
         #The name rides on FindPort's own call stack: no snippet exists yet to put it in Amiga memory, and allocating a place for it cost an AllocMem and a FreeMem, 3.6 s under ROM-Wack (#339).
-        port = self.execlib.FindPort(DIRPORTNAME)
+        if port is None:
+            port = self.execlib.FindPort(DIRPORTNAME)
         if not port:
             return (None, 0)
         head = self.amiga._readmem(port + DIRHEADOFF, DIRENTRYOFF - DIRHEADOFF)
@@ -215,6 +225,7 @@ class AmigaSnippets(object):
             addr += slot(size)
         port = bytearray(DIRENTRYOFF)
         port[self.execlib.ln_Type] = self.execlib.NT_MSGPORT
+        port[self.execlib.ln_Pri] = DIRPRI
         struct.pack_into(">I", port, self.execlib.ln_Name, block + DIRNAMEOFF)
         #PA_IGNORE wants no signal and no task, which is what makes this safe to leave behind: nothing will ever be sent to it.
         port[self.execlib.mp_Flags] = self.execlib.PA_IGNORE

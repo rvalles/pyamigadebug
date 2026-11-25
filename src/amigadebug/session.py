@@ -11,7 +11,7 @@ from .romwack import RomWack
 from .sad import SAD
 from .arossad import AROSSAD
 from .execlibrary import ExecLibrary
-from .snippets import AmigaSnippets
+from .snippets import AmigaSnippets, finddirectory
 from .callproxy import CallProxy, ProxyMismatch, Woken, untargetinto
 from .serialrate import rateforserper, serperforrate, usablerate
 from .systime import ZONEMAX, ZONESTEP, SysTime, hostutc, hostzone, rememberedzone, rememberzone, zonename
@@ -105,13 +105,16 @@ class Session(object):
         #Leaving it outside kept the port locked for the rest of the process. The traceback holds the frame that holds the half-built session that holds the serial object, and that cycle outlives refcounting, so the fd survived until a gc pass. MEASURED 2026-09-19 on a pty: reopening failed straight after the failure and succeeded after gc.collect(). Over rfc2217 the exclusive open protects nothing and none of this showed.
         try:
             self.amiga = self._wake(synctimeout) if wake else self._sync(synctimeout)
-            attached = hostutc()
+            self.attached = hostutc()
+            #At a debugger prompt a session that needs no transport starts on the debugger and may move onto one it finds, once it has spent there what the move costs (_move).
+            lazy = False
             if not snippets:
+                lazy = bool(proxy) and not isinstance(self.amiga, CallProxy) and self.wantexeclib and not paranoid
                 self.wantsnippets = self.proxy = proxy = bool(proxy) and isinstance(self.amiga, CallProxy)
                 #The proxy is spoken to through exec's library, whatever the verb asked for.
                 self.wantexeclib = self.wantexeclib or proxy
             #Wrapped before ExecLibrary and the snippets take hold of it, so they reach the proxy while it runs; the debugger's own code never does.
-            if proxy and not isinstance(self.amiga, CallProxy):
+            if (proxy or lazy) and not isinstance(self.amiga, CallProxy):
                 self.amiga = CallProxy(self.amiga)
             woken = proxy and self.amiga.woken
             if self.wantexeclib:
@@ -142,10 +145,26 @@ class Session(object):
             if proxy:
                 self.amiga.start(self.snip)
             if self.fresh and self._owestime():
-                self._readtime(attached)
+                self._readtime(self.attached)
+            if lazy:
+                self.amiga.arm(self._move)
         except BaseException:
             self._unwind()
             raise
+        return
+    def _move(self):
+        #Called once, before the access that would pass the price. Only where a task's own Debug() stopped the machine: at an NMI or a crash nothing of ours is run unasked. The look is reads alone; this build's transport is started and the rest of the session goes through its proxy, and anything else leaves the session on the debugger for good.
+        if not self.amiga.calledbytask() or (port := finddirectory(self.amiga, self.execlib)) is None:
+            return
+        (self.wantsnippets, self.proxy) = (True, True)
+        try:
+            self._startsnippets(port)
+        except ProxyMismatch:
+            (self.wantsnippets, self.proxy) = (False, False)
+            self._unwinddebugloop()
+            return
+        if self.fresh and self._owestime():
+            self._readtime(self.attached)
         return
     def _owestime(self):
         #Only where calls cost milliseconds, and not under AROS, whose timer.device is not Commodore's and is not measured yet.
@@ -298,7 +317,8 @@ class Session(object):
         #Re-read after the reservation, so the TCB describes the stack that is left rather than the one it was carved from.
         (self.calltask, self.victimtask, self.victimsigwait) = self.execlib.createcalltask(tcb, *self.amiga.ownedcallstack())
         return
-    def _startsnippets(self):
+    def _startsnippets(self, found=None):
+        #found is the directory _move came upon, which is adopted only if it is this build's.
         woken = self.proxy and self.amiga.woken
         #AROS has no debug-loop equivalent and must not be sent into one; the rest of the bootstrap is the same for all three.
         if self.amiga.debugger == "SAD" and not woken:
@@ -333,7 +353,8 @@ class Session(object):
             writememserper=writeserper,
             writemembaudrate=writebaudrate,
             #A paranoid session checks each snippet before it runs, which only the table path does.
-            early=self.amiga.startpinned if self.proxy and not self.paranoid else None,
+            early=self.amiga.startfound if found is not None else self.amiga.startpinned if self.proxy and not self.paranoid else None,
+            dirport=found,
             launch=self.amiga.start if self.proxy and not self.paranoid else None,
             place=self.amiga.places() if self.proxy else ())
         return

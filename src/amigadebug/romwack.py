@@ -10,6 +10,8 @@ class RomWack(AmigaDebugger):
     autoclears = True
     maxbreaks = 16
     CALLPADCAUSE = 0x2F
+    #The ROM's 1.3 on a 7 MHz A500: a peek 74 ms, a call 1.7s, the move 2.7s; a kicked 37.175 within 6% of each.
+    (MOVEAFTER, EXCHANGEBYTES, CALLEXCHANGES) = (36, 14, 23)
     #Context frame offsets: PC and SR are the copies the exit path feeds its RTE, +$16 is the movem area it reloads D0-D7/A0-A6 from.
     FRAME_PC = 0x00
     FRAME_SR = 0x04

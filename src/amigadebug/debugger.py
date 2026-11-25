@@ -54,6 +54,10 @@ class AmigaDebugger(object):
     INTENA_SET = 0x8000
     #Set while a backend holds INTEN off from its attach to its hand-back.
     _intenheld = False
+    #For a session that may move onto a transport it finds: the debugger exchanges that buy the move, the bytes of a read or write that cost one more exchange, and the exchanges a call costs. Measured per debugger; None never moves.
+    (MOVEAFTER, EXCHANGEBYTES, CALLEXCHANGES) = (None, 16, 1)
+    #jsr _LVODebug(a6), as a task calls exec's Debug().
+    DEBUGCALL = 0x4EAEFF8E
     IDNESTCNT = 294
     TDNESTCNT = 295
     nestcounts = None
@@ -350,6 +354,13 @@ class AmigaDebugger(object):
         if not self._intenheld:
             self.poke16(self.INTENA, self.INTENA_SET | self.INTEN)
         return
+    def calledbytask(self):
+        #Whether a task's own call of Debug() is what stopped the machine: user mode, and that call before the address it returns to. The cause alone cannot say, since an earlier session's calls leave their pad's there whatever the entry was.
+        ctx = self.context
+        return ctx["xcpt"] in (0, self.CALLPADCAUSE) and not ctx["sr"] & 0x2000 and self.peek32(self._debugreturn() - 4) == self.DEBUGCALL
+    def _debugreturn(self):
+        #ROM-Wack stops inside Debug() itself, its caller's return address still on the user stack.
+        return self.peek32(self.context["usp"])
     def _borrowedstacktop(self):
         #The interrupted code's own stack, usable for a pad only where it was in user mode: a supervisor entry's USP is not a high-water mark.
         if not self.context["sr"] & 0x2000:

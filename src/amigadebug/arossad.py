@@ -9,6 +9,8 @@ class AROSSAD(AmigaDebugger):
     #Whole source is rom/exec/debug_internal.c, small enough to read, and documented nowhere in the AROS tree.
     #A parked AROS SAD is SILENT: unlike Commodore's it never re-prompts, so nothing arrives unbidden and every read is the answer to something we sent.
     CALLPADCAUSE = 47
+    #A kicked AROS on a 7 MHz A500: a peek 11 ms, a call 396 ms, the move 0.73s.
+    (MOVEAFTER, EXCHANGEBYTES, CALLEXCHANGES) = (66, 13, 36)
     #The pad returns through TRAP #15, which under AROS belongs to its own exception table, so the vector is borrowed for the duration of a call exactly as SAD borrows it.
     autoclears = False
     #DebugInit() programs SERPER for 115200 and nothing resets it per entry, so this is the resting rate for the whole session.
@@ -315,6 +317,12 @@ class AROSSAD(AmigaDebugger):
         state["usp"] = self.peek32(self.stub + AROS_USP)
         state["xcpt"] = self.cause
         return state
+    def calledbytask(self):
+        #A plain Debug() entry has no frame to tell by, nor one to call from.
+        return self.frame is not None and super().calledbytask()
+    def _debugreturn(self):
+        #A promoted entry's frame is the caller's own, stopped after its call.
+        return self.context["pc"]
     def _writecontext(self, ctx):
         if self.frame is None:
             #A frameless entry never handed us registers to change, so there is nothing to put back.

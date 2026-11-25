@@ -9,6 +9,8 @@ class SAD(AmigaDebugger):
     WAKECHAR = 0x11
     #Every entry stub reports $3F, our borrowed TRAP #15 included.
     CALLPADCAUSE = 0x3F
+    #A kicked 40.63 on a 7 MHz A500: a peek 19 ms, a call 444 ms, the move 2.2s.
+    (MOVEAFTER, EXCHANGEBYTES, CALLEXCHANGES) = (114, 18, 23)
     #Its write commands call CacheClearU between their acknowledge and their status (confirmed on the wire on 40.63).
     clearsonwrite = True
     #SAD drops a command short of a byte after one receive wait, two when the byte was the command's own: 6 and 12 s on the rig, 7.6 and 15.2 s under fs-uae.
@@ -102,6 +104,9 @@ class SAD(AmigaDebugger):
                 print(f"NOTE: SAD: the attach failed and so did switching interrupts back on: {error}")
             raise
         return
+    def _debugreturn(self):
+        #SAD's frame is the caller's own, stopped at the instruction after its call.
+        return self.context["pc"]
     def _sync(self, timeout=None, prompt=False):
         #Scanning rather than framed, so only for joining mid-flight: attach, a re-entry owed by resume(), and _waitstop(). Everything else uses _banner().
         #Nothing is put back until the banner is whole: a polled caller comes back after a TimeoutError, and pyserial reconfiguring the port between slices would eventually drop a byte of what it is waiting for.
