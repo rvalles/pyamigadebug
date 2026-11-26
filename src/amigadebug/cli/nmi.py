@@ -1,3 +1,4 @@
+import sys
 from ..debugentry import AROS_BOUNCE, AROS_COUNT, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, LEVEL3VECTOR, NMIVECTOR, NMI_ARM, NMI_COUNT, NMI_ENTRYOP, NMI_HELD, NMI_ORIG, NMI_REALENTRY, NMI_RESTORE, NMI_STACK, NMI_STACKSIZE, installnmi, nmistate, removenmi, vectorbase
 from ._common import left, opensession
 DESCRIPTIONS = {"unset": "unset", "ours": "our own stub", "sadnmi": "SAD's own NMI entry in ROM",
@@ -49,7 +50,7 @@ def runstatus(args):
             print(f"  the table at 0 holds {amiga.peek32(NMIVECTOR):#x}")
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0
 def runinstall(args):
     #AROS needs no snippets here: its stub is written verbatim and AM allocates inside the debugger's own handler, so there is no ROM scan and nothing to call.
@@ -66,7 +67,7 @@ def runinstall(args):
             print(f"Pointed the level-7 vector at {DESCRIPTIONS[state]} at {addr:#x}; nothing was allocated.")
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0
 def runremove(args):
     #No snippets, as for status: peeks, two FreeMem calls and no ROM scan.
@@ -77,8 +78,8 @@ def runremove(args):
             print(f"vector table at {base:#x} (VBR)")
         print("Freed our stub and restored the level-7 vector." if state == "ours" else "Pointed the level-7 vector back at the RTE in front of SAD's entry.")
         if leaked:
-            print(f"Left the {CALLSTACKSIZE} byte call stack at {leaked:#x} allocated: this session's calls are running on it. Remove from a Debug() entry to free it too.")
+            print(f"Left the {CALLSTACKSIZE} byte call stack at {leaked:#x} allocated: this session's calls are running on it. Remove from a Debug() entry to free it too.", file=sys.stderr)
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0

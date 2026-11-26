@@ -1,3 +1,4 @@
+import sys
 import struct
 from .crc import Crc
 from .trackdiskdevice import TrackdiskDevice
@@ -178,7 +179,7 @@ def _mergeonesector(results, good, pending, anomalies, sector, track, debug=Fals
         msg = f"sector {secnum}: REJECTED ({'; '.join(issues) or 'implausible'})"
         anomalies.append(msg)
         if debug:
-            print(f"  {msg}")
+            print(f"  {msg}", file=sys.stderr)
         return
     if secnum in good:
         return
@@ -191,26 +192,26 @@ def _mergeonesector(results, good, pending, anomalies, sector, track, debug=Fals
                 good.add(secnum)
                 del pending[secnum]
                 if debug:
-                    print(f"  sector {secnum}: CONFIRMED (2 matching reads)")
+                    print(f"  sector {secnum}: CONFIRMED (2 matching reads)", file=sys.stderr)
             else:
                 msg = f"sector {secnum}: checksum ok but DISAGREES with a previous checksum-ok read -- marginal sector"
                 anomalies.append(msg)
                 if debug:
-                    print(f"  {msg}, holding for another match")
+                    print(f"  {msg}, holding for another match", file=sys.stderr)
                 pending[secnum] = data
                 results[secnum] = sector
         else:
             pending[secnum] = data
             results[secnum] = sector
             if debug:
-                print(f"  sector {secnum}: checksum ok, first candidate, awaiting confirmation")
+                print(f"  sector {secnum}: checksum ok, first candidate, awaiting confirmation", file=sys.stderr)
     else:
         if secnum not in results:
             results[secnum] = sector
         msg = f"sector {secnum}: {'; '.join(issues)} (kept as fallback metadata only)"
         anomalies.append(msg)
         if debug:
-            print(f"  {msg}")
+            print(f"  {msg}", file=sys.stderr)
 def parsetrackbuffer(buffer, track, results=None, good=None, pending=None, anomalies=None, debug=False):
     #Walks one raw-read buffer using the SG (sectors remaining) countdown from each header, per RKRM: after a validated header, the next SG-1 sectors are gap-free and found by fixed stride alone; falls back to findsyncbit() only at the real inter-sector gap. The one sector straddling the buffer's wrap point is completed via decodewrappedsector() using the leading fragment discarded by the first findsyncbit() call.
     #`track` is checked against each decode via _sectorlooksplausible() before it's trusted to drive/continue the walk (an unsettled seek can capture an adjacent track's data, checksums and all).
@@ -411,7 +412,7 @@ class FloppyUtils(object):
             for track in range(0, 160):
                 trackstart = track*tracksize
                 trackend = trackstart+tracksize
-                print(f'Writing   Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
+                print(f'Writing   Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True, file=sys.stderr)
                 sendmem(bufaddr, blockdump[trackstart:trackend])
                 if ioerr := floppy.tdformat(bufaddr, tracksize, trackstart):
                     raise BufferError(f"TD_FORMAT of track {track} failed with io_Error {ioerr}. Is the floppy write-protected, missing, or bad?")
@@ -419,7 +420,7 @@ class FloppyUtils(object):
                 for track in range(0, 160):
                     trackstart = track*tracksize
                     trackend = trackstart+tracksize
-                    print(f'Verifying Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
+                    print(f'Verifying Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True, file=sys.stderr)
                     #Without it the readback can come from trackdisk's cache of what was just written.
                     if ioerr := floppy.clear():
                         raise BufferError(f"CMD_CLEAR before verifying track {track} failed with io_Error {ioerr}.")
@@ -427,7 +428,7 @@ class FloppyUtils(object):
                         raise BufferError(f"CMD_READ of track {track} to verify it failed with io_Error {ioerr}.")
                     if self.snip.amigakeysum(bufaddr, tracksize) != self.snip.keysum(blockdump[trackstart:trackend]):
                         raise BufferError(f"Verify CRC mismatch on track {track}.")
-            print("Done     ")
+            print("Done     ", file=sys.stderr)
             floppy.motoroff()
         finally:
             self.execlib.FreeMem(bufaddr, tracksize)
@@ -508,7 +509,7 @@ class FloppyUtils(object):
         bufaddr = self.execlib.AllocMem(size, self.execlib.MEMF_CHIP|self.execlib.MEMF_PUBLIC|self.execlib.MEMF_CLEAR)
         self.snip.verifiedwritemem(bufaddr, trackdata)
         ioerr = floppy.rawwrite(bufaddr, size, track, flags)
-        print(f"rawwrite ioerr: {ioerr}")
+        print(f"rawwrite ioerr: {ioerr}", file=sys.stderr)
         self.execlib.FreeMem(bufaddr, size)
         return
     def recovertrack(self, floppy, track, maxattempts=20, debug=False, rawsize=None, bufaddr=None, fxio=None):
@@ -526,7 +527,7 @@ class FloppyUtils(object):
         try:
             for attempt in range(1, maxattempts+1):
                 if debug:
-                    print(f"track {track}, attempt {attempt}:")
+                    print(f"track {track}, attempt {attempt}:", file=sys.stderr)
                 try:
                     #Off the class, not the instance: the snippet path has no host-side device object to ask.
                     buffer = self.readrawtrack(floppy, track, TrackdiskDevice.IOTDB_WORDSYNC, size=size, bufaddr=bufaddr, fxio=fxio)
@@ -534,7 +535,7 @@ class FloppyUtils(object):
                     #The attempt is spent either way, so a drive that answers nothing still terminates.
                     anomalies.append(f"attempt {attempt}: {error}")
                     if debug:
-                        print(f"  {error}")
+                        print(f"  {error}", file=sys.stderr)
                     continue
                 results, good, pending, anomalies = parsetrackbuffer(buffer, track, results, good, pending, anomalies, debug=debug)
                 if len(good) >= SECTORSPERTRACK:

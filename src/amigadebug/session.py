@@ -55,7 +55,7 @@ def prompttcp(port):
     return
 class Session(object):
     #Everything a script needs before it can do anything: the serial port, a synced debugger, exec.library, and the snippet transport.
-    def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False, wake=False, rejoin=False, settime=True, syncabort=None):
+    def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False, wake=False, rejoin=False, settime=True, syncabort=None, verbose=False):
         #The rate arithmetic these feed runs inside _startsnippets, by which point exec is Disabled and a raise leaves no object to close.
         for (name, value) in (("serper", serper), ("readserper", readserper), ("writeserper", writeserper)):
             if value is not None and not 0 <= value <= 0xFFFF:
@@ -75,8 +75,8 @@ class Session(object):
         self.memflags = memflags
         #snippets says whether the transport is NEEDED, and so installed where it is missing; proxy says whether the call proxy may be USED. Without snippets a session keeps the proxy a wake finds and installs nothing where there is none.
         self.wantexeclib = execlib or snippets
-        #A verb that asked for no transport says nothing of the one it finds, so its output is its own answer; --debug shows it.
-        self.quiet = not snippets and not debug
+        #Set-up remarks (the clock, the rate, the transport found) only on asking, so what stderr carries by default is worth reading.
+        self.quiet = not verbose and not debug
         self.wantsnippets = snippets
         self.proxy = proxy
         #The caller's own bound on the sync in place of the timer, for a GUI that waits until its user cancels.
@@ -178,11 +178,11 @@ class Session(object):
             rememberzone(self.port, zone)
         except (Exception, SystemExit) as error:
             self.settime = False
-            print(f"NOTE: the system time could not be read, so this session leaves it alone: {error}")
+            print(f"NOTE: the system time could not be read, so this session leaves it alone: {error}", file=sys.stderr)
         return
     def _say(self, text):
         if not self.quiet:
-            print(text)
+            print(text, file=sys.stderr)
         return
     def _givetime(self):
         #Set from a function read as late as the write allows; what follows holds the clock again only for the rest of the hand-back.
@@ -213,7 +213,7 @@ class Session(object):
             self._say(f"System time set to the host's at {zonename(zone)}: {got}")
         except (Exception, SystemExit) as error:
             #Never allowed to stop the close, which has the Enable still to do.
-            print(f"NOTE: the system time could not be set: {error}")
+            print(f"NOTE: the system time could not be set: {error}", file=sys.stderr)
         return
     @heldterm
     def _unwind(self):
@@ -222,7 +222,7 @@ class Session(object):
             try:
                 step()
             except Exception as error:
-                print(f"NOTE: session setup failed and so did part of undoing it: {error}")
+                print(f"NOTE: session setup failed and so did part of undoing it: {error}", file=sys.stderr)
         return
     def _unwindproxy(self):
         if self.proxy and self.amiga is not None:
@@ -264,7 +264,7 @@ class Session(object):
         #Whichever answered the byte, the proxy or setrbf's Debug(), the machine ran until it did; silence raises.
         self.fresh = True
         if woken.hooked is not None:
-            print(f"NOTE: the Amiga was waiting at the exit of a program started by run, which returned {woken.hooked[1]}; this session runs there, in that program's place, and the program finishes once the Amiga is let go.")
+            print(f"NOTE: the Amiga was waiting at the exit of a program started by run, which returned {woken.hooked[1]}; this session runs there, in that program's place, and the program finishes once the Amiga is let go.", file=sys.stderr)
         return self._proxied(woken, proxied, synctimeout)
     def _rejoin(self, synctimeout):
         #The proxy a woken session's dead host left mid-conversation, at the snippet rate that host set for this clock or the other; the clock read since may have stood still for any time, so the session is not fresh.
@@ -275,7 +275,7 @@ class Session(object):
     def _proxied(self, woken, proxied, synctimeout):
         #True for this build's proxy, which a session that may not use it sends to the debugger; None for another build's, already sent there.
         if proxied is None:
-            self._say("NOTE: the call proxy that answered is another build's, not this tool's; it was sent to the debugger, and this session goes on there.")
+            print("NOTE: the call proxy that answered is another build's, not this tool's; it was sent to the debugger, and this session goes on there.", file=sys.stderr)
         elif proxied:
             if self.proxy:
                 return woken

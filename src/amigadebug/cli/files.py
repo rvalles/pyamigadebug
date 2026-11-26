@@ -1,3 +1,4 @@
+import sys
 import datetime
 import os
 import re
@@ -39,14 +40,15 @@ def runflush(args):
     try:
         (dosutil, dosbase) = _opendos(session)
         try:
-            print(f"Flushing {args.volume}")
+            print(f"Flushing {args.volume}", file=sys.stderr)
             result = dosutil.flush(args.volume)
         finally:
             session.execlib.CloseLibrary(dosbase)
     finally:
         session.close()
     #A handler that does not implement the packet answers failure, which is worth saying rather than raising: nothing was harmed and nothing was settled.
-    print(f"{'Done' if result else 'The handler refused the flush'}. {left(session)}")
+    print(f"{'Done' if result else 'The handler refused the flush'}.")
+    print(left(session), file=sys.stderr)
     return 0
 def runget(args):
     if len(args.paths) < 2:
@@ -64,11 +66,11 @@ def runget(args):
             for source in sources:
                 #An Amiga name is what follows the path's last ':' or '/'.
                 dest = os.path.join(destination, re.split("[:/]", source)[-1]) if destisdir else destination
-                print(f"Downloading {source} -> {dest}")
+                print(f"Downloading {source} -> {dest}", file=sys.stderr)
                 try:
                     data = dosutil.readfile(source)
                 except ValueError:
-                    print(f"Cannot open {source}, IoErr {dosutil.doslib.IoErr()}: skipped.")
+                    print(f"Cannot open {source}, IoErr {dosutil.doslib.IoErr()}: skipped.", file=sys.stderr)
                     missed.append(source)
                     continue
                 #As each arrives, so a batch cut short keeps what it already fetched.
@@ -80,9 +82,11 @@ def runget(args):
     finally:
         session.close()
     if missed:
-        print(f"{len(missed)} of {len(sources)} not fetched: {' '.join(missed)}. {left(session)}")
+        print(f"{len(missed)} of {len(sources)} not fetched: {' '.join(missed)}.")
+        print(left(session), file=sys.stderr)
         return 1
-    print(f"Done. {left(session)}")
+    print("Done.")
+    print(left(session), file=sys.stderr)
     return 0
 def runput(args):
     if len(args.paths) < 2:
@@ -103,13 +107,14 @@ def runput(args):
         (dosutil, dosbase) = _opendos(session)
         try:
             for (source, dest, data) in payloads:
-                print(f"Uploading {source} ({len(data)} bytes) -> {dest}")
+                print(f"Uploading {source} ({len(data)} bytes) -> {dest}", file=sys.stderr)
                 dosutil.writefile(dest, data)
         finally:
             session.execlib.CloseLibrary(dosbase)
     finally:
         session.close()
-    print(f"Done. {left(session)}")
+    print("Done.")
+    print(left(session), file=sys.stderr)
     return 0
 def rundelete(args):
     session = opensession(args)
@@ -117,7 +122,7 @@ def rundelete(args):
         (dosutil, dosbase) = _opendos(session)
         try:
             for path in args.paths:
-                print(f"Deleting {path}")
+                print(f"Deleting {path}", file=sys.stderr)
                 try:
                     dosutil.deletefile(path)
                 except IOError as error:
@@ -126,7 +131,8 @@ def rundelete(args):
             session.execlib.CloseLibrary(dosbase)
     finally:
         session.close()
-    print(f"Done. {len(args.paths)} deleted. {left(session)}")
+    print(f"Done. {len(args.paths)} deleted.")
+    print(left(session), file=sys.stderr)
     return 0
 AMIGA_EPOCH = datetime.datetime(1978, 1, 1)
 def _protection(bits):
@@ -175,11 +181,12 @@ def runls(args):
         (entries, looped) = listing
         _printdevices(entries)
         if looped:
-            print("The device list points back into itself, so it is damaged and this is only what was reachable.")
+            print("The device list points back into itself, so it is damaged and this is only what was reachable.", file=sys.stderr)
     else:
         (itself, entries) = listing
         #A lock on a plain file has nothing under it, so the file itself is the listing.
         entries = entries if itself["type"] > 0 else [itself]
         _printentries(entries)
-    print(f"{len(entries)} entries. {left(session)}")
+    print(f"{len(entries)} entries.")
+    print(left(session), file=sys.stderr)
     return 0

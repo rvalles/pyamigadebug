@@ -1,3 +1,4 @@
+import sys
 import binascii
 import socket
 from .debugentry import entryvbr
@@ -62,13 +63,13 @@ class GDBServer(object):
     def serve(self, host, port):
         slot = entryvbr(self.amiga) + 0x7C
         vector = self.amiga.peek32(slot)
-        print(f"level-7 (NMI) vector at {slot:#x}: {vector:#x}; breaking in while the machine runs needs this pointing at a debugger entry.")
+        print(f"level-7 (NMI) vector at {slot:#x}: {vector:#x}; breaking in while the machine runs needs this pointing at a debugger entry.", file=sys.stderr)
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind((host, port))
             sock.listen(1)
             #gdb takes the architecture from the target description but not a byte order, and keeps whatever the last gdbarch had, which on an x86 host is little endian. Loading an m68k file fixes it too; saying so outright is cheaper than the confusion.
-            print(f"gdbserver on {host}:{port}, attach with: gdb -ex 'set endian big' -ex 'target remote {host}:{port}'")
+            print(f"gdbserver on {host}:{port}, attach with: gdb -ex 'set endian big' -ex 'target remote {host}:{port}'", file=sys.stderr)
             #Waiting for gdb is silence like any other, and a minute of it resumes a parked SAD.
             sock.settimeout(self.KEEPALIVE)
             while True:
@@ -78,7 +79,7 @@ class GDBServer(object):
                     self._keepalive()
                     continue
                 conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                print(f"gdb connected from {addr[0]}:{addr[1]}.")
+                print(f"gdb connected from {addr[0]}:{addr[1]}.", file=sys.stderr)
                 self.conn = conn
                 self.inbuf = bytearray()
                 self.firstcont = True
@@ -87,7 +88,7 @@ class GDBServer(object):
                 try:
                     self._session()
                 except ConnectionError as error:
-                    print(f"gdb gone: {error}")
+                    print(f"gdb gone: {error}", file=sys.stderr)
                 finally:
                     conn.close()
                     self.conn = None
@@ -95,10 +96,10 @@ class GDBServer(object):
         return
     def _cleanup(self):
         if self.running:
-            print("WARNING: gdb left with the Amiga running, so its breakpoints are still armed and nothing can be taken back out until it stops.")
+            print("WARNING: gdb left with the Amiga running, so its breakpoints are still armed and nothing can be taken back out until it stops.", file=sys.stderr)
             return
         if self.amiga.breakpoints:
-            print(f"Clearing {len(self.amiga.breakpoints)} breakpoint(s) gdb left behind.")
+            print(f"Clearing {len(self.amiga.breakpoints)} breakpoint(s) gdb left behind.", file=sys.stderr)
             self.amiga.clearallbreaks()
         return
     def _session(self):
@@ -110,7 +111,7 @@ class GDBServer(object):
                 self._sendpacket(self._stopreply())
                 continue
             if self.debug:
-                print(f"gdb -> {packet[:64]!r}")
+                print(f"gdb -> {packet[:64]!r}", file=sys.stderr)
             reply = self._dispatch(packet)
             if reply is not None:
                 self._sendpacket(reply)
@@ -167,7 +168,7 @@ class GDBServer(object):
         self.lastsent = packet
         self.conn.sendall(packet)
         if self.debug:
-            print(f"gdb <- {payload[:64]!r}")
+            print(f"gdb <- {payload[:64]!r}", file=sys.stderr)
         while True:
             c = self._readbyte()
             if c == b'+':

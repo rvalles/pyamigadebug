@@ -1,3 +1,4 @@
+import sys
 import os
 import struct
 from ..a500flash import A500Flash
@@ -81,15 +82,15 @@ def _checkcaches(session, args):
     if amiga.readmem(addr, len(READCACR)) != READCACR:
         raise SystemExit("CACR probe did not land intact; refusing to touch the flash.")
     cacr = amiga.callargs(addr=execlib.base - 30, a5=addr, a6=execlib.base, result="d0")
-    print(f"AttnFlags {attnflags:#x}, CACR {cacr:08x}: instruction cache {'on' if cacr & CACR_EI else 'off'}, data cache {'ON' if cacr & CACR_ED else 'off'}")
+    print(f"AttnFlags {attnflags:#x}, CACR {cacr:08x}: instruction cache {'on' if cacr & CACR_EI else 'off'}, data cache {'ON' if cacr & CACR_ED else 'off'}", file=sys.stderr)
     if cacr & CACR_ED:
         #Status polling would read stale data and the loop either hangs or falsely reports success.
         raise SystemExit(f"CACR {cacr:08x}: the data cache is enabled and the flash window is not marked cache-inhibited. Status polling would read stale data. Refusing.")
     if cacr & CACR_EI and not args.chip:
         #Measured on a 68030 accelerator: from fast RAM this dies within a word or two at any --delay, from chip RAM it completes a bank at --delay 0.
-        print("Note: the instruction cache is on and the snippets will land in fast RAM, so the")
-        print("      programming loop runs with no intervening bus cycles and will outrun the")
-        print("      device. Pass --chip to put the code and buffer in chip RAM.")
+        print("Note: the instruction cache is on and the snippets will land in fast RAM, so the", file=sys.stderr)
+        print("      programming loop runs with no intervening bus cycles and will outrun the", file=sys.stderr)
+        print("      device. Pass --chip to put the code and buffer in chip RAM.", file=sys.stderr)
     return True
 def _openflash(args):
     memflags = ExecLibrary.MEMF_CHIP if args.chip else 0
@@ -97,7 +98,7 @@ def _openflash(args):
     try:
         cached = _checkcaches(session, args)
         if args.chip:
-            print(f"snippets and buffer in chip RAM (MEMF_CHIP), chip free {hex(session.execlib.AvailMem(ExecLibrary.MEMF_CHIP))}")
+            print(f"snippets and buffer in chip RAM (MEMF_CHIP), chip free {hex(session.execlib.AvailMem(ExecLibrary.MEMF_CHIP))}", file=sys.stderr)
         flash = A500Flash(debugger=session.amiga, snippets=session.snip, execlib=session.execlib, debug=args.debug, allowmode2=args.allow_mode2, memflags=memflags)
         flash.detect()
         print(f"Board in Mode {'II' if flash.mode == 2 else 'I'}")
@@ -111,7 +112,7 @@ def _closeflash(session, cached):
     if cached:
         session.execlib.ClearCacheU()
     session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return
 def _blank(session):
     return session.snip.keysum(b"\xff" * BANKSIZE)
@@ -160,7 +161,7 @@ def rundump(args):
         raise SystemExit(f"{args.destination} already exists; refusing to overwrite a dump")
     (session, flash, cached) = _openflash(args)
     try:
-        print(f"Reading bank{args.bank} back over serial...")
+        print(f"Reading bank{args.bank} back over serial...", file=sys.stderr)
         dumped = flash.readback(args.bank * A500Flash.BANKWORDS, A500Flash.BANKWORDS)
         #bankcrc() is computed on the Amiga off the die, so comparing it here checks the serial transfer as well as the read.
         crc = flash.bankcrc(args.bank)
@@ -202,7 +203,7 @@ def runwrite(args):
     try:
         note = flash.headernote(image if len(image) != (BANKSIZE * 2) else image[:BANKSIZE])
         if note:
-            print(f"Note: {note}")
+            print(f"Note: {note}", file=sys.stderr)
         blank = _blank(session)
         targets = _targets(args, image)
         #Every target is checked before any is written: a two-bank image must not modify bank0 and then discover bank1 is not blank.
@@ -210,7 +211,7 @@ def runwrite(args):
             if flash.bankcrc(bank) != blank:
                 raise SystemExit(f"bank{bank} is not blank. Erase it first: a500flash erase --bank {bank} --yes")
         for (bank, data) in targets:
-            print(f"Writing {len(data)//1024} KB to bank{bank}: {_describe(data)}")
+            print(f"Writing {len(data)//1024} KB to bank{bank}: {_describe(data)}", file=sys.stderr)
             flash.program(bank * A500Flash.BANKWORDS, flash.bankdata(data), delay=args.delay, blocksize=args.block_size)
         matched = _report(session, flash, args, image)
     finally:
@@ -220,7 +221,7 @@ def runerase(args):
     (session, flash, cached) = _openflash(args)
     try:
         if args.all:
-            print("Erasing the whole device...")
+            print("Erasing the whole device...", file=sys.stderr)
             flash.erasechip(delay=args.delay)
             print("Chip erased.")
             verify = [(bank * A500Flash.BANKWORDS, A500Flash.BANKWORDS, f"bank{bank}") for bank in range(len(A500Flash.BANKS))]
@@ -229,11 +230,11 @@ def runerase(args):
             if not 0 <= args.sector < len(allsectors):
                 raise SystemExit(f"sector index must be 0..{len(allsectors)-1}")
             (offset, size) = allsectors[args.sector]
-            print(f"Erasing SA{args.sector}: chip words {offset:05x}-{offset+size-1:05x} ({size*2//1024} KB)...")
+            print(f"Erasing SA{args.sector}: chip words {offset:05x}-{offset+size-1:05x} ({size*2//1024} KB)...", file=sys.stderr)
             flash.erasesector(offset, delay=args.delay)
             verify = [(offset, size, f"SA{args.sector}")]
         else:
-            print(f"Erasing bank{args.bank}...")
+            print(f"Erasing bank{args.bank}...", file=sys.stderr)
             flash.erasebank(args.bank, delay=args.delay)
             verify = [(args.bank * A500Flash.BANKWORDS, A500Flash.BANKWORDS, f"bank{args.bank}")]
         _bankcrcs(session, flash)

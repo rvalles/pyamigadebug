@@ -1,3 +1,4 @@
+import sys
 from ..gdbserver import GDBServer
 from ._common import opensession
 def register(subparsers):
@@ -15,11 +16,11 @@ def run(args):
     try:
         server.serve(args.listen, args.port)
     except KeyboardInterrupt:
-        print("Interrupted.")
+        print("Interrupted.", file=sys.stderr)
     finally:
         if server.running:
             #Not close(): the machine is not at a prompt, so restoring a context would write registers at a running CPU.
-            print("gdb left the Amiga running; closing the port without touching it.")
+            print("gdb left the Amiga running; closing the port without touching it.", file=sys.stderr)
             session.serial.close()
         else:
             session.close()

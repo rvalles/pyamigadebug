@@ -1,3 +1,4 @@
+import sys
 import struct
 import time
 from .crc import Crc
@@ -292,7 +293,7 @@ class CallProxy(object):
                 return True
             #setrbf's proxy answering the byte above means the machine is running; another run's exit is a program an earlier run stopped waiting for. Either is let go, and the wait goes on.
             if self.hooked is not None:
-                print(f"NOTE: a program an earlier run started reached its exit meanwhile, with return code {self.hooked[1]}, and was let go on.")
+                print(f"NOTE: a program an earlier run started reached its exit meanwhile, with return code {self.hooked[1]}, and was let go on.", file=sys.stderr)
             self.stop()
             self._listen(5)
             (heard, quiet) = (b"", None)
@@ -577,7 +578,7 @@ class CallProxy(object):
         began = time.monotonic()
         self.regs = list(struct.unpack(">15I", self._transact(CALL, struct.pack(">16I", kwargs["addr"], *image) + carried, 60)))
         if kwargs.get("time"):
-            print(f'Call took {time.monotonic() - began}s')
+            print(f'Call took {time.monotonic() - began}s', file=sys.stderr)
         if kwargs.get("result"):
             return self.regs[REGS.index(kwargs["result"].lower())]
         return

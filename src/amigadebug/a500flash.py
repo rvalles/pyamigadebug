@@ -1,3 +1,4 @@
+import sys
 import struct
 import time
 from .romutils import RomUtils
@@ -81,7 +82,7 @@ class A500Flash(object):
     def probe(self, window):
         (mfr, dev) = self.identify(window)
         if self.debug:
-            print(f"probe {hex(window)}: mfr {mfr:04x} dev {dev:04x}")
+            print(f"probe {hex(window)}: mfr {mfr:04x} dev {dev:04x}", file=sys.stderr)
         if mfr in self.MASKROMWORDS:
             return None
         return (mfr << 16) | dev
@@ -192,7 +193,7 @@ class A500Flash(object):
         for (offset, size) in self.sectors(bank):
             start = time.monotonic()
             self.erasesector(offset, delay=delay)
-            print(f"erased chip words {offset:05x}-{offset+size-1:05x} ({size*2//1024} KB) in {time.monotonic()-start:.1f}s")
+            print(f"erased chip words {offset:05x}-{offset+size-1:05x} ({size*2//1024} KB) in {time.monotonic()-start:.1f}s", file=sys.stderr)
         return
     def erasechip(self, delay=0):
         #The board's write protect stops the CPU reaching bank0, not the chip's own device-wide erase, which in Mode II would wipe an unrewritable kickstart.
@@ -219,7 +220,7 @@ class A500Flash(object):
             raise ValueError("Range crosses a window boundary; the two windows are not contiguous in CPU space.")
         if blocksize is None:
             blocksize = self.blockfor(len(data))
-            print(f"block size {blocksize:#x} from AvailMem")
+            print(f"block size {blocksize:#x} from AvailMem", file=sys.stderr)
         if blocksize < 2 or blocksize % 2:
             raise ValueError(f"Block size {blocksize:#x} must be a whole number of words: a short block programs nothing and never advances.")
         buffer = self.execlib.AllocMem(blocksize, self.memflags)
@@ -234,7 +235,7 @@ class A500Flash(object):
                     failed = self.amiga.getreg("d1")
                     raise IOError(f"Programming failed at {hex(failed)}: {self.PROGERRORS.get(status, status)}.")
                 done += len(block) // 2
-                print(f"programmed {done*2//1024}/{words*2//1024} KB in {time.monotonic()-start:.1f}s")
+                print(f"programmed {done*2//1024}/{words*2//1024} KB in {time.monotonic()-start:.1f}s", file=sys.stderr)
         finally:
             self.execlib.FreeMem(buffer, blocksize)
         return

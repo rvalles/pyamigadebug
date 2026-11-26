@@ -1,3 +1,4 @@
+import sys
 import struct
 from .executils import ExecUtils
 class RomUtils(object):
@@ -18,15 +19,15 @@ class RomUtils(object):
         romhdr = amiga.peek32(romaddr)
         romver = amiga.peek16(romaddr+12)
         romrev = amiga.peek16(romaddr+14)
-        print(f"addr: {hex(romaddr)}, romhdr: {hex(romhdr)}, version: {romver}.{romrev}")
+        print(f"addr: {hex(romaddr)}, romhdr: {hex(romhdr)}, version: {romver}.{romrev}", file=sys.stderr)
         if (not romhdr in self.romsig) or (self.romsig[romhdr] == 256*1024):
             romaddr = 0xfc0000
             romhdr = amiga.peek32(romaddr)
             romver = amiga.peek16(romaddr+12)
             romrev = amiga.peek16(romaddr+14)
-            print(f"addr: {hex(romaddr)}, romhdr: {hex(romhdr)}, version: {romver}.{romrev}")
+            print(f"addr: {hex(romaddr)}, romhdr: {hex(romhdr)}, version: {romver}.{romrev}", file=sys.stderr)
         romsize = self.romsig[romhdr]
-        print(f"size: {hex(romsize)}")
+        print(f"size: {hex(romsize)}", file=sys.stderr)
         if (romaddr + romsize) > 0x1000000:
             raise ValueError("ROM continues past 24bit address space?!")
         self.ver = romver
@@ -35,14 +36,14 @@ class RomUtils(object):
         self.size = romsize
         if "extrom" in kwargs:
             self.extrom = kwargs["extrom"]
-            print(f"extended rom forced to {self.extrom}")
+            print(f"extended rom forced to {self.extrom}", file=sys.stderr)
         else:
             self.extrom = self.detectextrom()
         #Capitoline and the emulators lay a 1MB image out extended first, base kickstart second.
         self.ranges = [(self.EXTROMADDR, self.EXTROMSIZE)] if self.extrom else []
         self.ranges.append((self.addr, self.size))
         self.total = sum(size for (addr, size) in self.ranges)
-        print(f"ranges: {[(hex(a), hex(s)) for (a, s) in self.ranges]}, total: {hex(self.total)}")
+        print(f"ranges: {[(hex(a), hex(s)) for (a, s) in self.ranges]}, total: {hex(self.total)}", file=sys.stderr)
         return
     def detectextrom(self):
         #A ROM image merely visible in a window is not an extended ROM -- on a machine with an
@@ -50,7 +51,7 @@ class RomUtils(object):
         #Only exec having taken resident modules from that range shows the system truly uses it.
         header = self.amiga.peek32(self.EXTROMADDR)
         found = sum(1 for (slot, romtag) in self.executil.romtags(self.executil.resmodules()) if self.EXTROMADDR <= romtag < self.EXTROMADDR + self.EXTROMSIZE)
-        print(f"extended rom probe at {hex(self.EXTROMADDR)}: header {hex(header)}, residents in range: {found}")
+        print(f"extended rom probe at {hex(self.EXTROMADDR)}: header {hex(header)}, residents in range: {found}", file=sys.stderr)
         return found > 0
     def getaddr(self):
         return self.addr

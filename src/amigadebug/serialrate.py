@@ -1,3 +1,4 @@
+import sys
 import serial
 #The Amiga clocks its serial off the colour carrier, so a SERPER means different bitrates on PAL and NTSC.
 PALCLOCK = 3546895
@@ -26,7 +27,7 @@ def usablerate(ser, rate):
         off = abs(nearest - rate) / rate
         if off > RATETOLERANCE:
             raise ValueError(f"The port cannot run at {rate} baud, and the nearest it offers, {nearest}, is {off:.1%} away.")
-        print(f"WARNING: the port cannot run at {rate} baud, using {nearest}, {off:.1%} away.")
+        print(f"WARNING: the port cannot run at {rate} baud, using {nearest}, {off:.1%} away.", file=sys.stderr)
         return nearest
     finally:
         ser.baudrate = previous

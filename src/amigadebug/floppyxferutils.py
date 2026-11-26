@@ -1,3 +1,4 @@
+import sys
 from .doslibrary import DosLibrary
 from .floppyxferio import FloppyXferIO
 from .floppyutils import IBMIMAGEBYTES, IBMSECTORSIZE, IBMSECTORSPERTRACK, IBMTRACKBYTES, RAWTRACKBYTES, ibmidoffset, ibmsectormap, ibmtrack
@@ -52,11 +53,11 @@ class FloppyXferUtils(object):
     def _opendos(self):
         #Both halves want the wire before floppyxfer takes it: a library to open, and a string to place where the snippet can reach it.
         if not self.snip.execlib.is_process():
-            print("DOSInhibit skipped, as ThisTask is not a Process.")
+            print("DOSInhibit skipped, as ThisTask is not a Process.", file=sys.stderr)
             return (None, 0)
         dosbase = self.snip.execlib.OldOpenLibrary(self.snip.getaddrstr("dos.library"))
         if not dosbase:
-            print("DOSInhibit skipped, as dos.library could not be opened.")
+            print("DOSInhibit skipped, as dos.library could not be opened.", file=sys.stderr)
             return (None, 0)
         self.doslib = DosLibrary(debugger=self.snip.amiga, base=dosbase, execlib=self.snip.execlib)
         return (dosbase, self.snip.getaddrstr(f"DF{self.unit}:"))
@@ -64,7 +65,7 @@ class FloppyXferUtils(object):
         #Raw track writes bypass DOS, which otherwise keeps stale cached blocks and asks to validate a disk it never saw change.
         #Through the snippet rather than as host library calls: MEASURED at 40s per inhibit on 1.3, where the pre-v36 arm hand-builds the packet over twenty-one calls on the 9600 command channel.
         if not self.fxio.dospacket(self.dosbase, self.dosname, self.doslib.ACTION_INHIBIT, flag):
-            print(f"DOSInhibit of DF{self.unit}: failed.")
+            print(f"DOSInhibit of DF{self.unit}: failed.", file=sys.stderr)
             return False
         return True
     def _release(self):
@@ -92,24 +93,24 @@ class FloppyXferUtils(object):
     def readfloppy(self):
         diskdump = bytearray()
         for track in range(0, 160):
-            print(f'Reading Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
+            print(f'Reading Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True, file=sys.stderr)
             self.fxio.settrack(track)
             ioerr = self.fxio.trackread()
             if ioerr:
-                print(f"DISK IO ERROR. {hex(ioerr)}")
+                print(f"DISK IO ERROR. {hex(ioerr)}", file=sys.stderr)
                 raise BufferError()
             #recvbuffer verifies and retries itself, so a check here would only cost a second Amiga-side CRC pass.
             diskdump += self.fxio.recvbuffer()
-        print("Done    ")
+        print("Done    ", file=sys.stderr)
         self.fxio.motoroff()
         return bytes(diskdump)
     #Verify 0:None/1:CRCxfer/2:CRCread/3:BothPointless.
     def writefloppy(self, diskdump, verify):
         if len(diskdump) != self.tracksize*160:
-            print("Data isn't a standard DD floppy ADF image.")
+            print("Data isn't a standard DD floppy ADF image.", file=sys.stderr)
             raise ValueError()
         for track in range(0, 160):
-            print(f'Writing   Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
+            print(f'Writing   Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True, file=sys.stderr)
             startpos = track*self.tracksize
             endpos = startpos+self.tracksize
             trackdump = diskdump[startpos:endpos]
@@ -117,23 +118,23 @@ class FloppyXferUtils(object):
             self.fxio.sendbuffer(trackdump, verify=verify % 2)
             ioerr = self.fxio.trackformat()
             if ioerr:
-                print(f"WRITE IO ERROR. {hex(ioerr)}")
+                print(f"WRITE IO ERROR. {hex(ioerr)}", file=sys.stderr)
                 raise BufferError()
         if verify&2:
             for track in range(0, 160):
-                print(f'Verifying Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
+                print(f'Verifying Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True, file=sys.stderr)
                 startpos = track*self.tracksize
                 endpos = startpos+self.tracksize
                 trackdump = diskdump[startpos:endpos]
                 self.fxio.settrack(track)
                 ioerr = self.fxio.trackread()
                 if ioerr:
-                    print(f"VERIFY IO ERROR. {hex(ioerr)}")
+                    print(f"VERIFY IO ERROR. {hex(ioerr)}", file=sys.stderr)
                     raise BufferError()
                 if self.fxio.callusr() != self.snip.keysum(trackdump):
-                    print("VERIFY CRC ERROR.")
+                    print("VERIFY CRC ERROR.", file=sys.stderr)
                     raise BufferError()
-        print("Done     ")
+        print("Done     ", file=sys.stderr)
         self.fxio.motoroff()
         return
     def _ioerrwords(self, ioerr):
@@ -173,7 +174,7 @@ class FloppyXferUtils(object):
         #Where the first ID mark fell in each capture. The reads are index synced, so this is each track's position relative to the index pulse: one value repeated across the disk means the writes landed aligned, a spread of a revolution means they did not.
         if not aligns:
             return
-        print(f"first ID mark {min(aligns):.0f} to {max(aligns):.0f} decoded bytes into the capture over {len(aligns)} track(s)")
+        print(f"first ID mark {min(aligns):.0f} to {max(aligns):.0f} decoded bytes into the capture over {len(aligns)} track(s)", file=sys.stderr)
     def writepc(self, image, verify):
         #A 720K PC disk as IBM MFM through TD_RAWWRITE. Verify as writefloppy takes it: 1 CRCs each transfer, 2 reads every track back and decodes it against the image. Returns the tracks that still differed after a second write.
         if len(image) != IBMIMAGEBYTES:
@@ -185,11 +186,11 @@ class FloppyXferUtils(object):
         #trackdisk's own motor-off timer never fires while the machine is halted, so a failure would leave the drive spinning.
         try:
             for track in range(0, 160):
-                print(f'Writing   Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
+                print(f'Writing   Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True, file=sys.stderr)
                 self._writepctrack(track, image[track*IBMTRACKBYTES:(track+1)*IBMTRACKBYTES], verify)
             if verify&2:
                 for track in range(0, 160):
-                    print(f'Verifying Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
+                    print(f'Verifying Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True, file=sys.stderr)
                     data = image[track*IBMTRACKBYTES:(track+1)*IBMTRACKBYTES]
                     (ok, firstid) = self._pctrackmatches(track, data)
                     if firstid is not None:
@@ -201,7 +202,7 @@ class FloppyXferUtils(object):
                     (ok, firstid) = self._pctrackmatches(track, data)
                     if not ok:
                         bad.append(track)
-            print("Done     ")
+            print("Done     ", file=sys.stderr)
             self._reportalignment(aligns)
         finally:
             self.fxio.motoroff()
@@ -214,7 +215,7 @@ class FloppyXferUtils(object):
         aligns = []
         try:
             for track in range(0, 160):
-                print(f'Reading   Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True)
+                print(f'Reading   Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True, file=sys.stderr)
                 (sectors, firstid) = self._readpctrack(track)
                 if firstid is not None:
                     aligns.append(firstid / 16)
@@ -223,7 +224,7 @@ class FloppyXferUtils(object):
                         missing.append((track, n + 1))
                         data = bytes(IBMSECTORSIZE)
                     image += data
-            print("Done    ")
+            print("Done    ", file=sys.stderr)
             self._reportalignment(aligns)
         finally:
             self.fxio.motoroff()

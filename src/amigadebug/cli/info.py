@@ -1,3 +1,4 @@
+import sys
 from ..executils import ExecUtils
 from ..romutils import RomUtils
 from ._common import left, opensession
@@ -42,7 +43,7 @@ def run(args):
         print(f"attnflags: {attnflags:#06x} {attnflags:#011b}")
         print(f"cpu:       {execlib.cputype()}")
         print(f"fpu:       {execlib.fputype() or 'none'}")
-        print(f"video:     {'PAL' if execlib.is_pal() else 'NTSC'}")
+        print(f"video:     {'PAL' if execlib.is_pal(session.quiet) else 'NTSC'}")
         romutil = RomUtils(debugger=amiga, execlib=execlib)
         print(f"rom:       {romutil.getaddr():#x} size {romutil.getsize():#x} kickstart {romutil.getversion()}.{romutil.getrevision()}")
         if romutil.hasextrom():
@@ -55,7 +56,7 @@ def run(args):
                 print(f"  {name}: {value:#x}")
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0
 def _runprinter(args, printer):
     #Peeks only, so no snippets: a wake the proxy answers is read through it in milliseconds, and any other session peeks through the debugger and installs nothing.
@@ -64,7 +65,7 @@ def _runprinter(args, printer):
         printer(ExecUtils(debugger=session.amiga, execlib=session.execlib))
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0
 def runtasks(args):
     return _runprinter(args, ExecUtils.printtasklist)
@@ -114,5 +115,5 @@ def runmisc(args):
                 print(f"  {base+offset:#010x}  " + " ".join(f"{b:02x}" for b in row))
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0

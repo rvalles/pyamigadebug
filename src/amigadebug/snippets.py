@@ -1,3 +1,4 @@
+import sys
 import struct
 from .debugger import DebuggerLinkError
 from .crc import Crc
@@ -100,7 +101,7 @@ class AmigaSnippets(object):
                 found = self._dirread(self.dirport, count)
                 self.reusing = True if found else False
                 if self.debug:
-                    print(f"snip: reusing {found} snippets from the directory at {hex(self.dirport)}")
+                    print(f"snip: reusing {found} snippets from the directory at {hex(self.dirport)}", file=sys.stderr)
             elif not self.dirstale:
                 self._coldplace((["memrecv.o"] if readwritemem else []) + (["crc32.o"] if needcrc else []) + (["memsend.o"] if readwritemem else []) + ["debug.o"], kwargs.get("place", ()), kwargs.get("verifyupload", False), kwargs.get("launch"))
         if readwritemem:
@@ -132,7 +133,7 @@ class AmigaSnippets(object):
             self.amiga.readmem = self.readmem
         self.amiga.execdebug = self.getaddrasm("debug.o")
         if not kwargs.get("quiet"):
-            print(f"snip execdebug @ {hex(self.amiga.execdebug)}")
+            print(f"snip execdebug @ {hex(self.amiga.execdebug)}", file=sys.stderr)
         return
     def keysum(self, data):
         return self.crc.crc(data)
@@ -151,14 +152,14 @@ class AmigaSnippets(object):
             raise BufferError(f"snippet crc {keysum:#x} is recorded as {allocsize} bytes at {addr:#x} but this payload is {len(data)}; the key does not identify it.")
         if addr and self.verifyuse:
             if self.amigakeysum(addr, len(data)) != keysum:
-                print("Snippet exists, but Amiga crc does not match. Reuploading to new allocation.")
+                print("Snippet exists, but Amiga crc does not match. Reuploading to new allocation.", file=sys.stderr)
                 #freeall() frees whatever self.snips holds, so overwriting the key would hand this block to nobody.
                 self.execlib.FreeMem(addr, allocsize)
                 del self.snips[key]
                 addr = None
             else:
                 if self.debug:
-                    print("Snippet exists, Amiga crc verified.")
+                    print("Snippet exists, Amiga crc verified.", file=sys.stderr)
         if addr:
             return addr
         addr = self.upload(data)
@@ -169,7 +170,7 @@ class AmigaSnippets(object):
                 self.execlib.FreeMem(addr, len(data))
                 raise BufferError(f"snippet upload verify failed: host crc {keysum:#x}, Amiga {amigasum:#x}, {len(data)} bytes at {addr:#x}.")
             if self.debug:
-                print("Upload verified.")
+                print("Upload verified.", file=sys.stderr)
         self.snips[key] = (addr, len(data))
         self._dirrecord(keysum, addr, len(data))
         return addr
@@ -188,7 +189,7 @@ class AmigaSnippets(object):
         (magic, count) = struct.unpack_from(">II", head)
         if magic != DIRMAGIC:
             #Publishing a second port under this name would shadow the bad one forever, since AddPort appends and FindPort answers with the first match, so every later session would miss and allocate again. Going without a directory costs only the reuse.
-            print(f"NOTE: snip: the port at {hex(port)} is not a snippet directory, so snippets will not be reused.")
+            print(f"NOTE: snip: the port at {hex(port)} is not a snippet directory, so snippets will not be reused.", file=sys.stderr)
             self.dirstale = True
             return (None, 0)
         self.pinned = [struct.unpack_from(">III", head, DIRPINOFF - DIRHEADOFF + n * DIRENTRYSIZE) for n in range(DIRPINNED)]
@@ -291,23 +292,23 @@ class AmigaSnippets(object):
     def getaddrasm(self, name):
         addr = self.getaddr(asmdata(name))
         if self.debug:
-            print(f'snip getaddrasm() @ {hex(addr)} name: {name}')
+            print(f'snip getaddrasm() @ {hex(addr)} name: {name}', file=sys.stderr)
         return addr
     def getaddrfile(self, path):
         with open(path, "rb") as f:
             data = f.read()
         addr = self.getaddr(data)
         if self.debug:
-            print(f'snip getaddrfile() @ {hex(addr)} path: {path}')
+            print(f'snip getaddrfile() @ {hex(addr)} path: {path}', file=sys.stderr)
         return addr
     def getaddrstr(self, strdata):
         bdata = strdata.encode("ascii") + b"\0"
         addr = self.getaddr(bdata)
         if self.debug:
             if len(strdata) < 40:
-                print(f'snip getaddrstr() @ {hex(addr)} len {len(strdata)} str {strdata}.')
+                print(f'snip getaddrstr() @ {hex(addr)} len {len(strdata)} str {strdata}.', file=sys.stderr)
             else:
-                print(f'snip getaddrstr() @ {hex(addr)} len {len(strdata)}.')
+                print(f'snip getaddrstr() @ {hex(addr)} len {len(strdata)}.', file=sys.stderr)
         return addr
     def _endsnippet(self):
         #memsend and memrecv both end waiting for one more character, so F finishes either, and the port must be back at the debugger's rate or the session is unreachable.
@@ -319,7 +320,7 @@ class AmigaSnippets(object):
     def _readmem(self, addr, size):
         ser = self.serial
         if self.debug:
-            print(f"snip readmem: addr: {hex(addr)} size: {hex(size)}")
+            print(f"snip readmem: addr: {hex(addr)} size: {hex(size)}", file=sys.stderr)
         serper = self.readmemserper | (self.amiga.serper << 16)
         self.amiga.callargs(addr=self.memsend, a0=addr, d0=size, d1=serper, wait=False)
         resting = ser.timeout
@@ -350,12 +351,12 @@ class AmigaSnippets(object):
                 problem = "CRC mismatch"
             except DebuggerLinkError as e:
                 problem = str(e)
-            print(f"verifiedreadmem {hex(addr)}+{hex(size)}: {problem} (attempt {attempt + 1} of {self.retries})")
+            print(f"verifiedreadmem {hex(addr)}+{hex(size)}: {problem} (attempt {attempt + 1} of {self.retries})", file=sys.stderr)
         raise BufferError(f"CRC doesn't match after transfer, {self.retries} attempts reading {hex(size)} at {hex(addr)}.")
     def _writemem(self, addr, data):
         ser = self.serial
         if self.debug:
-            print(f"snip writemem: addr: {hex(addr)} size: {hex(len(data))}")
+            print(f"snip writemem: addr: {hex(addr)} size: {hex(len(data))}", file=sys.stderr)
         serper = self.writememserper | (self.amiga.serper << 16)
         self.amiga.callargs(addr=self.memrecv, a0=addr, d0=len(data), d1=serper, wait=False)
         resting = ser.timeout
@@ -405,7 +406,7 @@ class AmigaSnippets(object):
             #Only on these paths, as it costs a call: a500flash programs its buffer and gdbserver answers OK without reading back. Without the CRC snippet nothing can tell, so the write fails rather than upload one mid-recovery.
             if not hasattr(self, "amigacrc") or self.amigakeysum(addr, len(data)) != self.keysum(data):
                 raise DebuggerLinkError(f"memrecv needed a second S or a refill, and the {hex(len(data))} bytes at {hex(addr)} cannot be shown to have landed as sent: that is the data one byte off. The snippet ended, so this is worth retrying.")
-            print(f"NOTE: memrecv needed a second S or a refill for {hex(len(data))} bytes at {hex(addr)}; the Amiga's CRC says they landed as sent.")
+            print(f"NOTE: memrecv needed a second S or a refill for {hex(len(data))} bytes at {hex(addr)}; the Amiga's CRC says they landed as sent.", file=sys.stderr)
         return
     def writemem(self, addr, data):
         size = len(data)
@@ -423,7 +424,7 @@ class AmigaSnippets(object):
                 problem = "CRC mismatch"
             except DebuggerLinkError as e:
                 problem = str(e)
-            print(f"verifiedwritemem {hex(addr)}+{hex(len(data))}: {problem} (attempt {attempt + 1} of {self.retries})")
+            print(f"verifiedwritemem {hex(addr)}+{hex(len(data))}: {problem} (attempt {attempt + 1} of {self.retries})", file=sys.stderr)
         raise BufferError(f"CRC doesn't match after transfer, {self.retries} attempts writing {hex(len(data))} at {hex(addr)}.")
     def freeall(self):
         self.amiga.execdebug = self.amiga.peek32(0x4) - 114

@@ -1,3 +1,4 @@
+import sys
 import struct
 import time
 from .debugger import DebuggerLinkError
@@ -177,7 +178,7 @@ class FloppyXferIO(object):
             except DebuggerLinkError as e:
                 problem = str(e)
                 self.resync()
-            print(f"floppyxfer sendbuffer: {problem} (attempt {attempt + 1} of {self.snip.retries})")
+            print(f"floppyxfer sendbuffer: {problem} (attempt {attempt + 1} of {self.snip.retries})", file=sys.stderr)
         raise BufferError(f"Track transfer to the Amiga failed {self.snip.retries} times.")
     def recvbuffer(self):
         #Always verified, unlike sendbuffer: a dump that skipped it could be quietly wrong, and the transfer retries without re-reading the disk.
@@ -194,7 +195,7 @@ class FloppyXferIO(object):
             except DebuggerLinkError as e:
                 problem = str(e)
                 self.resync()
-            print(f"floppyxfer recvbuffer: {problem} (attempt {attempt + 1} of {self.snip.retries})")
+            print(f"floppyxfer recvbuffer: {problem} (attempt {attempt + 1} of {self.snip.retries})", file=sys.stderr)
         raise BufferError(f"Track transfer from the Amiga failed its CRC {self.snip.retries} times.")
     def _doio(self, command, what):
         self.serial.write(struct.pack(">B", command))

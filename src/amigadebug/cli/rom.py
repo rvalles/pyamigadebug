@@ -1,3 +1,4 @@
+import sys
 from ..romutils import RomUtils
 from ._common import left, opensession
 #What the GUI's RomFrame reads per verified block.
@@ -38,11 +39,13 @@ def rundump(args):
         #A 1 MB ROM is two windows, extended first, so walk the ranges rather than one span.
         for (romaddr, length) in romutil.getranges():
             for addr in range(romaddr, romaddr + length, STEPSIZE):
-                print(f"Reading {addr:#x}", end="\r", flush=True)
+                print(f"Reading {addr:#x}", end="\r", flush=True, file=sys.stderr)
                 image += session.snip.verifiedreadmem(addr, STEPSIZE)
     finally:
         session.close()
     with open(args.destination, "wb") as fh:
         fh.write(image)
-    print(f"\nWrote {len(image)} bytes to {args.destination}. {left(session)}")
+    print(file=sys.stderr)
+    print(f"Wrote {len(image)} bytes to {args.destination}.")
+    print(left(session), file=sys.stderr)
     return 0

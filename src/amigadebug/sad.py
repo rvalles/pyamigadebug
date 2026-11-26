@@ -1,3 +1,4 @@
+import sys
 from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
 import time
 import struct
@@ -83,7 +84,7 @@ class SAD(AmigaDebugger):
         self._drain()
         self.sadbug = self.checksadbug()
         if self.sadbug and self.debug:
-            print("Bugged SAD. Enabling workarounds.")
+            print("Bugged SAD. Enabling workarounds.", file=sys.stderr)
         self.sadcmd = {name: struct.pack(">B", value - (1 if (self.sadbug and value) else 0)) for (name, value) in self.sadcmdbook}
         #Handlers report themselves one higher than their table index and the V39 shift is applied to the byte sent, so the reply carries the V40 number either way.
         self.sadreply = {name: struct.pack(">B", value) for (name, value) in self.sadcmdbook}
@@ -101,7 +102,7 @@ class SAD(AmigaDebugger):
             try:
                 self.releaseinterrupts()
             except Exception as error:
-                print(f"NOTE: SAD: the attach failed and so did switching interrupts back on: {error}")
+                print(f"NOTE: SAD: the attach failed and so did switching interrupts back on: {error}", file=sys.stderr)
             raise
         return
     def _debugreturn(self):
@@ -182,7 +183,7 @@ class SAD(AmigaDebugger):
                 if (ack := self._ackorbanner(acks, f"{what} acknowledge", sent)) is not None:
                     self.rtt = time.monotonic() - sent
                     return ack
-                print(f"NOTE: SAD: dropped {what} short of a byte, sending it again ({attempt + 1} of {self.cmdretries}).")
+                print(f"NOTE: SAD: dropped {what} short of a byte, sending it again ({attempt + 1} of {self.cmdretries}).", file=sys.stderr)
         except KeyboardInterrupt:
             self.needquiet = True
             raise
@@ -191,7 +192,7 @@ class SAD(AmigaDebugger):
         #Command $05 is READ_WORD on V40, acknowledging $0005; V39 walks one entry further onto READ_LONG, which acknowledges $0006 and sends four data bytes not two.
         ack = self._send(b"\xAF\x05\x00\xFC\x00\x00", (b"\x00\x05", b"\x00\x06"), "the sadbug probe")
         if self.debug:
-            print(f"SAD test response: {ack.hex()}")
+            print(f"SAD test response: {ack.hex()}", file=sys.stderr)
         (bugged, datalen) = (False, 2) if ack == b"\x00\x05" else (True, 4)
         if (status := self._read(2, "sadbug probe status", self.abortwait)) != b'\x1f' + ack[1:]:
             raise DebuggerLinkError(f"SAD: sadbug probe status should be 1f{ack[1:].hex()}, got {status.hex()}")
@@ -240,7 +241,7 @@ class SAD(AmigaDebugger):
                 if postack is not None and status == b'SA':
                     #WRITE_ARRAY's data follows its acknowledge, so a byte lost there drops it part written, with the banner where the status was due; writing it all again is harmless.
                     self._read(2, f"{name} drop banner", self.abortwait)
-                    print(f"NOTE: SAD: dropped the data of {name} short of a byte, sending it again ({attempt + 1} of {self.cmdretries}).")
+                    print(f"NOTE: SAD: dropped the data of {name} short of a byte, sending it again ({attempt + 1} of {self.cmdretries}).", file=sys.stderr)
                     continue
                 if status != b'\x1f' + reply:
                     raise DebuggerLinkError(f"SAD: {name} status should be 1f{reply.hex()}, got {status.hex()}")
@@ -368,7 +369,7 @@ class SAD(AmigaDebugger):
     def _get_context_frame(self):
         addr = struct.unpack(">I", self._cmd('GET_CONTEXT_FRAME', datalen=4))[0]
         if self.debug:
-            print(f"Context frame at {hex(addr)}")
+            print(f"Context frame at {hex(addr)}", file=sys.stderr)
         return addr
     def _getregaddr(self, reg):
         ctx = self._ctxframe

@@ -1,4 +1,5 @@
 #import sys
+import sys
 from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
 from .stublayout import CALLSTACKSIZE, NMIMAGIC, NMI_MAGIC, NMI_STACK, NMI_STACKSIZE
 import collections
@@ -120,7 +121,7 @@ class RomWack(AmigaDebugger):
             try:
                 self.releaseinterrupts()
             except Exception as error:
-                print(f"NOTE: RomWack: the attach failed and so did switching interrupts back on: {error}")
+                print(f"NOTE: RomWack: the attach failed and so did switching interrupts back on: {error}", file=sys.stderr)
             raise
         return
     def _ready(self):
@@ -495,7 +496,7 @@ class RomWack(AmigaDebugger):
         size = len(buf)
         endaddr = addr + size
         if self.debug:
-            print(f"romwack writemem {addr} {size}")
+            print(f"romwack writemem {addr} {size}", file=sys.stderr)
         if(addr & 1):
             self.poke8(addr, buf[0])
             buf = buf[1:]
@@ -512,7 +513,7 @@ class RomWack(AmigaDebugger):
         self._readline("writemem alter exit")
         if addr != endaddr:
             if self.debug:
-                print(f'romwack writemem even end poke8: {hex(addr)} {hex(endaddr)} {hex(buf[-1])}')
+                print(f'romwack writemem even end poke8: {hex(addr)} {hex(endaddr)} {hex(buf[-1])}', file=sys.stderr)
             self.poke8(addr, buf[-1])
         return
     def setregs(self, regs):
@@ -630,7 +631,7 @@ class RomWack(AmigaDebugger):
         #RawPutChar's DEL break-in calls Debug() and then re-tests a stale D0 still holding $7F without ever reading the port, so a plain resume re-enters forever, a frame deeper each time.
         #Keyed on the entry rather than done unconditionally: at a Debug() entry D0 is scratch by the ABI, while an NMI or a crash reports another cause and its D0 is as live as any other register.
         if self.context["xcpt"] == 0 and self.context["d"][0] == self.DELCHAR:
-            print(f"NOTE: RomWack: entry D0 is {hex(self.DELCHAR)}, the DEL break-in's stale character; clearing it so the resume does not re-enter immediately.")
+            print(f"NOTE: RomWack: entry D0 is {hex(self.DELCHAR)}, the DEL break-in's stale character; clearing it so the resume does not re-enter immediately.", file=sys.stderr)
             self.context["d"][0] = 0
         return
     def _findcallstack(self):

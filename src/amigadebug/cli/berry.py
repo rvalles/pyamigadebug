@@ -1,3 +1,4 @@
+import sys
 from ..berry84 import Berry84
 #The one subcommand group that talks to no Amiga at all: the rig is reached over HTTP, so nothing here opens a serial port or needs the machine to be in the debugger.
 #FC2 duty is the rig's own liveness reading, and these bands are a rule of thumb rather than a measurement.
@@ -109,10 +110,10 @@ def runevents(args):
         _printevent(event)
     if not args.follow:
         return 0
-    print("Following. A quiet rig prints nothing; interrupt to stop.")
+    print("Following. A quiet rig prints nothing; interrupt to stop.", file=sys.stderr)
     try:
         for event in rig.stream():
             _printevent(event)
     except KeyboardInterrupt:
-        print("Stopped following.")
+        print("Stopped following.", file=sys.stderr)
     return 0

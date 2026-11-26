@@ -1,3 +1,4 @@
+import sys
 import datetime
 from ._common import left, opensession
 from ..battclock import BattClock
@@ -47,7 +48,7 @@ def run(args):
                 _rtcwrite(clock, _when(args), "Battery clock set to")
         finally:
             session.close()
-        print(left(session))
+        print(left(session), file=sys.stderr)
         return 0
     #Its own setting is the point here, so the session's own giving back of the time would undo it.
     session = opensession(args, settime=args.settime and args.set is None and not args.load)
@@ -68,5 +69,5 @@ def run(args):
                 _rtcwrite(clock, systime.get(), "Battery clock set from the system clock")
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0

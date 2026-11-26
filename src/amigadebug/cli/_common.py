@@ -9,6 +9,7 @@ def opensession(args, **kwargs):
         kwargs.setdefault("rejoin", True)
     kwargs.setdefault("wake", getattr(args, "wake", False))
     kwargs.setdefault("settime", getattr(args, "settime", True))
+    kwargs.setdefault("verbose", getattr(args, "verbose", False))
     return Session(port=args.serial, debugger=args.debugger, debug=args.debug, synctimeout=args.sync_timeout, serper=args.serper, rate=args.rate, proxy=proxy, **kwargs)
 def left(session):
     #A session that woke the machine lets it run on, where one that attached leaves it parked.

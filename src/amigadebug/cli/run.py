@@ -1,3 +1,4 @@
+import sys
 import struct
 import time
 from ..callproxy import CallProxy, Woken, hookplace
@@ -138,13 +139,13 @@ def run(args):
         session.close()
         raise
     print(f"Started {'resident ' if args.resident else ''}{'host-loaded ' if args.host else ''}{args.path}{f' with arguments {args.args!r}' if args.args else ''} as process {process:#x}, output to {outpath}. "
-          + ("Resuming and letting go." if args.detach else "Resuming until it exits."))
+          + ("Resuming and letting go." if args.detach else "Resuming until it exits."), file=sys.stderr)
     if args.detach:
         #free=False keeps the snippet block, and with it the rts the program returns through.
         session.close(resume=True, free=False)
-        print("Detached. The Amiga is RUNNING and nothing here is waiting for it; when the program exits nothing stops, and nothing of it is read back.")
+        print("Detached. The Amiga is RUNNING and nothing here is waiting for it; when the program exits nothing stops, and nothing of it is read back.", file=sys.stderr)
         if leftovers:
-            print(f"Below dos 37 nothing closes its output or frees its launch block when it exits, so {outpath} stays open and that memory allocated until a reboot.")
+            print(f"Below dos 37 nothing closes its output or frees its launch block when it exits, so {outpath} stays open and that memory allocated until a reboot.", file=sys.stderr)
         return 0
     #The port stays open from the hand-back to the greeting: the exit greets once by itself, and what arrives while no port is open is lost.
     link = session.serial
@@ -171,5 +172,5 @@ def run(args):
     (data, session) = _readback(args, process, fh, leftovers, pad, outpath)
     print(f"--- {len(data)} bytes from {args.path} ---")
     print(data.decode("latin-1"), end="" if data.endswith(b"\n") else "\n")
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0

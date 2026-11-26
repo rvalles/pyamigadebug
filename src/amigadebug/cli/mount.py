@@ -1,3 +1,4 @@
+import sys
 from ._common import left, opensession
 from .files import _opendos
 from ..dosutils import parsemountlist
@@ -33,5 +34,6 @@ def runmount(args):
             session.execlib.CloseLibrary(dosbase)
     finally:
         session.close()
-    print(f"{entry[0]}: mounted from {args.source}{' on this machine' if args.host else ''}. {left(session)}")
+    print(f"{entry[0]}: mounted from {args.source}{' on this machine' if args.host else ''}.")
+    print(left(session), file=sys.stderr)
     return 0

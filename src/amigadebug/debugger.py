@@ -1,3 +1,4 @@
+import sys
 import struct
 import time
 import serial.rfc2217
@@ -170,7 +171,7 @@ class AmigaDebugger(object):
         self.paused = True
         return buf
     def _fallbackreadmem(self, addr, size):
-        print(f"AmigaDebugger Fallback readmem {addr} {size}")
+        print(f"AmigaDebugger Fallback readmem {addr} {size}", file=sys.stderr)
         if not size:
             return b''
         startaddr = addr & ~1
@@ -178,10 +179,10 @@ class AmigaDebugger(object):
         for pos in range(startaddr, addr + size, 2):
             buf += struct.pack(">H", self.peek16(pos))
             if not pos % 0x1000:
-                print(f'{pos:x}')
+                print(f'{pos:x}', file=sys.stderr)
         return buf[(addr & 1):(addr & 1) + size]
     def _fallbackwritemem(self, addr, buf):
-        print(f"AmigaDebugger Fallback writemem {addr} {len(buf)}")
+        print(f"AmigaDebugger Fallback writemem {addr} {len(buf)}", file=sys.stderr)
         if not len(buf):
             return
         if(addr & 1):
@@ -191,7 +192,7 @@ class AmigaDebugger(object):
         for (w, i) in [(buf[i:i + 2], i) for i in range(0, len(buf) - 1, 2)]:
             self.poke16(addr + i, struct.unpack(">H", w)[0])
         if len(buf) & 1:
-            print(addr, len(buf), buf[-1:])
+            print(addr, len(buf), buf[-1:], file=sys.stderr)
             self.poke8(addr + len(buf) - 1, buf[-1])
         return
     def _fallbackreadstr(self, addr):
@@ -229,7 +230,7 @@ class AmigaDebugger(object):
         #Compared against attach rather than against -1: an NMI can perfectly well catch code that is already inside a Disable() or Forbid(), and that nesting is the interrupted code's to keep.
         self.nestcounts = self._readnestcounts()
         if self.nestcounts != (-1, -1):
-            print(f"NOTE: {self.debugger}: attached with IDNestCnt {self.nestcounts[0]}, TDNestCnt {self.nestcounts[1]}; the interrupted code was inside a Disable() or Forbid().")
+            print(f"NOTE: {self.debugger}: attached with IDNestCnt {self.nestcounts[0]}, TDNestCnt {self.nestcounts[1]}; the interrupted code was inside a Disable() or Forbid().", file=sys.stderr)
         return
     def _padhit(self):
         #ROM-Wack backs the pc onto the trap; SAD reports the instruction after it.
@@ -275,12 +276,12 @@ class AmigaDebugger(object):
     def _checkstrandedpad(self):
         if (pad := self._findstrandedpad()) is not None:
             self.strandedpad = True
-            print(f"WARNING: {self.debugger}: parked on an abandoned call pad at {hex(pad)}, with the pc on the trap at {hex(self._padhit())}.")
-            print("WARNING: a previous session left a call unfinished, so the interrupted context is lost and resume() is refused.")
+            print(f"WARNING: {self.debugger}: parked on an abandoned call pad at {hex(pad)}, with the pc on the trap at {hex(self._padhit())}.", file=sys.stderr)
+            print("WARNING: a previous session left a call unfinished, so the interrupted context is lost and resume() is refused.", file=sys.stderr)
         elif (why := self._halfrestored()) is not None:
             self.strandedpad = True
-            print(f"WARNING: {self.debugger}: {why}.")
-            print("WARNING: a previous session left a call half undone, so this frame is partly the call's and resume() is refused.")
+            print(f"WARNING: {self.debugger}: {why}.", file=sys.stderr)
+            print("WARNING: a previous session left a call half undone, so this frame is partly the call's and resume() is refused.", file=sys.stderr)
         return
     def _capturedtask(self):
         #exec saves the running task's context into its own TCB on every switch, and our calls run as whatever task ThisTask names. A call that blocks therefore leaves that task's saved stack pointer inside OUR call stack, and dispatching it later runs a frame that finished long ago.
@@ -456,7 +457,7 @@ class AmigaDebugger(object):
             except DebuggerLinkError as e:
                 problem = e
                 #Said out loud: a retry here means the wire lost something, and a silent recovery would hide a fault that is worth knowing about.
-                print(f"NOTE: {self.debugger}: {what} came back garbled, resyncing and retrying ({attempt + 1} of {self.callretries}): {e}")
+                print(f"NOTE: {self.debugger}: {what} came back garbled, resyncing and retrying ({attempt + 1} of {self.callretries}): {e}", file=sys.stderr)
                 self.sync()
         raise fatal(f"{self.debugger}: could not {what} in {self.callretries} tries: {problem}")
     def _restoreresume(self):
@@ -489,13 +490,13 @@ class AmigaDebugger(object):
         self.startcall(addr, ipl=ipl, carry=carry)
         start = time.monotonic()
         self.endcall()
-        print(f'Call took {time.monotonic()-start}s')
+        print(f'Call took {time.monotonic()-start}s', file=sys.stderr)
         return
     def resume(self, registers=True, **regs):
         if self.nestcounts is not None and (now := self._readnestcounts()) != self.nestcounts:
             #Not fatal on the spot, which is why it goes unnoticed: the machine runs on and misbehaves later, and ROM-Wack restoring INTENA at every exit hides the hardware half entirely.
-            print(f"WARNING: {self.debugger}: IDNestCnt {self.nestcounts[0]} -> {now[0]}, TDNestCnt {self.nestcounts[1]} -> {now[1]} since attach.")
-            print("WARNING: a Disable() or Forbid() went unmatched, so the interrupted code resumes at the wrong nesting.")
+            print(f"WARNING: {self.debugger}: IDNestCnt {self.nestcounts[0]} -> {now[0]}, TDNestCnt {self.nestcounts[1]} -> {now[1]} since attach.", file=sys.stderr)
+            print("WARNING: a Disable() or Forbid() went unmatched, so the interrupted code resumes at the wrong nesting.", file=sys.stderr)
         self._resumefixups()
         self.checkcapturedtask()
         if self.strandedpad:

@@ -1,3 +1,4 @@
+import sys
 from ._common import left, opensession
 from .files import _opendos
 def register(subparsers):
@@ -29,7 +30,8 @@ def runadd(args):
             session.execlib.CloseLibrary(dosbase)
     finally:
         session.close()
-    print(f"{args.name.rstrip(':')}: {'now includes' if args.add else 'assigned to'} {args.target}{'' if kind in ('directory', 'add') else f' ({kind})'}. {left(session)}")
+    print(f"{args.name.rstrip(':')}: {'now includes' if args.add else 'assigned to'} {args.target}{'' if kind in ('directory', 'add') else f' ({kind})'}.")
+    print(left(session), file=sys.stderr)
     return 0
 def runremove(args):
     session = opensession(args)
@@ -43,5 +45,6 @@ def runremove(args):
             session.execlib.CloseLibrary(dosbase)
     finally:
         session.close()
-    print(f"{args.name.rstrip(':')}: {f'no longer includes {args.directory}' if args.directory else 'removed'}. {left(session)}")
+    print(f"{args.name.rstrip(':')}: {f'no longer includes {args.directory}' if args.directory else 'removed'}.")
+    print(left(session), file=sys.stderr)
     return 0

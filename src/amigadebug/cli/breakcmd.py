@@ -1,3 +1,4 @@
+import sys
 from ..doslibrary import DosLibrary
 from ._common import left, opensession
 from .files import _opendos
@@ -37,6 +38,6 @@ def run(args):
         session.close()
     print(f"Sent CTRL_{args.signal} ({mask:#x}) to {task:#x} {name!r}.")
     #Signal only sets a bit; nothing looks at it until the machine runs and the shell reaches its next check.
-    print("It is a bit set on the task, so nothing happens until the Amiga runs: resume for it to take effect.")
-    print(left(session))
+    print("It is a bit set on the task, so nothing happens until the Amiga runs: resume for it to take effect.", file=sys.stderr)
+    print(left(session), file=sys.stderr)
     return 0

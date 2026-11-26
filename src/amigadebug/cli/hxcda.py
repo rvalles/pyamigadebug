@@ -1,3 +1,4 @@
+import sys
 import os
 from ..fat32 import ATTRDIR
 from ..hxcda import CMD_NOP, CMD_SELECT_IMAGE, CMD_SELECT_NAME, DACYL, DISKLINES, MAXNAME, PROBECYL, RDY, UNITS, currentname, directaccess, mountedpath, pranames, parts, probedrive, probeready, readstatus, selectimage, selectpath, sendcommand, unselectable, volume
@@ -85,14 +86,14 @@ def runidentify(args):
         found = [unit for unit in (range(UNITS) if args.unit is None else (args.unit,)) if _probe(session, args, unit)]
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0 if found else 1
 def _confirm(asked, status):
     #A name that matched nothing is still reported as a success by the firmware, so what it mounted is the only real answer. It reports a name without its extension, and a folder name mounts whatever is inside it, which looks the same from here.
     if asked is None or not status["name"]:
         return
     if status["name"].lower() != asked.rsplit("/", 1)[-1].rsplit(".", 1)[0].lower():
-        print(f"WARNING: that is not what was asked for. Either the name matched nothing, which the device reports as success either way, or it named a folder and this is whatever was inside it.")
+        print(f"WARNING: that is not what was asked for. Either the name matched nothing, which the device reports as success either way, or it named a folder and this is whatever was inside it.", file=sys.stderr)
 def _mounted(status):
     #The counters are zeroed every time the head arrives on the track, so they count this visit and not the device's life.
     return f"image index {status['index']}, {status['commands']} commands and {status['reads']} reads this visit"
@@ -104,7 +105,7 @@ def runnop(args):
         print(f"unit {args.unit}: the device parsed and counted the command. Now at {_mounted(status)}.")
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0
 #The protocol can only ever name something in the directory the device is already showing.
 NOWAYUP = ("..", "\\", "/")
@@ -127,7 +128,7 @@ def runselect(args):
         _confirm(parts(args.path)[-1] if args.path else args.name, status)
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0
 def _open(args):
     #Every direct access subcommand is gated the same way: probe first, and refuse a drive that looks real unless told otherwise.
@@ -142,7 +143,7 @@ def runstatus(args):
         code = _report(readstatus(session, args.unit, batch=args.batch))
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return code
 def runls(args):
     session = _open(args)
@@ -166,10 +167,10 @@ def runls(args):
                 print(f"  {'DIR ' if attrs & ATTRDIR else '    '}  {name:<40} {'' if attrs & ATTRDIR else size:>9}{mark}".rstrip())
             print(f"{offered} of {len(entries)} entries are offered by the device's own selector.")
             if any(attrs & ATTRDIR for (name, attrs, cluster, size) in entries):
-                print("Folders count as offered only on a Gotek with an LCD or OLED: a display-less one navigates none.")
+                print("Folders count as offered only on a Gotek with an LCD or OLED: a display-less one navigates none.", file=sys.stderr)
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0
 def runpwd(args):
     session = _open(args)
@@ -182,7 +183,7 @@ def runpwd(args):
         print(f"recorded: {path or 'no IMAGE_A.CFG on the volume'}")
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0
 def runget(args):
     if len(args.paths) < 2:
@@ -208,7 +209,7 @@ def runget(args):
                     raise SystemExit(f"No {source!r} on the volume.")
                 if entry[1] & ATTRDIR:
                     raise SystemExit(f"{source!r} is a folder, not a file.")
-                print(f"Reading {source} ({entry[3]} bytes)...")
+                print(f"Reading {source} ({entry[3]} bytes)...", file=sys.stderr)
                 data = fs.readfile(entry[2], entry[3])
                 #Written as it lands, because a later source failing must not discard the minutes of reading already done.
                 with open(dest, "wb") as fh:
@@ -216,7 +217,8 @@ def runget(args):
                 (files, total) = (files + 1, total + len(data))
     finally:
         session.close()
-    print(f"Done. {files} file(s), {total} bytes. {left(session)}")
+    print(f"Done. {files} file(s), {total} bytes.")
+    print(left(session), file=sys.stderr)
     return 0
 def runput(args):
     if not os.path.isfile(args.source):
@@ -233,9 +235,10 @@ def runput(args):
                 raise SystemExit(f"{args.path!r} is a folder, not a file.")
             if len(data) != entry[3]:
                 raise SystemExit(f"{args.source} is {len(data)} bytes and {args.path!r} is {entry[3]}: an in-place write cannot change a file's length.")
-            print(f"Writing {len(data)} bytes over {args.path}...")
+            print(f"Writing {len(data)} bytes over {args.path}...", file=sys.stderr)
             fs.writefile(entry[2], entry[3], data)
     finally:
         session.close()
-    print(f"Done. {len(data)} bytes. {left(session)}")
+    print(f"Done. {len(data)} bytes.")
+    print(left(session), file=sys.stderr)
     return 0

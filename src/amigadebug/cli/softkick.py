@@ -1,3 +1,4 @@
+import sys
 import gzip, os, struct
 from ..hunkfile import HUNK_BSS, HUNK_HEADER, MEMF_KICK, flatten, memflags, parse
 from ..kickfile import findtable, read, readtable, resolve
@@ -171,7 +172,7 @@ def runloadmodule(args):
         split = args.memtype is not None
         #The triple lives in ExecBase, and a 1.x cold start keeps ExecBase only while MaxLocMem is at most $80000 ($FC019A in 34.5); the guard steps past that test as SetPatch r's ColdCapture does, but only 1.2's and 1.3's cold start has the place it rejoins.
         if onrom and session.execlib.version < 33 and (maxloc := session.amiga.peek32(session.execlib.base + session.execlib.MaxLocMem)) > 0x80000:
-            print(f"WARNING: exec {session.execlib.version} with MaxLocMem {maxloc:#x} rebuilds ExecBase at every reset, so this registration is lost at the next one: the guard's rejoin past that test knows only 1.2's and 1.3's cold start.")
+            print(f"WARNING: exec {session.execlib.version} with MaxLocMem {maxloc:#x} rebuilds ExecBase at every reset, so this registration is lost at the next one: the guard's rejoin past that test knows only 1.2's and 1.3's cold start.", file=sys.stderr)
         #Against the ROM there is no kick stub and so no escape: a guard at ColdCapture gives the boot one, and checks each body before exec reads the triple.
         guard = kicker.findguard() if onrom else None
         method = checkmethod(args, kicker)
@@ -274,7 +275,7 @@ def runloadmodule(args):
             elif (signed(version), pri) >= (signed(rival["version"]), rival["pri"]):
                 print(f"  replaces the running kickstart's {name} at the next reset: version {version} priority {pri} outranks its {rival['version']} and {rival['pri']}")
             else:
-                print(f"WARNING: the running kickstart's {name} is version {rival['version']} priority {rival['pri']}, which exec keeps over this one's {version} and {pri}: the next reset drops this module.")
+                print(f"WARNING: the running kickstart's {name} is version {rival['version']} priority {rival['pri']}, which exec keeps over this one's {version} and {pri}: the next reset drops this module.", file=sys.stderr)
         else:
             print("  the armed image is not running yet, so whether this replaces one of its Residents is not checked")
         if ishunk:
@@ -292,7 +293,7 @@ def runloadmodule(args):
         if onrom:
             print(f"  registered: {len(kicker.kicktags(kicker.triple()[1]))} kick tag(s) reachable from KickTagPtr")
             print("  The ROM processes the triple on its own cold start, so this runs on the next reset with nothing else armed.")
-            print("  NOTE this chip stays taken until a reboot, and softkick unkick clears the triple and with it every module registered this way.")
+            print("  NOTE this chip stays taken until a reboot, and softkick unkick clears the triple and with it every module registered this way.", file=sys.stderr)
         else:
             #Asked of the allocator rather than computed from this module, since with a split the body is not in the block at all and only the directory knows where the free mark ended up.
             print(f"  registered: {len(kicker.kicktags(block + KICKBLOCK_TAGS))} kick tag(s), and the block's free space now reaches {kicker.blockalloc(block, 0):#x} of {block + KICKBLOCKSIZE:#x}")

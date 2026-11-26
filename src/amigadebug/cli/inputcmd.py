@@ -1,3 +1,4 @@
+import sys
 import codecs
 import struct
 from ._common import left, opensession
@@ -95,5 +96,5 @@ def runkeys(args):
             session.execlib.CloseLibrary(dosbase)
         session.close()
     print(f"Typed {len(text)} keystroke{'' if len(text) == 1 else 's'}.")
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0

@@ -1,5 +1,6 @@
 import argparse
 import os
+import sys
 import signal
 from ..callproxy import ProxyMismatch
 from ..session import DEBUGGERS
@@ -7,6 +8,8 @@ from . import a500flash, assign, berry, boot, breakcmd, clock, crashstrap, dshel
 def main(argv=None):
     #As Ctrl-C, so a kill or a timeout still runs the finally that closes the session instead of leaving a call half done in the frame.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
+    #A line at a time even into a pipe, so a reader taking both streams together sees them in the order written.
+    sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(prog="amigadebug", description="Drive an Amiga through its kickstart ROM debugger over a serial port. The Amiga must already be halted in the debugger, which is what crashstrap is for when nothing else can put it there.")
     #No fallback device: with two adapters plugged in, /dev/ttyUSB0 can be another machine's console.
     parser.add_argument("-s", "--serial", default=os.environ.get("AMIGADEBUG_SERIAL"), help="Serial device, or an rfc2217:// or socket:// URL. Defaults to $AMIGADEBUG_SERIAL; every group but berry and kickfile needs one of the two.")
@@ -19,6 +22,7 @@ def main(argv=None):
     parser.add_argument("--wake", action="store_true", help="The Amiga is running with setrbf resident: send its magic byte to take the machine for this command, and leave it running afterwards. Once a session with the proxy has run, setrbf hands the byte straight to the proxy and no debugger is attached at all.")
     parser.add_argument("--rejoin", action="store_true", help="A host died while a --wake session held the Amiga in the call proxy, which no longer answers the magic byte: take that proxy over for this command, found at the snippet rate --serper or --rate gives, and leave the machine running afterwards, as --wake does. A proxy launched from a debugger is refused, since what it interrupted went with its host.")
     parser.add_argument("--nosettime", dest="settime", action="store_false", help="Leave the Amiga's system time as the session left it, stopped for as long as the session held the machine. By default a session that lets the machine run again, through the call proxy, sets it from the battery-backed clock, or else to the host's time at the Amiga's own offset from it.")
+    parser.add_argument("--verbose", action="store_true", help="Also show what a session finds and sets up: the video standard, the transfer rate, the snippets, the system time. These go to stderr, with every note and warning, so stdout holds a command's answer alone.")
     parser.add_argument("--debug", action="store_true", help="Verbose debugger protocol output.")
     subparsers = parser.add_subparsers(dest="command", required=True)
     for module in (info, memory, regs, resident, boot, assign, mount, breakcmd, inputcmd, power, crashstrap, nmi, traps, floppy, hxcda, files, rom, run, dshell, softkick, kickfile, clock, gdb, a500flash, berry):

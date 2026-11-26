@@ -1,3 +1,4 @@
+import sys
 from ..bootshell import BootCLI, BootShell, dosstarted
 from ._common import left, number, opensession
 #AROS's dos is its own, which neither route was read from.
@@ -37,7 +38,7 @@ def runstatus(args):
             print(f"exec's shell module: RomTag {rom['addr']:#x} in slot {rom['slot']:#x}, version {rom['version']}, {idstring!r}; segments {bcpl:#x} (CLI) and {c:#x} (shell).")
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0
 def runshell(args):
     data = None if args.file is None else open(args.file, "rb").read()
@@ -54,11 +55,11 @@ def runshell(args):
         else:
             done = BootShell(debugger=session.amiga, execlib=session.execlib, snippets=session.snip).install(data)
             print(f"{args.file} relocated to {done['segment']:#x}; its RomTag {done['romtag']:#x} is in exec's shell slot {done['slot']:#x}, which named {done['old']:#x}.")
-            print(f"dos takes it as it starts; `boot shell --restore {done['old']:#x}` puts the ROM's back until then.")
+            print(f"dos takes it as it starts; `boot shell --restore {done['old']:#x}` puts the ROM's back until then.", file=sys.stderr)
     finally:
         session.close()
     if session.execlib.version >= 36:
-        print(left(session))
+        print(left(session), file=sys.stderr)
         return 0
     return _ride(args, prepared)
 def _ride(args, prepared):
@@ -79,5 +80,5 @@ def _ride(args, prepared):
     if not done["written"]:
         raise SystemExit(f"The copy of the boot CLI's seglist at {prepared['array']:#x} read back wrong, so the boot goes on with the ROM's CLI.")
     print(f"{args.file} relocated to {prepared['segment']:#x}; dos's boot CLI (process {done['task']:#x}) runs it from a copy of its seglist array at {prepared['array']:#x}, entry 4 in place of the ROM's {done['romshell']:#x}.")
-    print("Amiga left running.")
+    print("Amiga left running.", file=sys.stderr)
     return 0

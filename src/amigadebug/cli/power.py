@@ -1,3 +1,4 @@
+import sys
 import argparse
 from ._common import opensession
 def longword(text):
@@ -27,7 +28,7 @@ def runresume(args):
             break
         amiga.resume()
         peeled += 1
-        print(f"Peeled a pending Debug() entry ({peeled}).")
+        print(f"Peeled a pending Debug() entry ({peeled}).", file=sys.stderr)
     if args.d0 is not None:
         #The snapshot rather than a setreg: resume() writes the snapshot back over the frame, so a register set here would only be overwritten.
         amiga.context["d"][0] = args.d0

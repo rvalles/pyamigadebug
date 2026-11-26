@@ -1,3 +1,4 @@
+import sys
 import re
 import struct
 import time
@@ -97,13 +98,13 @@ def runsend(args):
         if not _rbfresident(session):
             raise SystemExit("setrbf is not resident, so the machine could not be asked back for the answer. Run setrbf on the Amiga first.")
         if (doing := busy(session, port)):
-            print(f"{name} is not at its prompt ({doing}), so the line waits until it is.")
+            print(f"{name} is not at its prompt ({doing}), so the line waits until it is.", file=sys.stderr)
         (block, size) = build(session, line)
         session.execlib.PutMsg(port, block + MESSAGE)
     except BaseException:
         session.close()
         raise
-    print(f"Sent {line!r} to {name}. Resuming until it answers.")
+    print(f"Sent {line!r} to {name}. Resuming until it answers.", file=sys.stderr)
     limit = None if args.timeout is None else time.time() + args.timeout
     while True:
         #The snippets stay for the next attach to reuse: freeing and uploading them again was 100 of a send's 140s (MEASURED under fs-uae 37.175).
@@ -124,6 +125,7 @@ def runsend(args):
         session.execlib.FreeMem(block, size)
     finally:
         session.close()
-    print(f"{name} answered return code {rc}. {left(session)}")
+    print(f"{name} answered return code {rc}.")
+    print(left(session), file=sys.stderr)
     #An exit status is 8 bits, so 256 would read as success.
     return rc if 0 <= rc <= 255 else 255

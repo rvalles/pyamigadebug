@@ -1,3 +1,4 @@
+import sys
 import argparse
 from ..debugentry import OFFLADDER, TRAPMAGIC, TRAP_MAGIC, checkvectors, classify, defaulttable, hooktraps, kickregion, onladder, readvectors, trapgroup, unhooktraps, vectorbase, vectorname
 from ._common import left, opensession
@@ -49,7 +50,7 @@ def runstatus(args):
             print(f"  {vector:2d} {vectorname(vector):23s} {table[vector]:#010x}  {_note(amiga, table, defaults, region, vector)}")
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0
 def runhook(args):
     session = opensession(args)
@@ -66,7 +67,7 @@ def runhook(args):
             print(f"Hooked {len(hooked)} vector(s); {len(vectors) - len(hooked)} already ours.")
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0
 def rununhook(args):
     #No snippets, as for status: peeks and one FreeMem per stub, and no ROM scan.
@@ -79,5 +80,5 @@ def rununhook(args):
         print(f"Unhooked {' '.join(str(vector) for vector in freed)}." if freed else "Nothing of ours was hooked.")
     finally:
         session.close()
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0

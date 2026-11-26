@@ -1,3 +1,4 @@
+import sys
 import math
 import random
 import struct
@@ -201,7 +202,7 @@ class ExecLibrary(Library):
     def AllocMem(self, size, flags):
         addr = self.libcall(lvo=self.LVOAllocMem, d0=size, d1=flags, result="d0")
         if not addr:
-            print("PANIC: AllocMem failed.")
+            print("PANIC: AllocMem failed.", file=sys.stderr)
             raise BufferError()
         return addr
     def AllocAbs(self, size, location):
@@ -343,7 +344,7 @@ class ExecLibrary(Library):
         #Written into caller-reserved memory rather than AllocMem()ed, since the one call that would take is itself preemptable, and a capture there dooms the interrupted task before there is anywhere else for the save to land.
         victim = self.amiga.peek32(self.base + self.CurTask)
         if stacklower <= (spreg := self.amiga.peek32(victim + self.tc_SPReg)) < stackupper:
-            print(f"WARNING: the interrupted task at {hex(victim)} was already captured at {hex(spreg)} before this session, which a call task cannot undo.")
+            print(f"WARNING: the interrupted task at {hex(victim)} was already captured at {hex(spreg)} before this session, which a call task cannot undo.", file=sys.stderr)
         image = bytearray(self.CALLTASKSIZE)
         image[self.tc_sizeof:] = self.CALLTASKNAME
         image[self.ln_Type] = self.NT_TASK
@@ -371,7 +372,7 @@ class ExecLibrary(Library):
     def releasecalltask(self, tcb, victim, sigwait):
         if (state := self.amiga.peek8(tcb + self.tc_State)) != self.TS_RUN:
             #Nothing to free, since the TCB lives in the call stack, but exec still holding it means the machine is not ours to hand back.
-            print(f"WARNING: exec still holds the call task at {hex(tcb)} in state {state}.")
+            print(f"WARNING: exec still holds the call task at {hex(tcb)} in state {state}.", file=sys.stderr)
         self.amiga.poke32(victim + self.tc_SigWait, sigwait)
         self.amiga.poke32(self.base + self.CurTask, victim)
         self.calltaskvictim = None
@@ -503,42 +504,44 @@ class ExecLibrary(Library):
         if self.version >= 36:
             eclockfreq = self.amiga.peek32(self.base+self.ex_EClockFrequency)
             if not quiet:
-                print(f"EClockFreq: {eclockfreq}")
+                print(f"EClockFreq: {eclockfreq}", file=sys.stderr)
             #timer.device fills this in during the resident walk, so an entry taken before that reads zero, and zero is below the threshold: answering from it would call every machine PAL. Fall through to the fields and the measurements instead.
             if eclockfreq:
                 return eclockfreq < 712644
         vblankfreq = self.amiga.peek8(self.base+self.VBlankFrequency)
         if not quiet:
-            print(f"VBlankFreq: {vblankfreq}")
+            print(f"VBlankFreq: {vblankfreq}", file=sys.stderr)
         if vblankfreq in (50, 60):
             return vblankfreq == 50
         #Nothing in exec answers here, either because this kickstart predates the fields or because it has not filled them in yet, and answering NTSC would be a guess dressed as fact.
         (fiftyhz, taken) = self.beamis50hz()
         if fiftyhz:
             #More than 256 lines needs the slower crystal, so this settles it.
-            print(f"exec does not answer the video standard here; {taken} beam samples show a 50Hz frame, so a PAL colour clock.")
+            if not quiet:
+                print(f"exec does not answer the video standard here; {taken} beam samples show a 50Hz frame, so a PAL colour clock.", file=sys.stderr)
             return True
         #60Hz is either a real NTSC machine or a PAL one toggled to it, and only the line rate separates them.
         why = "the beam was inconclusive" if fiftyhz is None else f"{taken} beam samples show a 60Hz frame"
         (pal, rate) = self.hsyncispal()
-        print(f"exec does not answer the video standard here; {why}, and hsync at {rate:.0f}Hz means a {'PAL' if pal else 'NTSC'} colour clock.")
+        if not quiet:
+            print(f"exec does not answer the video standard here; {why}, and hsync at {rate:.0f}Hz means a {'PAL' if pal else 'NTSC'} colour clock.", file=sys.stderr)
         return pal
     def enterdebugloop(self, quiet=False):
         if self.amiga.debugger != "SAD":
-            print("debugloop: Debugger isn't SAD.")
+            print("debugloop: Debugger isn't SAD.", file=sys.stderr)
             return
         loopcode = asmdata("debugloop.o")
         debugloopsize = len(loopcode)
         debugloopaddr = self.AllocMem(debugloopsize, self.MEMF_LOCAL)
         self.amiga.writemem(debugloopaddr, loopcode)
         if not quiet:
-            print(f"debugloop enter addr: {hex(debugloopaddr)}")
+            print(f"debugloop enter addr: {hex(debugloopaddr)}", file=sys.stderr)
         oldpc = self.amiga.getreg("pc")
         oldsp = self.amiga.getreg("sp")
         self.amiga.poke32(debugloopaddr+debugloopsize-8, oldpc)
         self.amiga.poke32(debugloopaddr+debugloopsize-12, oldsp)
         if not quiet:
-            print(f"Saved sp: {hex(oldsp)}, pc: {hex(oldpc)}.")
+            print(f"Saved sp: {hex(oldsp)}, pc: {hex(oldpc)}.", file=sys.stderr)
         #go(), not resume(): the machine is being redirected into the loop, not handed back to the context resume() restores.
         #waitstop() rather than sync(), so the snapshot becomes the loop's own Debug() entry. That is right while parked: the loop IS the resume point, which is what makes a SAD timeout re-enter instead of running away, and it is what exitdebugloop finds the loop by.
         #The registers to hand back at the end are a separate thing, and the only copy of them, so keep it. _snapshot() rebuilds the dict rather than mutating it, so holding the old one is enough.
@@ -548,21 +551,21 @@ class ExecLibrary(Library):
         return
     def exitdebugloop(self, quiet=False):
         if self.amiga.debugger != "SAD":
-            print("debugloop: Debugger isn't SAD.")
+            print("debugloop: Debugger isn't SAD.", file=sys.stderr)
             return
         debugloopsize = len(asmdata("debugloop.o"))
         #The snapshot's pc rather than the frame's: a call broken off mid-flight leaves the frame on its pad.
         debugloopaddr = self.amiga.context["pc"]-8
         if not quiet:
-            print(f"debugloop leave addr: {hex(debugloopaddr)}")
+            print(f"debugloop leave addr: {hex(debugloopaddr)}", file=sys.stderr)
         sig = self.amiga.peek32(debugloopaddr+debugloopsize-4)
         if sig != 0xDEB10070:
-            print(f"debugloop bad signature: {hex(sig)}. Restore failed.")
+            print(f"debugloop bad signature: {hex(sig)}. Restore failed.", file=sys.stderr)
             return
         oldpc = self.amiga.peek32(debugloopaddr+debugloopsize-8)
         oldsp = self.amiga.peek32(debugloopaddr+debugloopsize-12)
         if not quiet:
-            print(f"Restored sp: {hex(oldsp)}, pc: {hex(oldpc)}.")
+            print(f"Restored sp: {hex(oldsp)}, pc: {hex(oldpc)}.", file=sys.stderr)
         self.FreeMem(debugloopaddr, debugloopsize)
         self.amiga.setreg("pc", oldpc)
         self.amiga.setreg("sp", oldsp)

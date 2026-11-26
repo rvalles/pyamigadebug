@@ -1,3 +1,4 @@
+import sys
 import functools, re, struct
 from .executils import ExecUtils
 from .expansionlibrary import ExpansionLibrary
@@ -87,7 +88,7 @@ class DosUtils(object):
                 for offset in range(0, len(data), bufsize or 1):
                     remaining = len(data) - offset
                     stepsize = min(remaining, bufsize)
-                    print(f"transferring offset {hex(offset)} remaining {hex(remaining)}")
+                    print(f"transferring offset {hex(offset)} remaining {hex(remaining)}", file=sys.stderr)
                     self.snip.verifiedwritemem(bufaddr, data[offset:offset + stepsize])
                     returnedLength = self.doslib.Write(fh, bufaddr, stepsize)
                     #A short count truncates the upload silently, and the error value is unsigned.
@@ -248,7 +249,7 @@ class DosUtils(object):
         self.amiga.poke32(pkt+self.doslib.dp_Port, replyport)
         self.amiga.poke32(pkt+self.doslib.dp_Type, action)
         self.amiga.poke32(pkt+self.doslib.dp_Arg1, arg1)
-        print(f"PutMsg handler {hex(handlerport)} msg {hex(msg)}")
+        print(f"PutMsg handler {hex(handlerport)} msg {hex(msg)}", file=sys.stderr)
         self.execlib.PutMsg(handlerport, msg)
         self.execlib.WaitPort(replyport)
         self.execlib.GetMsg(replyport)
@@ -259,15 +260,15 @@ class DosUtils(object):
         #There is no dos.library veneer for this in any version, so the packet is the only route, and it is the same one on v33 as on v40 and AROS.
         #The reply is the handler saying it has finished: settlement cannot be observed from outside, since the motor is latched inside the drive and the CIA only reports the last commanded level.
         if not self.execlib.is_process():
-            print("flush skipped, as ThisTask is not a Process.")
+            print("flush skipped, as ThisTask is not a Process.", file=sys.stderr)
             return self.doslib.DOSFALSE
         handlerport = self.doslib.DeviceProc(self.snip.getaddrstr(filesystem))
         if not handlerport:
-            print(f"DeviceProc failed for {filesystem}, so nothing was flushed.")
+            print(f"DeviceProc failed for {filesystem}, so nothing was flushed.", file=sys.stderr)
             return self.doslib.DOSFALSE
         msgport = self.execlib.createmsgport()
         if not msgport:
-            print("createmsgport() failed.")
+            print("createmsgport() failed.", file=sys.stderr)
             return self.doslib.DOSFALSE
         try:
             return self.sendpacket(msgport, handlerport, self.doslib.ACTION_FLUSH, 0)
@@ -276,7 +277,7 @@ class DosUtils(object):
     def inhibit(self, filesystem, flag):
         #Both branches end in a packet, and a packet is replied to a Process's own port.
         if not self.execlib.is_process():
-            print("DOSInhibit skipped, as ThisTask is not a Process.")
+            print("DOSInhibit skipped, as ThisTask is not a Process.", file=sys.stderr)
             return self.doslib.DOSFALSE
         filesystemaddr = self.snip.getaddrstr(filesystem)
         if self.execlib.version >= 36:
@@ -284,13 +285,13 @@ class DosUtils(object):
         else:
             handlerport = self.doslib.DeviceProc(filesystemaddr)
             if not handlerport:
-                print("DeviceProc failed.")
+                print("DeviceProc failed.", file=sys.stderr)
                 return self.doslib.DOSFALSE
             msgport = self.execlib.createmsgport()
             if not msgport:
-                print("createmsgport() failed.")
+                print("createmsgport() failed.", file=sys.stderr)
                 return self.doslib.DOSFALSE
-            print(f"msgport: {hex(msgport)}")
+            print(f"msgport: {hex(msgport)}", file=sys.stderr)
             success = self.sendpacket(msgport, handlerport, self.doslib.ACTION_INHIBIT, flag)
             self.execlib.deletemsgport(msgport)
         #A release lets the handler validate and write again, and this is where that lands rather than in whatever stops the machine next.

@@ -1,3 +1,4 @@
+import sys
 from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
 from .stublayout import AROSMAGIC, AROSVBRTAG, AROS_HELDVBR, AROS_GIVEVBR, AROS_MAGIC, AROS_FRAME, AROS_CAUSE, AROS_USP, AROS_RETURN, AROS_PROMOTE, AROS_TRAP, AROS_TRACE, AROS_ORIGTRAP, AROS_ORIGTRACE, AROS_STACK, AROS_STACKSIZE, AROSFRAME_REGS, AROSFRAME_SR, AROSFRAME_PC, CALLSTACKSIZE
 import re
@@ -286,19 +287,19 @@ class AROSSAD(AmigaDebugger):
         self.entry = None
         vector = self.peek32(0x7C)
         if not vector or vector & 1:
-            print(f"NOTE: {self.debugger}: no entry stub of ours is installed, so this entry carries no register frame. Registers read zero and calls are refused. Install one with 'nmi install'.")
+            print(f"NOTE: {self.debugger}: no entry stub of ours is installed, so this entry carries no register frame. Registers read zero and calls are refused. Install one with 'nmi install'.", file=sys.stderr)
             return None
         #Magic, frame and cause are consecutive, and this runs at every stop, so one RA is worth more than the three reads it replaces.
         #Sliced by the offsets rather than by hand, so moving a field in stublayout changes what is read instead of silently reading the wrong thing.
         blob = self._readmem(vector + AROS_MAGIC, AROS_CAUSE + 4 - AROS_MAGIC)
         (magic, frame, cause) = (struct.unpack_from(">I", blob, off - AROS_MAGIC)[0] for off in (AROS_MAGIC, AROS_FRAME, AROS_CAUSE))
         if magic != AROSMAGIC:
-            print(f"NOTE: {self.debugger}: no entry stub of ours is installed, so this entry carries no register frame. Registers read zero and calls are refused. Install one with 'nmi install'.")
+            print(f"NOTE: {self.debugger}: no entry stub of ours is installed, so this entry carries no register frame. Registers read zero and calls are refused. Install one with 'nmi install'.", file=sys.stderr)
             return None
         self.stub = vector
         #Zero means the stub is installed but we did not come in through it, and the longword below a frame of ours is the jsr's return address, which tells a live frame from a stale pointer.
         if not frame or self.peek32(frame - 4) != vector + AROS_RETURN:
-            print(f"NOTE: {self.debugger}: the entry stub is installed at {vector:#x} but this entry did not come in through it, so it carries no register frame until a session that calls promotes it.")
+            print(f"NOTE: {self.debugger}: the entry stub is installed at {vector:#x} but this entry did not come in through it, so it carries no register frame until a session that calls promotes it.", file=sys.stderr)
             return None
         self.frame = frame
         self.cause = cause

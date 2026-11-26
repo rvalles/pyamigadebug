@@ -192,7 +192,7 @@ class SetupDialog(wx.Frame):
         else:
             print('Syncing with debugger. Please have Amiga enter debugger now. Refer to README for help.')
         target = self.XFERRATES[baudrate]
-        session = Session(port, debugger=self.DEBUGGERS[debugger], debug=debug, paranoid=paranoid, proxy=True, syncabort=self.syncabort, serper=self.ROMSERPER, rate=None if target == 9600 else target)
+        session = Session(port, debugger=self.DEBUGGERS[debugger], debug=debug, paranoid=paranoid, proxy=True, verbose=True, syncabort=self.syncabort, serper=self.ROMSERPER, rate=None if target == 9600 else target)
         #At once rather than when the menu takes over, so a Quit on the way still leaves the machine parked, Enabled and out of the proxy.
         atexit.register(closeleft, session)
         self._report(session)

@@ -1,3 +1,4 @@
+import sys
 from ..doslibrary import DosLibrary
 from ._common import left, opensession
 from .files import _opendos
@@ -32,8 +33,9 @@ def runlist(args):
         session.close()
     _printresidents(entries)
     if looped:
-        print("The list points back into itself, so it is damaged and this is only what was reachable.")
-    print(f"{len(entries)} entries. {left(session)}")
+        print("The list points back into itself, so it is damaged and this is only what was reachable.", file=sys.stderr)
+    print(f"{len(entries)} entries.")
+    print(left(session), file=sys.stderr)
     return 0
 def runadd(args):
     session = opensession(args)
@@ -50,5 +52,5 @@ def runadd(args):
     #Unchecked is not the same as checked and found pure, so a forced add says which it was.
     print(f"{args.path} is resident as {name!r}, seglist at {seglist << 2:#x}"
           + (" (pure check skipped)." if pure is None else "."))
-    print(left(session))
+    print(left(session), file=sys.stderr)
     return 0
