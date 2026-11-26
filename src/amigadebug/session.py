@@ -237,7 +237,7 @@ class Session(object):
         return
     def _unwinddebugloop(self):
         if self.execlib and self.amiga.debugger == "SAD" and self.indebugloop:
-            self.execlib.exitdebugloop()
+            self.execlib.exitdebugloop(self.quiet)
             self.indebugloop = False
         return
     def _unwindcalltask(self):
@@ -284,7 +284,7 @@ class Session(object):
         self._startcalltask()
         self.execlib.sessiondisable()
         if self.snip and self.amiga.debugger == "SAD":
-            self.execlib.enterdebugloop()
+            self.execlib.enterdebugloop(self.quiet)
             self.indebugloop = True
         return
     def _sync(self, synctimeout):
@@ -322,7 +322,7 @@ class Session(object):
         woken = self.proxy and self.amiga.woken
         #AROS has no debug-loop equivalent and must not be sent into one; the rest of the bootstrap is the same for all three.
         if self.amiga.debugger == "SAD" and not woken:
-            self.execlib.enterdebugloop()
+            self.execlib.enterdebugloop(self.quiet)
             self.indebugloop = True
         pal = self.execlib.is_pal(self.quiet)
         serper = self.serper if self.rate is None else serperforrate(self.rate, pal)
@@ -402,7 +402,7 @@ class Session(object):
         if self.snip and free:
             self.snip.freeall()
         if self.indebugloop:
-            self.execlib.exitdebugloop()
+            self.execlib.exitdebugloop(self.quiet)
             self.indebugloop = False
         #While calls still work, and whether or not the snippets are being kept: unlike a snippet these carry no key for a later session to find them by.
         for (addr, size) in self.strings:

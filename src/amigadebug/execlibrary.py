@@ -523,7 +523,7 @@ class ExecLibrary(Library):
         (pal, rate) = self.hsyncispal()
         print(f"exec does not answer the video standard here; {why}, and hsync at {rate:.0f}Hz means a {'PAL' if pal else 'NTSC'} colour clock.")
         return pal
-    def enterdebugloop(self):
+    def enterdebugloop(self, quiet=False):
         if self.amiga.debugger != "SAD":
             print("debugloop: Debugger isn't SAD.")
             return
@@ -531,12 +531,14 @@ class ExecLibrary(Library):
         debugloopsize = len(loopcode)
         debugloopaddr = self.AllocMem(debugloopsize, self.MEMF_LOCAL)
         self.amiga.writemem(debugloopaddr, loopcode)
-        print(f"debugloop enter addr: {hex(debugloopaddr)}")
+        if not quiet:
+            print(f"debugloop enter addr: {hex(debugloopaddr)}")
         oldpc = self.amiga.getreg("pc")
         oldsp = self.amiga.getreg("sp")
         self.amiga.poke32(debugloopaddr+debugloopsize-8, oldpc)
         self.amiga.poke32(debugloopaddr+debugloopsize-12, oldsp)
-        print(f"Saved sp: {hex(oldsp)}, pc: {hex(oldpc)}.")
+        if not quiet:
+            print(f"Saved sp: {hex(oldsp)}, pc: {hex(oldpc)}.")
         #go(), not resume(): the machine is being redirected into the loop, not handed back to the context resume() restores.
         #waitstop() rather than sync(), so the snapshot becomes the loop's own Debug() entry. That is right while parked: the loop IS the resume point, which is what makes a SAD timeout re-enter instead of running away, and it is what exitdebugloop finds the loop by.
         #The registers to hand back at the end are a separate thing, and the only copy of them, so keep it. _snapshot() rebuilds the dict rather than mutating it, so holding the old one is enough.
@@ -544,21 +546,23 @@ class ExecLibrary(Library):
         self.amiga.go(debugloopaddr)
         self.amiga.waitstop()
         return
-    def exitdebugloop(self):
+    def exitdebugloop(self, quiet=False):
         if self.amiga.debugger != "SAD":
             print("debugloop: Debugger isn't SAD.")
             return
         debugloopsize = len(asmdata("debugloop.o"))
         #The snapshot's pc rather than the frame's: a call broken off mid-flight leaves the frame on its pad.
         debugloopaddr = self.amiga.context["pc"]-8
-        print(f"debugloop leave addr: {hex(debugloopaddr)}")
+        if not quiet:
+            print(f"debugloop leave addr: {hex(debugloopaddr)}")
         sig = self.amiga.peek32(debugloopaddr+debugloopsize-4)
         if sig != 0xDEB10070:
             print(f"debugloop bad signature: {hex(sig)}. Restore failed.")
             return
         oldpc = self.amiga.peek32(debugloopaddr+debugloopsize-8)
         oldsp = self.amiga.peek32(debugloopaddr+debugloopsize-12)
-        print(f"Restored sp: {hex(oldsp)}, pc: {hex(oldpc)}.")
+        if not quiet:
+            print(f"Restored sp: {hex(oldsp)}, pc: {hex(oldpc)}.")
         self.FreeMem(debugloopaddr, debugloopsize)
         self.amiga.setreg("pc", oldpc)
         self.amiga.setreg("sp", oldsp)
