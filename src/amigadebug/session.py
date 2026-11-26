@@ -55,7 +55,7 @@ def prompttcp(port):
     return
 class Session(object):
     #Everything a script needs before it can do anything: the serial port, a synced debugger, exec.library, and the snippet transport.
-    def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False, wake=False, settime=True, syncabort=None):
+    def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False, wake=False, rejoin=False, settime=True, syncabort=None):
         #The rate arithmetic these feed runs inside _startsnippets, by which point exec is Disabled and a raise leaves no object to close.
         for (name, value) in (("serper", serper), ("readserper", readserper), ("writeserper", writeserper)):
             if value is not None and not 0 <= value <= 0xFFFF:
@@ -81,8 +81,8 @@ class Session(object):
         self.proxy = proxy
         #The caller's own bound on the sync in place of the timer, for a GUI that waits until its user cancels.
         self.syncabort = syncabort
-        #Found running and woken by setrbf's magic byte, so by default it is left running again.
-        self.woke = wake
+        #Found running and woken by setrbf's magic byte, or rejoined in a proxy so woken, so by default it is left running again.
+        self.woke = wake or rejoin
         #Woken from a running machine, whose clock ran until the wake; a debugger found parked may have held it stopped for hours.
         self.fresh = False
         #What close() gives the system time back from: the battery clock, or the Amiga's offset from the host's UTC, or the host's local time where the clock was never set.
@@ -104,7 +104,7 @@ class Session(object):
         #The sync is INSIDE this, not before it, because a failed attach is the common case rather than the rare one: whoever is probing whether a machine is parked reaches it every time the machine is running.
         #Leaving it outside kept the port locked for the rest of the process. The traceback holds the frame that holds the half-built session that holds the serial object, and that cycle outlives refcounting, so the fd survived until a gc pass. MEASURED 2026-09-19 on a pty: reopening failed straight after the failure and succeeded after gc.collect(). Over rfc2217 the exclusive open protects nothing and none of this showed.
         try:
-            self.amiga = self._wake(synctimeout) if wake else self._sync(synctimeout)
+            self.amiga = self._rejoin(synctimeout) if rejoin else self._wake(synctimeout) if wake else self._sync(synctimeout)
             self.attached = hostutc()
             #At a debugger prompt a session that needs no transport starts on the debugger and may move onto one it finds, once it has spent there what the move costs (_move).
             lazy = False
@@ -134,14 +134,7 @@ class Session(object):
                     #Disabled from attaching rather than from whenever the transport starts: every backend is unreliable at wire speed with interrupts on, on a 7MHz 000/010, and a peek-only session runs the same wire.
                     self.execlib.sessiondisable()
             if self.wantsnippets:
-                try:
-                    self._startsnippets()
-                except ProxyMismatch:
-                    if snippets:
-                        raise
-                    #Another build's proxy answered and has gone to the debugger, where this session carries on with nothing of ours.
-                    self.wantsnippets = self.proxy = proxy = False
-                    self._handedover()
+                self._startsnippets()
             if proxy:
                 self.amiga.start(self.snip)
             if self.fresh and self._owestime():
@@ -272,7 +265,18 @@ class Session(object):
         self.fresh = True
         if woken.hooked is not None:
             print(f"NOTE: the Amiga was waiting at the exit of a program started by run, which returned {woken.hooked[1]}; this session runs there, in that program's place, and the program finishes once the Amiga is let go.")
-        if proxied:
+        return self._proxied(woken, proxied, synctimeout)
+    def _rejoin(self, synctimeout):
+        #The proxy a woken session's dead host left mid-conversation, at the snippet rate that host set for this clock or the other; the clock read since may have stood still for any time, so the session is not fresh.
+        cls = DEBUGGERS[self.debuggername]
+        woken = CallProxy(Woken(self.serial, cls), attach=self._handedover)
+        rates = [usablerate(self.serial, rateforserper(self.serper if self.rate is None else serperforrate(self.rate, pal), pal)) for pal in (True, False)]
+        return self._proxied(woken, woken.rejoin(list(dict.fromkeys(rates))), synctimeout)
+    def _proxied(self, woken, proxied, synctimeout):
+        #True for this build's proxy, which a session that may not use it sends to the debugger; None for another build's, already sent there.
+        if proxied is None:
+            self._say("NOTE: the call proxy that answered is another build's, not this tool's; it was sent to the debugger, and this session goes on there.")
+        elif proxied:
             if self.proxy:
                 return woken
             woken.handover(attach=False)

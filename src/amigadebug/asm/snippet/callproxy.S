@@ -1,5 +1,5 @@
 ;Library calls and memory access for the host by framed requests over Paula, so a session pays a few milliseconds a request instead of a debugger round trip.
-;Entered as a call: d0.w its SERPER, d0.hw the debugger's; d1 the payload limit; a0 crc32.o; a1 the workspace, W_FRAME+8 plus the limit.
+;Entered as a call: d0.w its SERPER, d0.hw the debugger's; d1 the payload limit; d2 the build's key, which greetings and PING carry; a0 crc32.o; a1 the workspace, W_FRAME+8 plus the limit.
 ;Or by setrbf at wake, with a1 a workspace a call has filled in: it greets with a WAKE frame at the debugger's rate and stays there until RATE; EXIT or DEBUG go back to setrbf, DEBUG with d0 set so setrbf calls Debug().
 ;Or by a run's exit, with a0 that run's record besides and the program's return code in d0: it greets with a HOOK frame from the exiting program's own context, and answers its caller as it answers setrbf.
 ;Frames both ways: SYNC, SEQ, CODE, LEN.w, LEN bytes, then CRC-32 (crc32.o's) of SEQ through the payload. EXIT returns through the call's pad at the debugger's rate, with d0-a6 from W_REGS.
@@ -40,7 +40,9 @@ W_BUSY equ 73
 ;Which greeting the magic byte repeats, until the first request clears it.
 W_GREET equ 74
 W_RECORD equ 76
-W_FRAME equ 80
+;Set by the host that launches this build, so a host can tell its own proxy from another build's by what it answers.
+W_KEY equ 80
+W_FRAME equ 84
 _LVODisable equ -120
 _LVOEnable equ -126
 ;Offsets from a6 = SERDATR, $DFF018.
@@ -59,6 +61,7 @@ call:
     movea.l a1,a5
     move.l a0,W_CRC(a5)
     move.l d1,W_LIMIT(a5)
+    move.l d2,W_KEY(a5)
     clr.w W_LASTSEQ(a5)
     sf W_WOKEN(a5)
     sf W_GREET(a5)
@@ -174,23 +177,28 @@ greeted:
     move.w W_SERPER(a5),SERPER(a6)
     bsr.s greet
     bra hunt
-;A frame the host did not ask for, so its number is 0: PROTOCOL, the limit and the workspace, and from a run's exit that run's record and the return code in it.
+;A frame the host did not ask for, so its number is 0: who this is, and from a run's exit that run's record and the return code in it.
 greet:
     clr.b W_FRAME(a5)
-    move.w #PROTOCOL,W_FRAME+4(a5)
-    move.l W_LIMIT(a5),W_FRAME+6(a5)
-    move.l a5,W_FRAME+10(a5)
+    bsr.s ident
     moveq #REP_WAKE,d0
-    moveq #10,d2
+    moveq #14,d2
     cmpi.b #GREET_HOOK,W_GREET(a5)
     bne.s .send
     movea.l W_RECORD(a5),a0
-    move.l a0,W_FRAME+14(a5)
-    move.l (a0),W_FRAME+18(a5)
+    move.l a0,W_FRAME+18(a5)
+    move.l (a0),W_FRAME+22(a5)
     moveq #REP_HOOK,d0
-    moveq #18,d2
+    moveq #22,d2
 .send
     bra reply
+;What a greeting and a PING's answer begin with: PROTOCOL, the limit, the workspace and the build's key.
+ident:
+    move.w #PROTOCOL,W_FRAME+4(a5)
+    move.l W_LIMIT(a5),W_FRAME+6(a5)
+    move.l a5,W_FRAME+10(a5)
+    move.l W_KEY(a5),W_FRAME+14(a5)
+    rts
 ;a0 = W_FRAME: the header, then LEN+4 more bytes for the payload and its CRC. Z clear when the line went quiet first or LEN is over the limit. Uses d1-d6.
 ;Reading SERDATR and clearing RBF has to fit a byte time at serper 6, 140 cycles of a 7 MHz 68000: about 120 at worst here, the header-to-payload turn included, which a second bsr would push past it.
 recvframe:
@@ -263,11 +271,13 @@ reply:
     bsr.s sendbyte
     dbra d2,.crc
     rts
+;A host that comes upon a proxy in the middle of another's conversation learns from this whether it is a woken one, which it can take over.
 doping:
-    move.w #PROTOCOL,W_FRAME+4(a5)
-    move.l W_LIMIT(a5),W_FRAME+6(a5)
+    bsr ident
+    move.b W_WOKEN(a5),W_FRAME+18(a5)
+    clr.b W_FRAME+19(a5)
     moveq #REP_OK,d0
-    moveq #6,d2
+    moveq #16,d2
     bra.s answer
 doread8:
     movea.l W_FRAME+4(a5),a1

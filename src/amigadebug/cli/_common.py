@@ -3,6 +3,10 @@ from ..session import Session
 def opensession(args, **kwargs):
     #A verb that needs the debugger itself passes proxy=False. Any other uses the proxy unless --noproxy: one without snippets keeps the proxy a wake finds, and installs nothing where there is none.
     proxy = kwargs.pop("proxy", True) and args.proxy
+    if getattr(args, "rejoin", False):
+        #The first session takes the proxy over and lets it go at its close, so any later one in the same verb finds the machine running, as after a wake.
+        (args.rejoin, args.wake) = (False, True)
+        kwargs.setdefault("rejoin", True)
     kwargs.setdefault("wake", getattr(args, "wake", False))
     kwargs.setdefault("settime", getattr(args, "settime", True))
     return Session(port=args.serial, debugger=args.debugger, debug=args.debug, synctimeout=args.sync_timeout, serper=args.serper, rate=args.rate, proxy=proxy, **kwargs)

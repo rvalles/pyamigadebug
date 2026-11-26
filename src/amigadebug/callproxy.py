@@ -16,16 +16,22 @@ PROTOCOL = 0
 WWOKEN = 72
 #Where a CALL keeps its result, and what EXIT loads before its return through the pad.
 WREGS = 12
+#The build's key, which the launch passes and greetings and PING answers carry, so a host can tell its own proxy from another build's.
+WKEY = 80
 #The workspace up to its frame buffer, plus that buffer's header and CRC around the payload.
-WFRAME = 80
+WFRAME = 84
 WSHEAD = WFRAME + 8
 #setrbf's way in and a run's exit's, past the call entry's bra.s.
 (WAKEOFF, HOOKOFF) = (2, 6)
 #What a CALL carries rides in its own frame past the target and registers, which the proxy leaves alone until the call returns.
 CARRYOFF = WFRAME + 4 + 64
-#The greeting's payload: PROTOCOL, the limit and the workspace; a run's exit adds its record and the return code in it.
-GREETING = 10
-HOOKGREETING = 18
+#The greeting's payload: PROTOCOL, the limit, the workspace and the key; a run's exit adds its record and the return code in it.
+GREETING = 14
+HOOKGREETING = 22
+#Another build's greeting may be of another length; past this a header is noise.
+MAXGREETING = 64
+#PING's answer: the greeting's four fields and whether the proxy was woken, which a host that comes upon it mid-conversation needs.
+PINGANSWER = 16
 #The magic byte setrbf answers.
 MAGIC = 0xED
 REGS = ("d0", "d1", "d2", "d3", "d4", "d5", "d6", "d7", "a0", "a1", "a2", "a3", "a4", "a5", "a6")
@@ -38,6 +44,9 @@ REPLYWAIT = 1.0
 NOISE = 16
 #What each debugger says on entering, which a socket port carries intact: SAD's banner and AROS's prompt both start SAD.
 MARKS = (b"SAD", b"rom-wack")
+def buildkey():
+    #callproxy.o's bytes and those of the CRC routine it frames with.
+    return Crc(model="CRC-32/ISO-HDLC", reciprocal=True).crc(asmdata("callproxy.o") + asmdata("crc32.o"))
 def findsetrbf(mem):
     #setrbf's data area as one read, or None where none is resident or its block ends before the entry fields, as one installed before them does.
     data = mem.peek32(mem.peek32(4) + RBF_IVECT)
@@ -58,6 +67,7 @@ def hookplace(snip, limit=4096):
     #The values a call entry would write, so a proxy running from this workspace is not disturbed; its request number is left alone.
     snip.amiga.poke16(work + WSERPER, snip.amiga.serper)
     snip.amiga.writemem(work + WLIMIT, struct.pack(">II", limit, crc))
+    snip.amiga.poke32(work + WKEY, buildkey())
     return (proxy + HOOKOFF, work)
 def untargetinto(mem, blocks):
     #Whichever session aimed setrbf into one of these (address, size) blocks, the next magic byte must reach Debug() once they are freed.
@@ -70,7 +80,7 @@ def untargetinto(mem, blocks):
 class _Talking(Exception):
     pass
 class ProxyMismatch(DebuggerCallError):
-    #Another build's proxy answered. Nothing went wrong on the wire, so the CLI gives the message alone.
+    #A proxy answered that this session must not use. Nothing went wrong on the wire, so the CLI gives the message alone.
     pass
 class Woken(AmigaDebugger):
     #In the debugger's place while a session woken into the proxy has none: the port and the rates of the debugger that DEBUG hands over to.
@@ -140,12 +150,7 @@ class CallProxy(object):
         return
     def startpinned(self, snip, limit=4096):
         #From the directory's head, before its table is read, so the table comes through the proxy (#339).
-        matched = [(key, size) for (key, addr, size) in snip.pinned] == self._needs(snip, limit)
-        #setrbf's magic byte reaches the proxy the head pins, so pins that are not this build's mean another build's answered the wake. A run's exit is let be: its proxy need not be the pinned one.
-        if self.live and self.woken and self.hooked is None and not matched:
-            self.handover(attach=False)
-            raise ProxyMismatch("callproxy: the call proxy on the Amiga is another build's, not this tool's callproxy.o. It was sent to the debugger and the Amiga is halted there: file ls without --wake starts this build's, then resume lets the Amiga run.")
-        if self.live or not matched:
+        if self.live or [(key, size) for (key, addr, size) in snip.pinned] != self._needs(snip, limit):
             return
         self._launch(snip, limit, *(addr for (key, addr, size) in snip.pinned))
         return
@@ -164,7 +169,7 @@ class CallProxy(object):
         (self.snip, self.serial, self.limit, self.retries) = (snip, snip.serial, limit, snip.retries)
         debugger = self._debugger
         #At the mask a synchronous call gets, so the calls the proxy makes run as they would through the debugger.
-        debugger.callargs(addr=proxy, d0=snip.serper | (debugger.serper << 16), d1=limit, a0=crc, a1=work, wait=False, ipl=debugger.SYNCIPL)
+        debugger.callargs(addr=proxy, d0=snip.serper | (debugger.serper << 16), d1=limit, d2=buildkey(), a0=crc, a1=work, wait=False, ipl=debugger.SYNCIPL)
         self.resting = self.serial.timeout
         self.serial.baudrate = snip.baudrate
         debugger._settimeout(PORTTIMEOUT)
@@ -177,7 +182,7 @@ class CallProxy(object):
         self.live = True
         #Launched from a debugger, even in a woken session that has handed over to one; before the check below, whose stop() goes back through this workspace.
         (self.proxy, self.work, self.woken) = (proxy, work, False)
-        (protocol, answered) = struct.unpack(">HI", self._transact(PING, b"", 6))
+        (protocol, answered) = struct.unpack(">HI", self._transact(PING, b"", PINGANSWER)[:6])
         if protocol != PROTOCOL or answered != limit:
             self.stop()
             raise ProxyMismatch(f"callproxy: protocol {protocol} with limit {answered}, where {PROTOCOL} with {limit} was asked for; callproxy.o is stale, so run make.")
@@ -198,22 +203,21 @@ class CallProxy(object):
         if head is None:
             return (None, b"")
         (number, code, length) = struct.unpack(">BBH", head)
-        if number or (code, length) not in ((WAKE, GREETING), (HOOK, HOOKGREETING)):
+        if number or code not in (WAKE, HOOK) or length > MAXGREETING:
             return (None, head)
         rest = self._get(length + 4, wait(length))
         if rest is None or self.crc.crc(head + rest[:length]) != struct.unpack(">I", rest[length:])[0]:
             return (None, head + (rest or b""))
         return (code, rest[:length])
     def _greeted(self, code, payload):
-        (protocol, self.limit, self.work) = struct.unpack(">HII", payload[:GREETING])
+        #Whether this build's proxy greeted. Another build's, keyed otherwise or of another length, may mean other things by the same frames, and is let go by EXIT or DEBUG, which every build means alike.
+        (protocol, self.limit, self.work) = struct.unpack(">HII", payload[:10])
         (self.live, self.woken, self.regs) = (True, True, [0] * len(REGS))
-        self.hooked = struct.unpack(">Ii", payload[GREETING:]) if code == HOOK else None
-        if protocol != PROTOCOL:
-            self.handover(attach=False)
-            raise ProxyMismatch(f"callproxy: the call proxy on the Amiga is another version's, protocol {protocol} where this is {PROTOCOL}. It was sent to the debugger and the Amiga is halted there: file ls without --wake starts this version's, then resume lets the Amiga run.")
-        return
+        self.hooked = struct.unpack(">Ii", payload[-8:]) if code == HOOK else None
+        return protocol == PROTOCOL and len(payload) == (HOOKGREETING if code == HOOK else GREETING) and payload[10:14] == struct.pack(">I", buildkey())
     def wake(self, retries=5, timeout=60.0):
         #The magic byte at the debugger's rate, then what answers it: a proxy's checked greeting, setrbf's or that of a run's exit the machine was waiting at, or anything else, a debugger's banner, which its attach drains.
+        #True where this build's proxy greeted; False where a debugger answered, or None where another build's proxy did and has been sent to the debugger.
         self._listen(retries)
         self.serial.write(bytes([MAGIC]))
         self.serial.flush()
@@ -224,7 +228,37 @@ class CallProxy(object):
             if first is None:
                 raise DebuggerLinkError(f"callproxy: nothing answered the magic byte {MAGIC:#x} in {timeout}s; setrbf is not resident, or the machine is not running.")
             return False
-        self._greeted(code, payload)
+        if not self._greeted(code, payload):
+            self.handover(attach=False)
+            return None
+        return True
+    def rejoin(self, rates, retries=5):
+        #A woken proxy whose host has gone hunts at the snippets' rate mid-conversation, where the magic byte is noise; a PING finds it at the rate for PAL's clock or NTSC's. Never at the debugger's, which a debugger parked there would take as typing.
+        #True where this build's woken proxy answered, None where another build's did and has been sent to the debugger; one launched from a debugger is refused, its interrupted context having gone with its host.
+        debugger = self._debugger
+        (self.serial, self.retries, self.resting) = (debugger.serial, 2, debugger.serial.timeout)
+        for baudrate in rates:
+            #Woken until the answer says otherwise, so a debugger's text ends the try without a word sent to that debugger.
+            (self.live, self.woken) = (True, True)
+            debugger._settimeout(PORTTIMEOUT)
+            self.serial.baudrate = baudrate
+            try:
+                (protocol, self.limit, self.work, key, woken) = struct.unpack(">HIIIBx", self._transact(PING, b"", PINGANSWER))
+                break
+            except DebuggerLinkError:
+                pass
+        else:
+            self.live = False
+            debugger._settimeout(self.resting)
+            raise DebuggerLinkError(f"callproxy: no call proxy of this build's answered a PING at {' or '.join(map(str, rates))} baud, the snippet rate the dead host would have set.")
+        (self.regs, self.retries) = ([0] * len(REGS), retries)
+        if not woken:
+            self.live = False
+            debugger._settimeout(self.resting)
+            raise ProxyMismatch("callproxy: the call proxy on the Amiga was launched from a debugger, not woken, and what it interrupted went with the host that launched it: nothing can let the machine run on, so reset it.")
+        if protocol != PROTOCOL or key != buildkey():
+            self.handover(attach=False)
+            return None
         return True
     def hear(self, record, timeout):
         #A run's exit greets by itself, so nothing is sent first. True once the run whose record this is has greeted; False where a debugger spoke instead; None at the timeout.
@@ -254,8 +288,7 @@ class CallProxy(object):
                     return False
                 quiet = time.monotonic() + REPLYWAIT
                 continue
-            self._greeted(code, payload)
-            if self.hooked is not None and self.hooked[0] == record:
+            if self._greeted(code, payload) and self.hooked is not None and self.hooked[0] == record:
                 return True
             #setrbf's proxy answering the byte above means the machine is running; another run's exit is a program an earlier run stopped waiting for. Either is let go, and the wait goes on.
             if self.hooked is not None:
@@ -271,7 +304,7 @@ class CallProxy(object):
             #The answer can be what was lost, the proxy having moved; the PING below settles it either way.
             pass
         self.serial.baudrate = baudrate
-        self._transact(PING, b"", 6)
+        self._transact(PING, b"", PINGANSWER)
         return
     def _setrbf(self):
         return findsetrbf(self)
