@@ -37,6 +37,7 @@ class DosLibrary(Library):
     LVOFindVar = -918
     #struct Process, past the embedded Task. CreateProc answers pr_MsgPort, so the Process itself is that less pr_MsgPort.
     pr_MsgPort = 92
+    pr_SegList = 128
     pr_TaskNum = 140
     pr_CIS = 156
     pr_COS = 160
