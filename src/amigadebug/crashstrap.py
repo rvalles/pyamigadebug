@@ -70,7 +70,8 @@ def crashintodebugger(port, berry, bursts, debuggername):
     try:
         for burst in range(1, bursts + 1):
             berrburst(berry)
-            if waitfordebugger(link, BURSTWATCH, poke=True, char=DEBUGGERS[debuggername].WAKECHAR):
+            #The deadend blink takes DEL alone; the backend's WAKECHAR is for the entries a bootblock makes.
+            if waitfordebugger(link, BURSTWATCH, poke=True, char=DELCHAR):
                 return burst
     finally:
         link.close()

@@ -1,6 +1,6 @@
 import sys
 from ..berry84 import Berry84
-from ..crashstrap import alreadyparked, armcoolcapture, crashintodebugger, disablestrap, waitforentry
+from ..crashstrap import DELCHAR, alreadyparked, armcoolcapture, crashintodebugger, disablestrap, waitforentry
 from ._common import left, opensession
 def register(subparsers):
     parser = subparsers.add_parser("crashstrap", help="Bootstrap the debugger onto an Amiga with no bootable disk, through a BERR crash, CoolCapture and a resident walk that runs to its end.")
@@ -30,7 +30,7 @@ def run(args):
     else:
         print("The Amiga must be running, and best at the strap prompt with the drive empty: a crash that reboots before the break-in lands just boots whatever is in there, and the window is gone until the next one.", file=sys.stderr)
         print("Touch BERR to GND for an instant now. The contact bounces, and that is what the procedure needs: the second fault lands during alert handling and takes the blink-then-reboot path instead of a guru only a mouse can answer.", file=sys.stderr)
-        if not waitforentry(args.serial, args.entry_timeout, args.debugger, poke=True):
+        if not waitforentry(args.serial, args.entry_timeout, args.debugger, poke=True, char=DELCHAR):
             raise SystemExit(f"Nothing from the Amiga in {args.entry_timeout:g} seconds.")
     session = opensession(args, snippets=False, proxy=False)
     execbase = session.amiga.execbase
