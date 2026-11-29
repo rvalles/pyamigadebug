@@ -127,7 +127,7 @@ def _report(session, kicker):
             print(f"  board {base:#x}..{top:#x} {identity}")
             covering = [h for h in kicker.executil.memheaders() if h["lower"] - MEMHEADERSIZE < top and base < h["upper"]]
             if not covering:
-                print(f"  board {base:#x}..{top:#x} is not in the memory list, so the resident adds it on the next kicked boot")
+                print(f"  board {base:#x}..{top:#x} is not in the memory list: the resident adds it on a kicked boot where memory answers at its base, and leaves it out where none does")
             elif covering[0]["lower"] - MEMHEADERSIZE <= info["base"] < covering[0]["upper"]:
                 #A header over the image is not the resident's, which ends at it: the exec built it, or it is the host's before the reset. What matters then is measured, whether anything took the image out.
                 free = kicker.imagefree(info["base"], info["span"])
@@ -496,6 +496,7 @@ def runkick(args):
         targetversion = imageversion(image)
         #AROS calls itself 46 there, and differs from Commodore's ROMs in its stack and in how it sums the triple.
         aros = isaros(image)
+        zorro3 = kicker.zorro3(targetversion, aros)
         (dest, kind) = (args.dest, None) if args.dest is not None else kicker.choosedest(size, args.memtype, targetversion, aros, args.block)
         if hunks:
             ((flat, addresses), beyond) = (flatten(hunks, dest), [])
@@ -603,6 +604,8 @@ def runkick(args):
         #Recorded now because the incoming exec will not see the boards at all: autoconfig answers once per power-on, so a board already configured stays silent through the second scan.
         for head in kicker.saveboards(block):
             print(f"  recorded board memory {head['lower']:#010x}..{head['upper']:#010x} attributes {head['attributes']:#06x} pri {head['pri']}")
+        if zorro3:
+            print("  the stub places a Zorro III board too: this image's expansion.library knows none, and would leave it and every board behind it without an address")
         if not args.inplace:
             for offset in range(0, len(relocated), BLOCKSIZE):
                 kicker.upload(relocated[offset:offset + BLOCKSIZE], dest + offset)
@@ -629,7 +632,7 @@ def runkick(args):
         for (base, span) in regions:
             print(f"  KickMemPtr reserves {base:#010x}..{base + span:#010x}, which the incoming exec AllocAbs's away before any KickTag runs")
         #The vector last, so a fault part way through cannot leave a reset pointing at a half-built stub.
-        stub = kicker.arm(block, dest, checked, args.kickserper, args.frames, args.escape_char, stubdebug=args.stub_debug, retries=retries, retryframes=args.retry_frames, memlist=memlist, cool=cool, method=method, check=check, aros=aros, span=size)
+        stub = kicker.arm(block, dest, checked, args.kickserper, args.frames, args.escape_char, stubdebug=args.stub_debug, retries=retries, retryframes=args.retry_frames, memlist=memlist, cool=cool, method=method, check=check, aros=aros, span=size, zorro3=zorro3)
         print(f"verified on the Amiga. ColdCapture armed at {stub:#x}, escape {args.escape_char:#04x} for {args.frames} frames at serper {args.kickserper}.")
         print(f"  every reset checks the image by {kicker.checkname(method)}, which must come to {check[0]:#010x} {check[1]:#010x}" + (f", up to {dest + checked:#x}, where its BSS begins" if checked != size else ""))
         print(f"  {retries} check retries {args.retry_frames} frames apart" + (", since the image is in memory that may not have woken up when ColdCapture runs" if retries else ", since the image is in memory that answers from reset"))

@@ -355,6 +355,15 @@ armstub:
     sne.b d0
     andi.w #1,d0
     move.w d0,COLDKICK_OFF_AROSSUM(a2)
+;A 1.x expansion.library stops at a Zorro III board and places nothing behind it, so for such an image the stub places it.
+    moveq.l #0,d0
+    tst.w k_aros(a5)
+    bne.b .zorro3
+    cmpi.l #36,k_version(a5)
+    bhs.b .zorro3
+    moveq.l #1,d0
+.zorro3
+    move.w d0,COLDKICK_OFF_ZORRO3(a2)
     bsr cpu
     moveq.l #0,d1
     cmpi.w #2,d0

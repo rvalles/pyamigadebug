@@ -744,7 +744,7 @@ identitymsg:
 noidentitymsg:
     dc.b "  board $%08lx..$%08lx NO identity, so the stub will never configure it",10,0
 notlistedmsg:
-    dc.b "  board $%08lx..$%08lx is not in the memory list, so the resident adds it on the next kicked boot",10,0
+    dc.b "  board $%08lx..$%08lx is not in the memory list: the resident adds it on a kicked boot where memory answers at its base, and leaves it out where none does",10,0
 imageheldmsg:
     dc.b "  board $%08lx..$%08lx is in the memory list as $%08lx..$%08lx with the image inside, and the image is out of its free list",10,0
 imagefreemsg:

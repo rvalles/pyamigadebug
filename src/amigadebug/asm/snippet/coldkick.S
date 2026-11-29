@@ -93,6 +93,8 @@ kickspan:
     dc.l 0 ;the image's whole slot, BSS and all, unread here: the resident takes it out of a MemHeader the incoming exec built over it
 kickmmu:
     dc.w 0 ;KICKMMU_68030 or KICKMMU_68040 by the host's reading of AttnFlags, since a lesser CPU traps on the instructions
+kickzorro3:
+    dc.w 0 ;non-zero: a Zorro III board gets its address here too, for an image whose expansion.library knows none
 begin:
 ;No stack of our own: the ROM's is valid here, $400 from 2.04 on and $40000 on 1.3, and it is the one every kick has run on.
     lea start(pc),a1
@@ -387,20 +389,28 @@ undo:
 ;Refused unless the size the board asks for matches a size the kick recorded, because the recorded table is the only thing that says where a board belongs, and a base written from a guess maps it over something else.
 configboards:
     movem.l d0-d6/a0-a2,-(sp)
+    moveq #0,d4 ;a bit per entry given out this boot, so identical boards take their entries in turn; bit 31: the board asking is Zorro III
     lea KICKBLOCK_BOARDS(a1),a2
     cmp.l #KICKBOARD_MAGIC,(a2)
     bne .done
     tst.w KICKBOARD_COUNT(a2)
     beq .done
-    moveq #0,d4 ;a bit per entry already given out this boot, so identical boards take their own entries in turn
 .board
 ;Decoded rather than trusted: $C0 in er_Type's top bits is what says a Zorro II board is answering at all, and anything else is a configured board's floating bus.
     lea $e80000,a0
     bsr ercfgbyte
     move.b d0,d3 ;ercfgbyte uses d1 as scratch, and the size is decoded from this after three more reads
+    bclr #31,d4
     and.b #$c0,d0
     cmp.b #$c0,d0
+    beq.b .known
+;A Zorro III board, $80, only where the host asks: 1.3's ConfigChain stops at one and places nothing behind it, where 2.0 and later place it themselves.
+    cmp.b #$80,d0
     bne .done
+    tst.w COLDKICK_OFF_ZORRO3(a1)
+    beq .done
+    bset #31,d4
+.known
 ;er_Manufacturer and er_Product, which together say WHICH board is asking. Size cannot: two boards of the same size are indistinguishable by it and would be handed each other's address, silently.
 ;Inverted where er_Type is not. The whole rom portion is stored in one's complement except that one field, which configregs.h and ReadExpansionRom's autodoc both state outright.
     moveq #0,d5
@@ -438,6 +448,9 @@ configboards:
     bne.b .next
     cmp.w KICKBOARD_PRODUCT(a0),d5
     bne.b .next
+;A Zorro III board spreads its size over er_Type, er_Flags and a sub-size, so its identity and its turn alone pick the entry.
+    tst.l d4
+    bmi.b .found
     cmp.l KICKBOARD_SIZE(a0),d0
     beq.b .found
 .next
@@ -450,11 +463,19 @@ configboards:
     bset d2,d4
     move.l KICKBOARD_BASE(a0),d2
     swap d2 ;the base address byte, bits 16-23 of where the board goes, is now the low byte
+    tst.l d4
+    bpl.b .zorro2
+;As expansion.library 37 writes it: bits 23-16 as a byte, which the board only holds, then bits 31-16 as the word that places it.
+    move.b d2,$e80048
+    move.w d2,$e80044
+    bra.b .placed
+.zorro2
 ;Written twice, which is what lets one sequence serve both nibble-wide and byte-wide boards: the low nibble first to ec_BaseAddress+2 in D15-D12, then the whole byte to ec_BaseAddress in D15-D8, which is the write that latches. Commodore's own libraries/configregs.h states this ordering; reversed it fails silently on a nibble-wide board and looks correct on every other.
     move.b d2,d3
     lsl.b #4,d3
     move.b d3,$e8004a
     move.b d2,$e80048
+.placed
     addq.w #1,COLDKICK_OFF_CONFIGURED(a1)
     move.w #COLDKICK_STEP_CONFIGURED,COLDKICK_TRAIL+COLDKICK_TRAIL_STEP.w
     moveq #COLDKICK_CONFIGMARK,d0

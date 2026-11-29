@@ -15,6 +15,7 @@ SoftVer equ 34 ;first of the 24 words the ExecBase checksum covers
 ChkSum equ 82 ;and where it is stored, just past them
 _LVOAddMemList equ -618
 _LVOAllocAbs equ -204
+PATTERN equ $a55a3cc3 ;written at a board's base, its complement beside it, before the memory is believed
 ;The module the incoming kickstart runs at RTF_COLDSTART, reached through KickTagPtr. It exists because autoconfig answers once per power-on: a board configured before the kick stays silent through the new exec's scan, so its memory is simply absent unless something puts it back. It is also what makes a kick survive a reset, by putting the stub back in ColdCapture on the way past.
 ;Entered as a subroutine with a6 = SysBase, and THAT IS THE TARGET'S EXEC, not the host's, so nothing here may assume an LVO exists without checking.
 ;The data leads the code behind no jump at all, since exec enters at rt_Init and never at offset 0.
@@ -85,6 +86,16 @@ init:
     sub.l d4,d1
     cmp.l #MEMHEADER_SIZE,d1
     bls.b .next ;nothing left that could even hold the header exec builds at the base
+;Only memory that answers: a board nothing gave an address has none, and a header laid over nothing ends the next walk of the list in the floating bus. MEASURED under 1.3 behind a TF534's Zorro III RAM, which stops ConfigChain.
+;The complement goes in beside the pattern so that a bus which only remembers what was last driven cannot hand the pattern back.
+    movea.l d4,a0
+    move.l #PATTERN,d0
+    move.l d0,(a0)
+    not.l d0
+    move.l d0,4(a0)
+    not.l d0
+    cmp.l (a0),d0
+    bne.b .next
     move.l d1,d0
     moveq #0,d1
     move.w KICKBOARD_ATTRIBUTES(a4),d1
