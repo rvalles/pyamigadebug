@@ -1,7 +1,7 @@
     include "stublayout.i"
 ;Restores the level-7 (NMI) autovector to whatever it was before setnmi ran, for either of the two things setnmi can install.
-;ROM-Wack kickstarts: the vector points at a setnmi-built stub, identified by the NMI_MAGIC just past its code, and the original vector was saved inside it, so put that back and free the stub.
-;SAD kickstarts: the vector points straight at SAD's own NMI entry in ROM and nothing was allocated, the default being the do-nothing RTE two bytes earlier, so check that is really what sits there and point the vector back at it.
+;ROM-Wack kickstarts, and SAD ones on a 68020 or later: the vector points at a setnmi-built stub, identified by the NMI_MAGIC just past its code, and the original vector was saved inside it, so put that back and free the stub.
+;SAD kickstarts on a 68000 or 68010: the vector points straight at SAD's own NMI entry in ROM and nothing was allocated, the default being the do-nothing RTE two bytes earlier, so check that is really what sits there and point the vector back at it.
 ;AROS: the vector points at the arossad stub, identified by AROS_MAGIC, and its own saved original goes back the same way. Only the NMI vector is ours to give back here: the stub's trap and trace originals are hooked transiently around a call and the host unhooks those itself.
 ;Anything else is left untouched, and answers WARN, as unsetrbf with nothing to remove.
 RETURN_WARN equ 5
@@ -34,9 +34,16 @@ start:
     move.l NMI_OFF_STACK(a1),d2
     move.l NMI_OFF_STACKSIZE(a1),d3
     move.l #NMI_STUBSIZE,d4
-;A jmp into its own tail means the VBR restorer follows the stub.
-    lea.l NMI_OFF_ARM(a1),a0
-    cmpa.l NMI_OFF_ENTRY(a1),a0
+;The chain names what was allocated: a jmp to the probe means it follows the stub, and the VBR restorer follows both wherever the chain passes it.
+    movea.l NMI_OFF_ENTRY(a1),a0
+    lea.l NMI_OFF_PROBE(a1),a2
+    cmpa.l a2,a0
+    bne.b .chained
+    move.l #NMI_PROBESIZE,d4
+    movea.l NMI_OFF_NEXT(a1),a0
+.chained
+    lea.l NMI_OFF_ARM(a1),a2
+    cmpa.l a2,a0
     bne.b .release
     move.l #NMI_ARMSIZE,d4
     bra.b .release

@@ -1,6 +1,6 @@
 from .node import Node
 from .resources import asmdata
-from .stublayout import AROSMAGIC, AROSSTUBSIZE, AROS_BOUNCE, AROS_COUNT, AROS_MAGIC, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, KICKMASK, NMIARMSIZE, NMIMAGIC, NMISTUBSIZE, NMITEMPLATE, NMI_ARM, NMI_COUNT, NMI_COUNTOP, NMI_ENTRYOP, NMI_HELD, NMI_MAGIC, NMI_ORIG, NMI_REALENTRY, NMI_RESTORE, NMI_SNAP, NMI_STACK, NMI_STACKSIZE, RBFDATASIZE, RBFMAGIC, RBF_BLOCK, RBF_IVECT, RBF_MAGIC, RBF_SIZE, RBF_VBR, TRAPMAGIC, TRAPSTUBSIZE, TRAP_MAGIC, TRAP_ORIG
+from .stublayout import AROSMAGIC, AROSSTUBSIZE, AROS_BOUNCE, AROS_COUNT, AROS_GONE, AROS_MAGIC, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, KICKMASK, NMIARMSIZE, NMIMAGIC, NMIPROBESIZE, NMISTUBSIZE, NMITEMPLATE, NMI_ARM, NMI_COUNT, NMI_COUNTOP, NMI_ENTRYOP, NMI_GONE, NMI_HELD, NMI_MAGIC, NMI_NEXT, NMI_ORIG, NMI_PROBE, NMI_PUSH, NMI_REALENTRY, NMI_RESTORE, NMI_SNAP, NMI_STACK, NMI_STACKSIZE, RBFDATASIZE, RBFMAGIC, RBF_BLOCK, RBF_IVECT, RBF_MAGIC, RBF_SIZE, RBF_VBR, TRAPMAGIC, TRAPSTUBSIZE, TRAP_MAGIC, TRAP_ORIG
 import struct
 #Two debugger families exist and the kickstart version cannot tell them apart -- Hyperion's 3.1.4 and 3.2.x are v46 and v47 with ROM-Wack, 3.0/3.1 are v39/40 with SAD -- so each is found by its entry instruction.
 #Always match the whole six-byte instruction, never the bare $F1E2D3C4 constant: it also occurs in v39+ ROMs inside an unrelated exec routine, and again as the cmpi.l operand two instructions later.
@@ -143,6 +143,14 @@ def nmistate(amiga, execlib, base):
         return arosnmistate(amiga)
     target = amiga.peek32(base + NMIVECTOR)
     return (classify(amiga, target, NMIMAGIC, NMI_MAGIC, kickregion(amiga, execlib)), target)
+def nmichain(amiga, stub):
+    #What the stub's jmp passes on its way to the debugger's entry: the probe on a 68020 or later, then the VBR restorer where ROM-Wack zeroes VBR.
+    entry = amiga.peek32(stub + NMI_ENTRYOP)
+    if (probe := entry == stub + NMI_PROBE):
+        entry = amiga.peek32(stub + NMI_NEXT)
+    if (arm := entry == stub + NMI_ARM):
+        entry = amiga.peek32(stub + NMI_REALENTRY)
+    return (probe, arm, entry)
 def installnmi(session):
     if session.amiga.debugger == "AROSSAD":
         return installarosnmi(session) + (0,)
@@ -155,26 +163,37 @@ def installnmi(session):
         return (state, old, False, base)
     if state not in ("unset", "default", "rte"):
         raise SystemExit(f"the level-7 vector holds {old:#x}, which is {state}; refusing to overwrite a handler that is not a default")
-    if kind == "sad":
+    #A 68020 or later takes level-7 edges nobody sent, measured on a TF534's 68030, and the probe behind the stub drops them.
+    probe = execlib.cputype() not in ("68000", "68010")
+    if kind == "sad" and not probe:
         #SAD's ROM already holds a complete NMI entry, so nothing is allocated.
         putvector(amiga, base, NMIVECTOR, entry)
         return ("sadnmi", entry, True, base)
     #1.3's, 2.04's and 3.1.4's ROM-Wack zero VBR at entry and leave by one rte, so a table moved before the NMI comes back only through the restorer; 3.2's keeps VBR, and a restorer it never fires would undo a later deliberate VBR 0.
-    arm = execlib.cputype() != "68000" and execlib.version < 47
-    stub = execlib.AllocMem(NMIARMSIZE if arm else NMISTUBSIZE, execlib.MEMF_PUBLIC)
-    image = bytearray(NMITEMPLATE)
+    arm = kind == "romwack" and execlib.cputype() != "68000" and execlib.version < 47
+    stub = execlib.AllocMem(NMIARMSIZE if arm else NMIPROBESIZE if probe else NMISTUBSIZE, execlib.MEMF_PUBLIC)
+    #The restorer sits behind the probe's room whether or not the probe runs, so every offset is fixed.
+    image = bytearray(NMITEMPLATE) + (asmdata("nmiprobe.o") if probe or arm else b"") + (asmdata("nmiarm.o") if arm else b"")
     struct.pack_into(">I", image, NMI_COUNTOP, stub + NMI_COUNT)
-    struct.pack_into(">I", image, NMI_ENTRYOP, entry)
     struct.pack_into(">I", image, NMI_ORIG, old)
+    if kind == "sad":
+        #In front of SAD the stub pushes SAD's own long and enters past SAD's push of it.
+        image[NMI_PUSH:NMI_PUSH + 4] = SADNMI[2:]
+        entry += len(SADNMI)
+    #Linked from its far end: the debugger's entry, the restorer in front of it, the probe in front of that.
     if arm:
-        image += asmdata("nmiarm.o")
-        struct.pack_into(">I", image, NMI_ENTRYOP, stub + NMI_ARM)
         struct.pack_into(">I", image, NMI_REALENTRY, entry)
+        entry = stub + NMI_ARM
+    if probe:
+        struct.pack_into(">I", image, NMI_NEXT, entry)
+        entry = stub + NMI_PROBE
+    struct.pack_into(">I", image, NMI_ENTRYOP, entry)
     amiga.writemem(stub, bytes(image))
     if amiga.readmem(stub, len(image)) != bytes(image):
         raise SystemExit(f"the stub at {stub:#x} did not land intact; not installing it")
     try:
-        callstack = execlib.AllocMem(CALLSTACKSIZE, execlib.MEMF_PUBLIC)
+        #None in front of SAD, which allocates a call stack of its own.
+        callstack = execlib.AllocMem(CALLSTACKSIZE, execlib.MEMF_PUBLIC) if kind == "romwack" else 0
     except BufferError:
         #Worth installing without one: the host refuses to call rather than borrowing the interrupted task's stack.
         callstack = 0
@@ -201,13 +220,13 @@ def removenmi(session):
     orig = amiga.peek32(target + NMI_ORIG)
     stack = amiga.peek32(target + NMI_STACK)
     size = amiga.peek32(target + NMI_STACKSIZE)
-    arm = amiga.peek32(target + NMI_ENTRYOP) == target + NMI_ARM
+    (probe, arm, _) = nmichain(amiga, target)
     #Restored before anything is freed, so the vector never points at memory that is back on the free list.
     putvector(amiga, base, NMIVECTOR, orig)
     if arm and amiga.peek32(LEVEL3VECTOR) == target + NMI_RESTORE:
         #Armed by the stay this session runs in: its level-3 original goes back, and VBR stays 0 after the resume.
         amiga.poke32(LEVEL3VECTOR, amiga.peek32(target + NMI_SNAP + (27 - 2) * 4))
-    execlib.FreeMem(target, NMIARMSIZE if arm else NMISTUBSIZE)
+    execlib.FreeMem(target, NMIARMSIZE if arm else NMIPROBESIZE if probe else NMISTUBSIZE)
     #unsetnmi.S can free the call stack because it runs on its own process stack. We cannot when the debugger has adopted it: every call, this FreeMem included, runs on it, and the session's own call task TCB is carved from it.
     if stack and size and amiga.callstack is None:
         execlib.FreeMem(stack, size)

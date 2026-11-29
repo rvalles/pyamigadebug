@@ -6,19 +6,25 @@
 NMI_MAGIC equ $4E4D4921 ;NMI!
 NMI_STUBSIZE equ 58
 NMI_OFF_COUNTOP equ 20 ;the bounce counter's absolute operand, patched at install
+NMI_OFF_PUSH equ 28 ;the long pushed for the entry: the vector number ROM-Wack's reads, patched to SAD's own mark in front of SAD's
 NMI_OFF_ENTRY equ 34 ;the jmp's target, patched at install
 NMI_OFF_MAGIC equ 38
 NMI_OFF_ORIG equ 42
 NMI_OFF_COUNT equ 46
 NMI_OFF_STACK equ 50
 NMI_OFF_STACKSIZE equ 54
-;snippet/nmiarm.S appended where ROM-Wack zeroes VBR (a 68010+ below exec 47); the jmp then targets NMI_OFF_ARM, which goes on to NMI_OFF_REALENTRY.
-NMI_OFF_ARM equ 58
-NMI_OFF_RESTORE equ 118 ;what the level-3 vector at 0 holds while armed
-NMI_OFF_REALENTRY equ 190
-NMI_OFF_HELD equ 194
-NMI_OFF_SNAP equ 198 ;vectors 2 to 63 at 0, past the copied image
-NMI_ARMSIZE equ 446
+;snippet/nmiprobe.S appended on a 68020 or later, which takes level-7 edges nobody sent; the jmp then targets NMI_OFF_PROBE, which goes on to NMI_OFF_NEXT.
+NMI_OFF_PROBE equ 58
+NMI_OFF_GONE equ 136 ;the edges it dropped
+NMI_OFF_NEXT equ 140
+NMI_PROBESIZE equ 144
+;snippet/nmiarm.S appended behind the probe's room, used or not, where ROM-Wack zeroes VBR (a 68010+ below exec 47); the chain then passes NMI_OFF_ARM, which goes on to NMI_OFF_REALENTRY.
+NMI_OFF_ARM equ 144
+NMI_OFF_RESTORE equ 204 ;what the level-3 vector at 0 holds while armed
+NMI_OFF_REALENTRY equ 276
+NMI_OFF_HELD equ 280
+NMI_OFF_SNAP equ 284 ;vectors 2 to 63 at 0, past the copied image
+NMI_ARMSIZE equ 532
 ;snippet/runexit.S, a run's exit: one copy per run, with vbrhold's snapshot past it in the block.
 RUNEXIT_OFF_ARM equ 2 ;non-zero where the receive interrupt is to be armed on the way out
 RUNEXIT_OFF_HOOK equ 4 ;callproxy.o's hook entry, patched at launch
@@ -319,7 +325,7 @@ KICKGUARD_REJOINED equ 6 ;every check matched, and the boot stepped past 1.x's M
 ;arossad.S, the entry stub for AROS's own debugger. Unlike the two above nothing in it is patched at install, so the host writes it verbatim and these are read offsets only.
 ;The jump table and the data lead the stub so that editing its body cannot move any of them.
 AROS_MAGIC equ $41534144 ;ASAD
-AROS_STUBSIZE equ 244
+AROS_STUBSIZE equ 334
 AROS_OFF_NMI equ 0 ;vector 31, and the only one AROS leaves free for us
 AROS_OFF_TRAP equ 4 ;vector 47, borrowed only while a call is in flight
 AROS_OFF_TRACE equ 8 ;vector 9
@@ -337,9 +343,10 @@ AROS_OFF_STACK equ 52
 AROS_OFF_STACKSIZE equ 56
 AROS_OFF_RETURN equ 90 ;the jsr's return address, so the longword below a frame identifies it as ours
 AROS_VBRTAG equ $41564252 ;AVBR, which a stub built before the VBR hold does not carry
-AROS_OFF_HELDVBR equ 232 ;VBR as an entry found it moved, held at 0 until the hand-back; 0 when nothing is held
-AROS_OFF_GIVEVBR equ 236 ;set by the host to the held VBR just before its hand-back, which the exit puts back and clears
-AROS_OFF_VBRTAG equ 240
+AROS_OFF_GONE equ 318 ;the level-7 edges its probe dropped on a 68020 or later
+AROS_OFF_HELDVBR equ 322 ;VBR as an entry found it moved, held at 0 until the hand-back; 0 when nothing is held
+AROS_OFF_GIVEVBR equ 326 ;set by the host to the held VBR just before its hand-back, which the exit puts back and clears
+AROS_OFF_VBRTAG equ 330
 AROS_FRAME_REGS equ 0 ;d0-d7 then a0-a6, 15 longwords, in ascending order
 AROS_FRAME_SR equ 60 ;SR and PC sit here for every frame format; only the total size varies
 AROS_FRAME_PC equ 62

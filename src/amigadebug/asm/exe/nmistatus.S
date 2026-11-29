@@ -73,6 +73,15 @@ start:
     bsr writestr
     move.l AROS_OFF_BOUNCE(a3),d0 ;the arossad stub counts entries and bounces separately, unlike the setnmi one
     bsr printhex
+    movea.l $4.w,a0
+    btst.b #1,AttnFlags+1(a0) ;its probe runs on a 68020 or later only
+    beq.b .arosnogone
+    lea.l gonemsg(pc),a2
+    move.l #gonemsglen,d3
+    bsr writestr
+    move.l AROS_OFF_GONE(a3),d0
+    bsr printhex
+.arosnogone
     lea.l stackmsg(pc),a2
     move.l #stackmsglen,d3
     bsr writestr
@@ -94,7 +103,13 @@ start:
     lea.l targetmsg(pc),a2
     move.l #targetmsglen,d3
     bsr writestr
+;The stub's jmp passes the probe on a 68020 or later and the VBR restorer where there is one; the debugger's entry is at the end of that chain.
     move.l NMI_OFF_ENTRY(a3),d0
+    lea.l NMI_OFF_PROBE(a3),a0
+    cmpa.l d0,a0
+    bne.b .noprobe
+    move.l NMI_OFF_NEXT(a3),d0
+.noprobe
     lea.l NMI_OFF_ARM(a3),a0
     cmpa.l d0,a0
     bne.b .direct
@@ -111,6 +126,15 @@ start:
     bsr writestr
     move.l NMI_OFF_COUNT(a3),d0
     bsr printhex
+    lea.l NMI_OFF_PROBE(a3),a0
+    cmpa.l NMI_OFF_ENTRY(a3),a0
+    bne.b .nogone
+    lea.l gonemsg(pc),a2
+    move.l #gonemsglen,d3
+    bsr writestr
+    move.l NMI_OFF_GONE(a3),d0
+    bsr printhex
+.nogone
     lea.l stackmsg(pc),a2
     move.l #stackmsglen,d3
     bsr writestr
@@ -226,6 +250,9 @@ origmsglen equ *-origmsg
 countmsg:
     dc.b "  bounces:     "
 countmsglen equ *-countmsg
+gonemsg:
+    dc.b "  dropped:     "
+gonemsglen equ *-gonemsg
 stackmsg:
     dc.b "  call stack:  "
 stackmsglen equ *-stackmsg

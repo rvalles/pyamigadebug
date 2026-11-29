@@ -154,11 +154,14 @@ KICKGUARDDEBUG = 0
 KICKGUARDPROGRESS = {0: "never ran", 1: "entered", 2: "every check matched", 3: "the left button dropped every module", 4: "the escape character dropped every module", 5: "a body's check did not match, so every module was dropped", 6: "every check matched, and the boot rejoined past 1.x's MaxLocMem gate, keeping its chip"}
 NMIMAGIC = 0x4E4D4921
 NMISTUBSIZE = 58
-(NMI_COUNTOP, NMI_ENTRYOP, NMI_MAGIC, NMI_ORIG, NMI_COUNT, NMI_STACK, NMI_STACKSIZE) = (20, 34, 38, 42, 46, 50, 54)
+(NMI_COUNTOP, NMI_PUSH, NMI_ENTRYOP, NMI_MAGIC, NMI_ORIG, NMI_COUNT, NMI_STACK, NMI_STACKSIZE) = (20, 28, 34, 38, 42, 46, 50, 54)
 NMITEMPLATE = bytes.fromhex("08170000671408170001670e08170002670852b9deadbeef4e732f3c0000001f4ef9deadbeef4e4d4921" + "00" * 16)
-#nmiarm.o appended where ROM-Wack zeroes VBR: the jmp targets NMI_ARM, and the level-3 vector at 0 holds NMI_RESTORE while armed.
-(NMI_ARM, NMI_RESTORE, NMI_REALENTRY, NMI_HELD, NMI_SNAP) = (58, 118, 190, 194, 198)
-NMIARMSIZE = 446
+#nmiprobe.o appended on a 68020 or later: the jmp targets NMI_PROBE, which counts a dropped edge in NMI_GONE and passes a held NMI to NMI_NEXT.
+(NMI_PROBE, NMI_GONE, NMI_NEXT) = (58, 136, 140)
+NMIPROBESIZE = 144
+#nmiarm.o appended behind the probe's room where ROM-Wack zeroes VBR: the chain passes NMI_ARM, and the level-3 vector at 0 holds NMI_RESTORE while armed.
+(NMI_ARM, NMI_RESTORE, NMI_REALENTRY, NMI_HELD, NMI_SNAP) = (144, 204, 276, 280, 284)
+NMIARMSIZE = 532
 #runexit.o, a run's exit: one copy per run in a block of RUNEXITBLOCK bytes, its hook entry, workspace and arm flag patched at launch, its record's address what the proxy's greeting names the run by.
 (RUNEXIT_ARM, RUNEXIT_HOOK, RUNEXIT_WORK, RUNEXIT_RECORD) = (2, 4, 8, 16)
 (RUNEXITSIZE, RUNEXITBLOCK) = (272, 520)
@@ -176,10 +179,10 @@ RBFDATASIZE = 36
 RBF_IVECT = 216
 #arossad.S, for AROS's own debugger. Nothing in it is patched at install, so there is no template to pin: the host writes the assembled bytes verbatim and these are read offsets only.
 AROSMAGIC = 0x41534144
-AROSSTUBSIZE = 244
+AROSSTUBSIZE = 334
 (AROS_NMI, AROS_TRAP, AROS_TRACE, AROS_PROMOTE, AROS_MAGIC, AROS_FRAME, AROS_CAUSE, AROS_USP, AROS_COUNT, AROS_BOUNCE, AROS_ORIGNMI, AROS_ORIGTRAP, AROS_ORIGTRACE, AROS_STACK, AROS_STACKSIZE, AROS_RETURN) = (0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 90)
 #After the code, so an older build's offsets above stay readable: VBR held by an entry, the value the host gives back at its hand-back, and the tag a build without them lacks.
 AROSVBRTAG = 0x41564252
-(AROS_HELDVBR, AROS_GIVEVBR, AROS_VBRTAG) = (232, 236, 240)
+(AROS_GONE, AROS_HELDVBR, AROS_GIVEVBR, AROS_VBRTAG) = (318, 322, 326, 330)
 #Within the frame the stub builds: d0-d7 then a0-a6 ascending, and SR and PC where every frame format puts them.
 (AROSFRAME_REGS, AROSFRAME_SR, AROSFRAME_PC) = (0, 60, 62)

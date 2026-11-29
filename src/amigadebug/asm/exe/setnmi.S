@@ -3,10 +3,12 @@
 ;Two families exist and the version number cannot tell them apart -- Hyperion's 3.1.4 and 3.2.x are v46 and v47 and have ROM-Wack, 3.0/3.1 are v39/40 and have SAD -- so each is found by its entry instruction.
 ;ROM-Wack: the shared exception entry begins move.l #$F1E2D3C4,-(sp) and expects the vector number pushed already, so a stub is allocated to push $1F and jump there, recognised afterwards by NMI_MAGIC just past its code.
 ;The stub also debounces: ROM-Wack cannot survive being re-entered while it prints, and a mechanical button bounces. See the stub for the test.
-;Where ROM-Wack's entry zeroes VBR, on a 68010+ below exec 47 (1.3, 2.04, 3.1.4), nmiarm.o follows the stub and the jmp goes through it, so a VBR moved before the NMI comes back after the stay; 3.2's entry keeps VBR.
+;On a 68020 or later nmiprobe.o follows the stub and the jmp goes through it, so a level-7 edge nobody is holding is dropped. See nmiprobe.i.
+;Where ROM-Wack's entry zeroes VBR, on a 68010+ below exec 47 (1.3, 2.04, 3.1.4), nmiarm.o follows that and the chain passes through it, so a VBR moved before the NMI comes back after the stay; 3.2's entry keeps VBR.
 ;AROS: neither Commodore entry exists, so the arossad stub is installed instead, verbatim from arossad.o. Nothing in it is patched: only ORIGNMI and the call stack are filled in, exactly as the host's installarosnmi does.
 ;AROS is identified positively, through exec's id string rather than the scan coming up empty. See arosdetect.i.
 ;SAD: the ROM already holds a complete NMI entry beginning move.l #$534144BF,-(sp), the two bytes before it being the do-nothing RTE that is the default, so the vector points straight at that and nothing is allocated.
+;SAD on a 68020 or later: the stub and its probe go in front, pushing SAD's own long and entering past SAD's push, and no call stack comes with it, as SAD allocates its own.
 ;Always match the whole 6-byte instruction, never the bare $F1E2D3C4 constant: it also occurs in v39+ ROMs inside an unrelated exec routine, and again as the cmpi.l operand two instructions later, so a 4-byte match lands mid-instruction or on the wrong one.
 _LVOFindResident equ -96
 _LVOAllocMem equ -198
@@ -63,29 +65,46 @@ start:
     dbra d2,.sadscan
     bra.b .fail
 .foundsad
+    btst.b #1,AttnFlags+1(a6)
+    bne.b .sadstub
     move.l a0,d0
     moveq.l #$7c,d1
     bsr vecput
     moveq.l #0,d0
     rts
+.sadstub
+    lea.l 6(a0),a3
+    moveq.l #1,d7
+    move.l #NMI_PROBESIZE,d5
+    bra.b .sized
 .foundwack
     movea.l a0,a3
+    moveq.l #0,d7
     move.l #NMI_STUBSIZE,d5
-    moveq.l #NMI_STUBSIZE-1,d6
+    btst.b #1,AttnFlags+1(a6)
+    beq.b .noprobe
+    move.l #NMI_PROBESIZE,d5
+.noprobe
     btst.b #0,AttnFlags+1(a6)
     beq.b .sized
     cmpi.w #47,LIB_VERSION(a6)
     bhs.b .sized
     move.l #NMI_ARMSIZE,d5
-    move.l #NMI_OFF_SNAP-1,d6
 .sized
     move.l d5,d0
     move.l #MEMF_PUBLIC,d1
     jsr _LVOAllocMem(a6)
     tst.l d0
-    beq.b .fail
+    beq .fail
     movea.l d0,a1
     lea.l stub(pc),a0
+;The restorer's snapshot is allocated past the image, not copied.
+    move.l d5,d6
+    cmp.l #NMI_ARMSIZE,d6
+    bne.b .counted
+    move.l #NMI_OFF_SNAP,d6
+.counted
+    subq.l #1,d6
 .copy
     move.b (a0)+,(a1)+
     dbra d6,.copy
@@ -94,14 +113,24 @@ start:
     move.l d0,d2
     add.l #NMI_OFF_COUNT,d2
     move.l d2,NMI_OFF_COUNTOP(a1)
-    move.l a3,NMI_OFF_ENTRY(a1)
-    cmp.l #NMI_STUBSIZE,d5
-    beq.b .direct
+;The chain is linked from its far end: the debugger's entry, the restorer in front of it where there is one, the probe in front of that.
+    cmp.l #NMI_ARMSIZE,d5
+    bne.b .noarm
     move.l a3,NMI_OFF_REALENTRY(a1)
-    lea.l NMI_OFF_ARM(a1),a0
-    move.l a0,NMI_OFF_ENTRY(a1)
-.direct
+    lea.l NMI_OFF_ARM(a1),a3
+.noarm
+    btst.b #1,AttnFlags+1(a6)
+    beq.b .chained
+    move.l a3,NMI_OFF_NEXT(a1)
+    lea.l NMI_OFF_PROBE(a1),a3
+.chained
+    move.l a3,NMI_OFF_ENTRY(a1)
     move.l d3,NMI_OFF_ORIG(a1)
+    tst.l d7
+    beq.b .wackstack
+    move.l #$534144bf,NMI_OFF_PUSH(a1)
+    bra.b .nostack
+.wackstack
     move.l #CALLSTACKSIZE,d0
     move.l #MEMF_PUBLIC,d1
     jsr _LVOAllocMem(a6)
@@ -154,7 +183,7 @@ start:
 execname:
     dc.b "exec.library",0
     even
-;The template copied into the allocated stub. Three longwords are patched afterwards; the rest is position independent.
+;The template copied into the allocated stub. Three longwords are patched afterwards, and the pushed one in front of SAD; the rest is position independent.
 ;A saved mask of 7 means the edge arrived while the previous NMI was still being handled, since the CPU raises the mask to 7 when it takes one. Neither debugger lowers it all session, so this catches release bounce too.
 ;btst and an absolute counter rather than a masked compare and PC-relative: the stub must reach the debugger with every register as the interrupted code left it.
 stub:
@@ -182,7 +211,9 @@ stubstack:
 stubstacksize:
     dc.l 0
 stubend:
-;Straight after the stub, so one copy takes both.
+;Straight after the stub in the allocation's own order, so one copy takes all three.
+probeimage:
+    incbin "nmiprobe.o"
 armimage:
     incbin "nmiarm.o"
 arosimage:

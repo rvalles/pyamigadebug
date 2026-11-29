@@ -1,4 +1,5 @@
     include "stublayout.i"
+    include "nmiprobe.i"
 ;An entry stub for AROS m68k's own debugger, which it calls SAD. Nothing to do with Commodore's SAD: that one speaks a binary $AF protocol at 9600, this is line-oriented ASCII at 115200.
 ;AROS gives the host no way to reach a register frame. Its RI command prints et_RegFrame, the SAVED frame, which is all zeros for a task that has never been switched out, and there is no GET_CONTEXT_FRAME equivalent. So this stub builds the frame the host reads, and deposits a pointer to it.
 ;Vector 31 is ours for the asking: m68k_exception.c leaves it unset on both the 68000 and the 68010+ init paths, commented "for debuggers".
@@ -67,6 +68,15 @@ common:
     rte
 ;The cause goes in d0 after the movem, so the frame keeps the interrupted d0 and the live one names the entry.
 nmientry:
+;Only a 68020 or later probes: measured, a 68010 in the socket takes no edge nobody sent and a TF534's 68030 does.
+    move.l a0,-(sp)
+    movea.l $4.w,a0
+    btst.b #1,AttnFlags+1(a0)
+    movea.l (sp)+,a0
+    beq.b .bounce
+    nmiprobe probing,0
+    movea.l (sp)+,a0
+.bounce
 ;A saved mask of 7 means the edge arrived while the previous NMI was still being handled, since taking one raises the mask. A mechanical button bounces; the rig's MCU does not, but the stub cannot tell them apart.
     btst #0,(sp)
     beq.b .enter
@@ -114,6 +124,12 @@ stay:
     machine 68000
 .rts
     rts
+;The probe's state byte and a spare one, and behind them the edges it dropped.
+probing:
+    dc.b 0
+    dc.b 0
+gone:
+    dc.l 0
 ;After the code rather than in the fixed block, so AROS_OFF_RETURN stays where an older build's stub has it; the tag is how the host tells this build from one with neither slot.
 heldvbr:
     dc.l 0

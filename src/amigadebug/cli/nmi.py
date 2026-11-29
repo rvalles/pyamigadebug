@@ -1,5 +1,6 @@
 import sys
-from ..debugentry import AROS_BOUNCE, AROS_COUNT, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, LEVEL3VECTOR, NMIVECTOR, NMI_ARM, NMI_COUNT, NMI_ENTRYOP, NMI_HELD, NMI_ORIG, NMI_REALENTRY, NMI_RESTORE, NMI_STACK, NMI_STACKSIZE, installnmi, nmistate, removenmi, vectorbase
+from ..debugentry import AROS_BOUNCE, AROS_COUNT, AROS_GONE, AROS_ORIGNMI, AROS_STACK, AROS_STACKSIZE, CALLSTACKSIZE, LEVEL3VECTOR, NMIVECTOR, NMI_COUNT, NMI_GONE, NMI_HELD, NMI_ORIG, NMI_RESTORE, NMI_STACK, NMI_STACKSIZE, installnmi, nmichain, nmistate, removenmi, vectorbase
+from ..execlibrary import ExecLibrary
 from ._common import left, opensession
 DESCRIPTIONS = {"unset": "unset", "ours": "our own stub", "sadnmi": "SAD's own NMI entry in ROM",
                 "sadcrash": "SAD's crash entry in ROM", "default": "this kickstart's default handler",
@@ -31,12 +32,14 @@ def runstatus(args):
             print(f"  saved original:    {amiga.peek32(target + AROS_ORIGNMI):#x}")
             print(f"  entries taken:     {amiga.peek32(target + AROS_COUNT)}")
             print(f"  bounces swallowed: {amiga.peek32(target + AROS_BOUNCE)}")
+            if amiga.peek16(amiga.execbase + ExecLibrary.AttnFlags) & ExecLibrary.AFF_68020:
+                #Its probe runs on a 68020 or later only: level-7 interrupts that nothing was holding when it looked.
+                print(f"  edges dropped:     {amiga.peek32(target + AROS_GONE)}")
             (stack, size) = (amiga.peek32(target + AROS_STACK), amiga.peek32(target + AROS_STACKSIZE))
             print(f"  call stack:        {stack:#x} size {size:#x}" if stack and size else "  call stack:        none, so the host will refuse to call")
         elif state == "ours":
-            entry = amiga.peek32(target + NMI_ENTRYOP)
-            arm = entry == target + NMI_ARM
-            print(f"  entry target:      {amiga.peek32(target + NMI_REALENTRY) if arm else entry:#x}")
+            (probe, arm, entry) = nmichain(amiga, target)
+            print(f"  entry target:      {entry:#x}")
             if arm and amiga.peek32(LEVEL3VECTOR) == target + NMI_RESTORE:
                 print(f"  VBR restorer:      armed, VBR {amiga.peek32(target + NMI_HELD):#x} goes back at the next level-3 interrupt")
             elif arm:
@@ -44,8 +47,13 @@ def runstatus(args):
             print(f"  saved original:    {amiga.peek32(target + NMI_ORIG):#x}")
             #The only way to tell that the debounce fired from a press that happened to be clean.
             print(f"  bounces swallowed: {amiga.peek32(target + NMI_COUNT)}")
-            (stack, size) = (amiga.peek32(target + NMI_STACK), amiga.peek32(target + NMI_STACKSIZE))
-            print(f"  call stack:        {stack:#x} size {size:#x}" if stack and size else "  call stack:        none, so the host will refuse to call")
+            if probe:
+                #Level-7 interrupts that nothing was holding when the probe looked.
+                print(f"  edges dropped:     {amiga.peek32(target + NMI_GONE)}")
+            if amiga.debugger == "RomWack":
+                #SAD allocates a call stack of its own, so its stub carries none.
+                (stack, size) = (amiga.peek32(target + NMI_STACK), amiga.peek32(target + NMI_STACKSIZE))
+                print(f"  call stack:        {stack:#x} size {size:#x}" if stack and size else "  call stack:        none, so the host will refuse to call")
         if base and amiga.peek32(NMIVECTOR) != target:
             print(f"  the table at 0 holds {amiga.peek32(NMIVECTOR):#x}")
     finally:

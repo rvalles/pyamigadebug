@@ -4,9 +4,10 @@
 #A stale size is not cosmetic: unsetnmi.S, removenmi() and unhooktraps() all hand one to FreeMem.
 import argparse, ast, re, struct, sys
 #Each asm name and the host name holding the same value, or None where the host has no counterpart.
-PAIRS = {"NMI_MAGIC": "NMIMAGIC", "NMI_STUBSIZE": "NMISTUBSIZE", "NMI_OFF_COUNTOP": "NMI_COUNTOP",
+PAIRS = {"NMI_MAGIC": "NMIMAGIC", "NMI_STUBSIZE": "NMISTUBSIZE", "NMI_OFF_COUNTOP": "NMI_COUNTOP", "NMI_OFF_PUSH": "NMI_PUSH",
          "NMI_OFF_ENTRY": "NMI_ENTRYOP", "NMI_OFF_MAGIC": "NMI_MAGIC", "NMI_OFF_ORIG": "NMI_ORIG",
          "NMI_OFF_COUNT": "NMI_COUNT", "NMI_OFF_STACK": "NMI_STACK", "NMI_OFF_STACKSIZE": "NMI_STACKSIZE",
+         "NMI_OFF_PROBE": "NMI_PROBE", "NMI_OFF_GONE": "NMI_GONE", "NMI_OFF_NEXT": "NMI_NEXT", "NMI_PROBESIZE": "NMIPROBESIZE",
          "NMI_OFF_ARM": "NMI_ARM", "NMI_OFF_RESTORE": "NMI_RESTORE", "NMI_OFF_REALENTRY": "NMI_REALENTRY", "NMI_OFF_HELD": "NMI_HELD", "NMI_OFF_SNAP": "NMI_SNAP", "NMI_ARMSIZE": "NMIARMSIZE",
          "RUNEXIT_OFF_ARM": "RUNEXIT_ARM", "RUNEXIT_OFF_HOOK": "RUNEXIT_HOOK", "RUNEXIT_OFF_WORK": "RUNEXIT_WORK", "RUNEXIT_OFF_RECORD": "RUNEXIT_RECORD", "RUNEXIT_SIZE": "RUNEXITSIZE", "RUNEXIT_BLOCK": "RUNEXITBLOCK",
          "CALLSTACKSIZE": "CALLSTACKSIZE", "TRAP_MAGIC": "TRAPMAGIC", "TRAP_STUBSIZE": "TRAPSTUBSIZE",
@@ -106,7 +107,7 @@ PAIRS = {"NMI_MAGIC": "NMIMAGIC", "NMI_STUBSIZE": "NMISTUBSIZE", "NMI_OFF_COUNTO
          "AROS_OFF_ORIGNMI": "AROS_ORIGNMI", "AROS_OFF_ORIGTRAP": "AROS_ORIGTRAP",
          "AROS_OFF_ORIGTRACE": "AROS_ORIGTRACE", "AROS_OFF_STACK": "AROS_STACK",
          "AROS_OFF_STACKSIZE": "AROS_STACKSIZE", "AROS_OFF_RETURN": "AROS_RETURN",
-         "AROS_VBRTAG": "AROSVBRTAG", "AROS_OFF_HELDVBR": "AROS_HELDVBR", "AROS_OFF_GIVEVBR": "AROS_GIVEVBR", "AROS_OFF_VBRTAG": "AROS_VBRTAG",
+         "AROS_VBRTAG": "AROSVBRTAG", "AROS_OFF_GONE": "AROS_GONE", "AROS_OFF_HELDVBR": "AROS_HELDVBR", "AROS_OFF_GIVEVBR": "AROS_GIVEVBR", "AROS_OFF_VBRTAG": "AROS_VBRTAG",
          "AROS_FRAME_REGS": "AROSFRAME_REGS", "AROS_FRAME_SR": "AROSFRAME_SR", "AROS_FRAME_PC": "AROSFRAME_PC"}
 def readinclude(path):
     values = {}
@@ -125,6 +126,7 @@ parser.add_argument("--include", required=True, help="asm/include/stublayout.i")
 parser.add_argument("--module", required=True, help="the stublayout.py mirroring it")
 parser.add_argument("--artifact", required=True, help="an assembled binary carrying the NMI template, e.g. bootblock_optdebug.dd")
 parser.add_argument("--arossad", required=True, help="the assembled arossad.o, whose offsets are checked directly")
+parser.add_argument("--nmiprobe", required=True, help="the assembled nmiprobe.o, likewise")
 parser.add_argument("--nmiarm", required=True, help="the assembled nmiarm.o, likewise")
 parser.add_argument("--runexit", required=True, help="the assembled runexit.o, whose size and patched fields are checked directly")
 parser.add_argument("--coldkick", required=True, help="the assembled coldkick.o, whose offsets are checked directly")
@@ -181,7 +183,22 @@ for (name, off) in (("NMI", host["AROS_NMI"]), ("TRAP", host["AROS_TRAP"]), ("TR
 #The host writes the give slot only where the tag is, so the tag, the two slots below it and the end of the stub must agree.
 if aros[host["AROS_VBRTAG"]:host["AROS_VBRTAG"] + 4] != struct.pack(">I", host["AROSVBRTAG"]) or host["AROS_VBRTAG"] + 4 != len(aros) or (host["AROS_HELDVBR"], host["AROS_GIVEVBR"]) != (host["AROS_VBRTAG"] - 8, host["AROS_VBRTAG"] - 4):
     failures.append(f"{args.arossad} does not end in its two VBR slots and the tag at AROS_VBRTAG {host['AROS_VBRTAG']}")
-#The restorer is copied right after the stub, its two fields patched or written at run time and its snapshot allocated past it, so the artifact answers for where each lands.
+#The probe's count sits behind its state byte and the spare one, in front of the two VBR slots.
+if host["AROS_GONE"] != host["AROS_HELDVBR"] - 4 or any(aros[host["AROS_GONE"] - 2:host["AROS_GONE"] + 4]):
+    failures.append(f"{args.arossad} has no zeroed state bytes and count ending at AROS_HELDVBR {host['AROS_HELDVBR']}, where AROS_GONE {host['AROS_GONE']} puts them")
+#The long the stub pushes is patched in front of SAD's entry, so it must be the operand between the move's opcode and the jmp's.
+if template[host["NMI_PUSH"] - 2:host["NMI_PUSH"]] != bytes.fromhex("2F3C") or template[host["NMI_PUSH"] + 4:host["NMI_ENTRYOP"]] != bytes.fromhex("4EF9"):
+    failures.append(f"NMI_PUSH {host['NMI_PUSH']} is not the operand of a move.l #,-(sp) that the jmp at NMI_ENTRYOP {host['NMI_ENTRYOP']} follows")
+#The probe is copied right after the stub and the restorer right after the probe, so its size places both, and its count and patched target close it.
+probe = open(args.nmiprobe, "rb").read()
+if host["NMI_PROBE"] != size or len(probe) != host["NMIPROBESIZE"] - host["NMI_PROBE"] or host["NMI_ARM"] != host["NMIPROBESIZE"]:
+    failures.append(f"{args.nmiprobe} is {len(probe)} bytes, which NMI_PROBE {host['NMI_PROBE']}, NMIPROBESIZE {host['NMIPROBESIZE']} and NMI_ARM {host['NMI_ARM']} do not lay out behind a {size} byte stub")
+if (host["NMI_GONE"], host["NMI_NEXT"]) != (host["NMIPROBESIZE"] - 8, host["NMIPROBESIZE"] - 4) or any(probe[-10:]):
+    failures.append(f"{args.nmiprobe} does not end in zeroed state bytes, NMI_GONE {host['NMI_GONE']} and NMI_NEXT {host['NMI_NEXT']}")
+#Its lea must reach those two bytes, which the count and the target are addressed from.
+if probe[:4] != bytes.fromhex("2F0841FA") or 4 + struct.unpack(">h", probe[4:6])[0] != len(probe) - 10:
+    failures.append(f"{args.nmiprobe} does not open by saving a0 and pointing it at its state byte")
+#The restorer is copied right after the probe, its two fields patched or written at run time and its snapshot allocated past it, so the artifact answers for where each lands.
 arm = open(args.nmiarm, "rb").read()
 if len(arm) != host["NMI_SNAP"] - host["NMI_ARM"]:
     failures.append(f"{args.nmiarm} is {len(arm)} bytes but NMI_SNAP - NMI_ARM is {host['NMI_SNAP'] - host['NMI_ARM']}")
@@ -335,4 +352,4 @@ if (count := open(args.softkick, "rb").read().count(table)) != 1:
 if failures:
     print("checkstublayout: " + "\ncheckstublayout: ".join(failures), file=sys.stderr)
     raise SystemExit(1)
-print(f"checkstublayout: {len(PAIRS)} layout values agree, the template matches the stub in {args.artifact}, and {args.arossad}, {args.nmiarm}, {args.coldkick}, {args.kickresident}, {args.kickgary}, {args.kickclaim}, {args.kickguard} and {args.kickfault} match their offsets")
+print(f"checkstublayout: {len(PAIRS)} layout values agree, the template matches the stub in {args.artifact}, and {args.arossad}, {args.nmiprobe}, {args.nmiarm}, {args.coldkick}, {args.kickresident}, {args.kickgary}, {args.kickclaim}, {args.kickguard} and {args.kickfault} match their offsets")
