@@ -1,6 +1,7 @@
 ;The kick block, built as softkick.py's saveboards, installresident, installcool and arm build it, from the same stub images the host installs.
 _LVOCopyMem equ -624
 cd_Rom equ 16
+er_Type equ 0
 er_Product equ 1
 er_Manufacturer equ 4
 cd_BoardAddr equ 32
@@ -176,8 +177,9 @@ snapcds:
 .nodevs
     movem.l (sp)+,d0-d1/a0-a1/a3-a4
     rts
-;a0 = a MemHeader's copy; Z clear when no ConfigDev lies in it or holds it: memory an exec can size without autoconfig, as an A3000's or A4000's motherboard RAM. From snapcds' list.
-boardless:
+;a0 = a MemHeader's copy; Z clear when no Zorro II ConfigDev lies in it or holds it: memory the stub gives no address at ColdCapture, so the next exec finds it by itself. From snapcds' list.
+;That is no board's, as an A3000's or A4000's motherboard RAM, or a board's that is not Zorro II, the only kind configboards takes for an image of 2.0 or later.
+unplaced:
     movem.l d1-d3/a1-a2,-(sp)
     move.l HD_LOWER(a0),d2
     subi.l #MEMHEADER_SIZE,d2
@@ -186,6 +188,10 @@ boardless:
     bra.b .cdin
 .cd
     movea.l (a1)+,a2
+    moveq.l #$ffffffc0,d0
+    and.b cd_Rom+er_Type(a2),d0
+    cmpi.b #$c0,d0
+    bne.b .cdin
     move.l cd_BoardAddr(a2),d0
     cmp.l d2,d0
     blo.b .holds

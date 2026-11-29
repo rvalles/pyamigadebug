@@ -76,7 +76,7 @@ class SoftKick(object):
         for head in sorted(wide, key=lambda head: (MEMTYPES.index(head["type"]), -head["upper"])):
             #The same supervisor-stack margin chooseblock keeps, because kickregions names the IMAGE too when it lands in memory the motherboard decodes -- so an image at the very top of chip fails its AllocAbs for exactly the reason a block there did, and takes every KickTag with it. The image still lands as high as its alignment allows underneath that.
             #No margin in hidden chip: no host stack is up there, and a 1.x target keeps the cut MaxLocMem and puts its own below.
-            top = head["upper"] - (0 if head.get("hidden") else self.stackmargin(targetversion, aros) if earlyram(head["lower"]) else self.STACKMARGIN if aros and self.boardless(head) else 0)
+            top = head["upper"] - (0 if head.get("hidden") else self.stackmargin(targetversion, aros) if earlyram(head["lower"]) else self.STACKMARGIN if aros and self.unplaced(head) else 0)
             #Aligning down from the limit is not the same as fitting under it: a 256K image under a top of $1fe000 aligns to $1c0000 and then ENDS at $200000, back over the very supervisor stack the margin was subtracted to avoid. Step a whole image down when that happens.
             dest = top & ~(size - 1)
             if dest + size > top:
@@ -92,16 +92,17 @@ class SoftKick(object):
     #The top of chip and of slow is the next exec's supervisor stack. 1.3 carves 6K there by arithmetic, out of its own free list and over whatever is reserved, so a KickMem region in it fails its AllocAbs and every KickTag goes with it, silently.
     #2.04 and 3.1 allocate theirs after KickMemPtr's regions are taken (3.1 without fast RAM from the top of what is left: $76800..$78000 under a block at $78000, measured), so the image and the block, which KickMemPtr names, need the margin only under a pre-v36 target.
     #AROS takes $2000 for its own off the top of the highest-priority memory, slow before chip, ahead of the KickMem AllocAbs at RTF_COLDSTART, so its version 46 is charged too.
-    #On an A3000 or A4000 that memory is the motherboard RAM its expansion.library has found by then (MEASURED 2026-11-10: supervisor stack $07FFE000..$08000000), so an AROS image keeps the margin in any memory no board provides; the resident's AllocAbs of the image needs the whole slot free.
+    #On an A3000 or A4000 that memory is the motherboard RAM its expansion.library has found by then (MEASURED 2026-11-10: supervisor stack $07FFE000..$08000000), and on a TF534 the board's own Zorro III RAM, which AROS configures itself (MEASURED 2026-11-28: $403FE000..$40400000).
+    #So an AROS image keeps the margin in any memory the kick stub does not place; the resident's AllocAbs of the image needs the whole slot free.
     #allocmodule charges it always, since a --memtype body is free memory until the claimer runs. $2000 clears the $1800 both take, and an unknown target is charged too.
     STACKMARGIN = 0x2000
     STACKMARGINBELOW = 36
     def stackmargin(self, targetversion, aros=False):
         return self.STACKMARGIN if aros or targetversion is None or targetversion < self.STACKMARGINBELOW else 0
-    def boardless(self, head):
-        #Memory no autoconfig board provides, which an exec can size without being told: motherboard RAM on an A3000 or A4000.
+    def unplaced(self, head):
+        #Memory the stub gives no address at ColdCapture, so the next exec finds it by itself: no board's, as motherboard RAM on an A3000 or A4000, or a board's that is not Zorro II, the only kind configboards takes for an image of 2.0 or later.
         base = head["lower"] - MEMHEADERSIZE
-        return not any(base <= dev["base"] < head["upper"] or dev["base"] <= base < dev["base"] + dev["size"] for dev in self.configdevs())
+        return not any(dev["type"] & self.ERT_TYPEMASK == self.ERT_NEWBOARD and (base <= dev["base"] < head["upper"] or dev["base"] <= base < dev["base"] + dev["size"]) for dev in self.configdevs())
     def zorro3(self, targetversion, aros):
         #A 1.x expansion.library stops at a Zorro III board and places nothing behind it, so for such an image the stub places it; 2.0 and later place it themselves and list its memory as they do.
         return not aros and targetversion is not None and targetversion < 36 and any(dev["type"] & self.ERT_TYPEMASK == self.ERT_ZORROIII for dev in self.configdevs())

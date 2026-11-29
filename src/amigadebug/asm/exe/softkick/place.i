@@ -118,12 +118,12 @@ choosedest:
     bsr stackmargin
     sub.l d0,d2
     bra.b .top
-;AROS's supervisor stack tops whatever memory it sizes for itself, an A3000's or A4000's motherboard RAM too, and the resident's AllocAbs of the image needs its whole slot free.
+;AROS's supervisor stack tops whatever memory it finds for itself, an A3000's or A4000's motherboard RAM and a TF534's Zorro III RAM too, and the resident's AllocAbs of the image needs its whole slot free.
 .late
     tst.w k_aros(a5)
     beq.b .top
     movea.l a2,a0
-    bsr boardless
+    bsr unplaced
     beq.b .top
     subi.l #STACKMARGIN,d2
 .top
