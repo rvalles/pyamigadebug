@@ -324,6 +324,7 @@ k_order rs.w 1
 k_kind rs.w 1
 k_method rs.w 1
 k_ncds rs.w 1
+k_reach rs.w 1
 k_cds rs.l 32
 g_scratch rs.b 64
 g_hidlower rs.l 1

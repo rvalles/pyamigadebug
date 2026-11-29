@@ -212,6 +212,117 @@ unplaced:
     movem.l (sp)+,d1-d3/a1-a2
     tst.l d0
     rts
+;k_reach = how many of snapcds' boards configboards gives an address before its walk ends, as softkick.py's stubwalk counts them. From g_heads, before hidden chip joins it.
+;It knows a Zorro II board by a recorded MemHeader at its base, and for a 1.x image a Zorro III one by any memory of its own; any other board is left for the next exec's expansion.library.
+;A Zorro III board is taken to ask at $E80000, as a TF534's does. One that asks at $FF000000 ends the real walk, and the ConfigDev list cannot tell the two apart.
+stubwalk:
+    movem.l d0-d6/a0-a2,-(sp)
+    clr.w k_reach(a5)
+    lea.l k_cds(a5),a1
+    move.w k_ncds(a5),d5
+    bra.b .cdin
+.cd
+    movea.l (a1)+,a2
+    moveq.l #$ffffffc0,d4
+    and.b cd_Rom+er_Type(a2),d4
+    cmpi.b #$c0,d4
+    beq.b .known
+    cmpi.b #$80,d4
+    bne.b .done
+    tst.w k_aros(a5)
+    bne.b .done
+    cmpi.l #36,k_version(a5)
+    bhs.b .done
+.known
+    move.l cd_BoardAddr(a2),d2
+    move.l d2,d3
+    add.l cd_BoardSize(a2),d3
+    lea.l g_heads(a5),a0
+    move.w g_nheads(a5),d6
+    bra.b .headin
+.head
+    move.l HD_LOWER(a0),d0
+    bsr earlyram
+    bne.b .nexthead
+    move.l HD_LOWER(a0),d0
+    subi.l #MEMHEADER_SIZE,d0
+    cmp.l d0,d2
+    blo.b .holds
+    cmp.l HD_UPPER(a0),d2
+    blo.b .placed
+    bra.b .nexthead
+.holds
+    cmpi.b #$80,d4
+    bne.b .nexthead
+    cmp.l d3,d0
+    blo.b .placed
+.nexthead
+    lea.l HD_SIZE(a0),a0
+.headin
+    dbra d6,.head
+    bra.b .done
+.placed
+    addq.w #1,k_reach(a5)
+.cdin
+    dbra d5,.cd
+.done
+    movem.l (sp)+,d0-d6/a0-a2
+    rts
+;d0 = a slot's address, d1 = its size; d0 = the Zorro II ConfigDev past the walk's reach that the slot lies on, or 0, the flags following it.
+;Memory on such a board has no address when the stub looks for the image. Other memory the stub does not place is not judged here: it holds an image only where it answers unconfigured.
+stopped:
+    movem.l d1-d4/a1-a2,-(sp)
+    move.l d0,d2
+    add.l d0,d1
+    lea.l k_cds(a5),a1
+    move.w k_ncds(a5),d3
+    move.w k_reach(a5),d4
+    sub.w d4,d3
+    lsl.w #2,d4
+    adda.w d4,a1
+    bra.b .cdin
+.cd
+    movea.l (a1)+,a2
+    moveq.l #$ffffffc0,d0
+    and.b cd_Rom+er_Type(a2),d0
+    cmpi.b #$c0,d0
+    bne.b .cdin
+    move.l cd_BoardAddr(a2),d0
+    cmp.l d1,d0
+    bhs.b .cdin
+    add.l cd_BoardSize(a2),d0
+    cmp.l d0,d2
+    bhs.b .cdin
+    move.l a2,d0
+    bra.b .done
+.cdin
+    dbra d3,.cd
+    moveq.l #0,d0
+.done
+    movem.l (sp)+,d1-d4/a1-a2
+    tst.l d0
+    rts
+;d0 = a ConfigDev stopped answered, a1 = where its manufacturer, product and address go as longwords, then those of the board the walk ends at; a1 = past them.
+stopargs:
+    movem.l d0/a0,-(sp)
+    movea.l d0,a0
+    bsr.b .identity
+    move.l cd_BoardAddr(a0),(a1)+
+    move.w k_reach(a5),d0
+    lsl.w #2,d0
+    lea.l k_cds(a5),a0
+    movea.l 0(a0,d0.w),a0
+    bsr.b .identity
+    movem.l (sp)+,d0/a0
+    rts
+.identity
+    moveq.l #0,d0
+    move.w cd_Rom+er_Manufacturer(a0),d0
+    move.l d0,(a1)+
+    moveq.l #0,d0
+    move.b cd_Rom+er_Product(a0),d0
+    move.l d0,(a1)+
+    rts
 ;The resident the kicked exec runs from KickTagPtr: its RomTag's pointers patched to where the block is, its strings in the block, and the KickTag array naming it alone.
 installresident:
     movem.l d0-d1/a0-a2,-(sp)

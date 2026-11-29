@@ -55,6 +55,7 @@ choosedest:
     move.l d0,d7
     move.l d1,d6
     bsr snapcds
+    bsr stubwalk
     bsr hiddenchip
     lea.l g_heads(a5),a3
     move.w g_nheads(a5),d0
@@ -76,6 +77,7 @@ choosedest:
 .type
     move.l #$FFFFFFFF,d4
 .pick
+    bclr #10,d3
     suba.l a2,a2
     movea.l a3,a0
     move.w g_nheads(a5),d2
@@ -143,9 +145,28 @@ choosedest:
 .aligned
     cmp.l HD_LOWER(a2),d0
     blo .pick
+;A slot on a board the stub's walk does not reach is nowhere in the address space when the stub looks for the image, and the kick falls back to the ROM: said once a region, bit 10, and remembered for the refusal, bit 9.
+    move.l d0,d2
+    move.l d7,d1
+    bsr stopped
+    beq.b .reached
+    bset #9,d3
+    bset #10,d3
+    bne.b .down
+    lea.l g_args(a5),a1
+    move.l HD_LOWER(a2),(a1)+
+    move.l HD_UPPER(a2),(a1)+
+    bsr stopargs
+    lea.l passedmsg(pc),a0
+    bsr printargs
+    bra.b .down
+.reached
+    move.l d2,d0
     bsr slotfree
     bne.b .free
     bset #8,d3
+.down
+    move.l d2,d0
     cmp.l d7,d0
     blo .pick
     sub.l d7,d0
@@ -171,6 +192,8 @@ choosedest:
     lsr.l d1,d2
     btst #8,d3
     bne.b .taken
+    btst #9,d3
+    bne.b .unreached
     tst.b d3
     bne.b .unaligned
     tst.l d6
@@ -190,6 +213,9 @@ choosedest:
     bra refuseargs
 .taken
     lea.l takenmsg(pc),a0
+    bra.b .sized
+.unreached
+    lea.l unreachedmsg(pc),a0
     bra.b .sized
 .unaligned
     lea.l unalignedmsg(pc),a0
@@ -587,6 +613,10 @@ unalignedmsg:
     dc.b "no region holds a %ldK image aligned to itself and kept clear of the top",10,0
 takenmsg:
     dc.b "no free %ldK slot: the running system holds every aligned one in each region wide enough",10,0
+passedmsg:
+    dc.b "  passed over $%08lx..$%08lx: board $%04lx/$%02lx at $%08lx has no address when the kick stub looks for the image, its walk ending at board $%04lx/$%02lx",10,0
+unreachedmsg:
+    dc.b "no memory the kick stub can read at the reset holds a %ldK image",10,0
 noblockmsg:
     dc.b "no chip or slow RAM wide enough for the kick block, and nowhere else answers when ColdCapture runs",10,0
 noblockrunmsg:

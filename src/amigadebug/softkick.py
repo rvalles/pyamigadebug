@@ -58,7 +58,7 @@ class SoftKick(object):
             if self.amiga.peek32(base + size - SIZEOFFSET) == size:
                 return (base, size)
         return (name & KICKMASK, None)
-    def choosedest(self, size, want=None, targetversion=None, aros=False, block=None):
+    def choosedest(self, size, want=None, targetversion=None, aros=False, block=None, walk=None):
         #The image and the block together, since when both land in the same region they sit at its top as one run: the image aligned to its own size because a kickstart's address arithmetic assumes it, and the block immediately below.
         heads = self.executil.memheaders()
         #Hidden chip only has to hold the image, since chooseblock puts the block back in host chip when it does not fit above it.
@@ -72,7 +72,8 @@ class SoftKick(object):
         if not wide:
             raise MemoryError(f"no memory region is {(size + KICKBLOCKSIZE) // 1024}K wide, so there is nowhere to put the image and its block.")
         #Every candidate in preference order rather than the best one alone: wide enough is not the same as holding an aligned placement once the margin is taken, and refusing on the preferred region while a workable one sits lower is a refusal the machine did not earn -- MEASURED on 512K of slow, where a 256K image misses by the 32 bytes AddMemList keeps at the base for the MemHeader.
-        tried = []
+        walk = walk or self.stubwalk(targetversion, aros)
+        (tried, passed) = ([], [])
         for head in sorted(wide, key=lambda head: (MEMTYPES.index(head["type"]), -head["upper"])):
             #The same supervisor-stack margin chooseblock keeps, because kickregions names the IMAGE too when it lands in memory the motherboard decodes -- so an image at the very top of chip fails its AllocAbs for exactly the reason a block there did, and takes every KickTag with it. The image still lands as high as its alignment allows underneath that.
             #No margin in hidden chip: no host stack is up there, and a 1.x target keeps the cut MaxLocMem and puts its own below.
@@ -81,14 +82,19 @@ class SoftKick(object):
             dest = top & ~(size - 1)
             if dest + size > top:
                 dest -= size
-            first = dest
+            (first, lost) = (dest, None)
             #Down a slot at a time rather than refused at the top: the running system can hold the top of a region, as a CD32's 40.60 holds its last 256K of chip, while a slot below is free.
             while dest >= head["lower"]:
-                if self.takeable(dest, size) and (block is not None or self.blockfree(dest, targetversion, aros)):
-                    return (dest, head["type"])
+                #A slot on a board the stub's walk does not reach is nowhere in the address space when the stub looks for the image, and the kick falls back to the ROM: MEASURED on a TF534, an 8 MB Zorro II board behind its Zorro III RAM.
+                stop = self.stopped(dest, size, walk)
+                if stop and not lost:
+                    lost = self.stoptext(stop, walk)
+                    passed.append(f"{head['type']} {head['lower']:#x}..{head['upper']:#x}, which {lost}")
+                if not stop and self.takeable(dest, size) and (block is not None or self.blockfree(dest, targetversion, aros)):
+                    return (dest, head["type"], passed)
                 dest -= size
-            tried.append(f"{head['type']} {head['lower']:#x}..{head['upper']:#x} would start at {first:#x}" + (", and no slot below it is free" if first >= head["lower"] else ""))
-        raise MemoryError(f"no region holds a {size // 1024}K image aligned to itself and kept clear of the top: {'; '.join(tried)}.")
+            tried.append(f"{head['type']} {head['lower']:#x}..{head['upper']:#x} " + (lost or f"would start at {first:#x}" + (", and no slot below it is free" if first >= head["lower"] else "")))
+        raise MemoryError(f"nowhere to put a {size // 1024}K image aligned to itself, clear of the top and readable at the reset: {'; '.join(tried)}.")
     #The top of chip and of slow is the next exec's supervisor stack. 1.3 carves 6K there by arithmetic, out of its own free list and over whatever is reserved, so a KickMem region in it fails its AllocAbs and every KickTag goes with it, silently.
     #2.04 and 3.1 allocate theirs after KickMemPtr's regions are taken (3.1 without fast RAM from the top of what is left: $76800..$78000 under a block at $78000, measured), so the image and the block, which KickMemPtr names, need the margin only under a pre-v36 target.
     #AROS takes $2000 for its own off the top of the highest-priority memory, slow before chip, ahead of the KickMem AllocAbs at RTF_COLDSTART, so its version 46 is charged too.
@@ -106,6 +112,31 @@ class SoftKick(object):
     def zorro3(self, targetversion, aros):
         #A 1.x expansion.library stops at a Zorro III board and places nothing behind it, so for such an image the stub places it; 2.0 and later place it themselves and list its memory as they do.
         return not aros and targetversion is not None and targetversion < 36 and any(dev["type"] & self.ERT_TYPEMASK == self.ERT_ZORROIII for dev in self.configdevs())
+    def stubwalk(self, targetversion, aros):
+        #configboards' walk as it will go at the reset: the boards in the order they ask, how many of them it gives an address, and why it stops at the next.
+        #It knows a board by a recorded MemHeader: a Zorro II one by a header at its base, and for a 1.x image a Zorro III one by any memory of its own. Any other board is left for the next exec's expansion.library, which would never see one the stub had placed.
+        #A Zorro III board is taken to ask at $E80000, as a TF534's does. One that asks at $FF000000 ends the real walk, and the ConfigDev list cannot tell the two apart.
+        heads = [head for head in self.executil.memheaders() if not earlyram(head["lower"])]
+        zorro3 = self.zorro3(targetversion, aros)
+        boards = self.configdevs()
+        for (reach, dev) in enumerate(boards):
+            kind = dev["type"] & self.ERT_TYPEMASK
+            starts = any(head["lower"] - MEMHEADERSIZE <= dev["base"] < head["upper"] for head in heads)
+            holds = any(dev["base"] <= head["lower"] - MEMHEADERSIZE < dev["base"] + dev["size"] for head in heads)
+            if kind == self.ERT_ZORROIII and not zorro3:
+                return (boards, reach, "a Zorro III board, which is left for this image's own expansion.library to place")
+            if not (kind == self.ERT_NEWBOARD and starts or kind == self.ERT_ZORROIII and (starts or holds)):
+                return (boards, reach, "a board with no memory recorded for the stub to know it by, which is left for expansion.library to place")
+        return (boards, len(boards), None)
+    def stopped(self, dest, size, walk):
+        #The Zorro II board under this slot that the walk stops short of, or None. Other memory the stub does not place is not judged here: it holds an image only where it answers unconfigured, as a TF534's Zorro III RAM does.
+        (boards, reach, why) = walk
+        return next((dev for dev in boards[reach:] if dev["type"] & self.ERT_TYPEMASK == self.ERT_NEWBOARD and dev["base"] < dest + size and dest < dev["base"] + dev["size"]), None)
+    def stoptext(self, dev, walk):
+        (boards, reach, why) = walk
+        stop = boards[reach]
+        there = f"is on board {dev['manufacturer']:#06x}/{dev['product']:#04x} at {dev['base']:#x}, a board with no address when the kick stub looks for the image: "
+        return there + ("the stub knows a Zorro II board by a memory header at its base, and this one's memory starts further in" if stop is dev else f"its walk ends before it at board {stop['manufacturer']:#06x}/{stop['product']:#04x} at {stop['base']:#x}, {why}")
     def markhiddenchip(self, top):
         #Before the cut, while the host still owns this memory; the AllocAbs keeps everything else off it until the reset.
         where = top - self.STACKMARGIN

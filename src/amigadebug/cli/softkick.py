@@ -22,7 +22,7 @@ def register(subparsers):
     kick.add_argument("--tables", metavar="DIR", default=os.environ.get("AMIGADEBUG_TABLES"), help="A directory of relocation tables, SKick .RTB and MKick .kick files, to take the table from for each ROM given no --table or --ext-table: the one whose checksum is that ROM's, as C:softkick finds one in DEVS:Kickstarts. Defaults to $AMIGADEBUG_TABLES.")
     kick.add_argument("--patch", action="append", default=[], help="A patch set for exactly this image, an SKick .PAT or an MKick .kshd or .kick, applied after relocation and before the checksum is recomputed. Repeatable, and later sets win where they overlap. No kickstart needs one: the patches a kick depends on, 1.2's and 1.3's ExecBase gate among them, are found in the image and applied without a file. A .kshd's patch1 and patch2 are conditional on the HOST kickstart, not the image, so the running one decides.")
     kick.add_argument("--dest", type=lambda text: int(text, 0), help="Where to put it. Defaults to the top of the memory chosen by --memtype, aligned to the image size, with the kick block immediately below.")
-    kick.add_argument("--memtype", choices=MEMTYPES, help=f"Force which kind of memory the image goes in. Automatic otherwise, preferring {' > '.join(MEMTYPES)} -- except that a persistent kick skips memory an expansion board provides, since the boot after a kick reaches ColdCapture before anything has given that board an address and the image is then nowhere in the address space.")
+    kick.add_argument("--memtype", choices=MEMTYPES, help=f"Force which kind of memory the image goes in. Automatic otherwise, preferring {' > '.join(MEMTYPES)}, and passing over memory on a board the kick stub cannot give its address at the reset, since the image would then be nowhere in the address space when the stub looks for it. Forcing a kind that has only such memory is refused.")
     kick.add_argument("--frames", type=int, default=ESCAPEFRAMES, help=f"Vblanks the stub holds its escape window open for. Defaults to {ESCAPEFRAMES}.")
     kick.add_argument("--escape-char", type=lambda t: int(t, 0), default=ESCAPECHAR, help=f"The character that makes the stub stand aside. Defaults to {ESCAPECHAR:#04x}, chosen above 0x80 because 0x7f and 0xed are poked at boot for other reasons.")
     kick.add_argument("--serper", dest="kickserper", type=int, default=RAWIOSERPER, help=f"SERPER the stub sets before its escape window. Defaults to {RAWIOSERPER}, which is what RawIOInit sets and therefore what the debug link is using.")
@@ -497,7 +497,12 @@ def runkick(args):
         #AROS calls itself 46 there, and differs from Commodore's ROMs in its stack and in how it sums the triple.
         aros = isaros(image)
         zorro3 = kicker.zorro3(targetversion, aros)
-        (dest, kind) = (args.dest, None) if args.dest is not None else kicker.choosedest(size, args.memtype, targetversion, aros, args.block)
+        walk = kicker.stubwalk(targetversion, aros)
+        if args.dest is not None and (stop := kicker.stopped(args.dest, size, walk)):
+            raise MemoryError(f"--dest {args.dest:#x} {kicker.stoptext(stop, walk)}. The kick would fall back to the ROM at the reset; nothing on the Amiga was changed.")
+        (dest, kind, passed) = (args.dest, None, []) if args.dest is not None else kicker.choosedest(size, args.memtype, targetversion, aros, args.block, walk)
+        for what in passed:
+            print(f"  passed over {what}")
         if hunks:
             ((flat, addresses), beyond) = (flatten(hunks, dest), [])
             relocated = flat.ljust(size, b"\0")
@@ -577,7 +582,11 @@ def runkick(args):
         block = args.block if args.block is not None else kicker.chooseblock(dest, targetversion, aros=aros)
         print(f"  image in {kind} at {dest:#010x}, kick block at {block:#010x}" if kind else f"  image at {dest:#010x} as asked, kick block at {block:#010x}")
         if not args.one_shot and not earlyram(dest) and not args.inplace and not args.save:
-            print("  the image is on a board, so the stub gives it its address at ColdCapture from the recorded table before summing. A board that table does not name cannot be placed, and the kick falls back to the ROM rather than invent an address for it.")
+            #What the walk reaches is a board the stub places; everything else out here has to answer by itself.
+            if any(dev["base"] <= dest < dev["base"] + dev["size"] for dev in walk[0][:walk[1]]):
+                print("  the image is on a board, which the stub gives its address at ColdCapture from the recorded table before summing.")
+            else:
+                print("  the image is in memory the stub gives no address at ColdCapture, so the kick holds only if that memory answers by itself at the reset, as motherboard RAM and a TF534's RAM do; where it does not, the stub finds no image and the ROM boots.")
         #Placed after the block is chosen because the sizer's probe writes reach both: they walk $C00000 to $DC0000 every 256K whatever is living there, so an image or a block in slow is written over by the kicked image's own cold start, AFTER the stub has checksummed it and handed over. The boot that does it survives; the next one finds the image changed and refuses it.
         if insized(dest) or insized(block):
             sites = c0sites(relocated)

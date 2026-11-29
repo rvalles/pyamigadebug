@@ -544,11 +544,24 @@ kickplace:
     move.l k_align(a5),d1
     subq.l #1,d1
     and.l d1,d0
-    beq.b .placed
+    beq.b .aligned
     lea.l g_args(a5),a1
     move.l k_dest(a5),(a1)+
     move.l k_align(a5),(a1)+
     lea.l unalignedmsg2(pc),a0
+    bra refuseargs
+;A DEST on a board the stub's walk does not reach would kick and then fall back to the ROM at the reset.
+.aligned
+    bsr snapcds
+    bsr stubwalk
+    move.l k_dest(a5),d0
+    move.l k_total(a5),d1
+    bsr stopped
+    beq.b .placed
+    lea.l g_args(a5),a1
+    move.l k_dest(a5),(a1)+
+    bsr stopargs
+    lea.l unreacheddestmsg(pc),a0
     bra refuseargs
 .choose
     move.l k_total(a5),d0
@@ -1126,6 +1139,8 @@ wrongheadermsg:
     dc.b "%s names an image for $%08lx, $%lx bytes long, and this one is for $%08lx, $%lx bytes long",10,0
 unalignedmsg2:
     dc.b "$%08lx is not $%lx aligned, and a kickstart's own address arithmetic assumes it is",10,0
+unreacheddestmsg:
+    dc.b "DEST $%08lx is on board $%04lx/$%02lx at $%08lx, which has no address when the kick stub looks for the image, its walk ending at board $%04lx/$%02lx",10,0
 damagedmsg:
     dc.b "%s does not sum to -1 with its checksum $%08lx: the image is damaged or already patched",10,0
 keymapmsg:
