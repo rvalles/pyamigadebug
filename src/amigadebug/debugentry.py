@@ -8,8 +8,10 @@ ROMWACKENTRY = bytes.fromhex("2f3cf1e2d3c4")
 SADNMI = bytes.fromhex("2f3c534144bf")
 SADCRASH = bytes.fromhex("2f3c53414421")
 RTE = bytes.fromhex("4e73")
-#The distance back from exec's own rt_EndSkip, which tracks the end of the module far more stably than its start; setnmi.S walks the same $1000 words.
+#The distance back from exec's own rt_EndSkip, which tracks the end of the module far more stably than its start; setnmi.S walks the same words.
 SCANBYTES = 0x2000
+#And past it: 3.0's exec keeps SAD behind its resident, its entries $130 and $19A above rt_EndSkip (39.106 and 39.65), where every other kickstart's lie below.
+SCANPAST = 0x400
 NMIVECTOR = 0x7C
 LEVEL3VECTOR = 0x6C
 def heldvbr(amiga):
@@ -79,9 +81,9 @@ def findentry(session, sadsignature):
         raise SystemExit("FindResident could not find exec.library in this kickstart")
     anchor = amiga.peek32(resident + execlib.rt_EndSkip)
     #The session's readmem, the proxy's while it runs, so a woken session scans without handing over to a debugger whose entry zeroes VBR.
-    window = amiga.readmem(anchor - SCANBYTES, SCANBYTES)
+    window = amiga.readmem(anchor - SCANBYTES, SCANBYTES + SCANPAST)
     for (kind, signature) in (("romwack", ROMWACKENTRY), ("sad", sadsignature)):
-        #rfind, since the entry sits below the anchor and setnmi.S walks backwards to it.
+        #rfind, since setnmi.S walks backwards from the window's top and takes the first it meets.
         found = window.rfind(signature)
         if found >= 0:
             return (kind, anchor - SCANBYTES + found)

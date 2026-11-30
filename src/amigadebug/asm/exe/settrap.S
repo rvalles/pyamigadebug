@@ -10,6 +10,8 @@
 _LVOFindResident equ -96
 _LVOAllocMem equ -198
 rt_EndSkip equ 6
+SCANPAST equ $400
+SCANWORDS equ ($2000+SCANPAST)/2
 MEMF_PUBLIC equ 1
 ;ERROR when nothing could be installed, as setnmi.
 RETURN_ERROR equ 10
@@ -35,8 +37,10 @@ start:
     tst.l d0
     beq .fail
     movea.l d0,a0
+;The scan starts SCANPAST above exec's rt_EndSkip and walks down SCANWORDS words: 3.0's exec keeps SAD behind its resident, its NMI entry $19A above (39.106 and 39.65), where every other kickstart's entry lies below.
     movea.l rt_EndSkip(a0),a0
-    move.l #$0fff,d2
+    lea.l SCANPAST(a0),a0
+    move.l #SCANWORDS-1,d2
 .scan
     subq.l #2,a0
     cmp.l #$2f3cf1e2,(a0)
@@ -45,8 +49,8 @@ start:
     beq.b .foundwack
 .scannext
     dbra d2,.scan
-    lea.l $2000(a0),a0 ;the scan walked back exactly $1000 words; retry from the top
-    move.l #$0fff,d2
+    lea.l SCANWORDS*2(a0),a0 ;the scan walked back exactly SCANWORDS words; retry from the top
+    move.l #SCANWORDS-1,d2
 .sadscan
     subq.l #2,a0
     cmp.l #$2f3c5341,(a0)

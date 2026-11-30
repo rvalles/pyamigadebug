@@ -19,6 +19,8 @@ _LVOCloseLibrary equ -414
 _LVODoIO equ -456
 rt_Init equ 22
 rt_EndSkip equ 6
+SCANPAST equ $400
+SCANWORDS equ ($2000+SCANPAST)/2
 io_Command equ $1c
 io_Length equ $24
 TD_MOTOR equ 9
@@ -85,8 +87,10 @@ start:
     bra normalboot
 .nmiscanok
     movea.l d0,a0
+;The scan starts SCANPAST above exec's rt_EndSkip and walks down SCANWORDS words: 3.0's exec keeps SAD behind its resident, its NMI entry $19A above (39.106 and 39.65), where every other kickstart's entry lies below.
     movea.l rt_EndSkip(a0),a0
-    move.l #$0fff,d2
+    lea.l SCANPAST(a0),a0
+    move.l #SCANWORDS-1,d2
 .nmiscanloop
     subq.l #2,a0
     cmp.l #$2f3cf1e2,(a0)
@@ -95,8 +99,8 @@ start:
     beq.b .nmifound
 .nmiscannext
     dbra d2,.nmiscanloop
-    lea.l $2000(a0),a0 ;the scan walked back exactly $1000 words; retry for SAD's own entry
-    move.l #$0fff,d2
+    lea.l SCANWORDS*2(a0),a0 ;the scan walked back exactly SCANWORDS words; retry for SAD's own entry
+    move.l #SCANWORDS-1,d2
 .sadscanloop
     subq.l #2,a0
     cmp.l #$2f3c5341,(a0)
