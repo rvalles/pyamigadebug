@@ -132,9 +132,13 @@ def runconvert(args):
         raise SystemExit(str(error))
     return 0
 def runfix(args):
-    (image, found) = readrom(open(args.image, "rb").read())
-    print(f"{args.image}: {found}")
-    (base, size, entry) = validate(image)
+    #Only the two readers: they say what is wrong with the file by ValueError, and a ValueError past them is a fault of ours, which keeps its traceback.
+    try:
+        (image, found) = readrom(open(args.image, "rb").read())
+        print(f"{args.image}: {found}")
+        (base, size, entry) = validate(image)
+    except ValueError as error:
+        raise SystemExit(f"{args.image}: {error}") from None
     patches = []
     for site in masksites(image):
         print(f"  {base + site:#08x}: 1.x's alert path taking an ExecBase above 64K")
