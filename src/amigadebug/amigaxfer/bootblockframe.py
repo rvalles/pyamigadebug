@@ -93,11 +93,6 @@ class BootblockFrame(wx.Frame):
         self.UpdateStatus("UserClose")
         self.CleanUp()
         return
-    def onExitPressed(self, event):
-        self.wantclose = True
-        wx.CallAfter(self.UpdateStatus, "CleanUp")
-        wx.CallAfter(self.CleanUp)
-        return
     def onFormatCheckBox(self, event):
         danger = self.m_format.GetValue()
         if danger:
