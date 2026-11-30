@@ -35,7 +35,6 @@ vbrhold:
 .copy
     move.l (a1)+,(a0)+
     dbra d1,.copy
-    ifnd NOAROSVBR
 ;AROS's SAD leaves VBR where it found it, which sends the host's absolute TRAP #15 and trace borrows to a table nothing uses, so it is zeroed here as ROM-Wack's entry does.
     movea.l 4.w,a1
     cmpi.w #AROSEXEC,LIB_VERSION(a1)
@@ -44,7 +43,6 @@ vbrhold:
     machine 68010
     movec d1,vbr
     machine 68000
-    endif
 .rte
     rte
 ;After Debug(): a6 = ExecBase, d0 and a0 as vbrhold had them. VBR goes back only where the debugger left it at 0: one set anywhere else is the debugger's choice.
