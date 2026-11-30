@@ -5,7 +5,7 @@ from ..kickfile import findtable, read, readtable, resolve
 from ..kickimage import EXTBASE, SIZEOFFSET, SUMOFFSET, imageversion, isaros, relocate, relocatepair, storedsum, validate
 from ..kickpatch import EXTROMBASE, WACKBANNER, applypatches, c0patches, c0sites, extrompatches, extromsites, insized, keymappatches, keymapsites, maskpatches, masksites, ovlpatches, wackmaskpatches, wackmasksites, ovlsites, resetpatches, resetsites, romfixpatches, romfixsites, warmgatepatches, warmgatesites
 from ..romutils import RomUtils, readrom, residents
-from ..softkick import ESCAPECHAR, ESCAPEFRAMES, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, SoftKick, earlyram, overlaid
+from ..softkick import ESCAPECHAR, ESCAPEFRAMES, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, Refused, SoftKick, earlyram, overlaid
 from ..stublayout import CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTPROGRESS, MEMHEADERSIZE
 from ._common import opensession
 from .info import AROSEXEC
@@ -154,6 +154,12 @@ def _reboot(session):
     print("Reboot command sent.")
 def checkmethod(args, kicker):
     return CHECKCRC32 if args.crc32 else CHECKFLETCHER if args.fletcher else kicker.checkmethod()
+def fromfile(reader, *args):
+    #The image, table, patch and hunk readers say what is wrong with a file by ValueError, as the kickfile verb reads them; anywhere else a ValueError is a fault of ours and keeps its traceback.
+    try:
+        return reader(*args)
+    except ValueError as error:
+        raise Refused(str(error)) from None
 def runloadmodule(args):
     session = opensession(args)
     try:
@@ -162,12 +168,12 @@ def runloadmodule(args):
         raw = open(args.module, "rb").read()
         #An Amiga executable needs its hunks laid out and relocated to wherever the block hands out; a flat binary is already position independent and goes down as it is.
         ishunk = raw[:4] == struct.pack(">I", HUNK_HEADER)
-        hunks = parse(raw) if ishunk else None
+        hunks = fromfile(parse, raw) if ishunk else None
         #A BlizKick module is its first hunk alone, written position independent, so it is placed alone rather than with whatever data hunk follows.
         blizkick = bool(ishunk and hunks[0][1] and struct.unpack_from(">I", hunks[0][1], 0)[0] == kicker.BKMODULE_ID)
         laid = hunks[:1] if blizkick else hunks
         #The size has to be known before the module has an address, since the address is what it is relocated to. Laying it out at zero costs nothing and answers that.
-        bare = len(flatten(laid, 0)[0]) if ishunk else len(raw)
+        bare = len(fromfile(flatten, laid, 0)[0]) if ishunk else len(raw)
         #Two homes, and which one is decided by whether a kick is armed rather than by an option. Inside a kick block the module is covered by the reservation the kick already makes; against the ROM in the socket there is no block, so the module gets a chip chunk of its own carrying the MemList and tag array that name it.
         #A --memtype is the third: the body goes in that memory on its own, outside everything KickMemPtr names, and the RomTag is split away from it. That is the only way to reach fast RAM, which is in no MemHeader when exec walks KickMemPtr, and it lifts the block's ceiling for the other kinds too.
         onrom = info is None
@@ -179,9 +185,9 @@ def runloadmodule(args):
         guard = kicker.findguard() if onrom else None
         method = checkmethod(args, kicker)
         if guard is not None and (args.crc32 or args.fletcher) and guard["method"] != method:
-            raise ValueError(f"the guard already checks every body by {kicker.checkname(guard['method'])}, one method for all of them; softkick unkick and load again to check by {kicker.checkname(method)}.")
+            raise Refused(f"the guard already checks every body by {kicker.checkname(guard['method'])}, one method for all of them; softkick unkick and load again to check by {kicker.checkname(method)}.")
         if onrom and guard is None and (vector := kicker.armed()[0]):
-            raise ValueError(f"ColdCapture already points at {vector:#x}, which is not our module guard, and a module registered against the ROM needs that vector for its escape. Refusing to overwrite it.")
+            raise Refused(f"ColdCapture already points at {vector:#x}, which is not our module guard, and a module registered against the ROM needs that vector for its escape. Refusing to overwrite it.")
         tags = kicker.triple()[1] if onrom else block + KICKBLOCK_TAGS
         if split:
             where = kicker.allocmodule(bare, args.memtype)
@@ -199,14 +205,14 @@ def runloadmodule(args):
         else:
             found = kicker.romtags(image, where)
         if not found:
-            raise ValueError(f"{args.module} carries no Resident that names itself: no {session.execlib.RTC_MATCHWORD:#06x} whose rt_MatchTag points at its own address once placed at {where:#x}.")
+            raise Refused(f"{args.module} carries no Resident that names itself: no {session.execlib.RTC_MATCHWORD:#06x} whose rt_MatchTag points at its own address once placed at {where:#x}.")
         names = [bytes(image[struct.unpack_from(">I", image, offset + session.execlib.rt_Name)[0] - where:]).split(b"\0")[0].decode("latin-1") for offset in found]
         if args.resident is not None:
             found = [offset for (offset, name) in zip(found, names) if name == args.resident]
             if not found:
-                raise ValueError(f"{args.module} carries no Resident named {args.resident}; it has {', '.join(map(repr, names))}.")
+                raise Refused(f"{args.module} carries no Resident named {args.resident}; it has {', '.join(map(repr, names))}.")
         elif len(found) > 1:
-            raise ValueError(f"{args.module} carries {len(found)} Residents ({', '.join(map(repr, names))}), and which one to register is not ours to guess: name it with --resident.")
+            raise Refused(f"{args.module} carries {len(found)} Residents ({', '.join(map(repr, names))}), and which one to register is not ours to guess: name it with --resident.")
         name = args.resident if args.resident is not None else names[0]
         romtag = where + found[0]
         for (option, offset, label) in ((args.pri, session.execlib.rt_Pri, "rt_Pri"), (args.modtype, session.execlib.rt_Type, "rt_Type")):
@@ -215,12 +221,12 @@ def runloadmodule(args):
         (version, pri, kind) = (image[found[0] + session.execlib.rt_Version], struct.unpack_from(">b", image, found[0] + session.execlib.rt_Pri)[0], image[found[0] + session.execlib.rt_Type])
         #The whole cost of the split, and it is a hard one: the body is free memory until the claimer has run, so a module above that priority would execute on memory anything could still be handed.
         if split and pri >= KICKCLAIMPRI:
-            raise ValueError(f"this module's rt_Pri is {pri}, and a body outside the block is not claimed until priority {KICKCLAIMPRI}: it would still be free memory when the module ran. Lower it with --pri, or drop --memtype and let it go where a kick already protects it.")
+            raise Refused(f"this module's rt_Pri is {pri}, and a body outside the block is not claimed until priority {KICKCLAIMPRI}: it would still be free memory when the module ran. Lower it with --pri, or drop --memtype and let it go where a kick already protects it.")
         #Built before anything is uploaded, since it is what says whether the module's name can travel with its tag at all, and the answer costs nothing to learn early.
         copy = kicker.tagcopy(0, bytes(image), found[0], where) if split else b""
         kicker.upload(bytes(image), where)
         if session.snip.amigakeysum(where, len(image)) != session.snip.keysum(bytes(image)):
-            raise BufferError(f"the module at {where:#x} does not read back as what was sent; nothing has been registered.")
+            raise Refused(f"the module at {where:#x} does not read back as what was sent; nothing has been registered.")
         if split:
             #One claimer serves every body, so a second fast module extends the table in the one already registered rather than installing another.
             claim = kicker.findclaim(tags) if tags else None
@@ -400,7 +406,7 @@ def runprepare(args):
             block = args.block if args.block is not None else kicker.chooseblock(None, want="chip")
             got = session.execlib.AllocAbs(KICKBLOCKSIZE, block)
             if got != block:
-                raise MemoryError(f"AllocAbs of {KICKBLOCKSIZE:#x} at {block:#x} for the kick block answered {got:#x}: something already owns that memory.")
+                raise Refused(f"AllocAbs of {KICKBLOCKSIZE:#x} at {block:#x} for the kick block answered {got:#x}: something already owns that memory.")
             print(f"  kick block at {block:#010x}, in chip because slow is what is being taken away")
             kicker.arm(block, 0, 0, serper=args.kickserper, frames=args.frames, escape=args.escape_char, stubdebug=args.stub_debug, retries=0, retryframes=1, prepare=True)
             print(f"verified on the Amiga. ColdCapture armed at {block:#x}, escape {args.escape_char:#x} for {args.frames} frames at serper {args.kickserper}.")
@@ -436,7 +442,7 @@ def looked(args, rom, name, kind):
     (what, option) = (f"{len(rom) // 1024}K {kind} ROM", "--ext-table" if kind == "extended" else "--table")
     if not args.tables:
         raise SystemExit(f"{name} needs a relocation table for its {what}: give {option}, or --tables naming a directory that holds one for checksum {storedsum(rom):#010x}.")
-    found = findtable(args.tables, storedsum(rom))
+    found = fromfile(findtable, args.tables, storedsum(rom))
     if found is None:
         raise SystemExit(f"{args.tables} holds no table for {name}'s {what}, checksum {storedsum(rom):#010x}: give its table with {option}.")
     (filename, (checksum, sites, bptrs)) = found
@@ -446,7 +452,7 @@ def runkick(args):
     image = open(args.image, "rb").read()
     if image[:2] == b"\x1f\x8b":
         image = gzip.decompress(image)
-    hunks = parse(image) if image[:4] == struct.pack(">I", HUNK_HEADER) else None
+    hunks = fromfile(parse, image) if image[:4] == struct.pack(">I", HUNK_HEADER) else None
     memtypes = memflags(image) if hunks else None
     if (args.save or args.inplace) and args.dest is None:
         raise SystemExit("--save and --inplace need --dest, the address the flash answers at.")
@@ -454,7 +460,7 @@ def runkick(args):
     if hunks:
         if args.table or args.ext or args.ext_table or args.patch:
             raise SystemExit(f"{args.image} is a hunk ROM, which carries its own relocations, so it takes no --table, --ext, --ext-table or --patch.")
-        image = flatten(hunks, 0)[0]
+        image = fromfile(flatten, hunks, 0)[0]
         if image[0:2] not in (b"\x11\x11", b"\x11\x14") or image[2:4] != b"\x4e\xf9":
             raise SystemExit(f"{args.image}'s first hunk does not start with a kickstart header, $1111 or $1114 and a jmp, so the stub has nothing to enter it by.")
         #A power of two from 512K, since the image is placed aligned to its size, with the end clear for the checksum the ROM patches rewrite there.
@@ -477,19 +483,19 @@ def runkick(args):
         _refusearos(args.image, image)
         if ext:
             _refusearos(args.ext or args.image, ext)
-        (base, size, entry) = validate(image)
-        table = readtable(open(args.table, "rb").read()) if args.table else looked(args, image, args.image, "kickstart")
+        (base, size, entry) = fromfile(validate, image)
+        table = fromfile(readtable, open(args.table, "rb").read()) if args.table else looked(args, image, args.image, "kickstart")
         print(f"{args.image}: {size // 1024}K for {base:#x}, entry {entry:#010x}, checksum {storedsum(image):#010x}")
     original = image
     if ext:
-        validate(ext)
-        exttable = readtable(open(args.ext_table, "rb").read()) if args.ext_table else looked(args, ext, args.ext or args.image, "extended")
+        fromfile(validate, ext)
+        exttable = fromfile(readtable, open(args.ext_table, "rb").read()) if args.ext_table else looked(args, ext, args.ext or args.image, "extended")
         print(f"{args.ext or args.image}: the extended ROM, {len(ext) // 1024}K for {EXTBASE:#x}, entry {struct.unpack('>I', ext[4:8])[0]:#010x}, checksum {storedsum(ext):#010x}; kicked as one {(size + len(ext)) // 1024}K image, this ROM first")
         (original, size) = (ext + image, size + len(ext))
     #Before the machine is touched: kicked unpatched, ROM-Wack's line editor jumps on control characters, the host's own ^X included.
     keymap = keymapsites(image) if WACKBANNER in image else []
     if WACKBANNER in image and len(keymap) != 1:
-        raise ValueError(f"{args.image} carries ROM-Wack, but the end of its command keymap was found {len(keymap)} times rather than once, so it cannot be patched and would jump on control characters once kicked.")
+        raise Refused(f"{args.image} carries ROM-Wack, but the end of its command keymap was found {len(keymap)} times rather than once, so it cannot be patched and would jump on control characters once kicked.")
     session = opensession(args)
     try:
         kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
@@ -501,26 +507,26 @@ def runkick(args):
         zorro3 = kicker.zorro3(targetversion, aros)
         walk = kicker.stubwalk(targetversion, aros)
         if args.dest is not None and (stop := kicker.stopped(args.dest, size, walk)):
-            raise MemoryError(f"--dest {args.dest:#x} {kicker.stoptext(stop, walk)}. The kick would fall back to the ROM at the reset; nothing on the Amiga was changed.")
+            raise Refused(f"--dest {args.dest:#x} {kicker.stoptext(stop, walk)}. The kick would fall back to the ROM at the reset; nothing on the Amiga was changed.")
         (dest, kind, passed) = (args.dest, None, []) if args.dest is not None else kicker.choosedest(size, args.memtype, targetversion, aros, args.block, walk)
         for what in passed:
             print(f"  passed over {what}")
         if hunks:
-            ((flat, addresses), beyond) = (flatten(hunks, dest), [])
+            ((flat, addresses), beyond) = (fromfile(flatten, hunks, dest), [])
             relocated = flat.ljust(size, b"\0")
             #AROS scans only its .rom segment for residents, and AROSBootstrap hands it those of the MEMF_KICK one; KickTagPtr hands them over at the same point, RTF_COLDSTART.
             kicktagged = [tag for (n, flags) in enumerate(memtypes) if flags & MEMF_KICK for tag in residents(flat[addresses[n] - dest:addresses[n] - dest + hunks[n][2]], addresses[n])]
         else:
-            (relocated, beyond) = (relocatepair(ext, exttable, image, table, dest), []) if ext else relocate(image, table, dest)
+            (relocated, beyond) = (fromfile(relocatepair, ext, exttable, image, table, dest), []) if ext else fromfile(relocate, image, table, dest)
         #BSS is working memory every boot writes, so the check stops before it: MEASURED, AROS's .ss stack was the only hunk boot 1 changed.
         checked = max(addresses[n] - dest + hunk[2] for (n, hunk) in enumerate(hunks) if hunk[0] != HUNK_BSS) if hunks else size
         print(f"relocated to {dest:#x}: {sum(1 for (a, b) in zip(original, relocated) if a != b)} bytes differ" + ("" if hunks else f", new checksum {storedsum(relocated):#010x}"))
         #Every patch is the kickstart ROM's, and each ROM sums alone: MEASURED, one 1 MB-wide pass put 3.2.2's keymap patch in workbench.library and exec ColdRebooted.
         (head, relocated, at) = (relocated[:len(ext)], relocated[len(ext):], dest + len(ext)) if ext else (b"", relocated, dest)
         for path in args.patch:
-            patchset = read(open(path, "rb").read(), path)
+            patchset = fromfile(read, open(path, "rb").read(), path)
             (patches, skipped) = resolve(patchset, kicker.runningkick() and session.execlib.version, at)
-            relocated = applypatches(relocated, image, patchset.checksum, patches)
+            relocated = fromfile(applypatches, relocated, image, patchset.checksum, patches)
             print(f"  patched from {path}: {len(patches)} write(s), checksum now {storedsum(relocated):#010x}")
             for (where, value, width) in patches:
                 print(f"    {where:#08x} <- {value:#0{width * 2 + 2}x}")
@@ -609,7 +615,7 @@ def runkick(args):
         #Checked on the Amiga rather than pulled back over serial, the same way a500flash verifies a bank; before anything is reserved, so a refusal changes nothing.
         if args.inplace:
             if session.snip.amigakeysum(dest, len(relocated)) != session.snip.keysum(relocated):
-                raise BufferError(f"the image at {dest:#x} is not the one this kick would place there; burn the --save output there first. Nothing on the Amiga was changed.")
+                raise Refused(f"the image at {dest:#x} is not the one this kick would place there; burn the --save output there first. Nothing on the Amiga was changed.")
             print(f"  not uploaded: {dest:#010x} already holds exactly this image")
         #Gathered before anything is reserved, so a machine with more board memory than the table holds is refused with nothing changed.
         records = kicker.boardrecords()
@@ -624,7 +630,7 @@ def runkick(args):
                 kicker.upload(relocated[offset:offset + BLOCKSIZE], dest + offset)
             print(f"  uploaded {size // 1024}K to {dest:#010x}")
             if session.snip.amigakeysum(dest, len(relocated)) != session.snip.keysum(relocated):
-                raise BufferError(f"the image at {dest:#x} does not read back as what was sent; nothing has been armed.")
+                raise Refused(f"the image at {dest:#x} does not read back as what was sent; nothing has been armed.")
         #What the stub checks the image against at every reset, computed from the very bytes just verified.
         method = checkmethod(args, kicker)
         check = kicker.check(bytes(relocated[:checked]), method)

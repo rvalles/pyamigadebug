@@ -14,6 +14,9 @@ RAWIOSERPER = 372
 ESCAPECHAR = 0xE7
 #An autoconfig board is not necessarily answering when ColdCapture runs, so a checksum failure there means "not there yet" more often than "bad image". Five attempts half a second apart is enough for a board that is merely slow; one that has no address at all is a different fault, which stubinfo's autocfg field names.
 (RETRIES, RETRYFRAMES) = (5, 25)
+class Refused(Exception):
+    #What this machine, this image or these options rule out, said in a sentence: the CLI prints it alone, where a fault of ours keeps its traceback.
+    pass
 #The names the resident is given. They live in the block rather than in the artifact, so editing the code cannot move them, and a RomTag's name pointer has to stay valid for as long as the module does.
 (RESIDENTNAME, RESIDENTID) = (b"softkick.resident\0", b"softkick.resident 1.0\r\n\0")
 (GARYNAME, GARYID) = (b"softkick.gary\0", b"softkick.gary 1.0\r\n\0")
@@ -68,9 +71,9 @@ class SoftKick(object):
         if want is not None:
             wide = [head for head in wide if head["type"] == want]
             if not wide:
-                raise MemoryError(f"no {want} region is {(size + KICKBLOCKSIZE) // 1024}K wide, so --memtype {want} cannot be honoured.")
+                raise Refused(f"no {want} region is {(size + KICKBLOCKSIZE) // 1024}K wide, so --memtype {want} cannot be honoured.")
         if not wide:
-            raise MemoryError(f"no memory region is {(size + KICKBLOCKSIZE) // 1024}K wide, so there is nowhere to put the image and its block.")
+            raise Refused(f"no memory region is {(size + KICKBLOCKSIZE) // 1024}K wide, so there is nowhere to put the image and its block.")
         #Every candidate in preference order rather than the best one alone: wide enough is not the same as holding an aligned placement once the margin is taken, and refusing on the preferred region while a workable one sits lower is a refusal the machine did not earn -- MEASURED on 512K of slow, where a 256K image misses by the 32 bytes AddMemList keeps at the base for the MemHeader.
         walk = walk or self.stubwalk(targetversion, aros)
         (tried, passed) = ([], [])
@@ -94,7 +97,7 @@ class SoftKick(object):
                     return (dest, head["type"], passed)
                 dest -= size
             tried.append(f"{head['type']} {head['lower']:#x}..{head['upper']:#x} " + (lost or f"would start at {first:#x}" + (", and no slot below it is free" if first >= head["lower"] else "")))
-        raise MemoryError(f"nowhere to put a {size // 1024}K image aligned to itself, clear of the top and readable at the reset: {'; '.join(tried)}.")
+        raise Refused(f"nowhere to put a {size // 1024}K image aligned to itself, clear of the top and readable at the reset: {'; '.join(tried)}.")
     #The top of chip and of slow is the next exec's supervisor stack. 1.3 carves 6K there by arithmetic, out of its own free list and over whatever is reserved, so a KickMem region in it fails its AllocAbs and every KickTag goes with it, silently.
     #2.04 and 3.1 allocate theirs after KickMemPtr's regions are taken (3.1 without fast RAM from the top of what is left: $76800..$78000 under a block at $78000, measured), so the image and the block, which KickMemPtr names, need the margin only under a pre-v36 target.
     #AROS takes $2000 for its own off the top of the highest-priority memory, slow before chip, ahead of the KickMem AllocAbs at RTF_COLDSTART, so its version 46 is charged too.
@@ -169,7 +172,7 @@ class SoftKick(object):
         if want is not None:
             early = [head for head in early if head["type"] == want]
         if not early:
-            raise MemoryError("no chip or slow RAM wide enough for the kick block, and nowhere else answers when ColdCapture runs.")
+            raise Refused("no chip or slow RAM wide enough for the kick block, and nowhere else answers when ColdCapture runs.")
         best = min(early, key=lambda head: (MEMTYPES.index(head["type"]), -head["upper"]))
         #Directly below the image when the image is in that same region, so the two are one contiguous reservation under one trimmed mh_Upper.
         #Not merely because the image is in early memory, which is what used to decide it: an image in chip would drag the block into chip alongside it even where slow RAM existed, spending 32K of the only memory the chipset can reach and parking the block where a stale copper list can execute it. Slow is beyond the chipset entirely.
@@ -181,7 +184,7 @@ class SoftKick(object):
         #The top of the highest free run under the margin, when the running system holds the region's own top.
         fits = [min(base + span, top) for (base, span) in self.freeruns(best) if base + KICKBLOCKSIZE <= min(base + span, top)]
         if not fits:
-            raise MemoryError(f"no free run in {best['type']} {best['lower']:#x}..{top:#x} holds the {KICKBLOCKSIZE // 1024}K kick block.")
+            raise Refused(f"no free run in {best['type']} {best['lower']:#x}..{top:#x} holds the {KICKBLOCKSIZE // 1024}K kick block.")
         return (max(fits) - KICKBLOCKSIZE) & ~7
     def blockfree(self, dest, targetversion, aros):
         #Only the block chooseblock puts directly below the image needs the image's slot to free it; one at the top of another region is placed by its own free run.
@@ -235,7 +238,7 @@ class SoftKick(object):
                 continue
             got = self.execlib.AllocAbs(span, addr)
             if got != addr:
-                raise MemoryError(f"AllocAbs of {span:#x} at {addr:#x} for {what} answered {got:#x}: something already owns that memory.")
+                raise Refused(f"AllocAbs of {span:#x} at {addr:#x} for {what} answered {got:#x}: something already owns that memory.")
         return block
     def configdevs(self):
         #The identity cannot be read off the bus here: a board that has been given an address stops answering at $E80000, and by the time a kick is armed every board has one. expansion.library kept a decoded copy of what it read at configuration time, and that is the only surviving source.
@@ -270,7 +273,7 @@ class SoftKick(object):
             entries.append((len(boards), struct.pack(">IIHhHH", base, head["upper"] - base, head["attributes"], head["pri"], manufacturer, product) + text[:BOARDNAME - 1].ljust(BOARDNAME, b"\0")))
         #The table ends where KickTagPtr's array begins, and one entry too many would be written over it.
         if len(entries) > KICKBOARDROOM:
-            raise MemoryError(f"{len(entries)} regions of board memory to record, and the kick block's table holds {KICKBOARDROOM}: this machine cannot be kicked as it is.")
+            raise Refused(f"{len(entries)} regions of board memory to record, and the kick block's table holds {KICKBOARDROOM}: this machine cannot be kicked as it is.")
         #In the order the boards were configured, which is the order they ask again after a reset, so identical boards take their entries in turn.
         entries.sort(key=lambda entry: entry[0])
         return (heads, [record for (order, record) in entries])
@@ -296,7 +299,7 @@ class SoftKick(object):
         #Neither the image nor the block may be handed out, and the two are truncated against SEPARATELY because they need not be adjacent: the block belongs in memory that answers from reset, which is rarely where the image wants to live. kickresident.S does the same arithmetic on the Amiga.
         boards = self.loadboards(page)
         if not boards:
-            raise ValueError(f"no board table at {page + KICKBLOCK_BOARDS:#x}; this page was not written by a kick.")
+            raise Refused(f"no board table at {page + KICKBLOCK_BOARDS:#x}; this page was not written by a kick.")
         heads = self.executil.memheaders()
         (added, skipped, present, silent) = ([], [], [], [])
         for board in boards:
@@ -386,7 +389,7 @@ class SoftKick(object):
         #The array KickTagPtr names: Resident pointers, null terminated. Written whole rather than appended to, so the terminator is never momentarily missing on a machine that could reset mid-write.
         room = (KICKBLOCK_RESIDENT - KICKBLOCK_TAGS) // 4 - 1
         if len(tags) > room:
-            raise ValueError(f"{len(tags)} kick tags will not fit: the block has room for {room}.")
+            raise Refused(f"{len(tags)} kick tags will not fit: the block has room for {room}.")
         self.snip.verifiedwritemem(block + KICKBLOCK_TAGS, struct.pack(f">{len(tags) + 1}I", *tags, 0))
         return tags
     def kicktags(self, tags):
@@ -401,7 +404,7 @@ class SoftKick(object):
     def writemodules(self, block, entries):
         room = (KICKBLOCK_FREE - KICKBLOCK_MODULES) // KICKMODULEENTRY - 1
         if len(entries) > room:
-            raise ValueError(f"{len(entries)} loaded modules will not fit the directory: it has room for {room}.")
+            raise Refused(f"{len(entries)} loaded modules will not fit the directory: it has room for {room}.")
         packed = b"".join(struct.pack(">II", where, size) for (where, size) in entries)
         self.snip.verifiedwritemem(block + KICKBLOCK_MODULES, packed + bytes(KICKMODULEENTRY))
     def blockalloc(self, block, size, align=4):
@@ -409,7 +412,7 @@ class SoftKick(object):
         top = max([block + KICKBLOCK_FREE] + [where + length for (where, length) in self.modules(block)])
         where = (top + align - 1) & ~(align - 1)
         if where + size > block + KICKBLOCK_TABLES:
-            raise MemoryError(f"a {size} byte module does not fit: the free space ends at {block + KICKBLOCK_TABLES:#x}, below CRC-32's tables, and already reaches {top:#x}.")
+            raise Refused(f"a {size} byte module does not fit: the free space ends at {block + KICKBLOCK_TABLES:#x}, below CRC-32's tables, and already reaches {top:#x}.")
         return where
     def checkmethod(self):
         #What coldkick checks an image and kickguard a body with: Fletcher-64W on a 68000 or 68010, about 1s per 512K at 7 MHz where CRC-32 takes 4; CRC-32 on anything faster, 0.9s at 14 MHz. Either runs on any CPU, so a board added or pulled before the reset only changes the time.
@@ -444,7 +447,7 @@ class SoftKick(object):
         auto = image[offset + self.execlib.rt_Flags] & self.RTF_AUTOINIT
         table = offset + struct.unpack_from(">I", image, offset + self.execlib.rt_Init)[0]
         if auto and table + 16 > len(image):
-            raise ValueError(f"the module is a BlizKick auto-init one whose init table, at offset {table:#x}, lies outside its {len(image):#x} bytes: the file is damaged.")
+            raise Refused(f"the module is a BlizKick auto-init one whose init table, at offset {table:#x}, lies outside its {len(image):#x} bytes: the file is damaged.")
         for field in (self.execlib.rt_MatchTag, self.execlib.rt_EndSkip, self.execlib.rt_Name, self.execlib.rt_IdString, self.execlib.rt_Init):
             (value,) = struct.unpack_from(">I", image, offset + field)
             struct.pack_into(">I", image, offset + field, value + base + offset)
@@ -467,7 +470,7 @@ class SoftKick(object):
         #Walking the free list is also what keeps this clear of the image and the block: both are AllocAbs'd before any module is placed, so neither is in a run to be handed out.
         regions = [head for head in self.executil.memheaders() if head["type"] == want]
         if not regions:
-            raise MemoryError(f"no {want} RAM to put a module in.")
+            raise Refused(f"no {want} RAM to put a module in.")
         head = max(regions, key=lambda one: one["upper"])
         #Read the free list and place at the top of the HIGHEST run that fits, rather than stepping down asking AllocAbs each time: the running system holds chip in scattered pieces and that walk was hundreds of serial round trips. MEMF_REVERSE would do the same in one call but only on v36 and later, and the ROM in the socket is exactly what this must not assume.
         (runs, node) = ([], self.amiga.peek32(head["node"] + self.execlib.mh_First))
@@ -477,11 +480,11 @@ class SoftKick(object):
         limit = head["upper"] - (self.STACKMARGIN if earlyram(head["lower"]) else 0)
         fits = [(base, min(base + span, limit)) for (base, span) in runs if base + size <= min(base + span, limit)]
         if not fits:
-            raise MemoryError(f"no free run in {want} below {limit:#x} takes a {size} byte module; the largest of {len(runs)} is {max((span for (base, span) in runs), default=0):#x}.")
+            raise Refused(f"no free run in {want} below {limit:#x} takes a {size} byte module; the largest of {len(runs)} is {max((span for (base, span) in runs), default=0):#x}.")
         (base, top) = max(fits, key=lambda run: run[1])
         where = (top - size) & ~(align - 1)
         if (got := self.execlib.AllocAbs(size, where)) != where:
-            raise MemoryError(f"AllocAbs of {size} at {where:#x}, the top of the highest free {want} run, answered {got:#x}.")
+            raise Refused(f"AllocAbs of {size} at {where:#x}, the top of the highest free {want} run, answered {got:#x}.")
         return where
     def sysvarsvalid(self):
         #Gate 1, read-only. The ROM harvests the triple out of the outgoing ExecBase only if this checksum still matches what it covers, so a module registered into an ExecBase that fails it is silently dropped at the reset. softkick unkick INVALIDATES it deliberately, which makes "unkick then loadmodule" a trap worth naming rather than discovering.
@@ -491,10 +494,10 @@ class SoftKick(object):
         #Chained onto whatever the triple already names rather than replacing it, so a second module does not evict the first: the MemList links through ln_Succ, and the tag array through the bit-31 continuation the 1.3 autodocs document under SumKickData.
         (stored, wanted) = self.sysvarsvalid()
         if stored != wanted:
-            raise ValueError(f"the running ExecBase's sysvars checksum is {stored:#06x} where its contents sum to {wanted:#06x}, so the ROM will rebuild ExecBase at the next reset and discard the triple with it. A softkick unkick does this on purpose; reset once and try again.")
+            raise Refused(f"the running ExecBase's sysvars checksum is {stored:#06x} where its contents sum to {wanted:#06x}, so the ROM will rebuild ExecBase at the next reset and discard the triple with it. A softkick unkick does this on purpose; reset once and try again.")
         (oldmem, oldtags, oldsum) = self.triple()
         if oldtags and self.sumkickdata(oldtags, oldmem) != oldsum:
-            raise ValueError(f"the triple already in ExecBase does not check out ({self.sumkickdata(oldtags, oldmem):#010x} against {oldsum:#010x}), so adding to it would only make a bad list longer.")
+            raise Refused(f"the triple already in ExecBase does not check out ({self.sumkickdata(oldtags, oldmem):#010x} against {oldsum:#010x}), so adding to it would only make a bad list longer.")
         (memlist, tags) = (chunk + self.MODULECHUNK_MEMLIST, chunk + self.MODULECHUNK_TAGS)
         self.snip.verifiedwritemem(memlist, struct.pack(">IIBBIHII", oldmem, 0, NT_MEMORY, 0, 0, 1, chunk, size))
         self.snip.verifiedwritemem(tags, struct.pack(">II", romtag, (0x80000000 | oldtags) if oldtags else 0))
@@ -533,7 +536,7 @@ class SoftKick(object):
             return 0
         room = (KICKBLOCK_FREE - KICKBLOCK_MEMLIST) // MEMLISTENTRY
         if len(regions) > room:
-            raise ValueError(f"{len(regions)} kick memory regions will not fit: the block has room for {room}.")
+            raise Refused(f"{len(regions)} kick memory regions will not fit: the block has room for {room}.")
         blob = b""
         for (n, (base, span)) in enumerate(regions):
             succ = block + KICKBLOCK_MEMLIST + (n + 1) * MEMLISTENTRY if n + 1 < len(regions) else 0
@@ -614,7 +617,7 @@ class SoftKick(object):
         copy = bytearray(image[offset:offset + self.execlib.rt_sizeof])
         (nameptr,) = struct.unpack_from(">I", copy, self.execlib.rt_Name)
         if not base <= nameptr < base + len(image):
-            raise ValueError(f"this module's rt_Name points at {nameptr:#x}, outside the {len(image)} bytes placed at {base:#x}, so its name cannot travel with its tag into memory exec can read at cold start.")
+            raise Refused(f"this module's rt_Name points at {nameptr:#x}, outside the {len(image)} bytes placed at {base:#x}, so its name cannot travel with its tag into memory exec can read at cold start.")
         name = image[nameptr - base:].split(b"\0")[0] + b"\0"
         struct.pack_into(">I", copy, self.execlib.rt_MatchTag, where)
         struct.pack_into(">I", copy, self.execlib.rt_Name, where + self.execlib.rt_sizeof)
@@ -651,7 +654,7 @@ class SoftKick(object):
         #Appended rather than rewritten, so a second fast module joins the first instead of evicting it, and the count is raised LAST so a reset mid-write never leaves the claimer walking an entry that is not there.
         count = self.amiga.peek16(base + KICKCLAIM_COUNT)
         if count >= KICKCLAIMENTRIES:
-            raise ValueError(f"the claimer already holds {count} bodies, which is all its table has room for.")
+            raise Refused(f"the claimer already holds {count} bodies, which is all its table has room for.")
         self.snip.verifiedwritemem(base + KICKCLAIM_TABLE + count * KICKCLAIMENTRY, struct.pack(">III", body, size, romtag))
         self.amiga.poke16(base + KICKCLAIM_COUNT, count + 1)
         return count + 1
@@ -706,7 +709,7 @@ class SoftKick(object):
         #The count is raised last, as the claimer's is, so a reset mid-write never has the guard sum an entry that is not there.
         count = self.amiga.peek16(base + KICKGUARD_COUNT)
         if count >= KICKGUARDENTRIES:
-            raise ValueError(f"the guard already checks {count} bodies, which is all its table has room for; load this one with --nocheck.")
+            raise Refused(f"the guard already checks {count} bodies, which is all its table has room for; load this one with --nocheck.")
         self.snip.verifiedwritemem(base + KICKGUARD_TABLE + count * KICKGUARDENTRY, struct.pack(">IIII", body, size, *check))
         self.amiga.poke16(base + KICKGUARD_COUNT, count + 1)
         return count + 1
@@ -800,7 +803,7 @@ class SoftKick(object):
     def arm(self, block, dest, size, serper=RAWIOSERPER, frames=ESCAPEFRAMES, escape=ESCAPECHAR, stubdebug=False, retries=RETRIES, retryframes=RETRYFRAMES, memlist=0, cool=0, prepare=False, method=CHECKFLETCHER, check=(0, 0), aros=False, span=0, zorro3=False):
         (vector, mine) = self.armed()
         if vector and not mine:
-            raise ValueError(f"ColdCapture already points at {vector:#x}, which is not one of our stubs. Refusing to overwrite it.")
+            raise Refused(f"ColdCapture already points at {vector:#x}, which is not one of our stubs. Refusing to overwrite it.")
         stub = bytearray(asmdata("coldkick.o"))
         if len(stub) != COLDKICKSTUBSIZE:
             raise ValueError(f"coldkick.o is {len(stub)} bytes, not the {COLDKICKSTUBSIZE} the layout records.")

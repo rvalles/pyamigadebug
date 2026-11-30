@@ -4,6 +4,7 @@ import sys
 import signal
 from ..callproxy import ProxyMismatch
 from ..session import DEBUGGERS
+from ..softkick import Refused
 from . import a500flash, assign, berry, boot, breakcmd, clock, crashstrap, dshell, files, hxcda, floppy, gdb, info, inputcmd, kickfile, memory, mount, nmi, power, regs, resident, rom, run, softkick, traps
 def main(argv=None):
     #As Ctrl-C, so a kill or a timeout still runs the finally that closes the session instead of leaving a call half done in the frame.
@@ -32,5 +33,5 @@ def main(argv=None):
         parser.error("no serial port: give -s, or set AMIGADEBUG_SERIAL")
     try:
         return args.run(args)
-    except ProxyMismatch as error:
+    except (ProxyMismatch, Refused) as error:
         raise SystemExit(str(error)) from None
