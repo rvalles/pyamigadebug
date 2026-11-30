@@ -316,6 +316,9 @@ class CallProxy(object):
         if area[RBF_ENTRY:RBF_ENTRY + 8] != struct.pack(">II", entry, work):
             self.writemem(data + RBF_ENTRY, struct.pack(">II", entry, work))
         return
+    def adrift(self):
+        #A woken session's conversation has ended with no debugger handed the machine: only the stand-in is here, which can do nothing a close asks of a debugger.
+        return self.woken and not self.live and isinstance(self._debugger, Woken)
     def stop(self):
         #A woken proxy's EXIT goes back to setrbf, and the machine runs on.
         if not self.live:

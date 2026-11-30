@@ -377,6 +377,12 @@ class Session(object):
         #keeplink leaves the port open for a caller that goes on listening, as run does for its program's exit: what arrives while no port is open is lost.
         if resume is None:
             resume = self.woke
+        #Nothing here can hand the machine back, and trying ends in an error of the stand-in's that hides the one which broke the conversation.
+        if self.proxy and self.amiga.adrift():
+            print("NOTE: this woken session lost its conversation with the call proxy and has no debugger, so it hands nothing back. The Amiga may still be inside the proxy, where a command with --rejoin takes it over, or in its debugger.", file=sys.stderr)
+            if not keeplink:
+                self.serial.close()
+            return
         #Freeing is worth the time only when the machine keeps running afterwards; a session that leaves it halted can reuse the snippets next time, and a woken one keeps them for the next wake.
         if free is None:
             free = resume and not self.woke
