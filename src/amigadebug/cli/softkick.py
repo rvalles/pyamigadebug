@@ -76,7 +76,7 @@ def runrestore(args):
         (block, info) = kicker.findstub()
         if block is None:
             raise SystemExit("no kick stub below the running kickstart, so there is no board table to restore from.")
-        (added, skipped, present) = kicker.restore(block, info["base"], info["size"])
+        (added, skipped, present, silent) = kicker.restore(block, info["base"], info["size"])
         for board in present:
             print(f"left {board['base']:#010x}..{board['base'] + board['size']:#010x} alone: it is already in the memory list, and adding it again would hand its memory out twice")
         for (board, top) in added:
@@ -84,6 +84,8 @@ def runrestore(args):
                   + (f"   (truncated from {board['base'] + board['size']:#010x} to clear the image)" if top != board['base'] + board['size'] else ""))
         for board in skipped:
             print(f"skipped {board['base']:#010x}: nothing left of it once the image is cleared")
+        for board in silent:
+            print(f"left {board['base']:#010x}..{board['base'] + board['size']:#010x} out: nothing answers at its base, so no board has that address now, and a header laid there would break the memory list")
         for head in kicker.executil.memheaders():
             print(f"  memory now {head['lower']:#010x}..{head['upper']:#010x} free {head['free']:#x}")
     finally:

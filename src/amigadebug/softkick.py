@@ -298,7 +298,7 @@ class SoftKick(object):
         if not boards:
             raise ValueError(f"no board table at {page + KICKBLOCK_BOARDS:#x}; this page was not written by a kick.")
         heads = self.executil.memheaders()
-        (added, skipped, present) = ([], [], [])
+        (added, skipped, present, silent) = ([], [], [], [])
         for board in boards:
             top = board["base"] + board["size"]
             #kickresident.S's test, on the whole recorded range: a second AddMemList marks memory in use as free, and exec then hands the same addresses out twice.
@@ -311,9 +311,20 @@ class SoftKick(object):
             if top - board["base"] <= MEMHEADERSIZE:
                 skipped.append(board)
                 continue
+            if not self.remembers(board["base"]):
+                silent.append(board)
+                continue
             self.execlib.AddMemList(top - board["base"], board["attributes"], board["pri"], board["base"], board["nameaddr"])
             added.append((board, top))
-        return (added, skipped, present)
+        return (added, skipped, present, silent)
+    #kickresident.S's pattern, written at a board's base with its complement beside it and read back before memory is believed to be there.
+    MEMPATTERN = 0xA55A3CC3
+    def remembers(self, base):
+        #A board nothing gave an address reads the floating bus, and a header laid there ends the next walk of the memory list for ever: MEASURED under a kicked 1.3 behind a TF534's Zorro III RAM.
+        #The complement goes in beside the pattern so that a bus which only remembers what was last driven cannot hand the pattern back.
+        self.amiga.poke32(base, self.MEMPATTERN)
+        self.amiga.poke32(base + 4, ~self.MEMPATTERN & 0xFFFFFFFF)
+        return self.amiga.peek32(base) == self.MEMPATTERN
     def upload(self, image, dest):
         self.snip.verifiedwritemem(dest, image)
         return dest

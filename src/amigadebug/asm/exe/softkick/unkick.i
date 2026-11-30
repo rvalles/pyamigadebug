@@ -34,6 +34,7 @@ rununkick:
     move.l (sp)+,d2
     moveq.l #0,d0
     rts
+MEMPATTERN equ $a55a3cc3
 ;RESTOREMEM, the host's restore: the boards the running kick recorded, put back in the memory list truncated clear of the image and the block, unless one is there already.
 runrestore:
     movem.l d2-d7/a2-a4,-(sp)
@@ -93,7 +94,19 @@ runrestore:
     move.l d3,d0
     sub.l d2,d0
     cmpi.l #MEMHEADER_SIZE,d0
-    bls.b .skipped
+    bls .skipped
+;kickresident.S's test: a board nothing gave an address reads the floating bus, and a header laid there ends the next walk of the memory list for ever.
+;The complement goes in beside the pattern so that a bus which only remembers what was last driven cannot hand the pattern back.
+    movea.l d2,a0
+    move.l #MEMPATTERN,d0
+    move.l d0,(a0)
+    not.l d0
+    move.l d0,4(a0)
+    not.l d0
+    cmp.l (a0),d0
+    bne .silent
+    move.l d3,d0
+    sub.l d2,d0
     moveq.l #0,d1
     move.w KICKBOARD_ATTRIBUTES(a2),d1
     move.l d2,-(sp)
@@ -131,6 +144,12 @@ runrestore:
 .skipped
     move.l d2,g_args(a5)
     lea.l skippedmsg(pc),a0
+    bsr printargs
+    bra.b .next
+.silent
+    move.l d2,g_args(a5)
+    move.l d4,g_args+4(a5)
+    lea.l silentmsg(pc),a0
     bsr printargs
 .next
     lea.l KICKBOARD_ENTRY(a2),a2
@@ -175,6 +194,8 @@ truncatedmsg:
     dc.b "re-added $%08lx..$%08lx pri %ld attributes $%04lx '%s'   (truncated from $%08lx to clear the image)",10,0
 skippedmsg:
     dc.b "skipped $%08lx: nothing left of it once the image is cleared",10,0
+silentmsg:
+    dc.b "left $%08lx..$%08lx out: nothing answers at its base, so no board has that address now, and a header laid there would break the memory list",10,0
 memorynowmsg:
     dc.b "  memory now $%08lx..$%08lx free $%lx",10,0
     even
