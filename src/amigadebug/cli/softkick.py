@@ -609,9 +609,11 @@ def runkick(args):
             if session.snip.amigakeysum(dest, len(relocated)) != session.snip.keysum(relocated):
                 raise BufferError(f"the image at {dest:#x} is not the one this kick would place there; burn the --save output there first. Nothing on the Amiga was changed.")
             print(f"  not uploaded: {dest:#010x} already holds exactly this image")
+        #Gathered before anything is reserved, so a machine with more board memory than the table holds is refused with nothing changed.
+        records = kicker.boardrecords()
         kicker.reserve(dest, size, block)
         #Recorded now because the incoming exec will not see the boards at all: autoconfig answers once per power-on, so a board already configured stays silent through the second scan.
-        for head in kicker.saveboards(block):
+        for head in kicker.saveboards(block, records):
             print(f"  recorded board memory {head['lower']:#010x}..{head['upper']:#010x} attributes {head['attributes']:#06x} pri {head['pri']}")
         if zorro3:
             print("  the stub places a Zorro III board too: this image's expansion.library knows none, and would leave it and every board behind it without an address")

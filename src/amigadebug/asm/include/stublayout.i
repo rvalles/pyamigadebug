@@ -195,6 +195,7 @@ KICKBOARD_MAGIC equ $424F4152 ;BOAR
 KICKBOARD_COUNT equ 4
 KICKBOARD_FIRST equ 6
 KICKBOARD_ENTRY equ 36
+KICKBOARD_ROOM equ 10 ;the entries that fit before KICKBLOCK_TAGS, which layoutcheck recomputes; both kickers refuse a machine with more
 KICKBOARD_BASE equ 0
 KICKBOARD_SIZE equ 4
 KICKBOARD_ATTRIBUTES equ 8

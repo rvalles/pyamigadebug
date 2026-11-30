@@ -50,7 +50,7 @@ PAIRS = {"NMI_MAGIC": "NMIMAGIC", "NMI_STUBSIZE": "NMISTUBSIZE", "NMI_OFF_COUNTO
          "KICKFAULT_OFF_FRAME": "KICKFAULT_FRAME", "KICKFAULT_OFF_REGS": "KICKFAULT_REGS",
          "KICKFAULT_OFF_ORIG": "KICKFAULT_ORIG", "KICKFAULT_OFF_SYSBASE": "KICKFAULT_SYSBASE",
          "KICKBOARD_MAGIC": "KICKBOARDMAGIC", "KICKBOARD_COUNT": "KICKBOARD_COUNT",
-         "KICKBOARD_FIRST": "KICKBOARD_FIRST", "KICKBOARD_ENTRY": "KICKBOARDENTRY",
+         "KICKBOARD_FIRST": "KICKBOARD_FIRST", "KICKBOARD_ENTRY": "KICKBOARDENTRY", "KICKBOARD_ROOM": "KICKBOARDROOM",
          "KICKBOARD_BASE": "KICKBOARD_BASE", "KICKBOARD_SIZE": "KICKBOARD_SIZE",
          "KICKBOARD_ATTRIBUTES": "KICKBOARD_ATTRIBUTES", "KICKBOARD_PRI": "KICKBOARD_PRI",
          "KICKBOARD_MANUFACTURER": "KICKBOARD_MANUFACTURER", "KICKBOARD_PRODUCT": "KICKBOARD_PRODUCT",
@@ -240,6 +240,10 @@ for (what, size, limit, next) in ((args.coldkick, host["COLDKICKSTUBSIZE"], host
                                   (args.kickgary, host["KICKGARYSTUBSIZE"], host["KICKBLOCK_STRINGS"] - host["KICKBLOCK_GARY"], "the resident's strings")):
     if size > limit:
         failures.append(f"{what} is {size} bytes but only {limit} are free before {next} in the kick block")
+#The board table ends where KickTagPtr's array begins, so the count both kickers refuse beyond has to follow every move of either.
+room = (host["KICKBLOCK_TAGS"] - host["KICKBLOCK_BOARDS"] - host["KICKBOARD_FIRST"]) // host["KICKBOARDENTRY"]
+if host["KICKBOARDROOM"] != room:
+    failures.append(f"KICKBOARDROOM is {host['KICKBOARDROOM']} but {room} entries fit between the board table's head and KICKBLOCK_TAGS")
 #The resident is patched at install too, and exec enters it at rt_Init rather than at offset 0, so the data leads it behind no jump and the RomTag has to sit where the host expects to patch it.
 res = open(args.kickresident, "rb").read()
 if len(res) != host["KICKRESIDENTSTUBSIZE"]:

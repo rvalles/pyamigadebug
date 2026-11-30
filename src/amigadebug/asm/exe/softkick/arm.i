@@ -33,6 +33,8 @@ saveboards:
     blo.b .notinside
     cmp.l HD_UPPER(a0),d5
     bhs.b .notinside
+    cmpi.w #KICKBOARD_ROOM,d7
+    bhs .full
     move.l d5,KICKBOARD_BASE(a2)
     move.l cd_BoardSize(a4),KICKBOARD_SIZE(a2)
     bsr .identity
@@ -97,6 +99,8 @@ saveboards:
 .ownerin
     dbra d6,.owner
 .owned
+    cmpi.w #KICKBOARD_ROOM,d7
+    bhs.b .full
     move.l d5,KICKBOARD_BASE(a2)
     move.l HD_UPPER(a0),d0
     sub.l d5,d0
@@ -114,6 +118,12 @@ saveboards:
     move.w d7,KICKBOARD_COUNT(a2)
     movem.l (sp)+,d0-d7/a0-a4
     rts
+;The table ends where KickTagPtr's array begins, and one entry too many would be written over it.
+.full
+    moveq.l #KICKBOARD_ROOM,d0
+    move.l d0,g_args(a5)
+    lea.l boardsfullmsg(pc),a0
+    bra refuseargs
 ;a2 = an entry, a0 = its MemHeader's copy, a4 = its ConfigDev or 0; fills in all but the range: attributes, priority, identity and the header's name. Keeps a3, the ConfigDev walk's.
 .identity
     move.l a3,-(sp)
@@ -558,6 +568,8 @@ expansionname:
     dc.b "expansion.library",0
 recordedmsg:
     dc.b "  recorded board memory $%08lx..$%08lx attributes $%04lx pri %ld",10,0
+boardsfullmsg:
+    dc.b "more regions of board memory to record than the %ld the kick block's table holds: this machine cannot be kicked as it is",10,0
 garymsg:
     dc.b "  softkick.gary at $%08lx clears the cold-boot flag an A600 image's Gayle probe sets, over which this socket ROM drops ExecBase",10,0
 garyonemsg:

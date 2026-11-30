@@ -99,8 +99,10 @@ KICKFAULT_FRAMESIZE = 16
 KICKFAULTVECTORS = {2: "bus error", 3: "address error", 4: "illegal instruction", 5: "divide by zero", 6: "CHK", 7: "TRAPV", 8: "privilege violation", 9: "trace", 10: "line A", 11: "line F", 13: "coprocessor protocol violation", 14: "format error", 15: "uninitialised interrupt", 24: "spurious interrupt"}
 #The recorded autoconfig memory, which the incoming exec cannot rediscover because autoconfig answers once per power-on.
 KICKBOARDMAGIC = 0x424F4152
-#36 rather than 32 since the identity went in: 28 entries still fit the 1 KB the table gets, against 31 before, and no machine of ours has a tenth of that.
+#36 rather than 32 since the identity went in.
 KICKBOARDENTRY = 36
+#The entries that fit before KICKBLOCK_TAGS. Both kickers refuse a machine with more, and layoutcheck recomputes it, so a stub that grows cannot shrink the table unnoticed.
+KICKBOARDROOM = 10
 (KICKBOARD_BASE, KICKBOARD_SIZE, KICKBOARD_ATTRIBUTES, KICKBOARD_PRI) = (0, 4, 8, 10)
 #er_Manufacturer and er_Product together identify a board, where size alone cannot tell two equal ones apart. Zero in both means no ConfigDev claimed the region, and the stub then refuses to give it an address.
 (KICKBOARD_MANUFACTURER, KICKBOARD_PRODUCT, KICKBOARD_NAME) = (12, 14, 16)
