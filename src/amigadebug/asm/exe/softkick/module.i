@@ -18,6 +18,10 @@ moduleopts:
     dc.b "MEMTYPE",0
     even
     dc.b OPT_SWITCH,0
+    dc.w o_downgrade
+    dc.b "DOWNGRADE",0
+    even
+    dc.b OPT_SWITCH,0
     dc.w o_stubdebug
     dc.b "STUBDEBUG",0
     even
@@ -208,6 +212,7 @@ runloadmodule:
     beq.b .type
     move.b o_type+3(a5),RT_TYPE(a2)
 .type
+    bsr rival
 ;The cost of the split: the body is free memory until the claimer has run, so a module above its priority would run on memory anything could still be handed.
     tst.l k_want(a5)
     bmi.b .register
@@ -314,7 +319,6 @@ runloadmodule:
     move.l d0,(a1)+
     lea.l loadedmsg(pc),a0
     bsr printargs
-    bsr rival
     tst.w m_ishunk(a5)
     beq.b .nohunks
     lea.l g_args(a5),a1
@@ -1112,6 +1116,7 @@ guardentry:
     movem.l (sp)+,d4/a0-a1
     rts
 ;Whether the running kickstart keeps its own Resident of this name: exec keeps one per name, and a newcomer wins with a higher rt_Version, or the same and an rt_Pri at least as high, both signed bytes.
+;One that would lose is refused, or with DOWNGRADE given the ROM one's rt_Version and at least its rt_Pri.
 rival:
     movem.l d0-d3/a0-a2,-(sp)
     movea.l m_tag(a5),a2
@@ -1158,11 +1163,26 @@ rival:
     cmp.l d3,d1
     bge.b .wins
 .loses
-    lea.l losesmsg(pc),a0
+    tst.w o_downgrade(a5)
+    bne.b .downgrade
     move.l d2,(a1)+
     move.l d3,(a1)+
     move.l d0,(a1)+
     move.l d1,(a1)+
+    lea.l losesmsg(pc),a0
+    bra refuseargs
+.downgrade
+    move.l d0,(a1)+
+    move.l d1,(a1)+
+    move.b d2,RT_VERSION(a2)
+    cmp.l d3,d1
+    bge.b .prikept
+    move.b d3,RT_PRI(a2)
+    move.l d3,d1
+.prikept
+    move.l d2,(a1)+
+    move.l d1,(a1)+
+    lea.l downgrademsg(pc),a0
     bra.b .say
 .wins
     move.l d0,(a1)+
@@ -1231,7 +1251,9 @@ norivalmsg:
 replacesmsg:
     dc.b "  replaces the running kickstart's %s at the next reset: version %ld priority %ld outranks its %ld and %ld",10,0
 losesmsg:
-    dc.b "WARNING: the running kickstart's %s is version %ld priority %ld, which exec keeps over this one's %ld and %ld: the next reset drops this module",10,0
+    dc.b "the running kickstart's %s is version %ld priority %ld, which exec keeps over this one's %ld and %ld, so the next reset would drop it; DOWNGRADE registers it with its version and priority raised to win",10,0
+downgrademsg:
+    dc.b "  DOWNGRADE: %s's version %ld priority %ld raised to %ld and %ld, so it replaces the running kickstart's at the next reset",10,0
 hunksmsg:
     dc.b "  %ld hunk(s) laid out contiguously from $%08lx",10,0
 nocheckmsg:

@@ -209,7 +209,7 @@ usagemsg:
     dc.b "         [MEMTYPE CHIP|SLOW|FAST|FAST32]",10
     dc.b "         [FRAMES n] [ESCAPE c] [SERPER n] [RETRIES n] [RETRYFRAMES n] [ONESHOT] [NOADDMEM] [NOFIX] [CRC32|FLETCHER]",10
     dc.b "         [STUBDEBUG] [COOLDEBUG] [SAVE f | INPLACE] [RESET]",10
-    dc.b "       softkick LOADMODULE <module> [PRI n] [TYPE n] [RESIDENT name] [MEMTYPE CHIP|SLOW|FAST|FAST32] [STUBDEBUG]",10
+    dc.b "       softkick LOADMODULE <module> [PRI n] [TYPE n] [RESIDENT name] [MEMTYPE CHIP|SLOW|FAST|FAST32] [DOWNGRADE] [STUBDEBUG]",10
     dc.b "         [NOCHECK|CRC32|FLETCHER]",10
     dc.b "       softkick PREPARE [CHIP] [BLOCK a] [FRAMES n] [ESCAPE c] [SERPER n] [STUBDEBUG]",10
     dc.b "       softkick STATUS | UNKICK | RESTOREMEM",10,0

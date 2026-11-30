@@ -274,6 +274,7 @@ o_inplace rs.w 1
 o_reset rs.w 1
 o_chip rs.w 1
 o_nocheck rs.w 1
+o_downgrade rs.w 1
 g_lock rs.l 1
 g_table rs.b TB_SIZEOF
 g_exttable rs.b TB_SIZEOF
