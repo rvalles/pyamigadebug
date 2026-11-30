@@ -93,6 +93,9 @@ def romname(rom):
 def readrom(data):
     #Answers the file in the Amiga's byte order, a 1 MB one extended ROM first as emulators and Capitoline lay it out, and a sentence on what was found and done.
     roms = lambda image: [image[:RomUtils.EXTROMSIZE], image[RomUtils.EXTROMSIZE:]] if len(image) == 2 * RomUtils.EXTROMSIZE else [image]
+    #swab takes whole words and wordswap whole longwords, and every ROM is a whole number of longwords, so no other size is a ROM in any order.
+    if len(data) % 4:
+        raise ValueError(f"{len(data)} bytes is an odd size for a ROM image, which is always a whole number of longwords: this file is no ROM in any byte order.")
     for (order, undo) in BYTEORDERS:
         image = undo(data) if undo else data
         if all(part[:2] in (b"\x11\x11", b"\x11\x14") and part.endswith(AUTOVECTORS) for part in roms(image)):

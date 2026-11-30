@@ -154,12 +154,12 @@ def _reboot(session):
     print("Reboot command sent.")
 def checkmethod(args, kicker):
     return CHECKCRC32 if args.crc32 else CHECKFLETCHER if args.fletcher else kicker.checkmethod()
-def fromfile(reader, *args):
+def fromfile(reader, *args, name=None):
     #The image, table, patch and hunk readers say what is wrong with a file by ValueError, as the kickfile verb reads them; anywhere else a ValueError is a fault of ours and keeps its traceback.
     try:
         return reader(*args)
     except ValueError as error:
-        raise Refused(str(error)) from None
+        raise Refused(f"{name}: {error}" if name else str(error)) from None
 def runloadmodule(args):
     session = opensession(args)
     try:
@@ -468,7 +468,7 @@ def runkick(args):
         print(f"{args.image}: a hunk ROM of {len(hunks)} hunks, {len(image)} bytes and {sum(len(offsets) for hunk in hunks for offsets in hunk[3].values())} relocations, kicked in a {size // 1024}K slot")
         image = image.ljust(size, b"\0")
     else:
-        (image, found) = readrom(image)
+        (image, found) = fromfile(readrom, image, name=args.image)
         print(f"{args.image}: {found}")
         if len(image) == 2 * RomUtils.EXTROMSIZE:
             if args.ext:
@@ -476,7 +476,7 @@ def runkick(args):
             (ext, image) = (image[:RomUtils.EXTROMSIZE], image[RomUtils.EXTROMSIZE:])
             print("  kicked as its two ROMs, as IMAGE with --ext would be: --table is the kickstart ROM's, --ext-table the extended ROM's")
         elif args.ext:
-            (ext, found) = readrom(open(args.ext, "rb").read())
+            (ext, found) = fromfile(readrom, open(args.ext, "rb").read(), name=args.ext)
             print(f"{args.ext}: {found}")
         if args.ext_table and not ext:
             raise SystemExit("--ext-table goes with an extended ROM, from --ext or a 1 MB IMAGE.")
