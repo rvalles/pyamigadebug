@@ -12,6 +12,7 @@
 ;Always match the whole 6-byte instruction, never the bare $F1E2D3C4 constant: it also occurs in v39+ ROMs inside an unrelated exec routine, and again as the cmpi.l operand two instructions later, so a 4-byte match lands mid-instruction or on the wrong one.
 _LVOFindResident equ -96
 _LVOAllocMem equ -198
+_LVOCacheClearU equ -636
 rt_EndSkip equ 6
 SCANPAST equ $400
 SCANWORDS equ ($2000+SCANPAST)/2
@@ -144,6 +145,7 @@ start:
     move.l d0,NMI_OFF_STACK(a1)
     move.l #CALLSTACKSIZE,NMI_OFF_STACKSIZE(a1)
 .nostack
+    bsr cacheclear
     move.l d4,d0
     moveq.l #$7c,d1
     bsr vecput
@@ -173,6 +175,7 @@ start:
     move.l d0,AROS_OFF_STACK(a1)
     move.l #CALLSTACKSIZE,AROS_OFF_STACKSIZE(a1)
 .arosnostack
+    bsr cacheclear
     move.l d4,d0 ;written last, so a stray NMI cannot land on a half-built stub
     moveq.l #$7c,d1
     bsr vecput
@@ -184,6 +187,27 @@ start:
 .alreadyset
     moveq.l #0,d0
     rts
+;A 68020+ may hold instruction cache lines for the memory the stub was just copied into, from code that ran there before: CacheClearU from 37, by hand below it.
+cacheclear:
+    btst.b #1,AttnFlags+1(a6)
+    beq.b .done
+    cmpi.w #37,LIB_VERSION(a6)
+    blo.b .byhand
+    jmp _LVOCacheClearU(a6)
+.byhand
+    move.l a5,-(sp)
+    lea.l .clear(pc),a5
+    jsr _LVOSupervisor(a6)
+    movea.l (sp)+,a5
+.done
+    rts
+.clear
+    machine 68020
+    movec cacr,d0
+    ori.w #$0808,d0
+    movec d0,cacr
+    machine 68000
+    rte
 execname:
     dc.b "exec.library",0
     even

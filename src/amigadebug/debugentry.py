@@ -202,6 +202,8 @@ def installnmi(session):
     if callstack:
         amiga.poke32(stub + NMI_STACK, callstack)
         amiga.poke32(stub + NMI_STACKSIZE, CALLSTACKSIZE)
+    #A 68020+ may hold instruction cache lines for this memory from code that ran there before.
+    execlib.ClearCacheU()
     #Written last, so a stray NMI part way through cannot land on a half-built stub.
     putvector(amiga, base, NMIVECTOR, stub)
     return ("ours", stub, True, base)
