@@ -1,18 +1,13 @@
 This is an "optionally Debug()" bootblock.
 
-Behaves as a standard-ish AmigaDOS bootblock, but also:
-* Disables the audio filter (dims power led), unless the left mouse button is held.
-* Points the level-7 (NMI) vector at the ROM's own RomWack/SAD debugger entry point, found via a live scan, so a genuine NMI is correctly recognized instead of always reporting exception 0.
-* If the NMI vector already points somewhere other than the Kickstart ROM's default, it's left alone -- something else may have hooked it deliberately.
+Behaves as a standard-ish AmigaDOS bootblock, but also disables the audio filter (dims power led), unless the left mouse button is held.
 
-If there's serial input or the right mouse button is held, it instead calls execlib->Debug() and returns. From the debugger you can take over, or resume with d0=0 and a0=dos.library's rt_Init to boot normally, same as a standard bootblock.
+If there's serial input or the right mouse button is held, it instead calls execlib->Debug(). From the debugger you can take over, or resume to boot normally.
 
 Hold left mouse button to always boot normally.
 
+It installs nothing: setnmi, run from the startup-sequence, or nmi install from the host sets up the NMI entry.
+
 The screen background colour reports what happened, useful without a serial console:
-* Cyan: NMI vector freshly set up.
-* Yellow: already set up from before.
-* Brown: pointed elsewhere already, left alone.
-* Muted orange: setup failed (not found / out of memory), booted normally anyway.
-* White: LMB held, setup skipped.
+* White: LMB held, booting normally.
 * Green then red: about to call, then returned from, Debug().

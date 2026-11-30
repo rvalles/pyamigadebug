@@ -6,7 +6,7 @@
 ;Anything else is left untouched, and answers WARN, as unsetrbf with nothing to remove.
 RETURN_WARN equ 5
 _LVOFreeMem equ -210
-;Stub layout, built by setnmi.S and bootblock_optdebug.S -- keep in step with theirs.
+;Stub layout, built by setnmi.S -- keep in step with it.
 start:
     movea.l $4,a6
     bsr getvbr

@@ -33,9 +33,9 @@ piccheck:
 	@python3 $(checkpic) --as $(as) --flags "$(asflags)" $(picsources)
 	@python3 $(checkpic) --as $(as) --flags "$(asflags) -Dcrc32c" snippet/crc32.S snippet/crc32_1lut.S snippet/crc32_nolut.S
 	@for v in $(faultyvectors); do python3 $(checkpic) --as $(as) --flags "$(asflags) -DFAULTVEC=$$v" snippet/faultymodule.S || exit 1; done
-layoutcheck: include/stublayout.i $(out)/bootblock_optdebug.dd $(out)/arossad.o $(out)/nmiprobe.o $(out)/nmiarm.o $(out)/coldkick.o $(out)/kickresident.o $(out)/kickgary.o $(out)/kickclaim.o $(out)/kickguard.o $(out)/kickfault.o $(out)/runexit.o $(out)/softkick ../kickpatch.py
+layoutcheck: include/stublayout.i $(out)/setnmi $(out)/arossad.o $(out)/nmiprobe.o $(out)/nmiarm.o $(out)/coldkick.o $(out)/kickresident.o $(out)/kickgary.o $(out)/kickclaim.o $(out)/kickguard.o $(out)/kickfault.o $(out)/runexit.o $(out)/softkick ../kickpatch.py
 	@echo "* checking the stub layouts agree with the host's and with the assembled stubs..."
-	@python3 $(checkstublayout) --include include/stublayout.i --module ../stublayout.py --artifact $(out)/bootblock_optdebug.dd --arossad $(out)/arossad.o --nmiprobe $(out)/nmiprobe.o --nmiarm $(out)/nmiarm.o --coldkick $(out)/coldkick.o --kickresident $(out)/kickresident.o --kickgary $(out)/kickgary.o --kickclaim $(out)/kickclaim.o --kickguard $(out)/kickguard.o --kickfault $(out)/kickfault.o --runexit $(out)/runexit.o --kickpatch ../kickpatch.py --softkick $(out)/softkick
+	@python3 $(checkstublayout) --include include/stublayout.i --module ../stublayout.py --artifact $(out)/setnmi --arossad $(out)/arossad.o --nmiprobe $(out)/nmiprobe.o --nmiarm $(out)/nmiarm.o --coldkick $(out)/coldkick.o --kickresident $(out)/kickresident.o --kickgary $(out)/kickgary.o --kickclaim $(out)/kickclaim.o --kickguard $(out)/kickguard.o --kickfault $(out)/kickfault.o --runexit $(out)/runexit.o --kickpatch ../kickpatch.py --softkick $(out)/softkick
 faultymodules: $(addsuffix .o,$(addprefix $(out)/faulty,$(faultyvectors)))
 $(out)/faulty%.o: snippet/faultymodule.S
 	@echo "* assembling faultymodule for vector $*..."
@@ -241,7 +241,7 @@ $(out)/bootblock_debug.o: bootblock_debug.S
 $(out)/bootblock_debug.dd: $(out)/bootblock_debug.o
 	@echo "* preparing bootblock that calls debug..."
 	$(prepbb) $< $@
-$(out)/bootblock_optdebug.o: bootblock_optdebug.S stublayout.i getvbr.i vecput.i vbrhold.i
+$(out)/bootblock_optdebug.o: bootblock_optdebug.S vbrhold.i
 	@echo "* assembling bootblock that optionally calls debug..."
 	$(as) $(asflags) $< -o $@
 $(out)/bootblock_optdebug.dd: $(out)/bootblock_optdebug.o

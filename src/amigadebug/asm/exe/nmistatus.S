@@ -6,7 +6,7 @@ _LVOCloseLibrary equ -414
 RETURN_FAIL equ 20
 _LVOOutput equ -60
 _LVOWrite equ -48
-;Stub layout, built by setnmi.S and bootblock_optdebug.S -- keep in step with theirs.
+;Stub layout, built by setnmi.S -- keep in step with it.
 LN_NAME equ 10
 start:
     movea.l $4,a6

@@ -51,7 +51,7 @@ class SoftKick(object):
         #The record and the recorded tables must be readable with NO snippet transport, because that transport is the thing under test whenever a kicked boot is being diagnosed: bringing it up to read the evidence can be killed by the very crash it exists to measure, and was. MEASURED 2026-09-16.
         return self.snip.verifiedreadmem(addr, size) if self.snip else self.amiga.readmem(addr, size)
     def runningkick(self):
-        #exec's own name string lives inside the running kickstart, wherever that was mapped, so one peek says where the machine is executing from without knowing anything else about it. bootblock_optdebug uses the same trick to tell a ROM vector from a patched one.
+        #exec's own name string lives inside the running kickstart, wherever that was mapped, so one peek says where the machine is executing from without knowing anything else about it.
         return self.amiga.peek32(self.execlib.base + self.execlib.ln_Name) & KICKMASK
     def runningimage(self):
         #Base and size, for a 256K image sharing runningkick's window with RAM that is not part of it: a kickstart carries its own size just below its top.

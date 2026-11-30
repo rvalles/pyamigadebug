@@ -1,7 +1,7 @@
 ;The one place the two stub layouts live, so the tools that BUILD a stub and the tools that READ one cannot drift apart.
 ;src/amigadebug/stublayout.py mirrors this for the host side, and helpers/checkstublayout.py fails the build when the two disagree.
 ;A stale size here is not cosmetic: unsetnmi.S and the host's traps unhook both hand one to FreeMem.
-;setnmi.S, settrap.S and bootblock_optdebug.S still lay their templates out with labels, and assert against these rather than take them on trust.
+;setnmi.S and settrap.S still lay their templates out with labels, and assert against these rather than take them on trust.
 ;MAGIC leads the data in both, so a field added later appends at the end and no tool's identity check moves.
 NMI_MAGIC equ $4E4D4921 ;NMI!
 NMI_STUBSIZE equ 58

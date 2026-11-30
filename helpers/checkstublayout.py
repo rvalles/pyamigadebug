@@ -124,7 +124,7 @@ def readmodule(path):
 parser = argparse.ArgumentParser(description="Check the asm and host copies of the stub layouts against each other and against the assembled stub.")
 parser.add_argument("--include", required=True, help="asm/include/stublayout.i")
 parser.add_argument("--module", required=True, help="the stublayout.py mirroring it")
-parser.add_argument("--artifact", required=True, help="an assembled binary carrying the NMI template, e.g. bootblock_optdebug.dd")
+parser.add_argument("--artifact", required=True, help="an assembled binary carrying the NMI template, e.g. setnmi")
 parser.add_argument("--arossad", required=True, help="the assembled arossad.o, whose offsets are checked directly")
 parser.add_argument("--nmiprobe", required=True, help="the assembled nmiprobe.o, likewise")
 parser.add_argument("--nmiarm", required=True, help="the assembled nmiarm.o, likewise")
@@ -158,7 +158,7 @@ for (asmname, hostname) in sorted(PAIRS.items()):
 patched = set(range(host["NMI_COUNTOP"], host["NMI_COUNTOP"] + 4)) | set(range(host["NMI_ENTRYOP"], host["NMI_ENTRYOP"] + 4)) | set(range(host["NMI_ORIG"], size))
 blob = open(args.artifact, "rb").read()
 #Anchored on the magic rather than on the opcodes, so a perturbed opcode is reported as a mismatch instead of as a template nobody can find.
-#The magic occurs more than once: bootblock_optdebug also compares against it to recognise a stub already installed. Take the closest candidate and report how it differs.
+#The magic occurs more than once: setnmi also compares against it to recognise a stub already installed. Take the closest candidate and report how it differs.
 def differing(start):
     stub = blob[start:start + size]
     return [n for n in range(size) if n not in patched and stub[n] != template[n]]
