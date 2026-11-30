@@ -238,11 +238,14 @@ class RomWack(AmigaDebugger):
             return False
         self.needsync = False
         return True
-    def _hex(self, fields, line, what, count):
+    def _hex(self, fields, line, what, count, width=4):
         #A short or garbled reply has to read as a link fault: only DebuggerLinkError reaches sync() and the retries above it, so a ValueError here kills the session outright instead of being resynced.
         #A slice short by one still joins to a valid number, so only the count catches a truncated dump.
         if len(fields) != count:
             raise DebuggerLinkError(f"Unparseable {what}, wanted {count} field(s) and got {len(fields)}: {line!r}")
+        #Every dump word is four digits: one lost on its way here still leaves a valid number, a smaller one, and a lost space joins two words into one no word can hold.
+        if width and any(len(field) != width for field in fields):
+            raise DebuggerLinkError(f"Unparseable {what}, a word not {width} digits long: {line!r}")
         try:
             return int(b"".join(fields), 16)
         except ValueError:
@@ -468,7 +471,7 @@ class RomWack(AmigaDebugger):
             line = self._readline(what, 1)
             if first is None:
                 shown = line.split(b' ')[:1]
-                first = start if self._hex(shown, line, what, 1) == self._shown(start, shown[0]) else addr
+                first = start if self._hex(shown, line, what, 1, width=None) == self._shown(start, shown[0]) else addr
             words = self._dumpfields(line, first + 16 * i, what)[1:]
             for j in range(0, min(8, totalwords - 8 * i)):
                 value = self._hex(words[j:j + 1], line, what, 1)
