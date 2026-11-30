@@ -90,7 +90,7 @@ def runrestore(args):
             print(f"  memory now {head['lower']:#010x}..{head['upper']:#010x} free {head['free']:#x}")
     finally:
         session.close()
-    return 0
+    return 1 if silent else 0
 def _report(session, kicker):
     #exec's own name string is inside the running kickstart, so its 512K window is where the machine is executing from, and the image's own size says where in it.
     window = kicker.runningkick()

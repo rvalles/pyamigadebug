@@ -38,6 +38,7 @@ MEMPATTERN equ $a55a3cc3
 ;RESTOREMEM, the host's restore: the boards the running kick recorded, put back in the memory list truncated clear of the image and the block, unless one is there already.
 runrestore:
     movem.l d2-d7/a2-a4,-(sp)
+    clr.l -(sp) ;boards left out, which make it a WARN so a script can tell
     bsr findstub
     move.l a0,d0
     bne.b .block
@@ -151,6 +152,7 @@ runrestore:
     move.l d4,g_args+4(a5)
     lea.l silentmsg(pc),a0
     bsr printargs
+    addq.l #1,(sp)
 .next
     lea.l KICKBOARD_ENTRY(a2),a2
 .boardin
@@ -169,8 +171,11 @@ runrestore:
     lea.l HD_SIZE(a2),a2
 .listin
     dbra d2,.list
+    move.l (sp)+,d0
+    beq.b .allin
+    moveq.l #RETURN_WARN,d0
+.allin
     movem.l (sp)+,d2-d7/a2-a4
-    moveq.l #0,d0
     rts
 wasclearmsg:
     dc.b "ColdCapture was already clear.",10,0
