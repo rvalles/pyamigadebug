@@ -15,6 +15,11 @@ SoftVer equ 34 ;first of the 24 words the ExecBase checksum covers
 ChkSum equ 82 ;and where it is stored, just past them
 _LVOAddMemList equ -618
 _LVOAllocAbs equ -204
+_LVOForbid equ -132
+_LVOPermit equ -138
+_LVOSupervisor equ -30
+_LVOFreeMem equ -210
+_LVOSetFunction equ -420
 PATTERN equ $a55a3cc3 ;written at a board's base, its complement beside it, before the memory is believed
 ;The module the incoming kickstart runs at RTF_COLDSTART, reached through KickTagPtr. It exists because autoconfig answers once per power-on: a board configured before the kick stays silent through the new exec's scan, so its memory is simply absent unless something puts it back. It is also what makes a kick survive a reset, by putting the stub back in ColdCapture on the way past.
 ;Entered as a subroutine with a6 = SysBase, and THAT IS THE TARGET'S EXEC, not the host's, so nothing here may assume an LVO exists without checking.
@@ -47,6 +52,11 @@ init:
     sub.l COLDKICK_OFF_BASE(a3),d0
     cmp.l COLDKICK_OFF_SIZE(a3),d0
     bhs notkicked
+    move.w KICKRESIDENT_OFF_FLAGS(a2),d0
+    btst #KICKRESIDENT_FREEMEMFLUSH,d0
+    beq.b .cacheleft
+    bsr cacheguard
+.cacheleft
     move.w KICKRESIDENT_OFF_FLAGS(a2),d0
     btst #KICKRESIDENT_NOADDMEM,d0
     bne persist ;asked for, so not a failure: still worth staying armed
@@ -216,3 +226,33 @@ sysvarsum:
     not.w d0
     move.w d0,ChkSum(a6)
     rts
+;1.x turns a 68020/030's instruction cache on and never clears it, not even in LoadSeg, so new code can run stale lines of code freed before it; FreeMem is where code's memory changes owner.
+cacheguard:
+    jsr _LVOForbid(a6)
+    lea freemem(pc),a0
+    move.l a0,d0
+    movea.l a6,a1
+    movea.w #_LVOFreeMem,a0
+    jsr _LVOSetFunction(a6)
+    lea oldfreemem(pc),a0
+    move.l d0,(a0)
+    jsr _LVOPermit(a6)
+    rts
+;Supervisor(), which 1.x serves from either mode, and not SuperState/UserState: 1.x's UserState drops only the status word of a 68010+ frame.
+freemem:
+    movea.l oldfreemem(pc),a0
+    jsr (a0)
+    move.l a5,-(sp)
+    lea .clear(pc),a5
+    jsr _LVOSupervisor(a6)
+    movea.l (sp)+,a5
+    rts
+.clear
+    machine 68020
+    movec cacr,d0
+    ori.w #$0008,d0
+    movec d0,cacr
+    machine 68000
+    rte
+oldfreemem:
+    dc.l 0

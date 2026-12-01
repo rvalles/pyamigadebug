@@ -676,7 +676,8 @@ def runkick(args):
         regions = kicker.kickregions(block, dest, size, targetversion)
         memlist = kicker.writememlists(block, regions)
         cool = kicker.installcool(block) if args.cool_debug else 0
-        resident = kicker.installresident(block, noaddmem=args.noaddmem, oneshot=args.one_shot, stubdebug=args.stub_debug, keepserper=aros)
+        #A 1.x exec turns a 68020's or 68030's instruction cache on and never clears it, so the resident clears it after every FreeMem there.
+        resident = kicker.installresident(block, noaddmem=args.noaddmem, oneshot=args.one_shot, stubdebug=args.stub_debug, keepserper=aros, flushcache=targetversion < 36 and kicker.execlib.cputype() in ("68020", "68030"))
         if kicker.coldbootflag():
             gary = kicker.installgary(block)
             print(f"  this socket ROM takes a reset that finds the A3000/A4000 cold-boot flag set as a cold boot, so softkick.gary at {gary:#010x} sets it once this one-shot kick has booted: an A3000's then turns off a 68030's MMU, which a reset out of AROS leaves on" if args.one_shot else f"  this socket ROM drops ExecBase at a reset that finds the A3000/A4000 cold-boot flag set, which an A600 image's Gayle probe sets, so softkick.gary at {gary:#010x} clears it after the last probe")

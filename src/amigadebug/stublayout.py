@@ -114,19 +114,20 @@ MEMHEADERSIZE = 32
 EXECMEMLIST = 322
 #kickresident.S, the RTF_COLDSTART module the incoming exec reaches through KickTagPtr. Priority 109 puts it immediately below expansion.library, which is 110 in both 1.3 and 2.04 and is what would normally have added that memory.
 KICKRESIDENTMAGIC = 0x4B524553
-KICKRESIDENTSTUBSIZE = 502
+KICKRESIDENTSTUBSIZE = 586
 KICKRESIDENTPRI = 109
 (KICKRESIDENT_MAGIC, KICKRESIDENT_FLAGS, KICKRESIDENT_PROGRESS, KICKRESIDENT_ROMTAG, KICKRESIDENT_MATCHTAG, KICKRESIDENT_ENDSKIP, KICKRESIDENT_NAME, KICKRESIDENT_IDSTRING, KICKRESIDENT_INIT, KICKRESIDENT_ENTRY) = (0, 4, 6, 8, 10, 14, 22, 26, 30, 34)
 KICKRESIDENTNOADDMEM = 0
 KICKRESIDENTONESHOT = 1
 KICKRESIDENTDEBUG = 2
 KICKRESIDENTKEEPSERPER = 3
+KICKRESIDENTFREEMEMFLUSH = 4
 #'M' on entry, which proves the KickTag hook ran at all -- and with it that KickMemPtr's AllocAbs succeeded, since one failure means no KickTag runs. 'A' re-armed, 'N' stood aside because this boot is not the kicked image.
 #The letters with the high bit set, since unlike the stub's these arrive while the OS is booting and printing, and a plain 'A' or 'M' is indistinguishable from the debugger's own register banner.
 (KICKRESIDENTMARK, KICKRESIDENTARMMARK, KICKRESIDENTASIDEMARK) = (0xCD, 0xC1, 0xCE)
 KICKRESIDENTPROGRESS = {0: "never ran", 1: "entered", 2: "stood aside, this boot is not the kicked image", 3: "no board table in the block", 4: "the target exec has no AddMemList", 5: "memory re-added, one-shot so the tag is gone", 6: "memory re-added and ColdCapture re-armed"}
 #kickgary.S, which clears the A3000/A4000 cold-boot flag an A500/A600 image's Gayle probe sets. At a fixed place in the block, its strings straight after it.
-KICKBLOCK_GARY = 0xB00
+KICKBLOCK_GARY = 0xB80
 KICKGARYSTUBSIZE = 64
 (KICKGARY_ROMTAG, KICKGARY_MATCHTAG, KICKGARY_ENDSKIP, KICKGARY_NAME, KICKGARY_IDSTRING, KICKGARY_INIT, KICKGARY_ENTRY) = (0, 2, 6, 14, 18, 22, 26)
 KICKGARYPRI = 9

@@ -211,7 +211,7 @@ EXEC_MEMLIST equ 322 ;SysBase->MemList, confirmed on the rig: its head walks $20
 ;Priority 109 puts it immediately below expansion.library, which is 110 in BOTH 1.3 and 2.04 and is what would normally have added that memory: the board appears at exactly the point in the sequence it should, with expansion.library already run and unable to be confused by a list it did not build.
 ;The strings live in the block rather than in the artifact, so editing the code cannot move them.
 KICKRESIDENT_MAGIC equ $4B524553 ;KRES
-KICKRESIDENT_STUBSIZE equ 502
+KICKRESIDENT_STUBSIZE equ 586
 KICKRESIDENT_OFF_MAGIC equ 0
 KICKRESIDENT_OFF_FLAGS equ 4
 KICKRESIDENT_OFF_PROGRESS equ 6
@@ -227,6 +227,7 @@ KICKRESIDENT_NOADDMEM equ 0 ;bits in the flags word
 KICKRESIDENT_ONESHOT equ 1
 KICKRESIDENT_DEBUG equ 2 ;send the markers below, since at RTF_COLDSTART the wire is the only output there is
 KICKRESIDENT_KEEPSERPER equ 3 ;send them at the rate already set: AROS's DebugInit has run by then, and nothing would set its SAD's rate back
+KICKRESIDENT_FREEMEMFLUSH equ 4 ;a 1.x image on a 68020 or 68030: clear the instruction cache after every FreeMem
 ;'M' on entry, so "did the KickTag hook run at all" stops being unanswerable: exec processes KickMemPtr FIRST and runs no KickTag whatever if one AllocAbs fails, so an M proves the memory reservation took.
 ;The letters with the high bit set, deliberately: unlike the stub's, these arrive while the OS is booting and printing, and a plain 'A' or 'M' is indistinguishable from the debugger's own register banner.
 KICKRESIDENT_MARK equ $cd ;'M'|$80
@@ -239,7 +240,7 @@ KICKRESIDENT_NOLVO equ 4
 KICKRESIDENT_DONE equ 5
 KICKRESIDENT_ARMED equ 6
 ;kickgary.S, which clears the A3000/A4000 cold-boot flag an A500/A600 image's Gayle probe sets. At a fixed place in the block, its strings straight after it.
-KICKBLOCK_GARY equ $b00
+KICKBLOCK_GARY equ $b80
 KICKGARY_STUBSIZE equ 64
 KICKGARY_OFF_ROMTAG equ 0
 KICKGARY_OFF_MATCHTAG equ 2

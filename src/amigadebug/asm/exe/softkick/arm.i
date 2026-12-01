@@ -359,6 +359,19 @@ installresident:
     beq.b .rate
     bset.l #KICKRESIDENT_KEEPSERPER,d0
 .rate
+;A 1.x exec turns a 68020's or 68030's instruction cache on and never clears it, so the resident clears it after every FreeMem there.
+    cmpi.l #36,k_version(a5)
+    bhs.b .cacheleft
+    move.l d0,-(sp)
+    bsr cpu
+    move.w d0,d1
+    move.l (sp)+,d0
+    cmpi.w #2,d1
+    blo.b .cacheleft
+    cmpi.w #3,d1
+    bhi.b .cacheleft
+    bset.l #KICKRESIDENT_FREEMEMFLUSH,d0
+.cacheleft
     move.w d0,KICKRESIDENT_OFF_FLAGS(a1)
     lea.l KICKRESIDENT_OFF_ROMTAG(a1),a0
     move.l a0,KICKRESIDENT_OFF_MATCHTAG(a1)
