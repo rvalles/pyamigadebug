@@ -13,6 +13,10 @@ COLDKICKRETRYMARK = 0x52
 COLDKICKSUMMARK = 0x53
 #'C', sent when a board was given the address the kick recorded for it.
 COLDKICKCONFIGMARK = 0x43
+#'U', sent just before the stub resets because nothing asked at $E80000 though the kick recorded boards.
+COLDKICKRESETMARK = 0x55
+#'T', sent right after K on the entry that follows that reset.
+COLDKICKAGAINMARK = 0x54
 COLDKICKESCMARK = 0x58
 COLDKICKUNDOMARK = 0x45
 #A second trail in CHIP RAM, because the kick block is the thing under suspicion: a stub that cannot be read at ColdCapture time cannot report that from inside itself. Just past the $180..$1CB the ROM's own exception handler uses.
@@ -25,7 +29,7 @@ COLDKICKTRAILSIZE = 26
 COLDKICKSTEP = {0: "never ran", 1: "entered", 2: "past the escape window", 3: "image summed, handing over", 4: "configured a board"}
 #coldkick.S, the ColdCapture stub that hands a reset over to a kickstart image in RAM. Written verbatim then patched, so like arossad.S its offsets are checked against the artifact rather than a template.
 COLDKICKMAGIC = 0x434B4943
-COLDKICKSTUBSIZE = 1640
+COLDKICKSTUBSIZE = 1792
 (COLDKICK_MAGIC, COLDKICK_BASE, COLDKICK_SIZE, COLDKICK_SERPER, COLDKICK_FRAMES, COLDKICK_ESCAPE, COLDKICK_PROGRESS, COLDKICK_SYSBASE, COLDKICK_CHKBASE, COLDKICK_DEBUG, COLDKICK_BOOTS) = (4, 8, 12, 16, 18, 20, 22, 24, 28, 32, 34)
 #An image in fast RAM is not necessarily readable when ColdCapture runs, so a checksum failure is retried before the escape hatch is taken. COLDKICK_AUTOCFG says whether the reason is a board with no address yet, which retrying cannot reach.
 (COLDKICK_RETRIES, COLDKICK_RETRYFRAMES, COLDKICK_ATTEMPTS, COLDKICK_AUTOCFG, COLDKICK_MEMLIST, COLDKICK_ADKCON, COLDKICK_CONFIGURED) = (36, 38, 40, 42, 46, 50, 52)
@@ -42,6 +46,8 @@ COLDKICK_SPAN = 76
 COLDKICK_MMU = 80
 #Non-zero makes the stub place a Zorro III board too, for an image whose expansion.library knows none.
 COLDKICK_ZORRO3 = 82
+#Non-zero across the stub's own reset; and how many it has made, the socket ROM having configured the boards before ColdCapture.
+(COLDKICK_RESETTING, COLDKICK_RESETS) = (84, 86)
 (KICKMMU68030, KICKMMU68040) = (1, 2)
 #coldkick's and kickguard's check: asm/include/fletcher64w.i on a 68000 or 68010, crc32sliced.i over four tables on anything faster.
 (CHECKFLETCHER, CHECKCRC32) = (0, 1)
@@ -51,22 +57,22 @@ COLDKICKPREPMARK = 0x50
 COLDKICKPROGRESS = {0: "never ran", 1: "entered", 2: "stood aside, left button held", 3: "stood aside, escape character received", 4: "refused, the image failed its check on every attempt", 5: "handed over to the image", 6: "prepared: MaxExtMem zeroed and the ROM given the machine back"}
 #The kick block: one reserved region below the image, holding everything a kick leaves behind. Reset-proof by construction, since the incoming exec is never told this memory exists, which is what lets KickMemPtr stay null and its all-or-nothing AllocAbs rule stay irrelevant.
 KICKBLOCKSIZE = 0x8000
-(KICKBLOCK_BOARDS, KICKBLOCK_TAGS, KICKBLOCK_RESIDENT, KICKBLOCK_STRINGS, KICKBLOCK_FREE) = (0x680, 0x800, 0x900, 0xC00, 0x1000)
+(KICKBLOCK_BOARDS, KICKBLOCK_TAGS, KICKBLOCK_RESIDENT, KICKBLOCK_STRINGS, KICKBLOCK_FREE) = (0x700, 0x880, 0x980, 0xC80, 0x1080)
 #CRC-32's four sliced tables when the kick is checked by CRC; loaded modules end below them.
 KICKBLOCK_TABLES = 0x7000
 #coolcapture.S, which the host points CoolCapture at when a kick has to be diagnosed: ColdCapture is too early for Debug(), and the snippet pool is fast RAM the kicked exec never hears about.
-(KICKBLOCK_COOL, COOLCAPTURESTUBSIZE) = (0xD00, 8)
+(KICKBLOCK_COOL, COOLCAPTURESTUBSIZE) = (0xD80, 8)
 #A copper list of nothing but an end-of-list wait: the copper fetches only from chip RAM, so a stale COP1LC pointing into a 512K image parked there would have it execute kickstart bytes as copper instructions, writing garbage to any custom register including ADKCON and COLOR00.
-(KICKBLOCK_COPPER, COPPERSTOP) = (0xD80, 0xFFFFFFFE)
+(KICKBLOCK_COPPER, COPPERSTOP) = (0xE00, 0xFFFFFFFE)
 #KickMemPtr's chain of MemLists, one per region the incoming exec must AllocAbs away. Only memory the motherboard decodes belongs here: one failed AllocAbs and no KickTag runs at all, so an expansion board would lose the resident too. That also rules out trimming MaxLocMem/MaxExtMem for the SAME region, since trimmed memory is not in the list to be allocated from.
-KICKBLOCK_MEMLIST = 0xE00
+KICKBLOCK_MEMLIST = 0xE80
 (MEMLIST_NUMENTRIES, MEMLIST_ME) = (14, 16)
 MEMLISTENTRY = 24
 NT_MEMORY = 10
 #Where the resident records the first fault of a kicked boot, in the one region the incoming exec is never told about, so it survives the reset the fault causes and can be read on the boot after.
 #The frame is kept raw because a 68000 shapes its bus and address error frames differently from a 68010, and only the host knows which CPU it is talking to.
 #What loadmodule has placed in the free space, as address and size per entry, zero terminated. It is the bump allocator's only state, the listing softkick status prints, and what a fresh install clears -- one slot rather than three mechanisms.
-(KICKBLOCK_MODULES, KICKMODULEENTRY) = (0xF80, 8)
+(KICKBLOCK_MODULES, KICKMODULEENTRY) = (0x1000, 8)
 KICKFAULTMAGIC = 0x464C5421
 #BlizKick's module marker, which kickfault carries so loadmodule needs no special case for it.
 BKMODULEID = 0x707A4E75
@@ -127,7 +133,7 @@ KICKRESIDENTFREEMEMFLUSH = 4
 (KICKRESIDENTMARK, KICKRESIDENTARMMARK, KICKRESIDENTASIDEMARK) = (0xCD, 0xC1, 0xCE)
 KICKRESIDENTPROGRESS = {0: "never ran", 1: "entered", 2: "stood aside, this boot is not the kicked image", 3: "no board table in the block", 4: "the target exec has no AddMemList", 5: "memory re-added, one-shot so the tag is gone", 6: "memory re-added and ColdCapture re-armed"}
 #kickgary.S, which clears the A3000/A4000 cold-boot flag an A500/A600 image's Gayle probe sets. At a fixed place in the block, its strings straight after it.
-KICKBLOCK_GARY = 0xB80
+KICKBLOCK_GARY = 0xC00
 KICKGARYSTUBSIZE = 64
 (KICKGARY_ROMTAG, KICKGARY_MATCHTAG, KICKGARY_ENDSKIP, KICKGARY_NAME, KICKGARY_IDSTRING, KICKGARY_INIT, KICKGARY_ENTRY) = (0, 2, 6, 14, 18, 22, 26)
 KICKGARYPRI = 9

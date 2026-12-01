@@ -95,6 +95,10 @@ kickmmu:
     dc.w 0 ;KICKMMU_68030 or KICKMMU_68040 by the host's reading of AttnFlags, since a lesser CPU traps on the instructions
 kickzorro3:
     dc.w 0 ;non-zero: a Zorro III board gets its address here too, for an image whose expansion.library knows none
+kickresetting:
+    dc.w 0 ;non-zero across our own reset, so the entry after it goes on with the kick
+kickresets:
+    dc.w 0 ;how many such resets this kick has made
 begin:
 ;No stack of our own: the ROM's is valid here, $400 from 2.04 on and $40000 on 1.3, and it is the one every kick has run on.
     lea start(pc),a1
@@ -134,6 +138,13 @@ begin:
     moveq #COLDKICK_MARK,d0
     bsr sendmark
     move.w COLDKICK_OFF_FRAMES(a1),d2
+;The entry before our own reset held the whole window; this one looks just long enough for a held button to count, and for a byte.
+    tst.w COLDKICK_OFF_RESETTING(a1)
+    beq.b .window
+    moveq #COLDKICK_AGAINMARK,d0
+    bsr sendmark
+    moveq #COLDKICK_BUTTONFRAMES,d2
+.window
     bsr waitframes
     tst.w d0
     bne escaped
@@ -182,6 +193,7 @@ begin:
     jmp (a5)
 notprepare:
     bsr mmuoff
+    bsr unconfigured
     move.w COLDKICK_OFF_RETRIES(a1),d5
     bsr configboards
     moveq #COLDKICK_BOARDMARK,d0
@@ -330,6 +342,57 @@ summed:
     move.l COLDKICK_OFF_BASE(a1),a0
     lea $400.w,sp
     jmp 2(a0) ;the 4EF9 in the image's own header, so it cold starts exactly as a ROM at that address would
+;A socket whose ExecBase was in a board's memory configured every board before calling us, so nothing asks at $E80000 and no board would get a ConfigDev or run its DiagArea. $4 is the socket's copy in chip by now, so pointed at us it carries one more reset that finds every board asking. Trashes d0, d1, d3, a0, a2.
+unconfigured:
+    tst.w COLDKICK_OFF_RESETTING(a1)
+    bne.b .after
+    lea KICKBLOCK_BOARDS(a1),a2
+    cmp.l #KICKBOARD_MAGIC,(a2)
+    bne.b .done
+    move.w KICKBOARD_COUNT(a2),d3
+    beq.b .done
+    lea KICKBOARD_FIRST(a2),a0
+;A board means an entry with an identity: one without is memory no board provides, which never asks at $E80000.
+.entry
+    tst.w KICKBOARD_MANUFACTURER(a0)
+    bne.b .recorded
+    lea KICKBOARD_ENTRY(a0),a0
+    subq.w #1,d3
+    bne.b .entry
+    bra.b .done
+.recorded
+;$C0 a Zorro II board asking, $80 a Zorro III one, as configboards reads it.
+    lea $e80000,a0
+    bsr ercfgbyte
+    and.b #$c0,d0
+    bmi.b .done
+    move.l $4.w,a2
+    move.l a1,ColdCapture(a2)
+    move.l a2,d0
+    not.l d0
+    move.l d0,ChkBase(a2)
+    lea SoftVer(a2),a0
+    moveq #23,d1
+    moveq #0,d0
+.sum
+    add.w (a0)+,d0
+    dbra d1,.sum
+    not.w d0
+    move.w d0,ChkSum(a2)
+    st.b COLDKICK_OFF_RESETTING(a1)
+    addq.w #1,COLDKICK_OFF_RESETS(a1)
+;Counted as one boot, which is what the user sees.
+    subq.w #1,COLDKICK_OFF_BOOTS(a1)
+    moveq #COLDKICK_RESETMARK,d0
+    bsr sendmark
+;The ROM's own reset just before its start, as undo takes it: the RESET line is what makes a configured board ask again.
+    move.l $f80004,a0
+    subq.l #2,a0
+    jmp (a0)
+.after
+    clr.w COLDKICK_OFF_RESETTING(a1)
+.done
+    rts
 ;A reboot by RESET instruction, ours and AROS's, leaves the MMU on under the old system's tables, where $E80000 is an access fault and a 68030's socket ROM dies in its own cold start. Off as a hardware reset leaves it, and a 68040's caches with it: only those tables kept I/O out of its data cache. Trashes d0.
 mmuoff:
     move.w COLDKICK_OFF_MMU(a1),d0

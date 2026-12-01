@@ -195,6 +195,13 @@ report:
     lea.l configuredmsg(pc),a0
     bsr printargs
 .noconfig
+    moveq.l #0,d0
+    move.w COLDKICK_OFF_RESETS(a4),d0
+    beq.b .noresets
+    move.l d0,g_args(a5)
+    lea.l resetsmsg(pc),a0
+    bsr printargs
+.noresets
     move.l COLDKICK_OFF_AUTOCFG(a4),d2
     move.l d2,d0
     moveq.l #24,d1
@@ -725,6 +732,8 @@ chkwrongmsg:
     dc.b "NOT ~ExecBase",0
 configuredmsg:
     dc.b "  and gave %ld board(s) the address the kick recorded, before checking the image",10,0
+resetsmsg:
+    dc.b "  having reset %ld time(s) since the kick because the socket ROM had configured the boards before ColdCapture",10,0
 autocfgmsg:
     dc.b "  $E80000 read $%08lx at ColdCapture: er_Type $%02lx, a Zorro II %sboard asking for %ldK and still waiting for an address",10,0
 nomemory:

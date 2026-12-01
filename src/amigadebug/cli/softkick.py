@@ -114,6 +114,8 @@ def _report(session, kicker):
         #A board that has not been given an address answers in autoconfig space, which is what a fast-RAM image sitting on an unconfigured board looks like from inside the stub.
         if info["configured"]:
             print(f"  and gave {info['configured']} board(s) the address the kick recorded, before checking the image")
+        if info["resets"]:
+            print(f"  having reset {info['resets']} time(s) since the kick because the socket ROM had configured the boards before ColdCapture")
         if (board := kicker.autoconfig(info["autocfg"])):
             print(f"  $E80000 read {info['autocfg']:#010x} at ColdCapture: er_Type {board['type']:#04x}, a Zorro II"
                   f" {'memory ' if board['memory'] else ''}board asking for {board['size'] // 1024}K and still waiting for an address")
