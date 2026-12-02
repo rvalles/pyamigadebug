@@ -28,8 +28,10 @@ class ExecLibrary(Library):
     LVOAllocMem = -198
     LVOAllocAbs = -204
     LVOAddMemList = -618
+    LVOCopyMem = -624
     LVOFreeMem = -210
     LVOAvailMem = -216
+    LVOTypeOfMem = -534
     LVOSignal = -324
     LVOAllocSignal = -330
     LVOFreeSignal = -336
@@ -219,6 +221,11 @@ class ExecLibrary(Library):
     def AvailMem(self, flags):
         result = self.libcall(lvo=self.LVOAvailMem, d1=flags, result="d0")
         return result
+    def TypeOfMem(self, address):
+        return self.libcall(lvo=self.LVOTypeOfMem, a1=address, result="d0")
+    def CopyMem(self, source, dest, size):
+        self.libcall(lvo=self.LVOCopyMem, a0=source, a1=dest, d0=size)
+        return
     def sessiondisable(self):
         #A whole GUI session runs disabled for wire reliability, so the release has to be idempotent: an atexit covers the paths that never reach a menu, and the menu paths must not enable twice.
         #exec/ables.i's DISABLE, Disable()'s own body in every ROM, as the debugger's writes: the call was 1.7s of a ROM-Wack session (#339).
