@@ -11,8 +11,8 @@ checkstublayout = ../../../helpers/checkstublayout.py
 vpath %.S snippet boot exe
 vpath %.i include
 $(shell mkdir -p $(out))
-blobs = arossad nmiprobe nmiarm coldkick kickresident kickgary kickclaim kickguard kickfault coolcapture debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc32 crc32c crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w adler32 memrecv memsend memsend_bne callproxy runexit floppyxfer floppystep flashid flashprog flasherase ataio vbrmodule vbr
-commands = debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus wbdepth wbmono checkcpu setvbr unsetvbr checkvbr vbrstatus softkick
+blobs = arossad nmiprobe nmiarm coldkick kickresident kickgary kickclaim kickguard kickfault coolcapture debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc32 crc32c crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w adler32 memrecv memsend memsend_bne callproxy runexit floppyxfer floppystep flashid flashprog flasherase ataio vbrmodule vbr romfixmodule romfixmodule-noaga
+commands = debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus wbdepth wbmono checkcpu setvbr unsetvbr checkvbr vbrstatus softkick romfix
 bootblocks = dos debug optdebug debugstrap strapexit warmdos noboot
 #Deliberate crashers, one per vector kickfault is meant to catch. Built by `make faultymodules` and NOT part of artifacts: they are test fixtures, not something the package should ship.
 #2 needs a real BERR off the 84berry, and 15 and 24 come from the interrupt acknowledge cycle, so no source can raise them.
@@ -23,7 +23,7 @@ faultyvectors = 0 2 3 4 5 6 7 10 11 14
 descs = $(patsubst boot/%,$(out)/%,$(wildcard boot/*.desc))
 artifacts = $(addsuffix .o,$(addprefix $(out)/,$(blobs))) $(addprefix $(out)/,$(commands)) $(addsuffix .dd,$(addprefix $(out)/bootblock_,$(bootblocks))) $(descs) $(out)/nativeobjs.list
 #All the -Fbin; they get copied/run at arbitrary addr w/o relocation. The hunk tools are relocated by the loader.
-picsources = $(addprefix snippet/,arossad.S nmiprobe.S nmiarm.S coldkick.S kickresident.S kickgary.S kickclaim.S kickguard.S kickfault.S coolcapture.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc32_nolut.S crc32.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S adler32.S memrecv.S memsend.S memsend_bne.S callproxy.S runexit.S floppyxfer.S flashid.S flashprog.S flasherase.S ataio.S floppystep.S vbrmodule.S vbr.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
+picsources = $(addprefix snippet/,arossad.S nmiprobe.S nmiarm.S coldkick.S kickresident.S kickgary.S kickclaim.S kickguard.S kickfault.S coolcapture.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc32_nolut.S crc32.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S adler32.S memrecv.S memsend.S memsend_bne.S callproxy.S runexit.S floppyxfer.S flashid.S flashprog.S flasherase.S ataio.S floppystep.S vbrmodule.S vbr.S romfixmodule.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
 .PHONY: all piccheck layoutcheck faultymodules inflatetest clean
 #all leads because the first target is what a bare make builds: with piccheck first, make ran the checks and built nothing.
 all: piccheck $(artifacts)
@@ -31,6 +31,7 @@ all: piccheck $(artifacts)
 piccheck:
 	@echo "* checking every -Fbin source is position independent..."
 	@python3 $(checkpic) --as $(as) --flags "$(asflags)" $(picsources)
+	@python3 $(checkpic) --as $(as) --flags "$(asflags) -DROMFIX_NOAGA" snippet/romfixmodule.S
 	@python3 $(checkpic) --as $(as) --flags "$(asflags) -Dcrc32c" snippet/crc32.S snippet/crc32_1lut.S snippet/crc32_nolut.S
 	@for v in $(faultyvectors); do python3 $(checkpic) --as $(as) --flags "$(asflags) -DFAULTVEC=$$v" snippet/faultymodule.S || exit 1; done
 layoutcheck: include/stublayout.i $(out)/setnmi $(out)/arossad.o $(out)/nmiprobe.o $(out)/nmiarm.o $(out)/coldkick.o $(out)/kickresident.o $(out)/kickgary.o $(out)/kickclaim.o $(out)/kickguard.o $(out)/kickfault.o $(out)/runexit.o $(out)/softkick ../kickpatch.py
@@ -160,6 +161,15 @@ $(out)/inflatetest: softkick.S stublayout.i fletcher64w.i crc32sliced.i $(wildca
 $(out)/vbrmodule.o: vbrmodule.S stublayout.i vbr.i getvbr.i
 	@echo "* assembling vbrmodule (resident that moves the vector table into fast RAM at boot, for softkick loadmodule)..."
 	$(as) $(asflags) $< -o $@
+$(out)/romfixmodule.o: romfixmodule.S stublayout.i romfix.i $(wildcard snippet/romfix/*.i)
+	@echo "* assembling romfixmodule (resident with our own fixes for faults in kickstarts 1.2 to 3.1, for softkick loadmodule)..."
+	$(as) $(asflags) -Isnippet $< -o $@
+$(out)/romfixmodule-noaga.o: romfixmodule.S stublayout.i romfix.i $(wildcard snippet/romfix/*.i)
+	@echo "* assembling romfixmodule-noaga (romfixmodule that leaves an AA machine's chip set as it booted, as romfix NOAGA does)..."
+	$(as) $(asflags) -Isnippet -DROMFIX_NOAGA $< -o $@
+$(out)/romfix: romfix.S romfix.i $(out)/romfixmodule.o
+	@echo "* assembling romfix (cli tool that installs romfixmodule.o's fixes from a startup-sequence, where SetPatch would run)..."
+	$(as) $(hunkflags) $< -o $@
 $(out)/vbr.o: vbr.S getvbr.i
 	@echo "* assembling vbr (snippet returning VBR, so the host reads the vector table the CPU uses)..."
 	$(as) $(asflags) $< -o $@
