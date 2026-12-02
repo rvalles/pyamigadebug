@@ -1,4 +1,7 @@
-import struct
+import struct, sys
+from .debugger import DebuggerCallError
+from .doslibrary import DosLibrary
+from .dosutils import DosUtils
 #The Rigid Disk Block and the blocks it links, after devices/hardblocks.h, read only: every fault found lands in problems and the parse goes on.
 LOCATIONLIMIT = 16
 END = 0xffffffff
@@ -159,3 +162,88 @@ class BlockReader(object):
             self.bd.read(self.buffer, count * size, block * size)
             (self.first, self.data) = (block, self.snippets.verifiedreadmem(self.buffer, count * size))
         return self.data[(block - self.first) * size:(block - self.first + 1) * size]
+class PartitionDevice(object):
+    #One partition as a BlockDevice backend over its disk's own: block n is the disk's first + n, as the filesystem on it numbers them, in requests the PART and the driver both allow. While dos.library runs, every DOS device mounted on those blocks is inhibited from prepare() to close().
+    def __init__(self, **kwargs):
+        for key in ("disk", "partition"):
+            if not key in kwargs:
+                raise ValueError(f"PartitionDevice needs {key}")
+        (self.disk, self.partition) = (kwargs["disk"], kwargs["partition"])
+        #(exec device name, unit) as DOS's mounts of this disk name it, which is what tells them from another disk's.
+        self.dosdevice = kwargs.get("dosdevice")
+        (part, inner) = (self.partition, self.disk.backend)
+        if part.count is None or part.first + part.count > self.disk.blocks:
+            raise ValueError(f"partition {part.name} has no place on the device's {self.disk.blocks} blocks")
+        (self.first, self.blocks, self.blocksize) = (part.first, part.count, self.disk.blocksize)
+        self.fsblocksize = part.env["SizeBlock"] * 4 * part.env["SectorPerBlock"]
+        (self.maxblocks, self.mask, self.complaints) = (inner.maxblocks, inner.mask, [])
+        #A zero counts as not set: AmigaOS's filesystems read one literally, a block a request for MaxTransfer and no caller's buffer for Mask.
+        if "MaxTransfer" in part.env:
+            if part.env["MaxTransfer"] // self.blocksize:
+                self.maxblocks = min(self.maxblocks, part.env["MaxTransfer"] // self.blocksize)
+            else:
+                self._complain(f"MaxTransfer {part.env['MaxTransfer']}, less than one block: taken as not set, so the driver's own {self.maxblocks} blocks a request")
+        if "Mask" in part.env:
+            if part.env["Mask"]:
+                self.mask &= part.env["Mask"]
+            else:
+                self._complain(f"Mask 0: taken as not set, so the driver's own {self.mask:#010x}")
+        (self.dosutil, self.inhibited) = (None, [])
+        return
+    def _complain(self, what):
+        self.complaints.append(f"partition {self.partition.name}'s PART has {what}")
+        print(f"WARNING: {self.complaints[-1]}.", file=sys.stderr)
+        return
+    def prepare(self, buffer):
+        (snip, execlib) = (self.disk.snippets, self.disk.execlib)
+        #Not open before the strap has started DOS, as at a bootblock's Debug(): nothing is mounted then.
+        dosbase = execlib.OldOpenLibrary(snip.getaddrstr("dos.library"))
+        if not dosbase:
+            return
+        doslib = DosLibrary(debugger=snip.amiga, base=dosbase, execlib=execlib)
+        self.dosutil = DosUtils(debugger=snip.amiga, execlib=execlib, doslib=doslib, snippets=snip)
+        if self.dosdevice is None:
+            raise ValueError("dos.library is running: dosdevice=(exec device, unit) must say how DOS's mounts name this disk, for those on the partition to be inhibited")
+        mounted = self._mounted()
+        if mounted and not execlib.is_process():
+            raise DebuggerCallError(f"DOS has {', '.join(mounted)} mounted on partition {self.partition.name}, and only a Process can inhibit a filesystem: refused, as moving blocks under a running one is not safe")
+        for name in mounted:
+            if not self.dosutil.inhibit(f"{name}:", doslib.DOSTRUE):
+                raise IOError(f"DOS's {name}:, mounted on partition {self.partition.name}, would not be inhibited")
+            self.inhibited.append(name)
+        return
+    def _mounted(self):
+        #The names of DOS's devices on this disk whose cylinders overlap the partition's blocks. By their startup messages, not by the PART's name: a second DH0 is mounted under another.
+        (amiga, doslib) = (self.dosutil.amiga, self.dosutil.doslib)
+        (start, end, names) = (self.first * self.blocksize, (self.first + self.blocks) * self.blocksize, [])
+        for entry in self.dosutil.devicelist()[0]:
+            if entry["type"] != doslib.DLT_DEVICE:
+                continue
+            #A handler's Startup may be a number or a string instead, so only a BPTR into memory exec knows is followed.
+            fssm = self._bptr(amiga.peek32(entry["node"] + doslib.dn_Startup))
+            if not fssm:
+                continue
+            (unit, device, environ) = struct.unpack(">3I", amiga.readmem(fssm, 12))
+            if unit != self.dosdevice[1] or not self._bptr(device) or not self._bptr(environ) or self.dosutil.bstr(device).rstrip("\0") != self.dosdevice[0]:
+                continue
+            env = struct.unpack(">11I", amiga.readmem(environ << 2, 44))
+            cylinder = env[3] * env[5] * env[1] * 4
+            if env[0] >= 10 and env[9] * cylinder < end and start < (env[10] + 1) * cylinder:
+                names.append(entry["name"])
+        return names
+    def _bptr(self, value):
+        return value << 2 if 0 < value < 1 << 30 and self.disk.execlib.TypeOfMem(value << 2) else 0
+    def close(self):
+        #Lifts the Inhibits, each filesystem reading its disk again; wanted whatever became of prepare().
+        while self.inhibited:
+            self.dosutil.inhibit(f"{self.inhibited.pop()}:", self.dosutil.doslib.DOSFALSE)
+        if self.dosutil:
+            self.disk.execlib.CloseLibrary(self.dosutil.doslib.base)
+            self.dosutil = None
+        return
+    def readblocks(self, addr, count, block):
+        return self.disk.backend.readblocks(addr, count, self.first + block)
+    def writeblocks(self, addr, count, block):
+        return self.disk.backend.writeblocks(addr, count, self.first + block)
+    def flush(self):
+        return self.disk.backend.flush()
