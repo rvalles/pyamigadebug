@@ -167,6 +167,13 @@ class SCSIDevice(object):
         self.can64 = False if mode64 == "none" else mode64
         #(blocksize, blocks) skips TD_GETGEOMETRY, for a driver older than it.
         self.geometry = kwargs.get("geometry")
+        #"scsi": every block by HD_SCSICMD's READ(10)/WRITE(10), past the driver's own reach (scsidisk 36.42's CMD_READ stops at 1 GiB); cmdbuffer is the caller's 128 bytes for the SCSICmd, command block and sense data.
+        self.route = kwargs.get("route", "device")
+        self.cmdbuffer = kwargs.get("cmdbuffer")
+        if self.route not in ("device", "scsi"):
+            raise ValueError(f"route {self.route!r} is neither 'device' nor 'scsi'")
+        if self.route == "scsi" and (self.cmdbuffer is None or self.cmdbuffer & ~self.mask & 0xffffffff):
+            raise ValueError(f"the scsi route needs a cmdbuffer the device reaches (mask {self.mask:#010x})")
         (self.blocksize, self.blocks) = (None, None)
         return
     def cmd_read(self, addr, length, offset):
@@ -265,15 +272,20 @@ class SCSIDevice(object):
         if self.can64 is None:
             raise ValueError("64-bit access needs prepare() first, to find TD64 or NSD")
         return self.can64
-    def scsicmd(self, buffer, cdb, length):
-        #A reading HD_SCSICMD laid out in buffer, at least 512 bytes: the SCSICmd, the command block 64 bytes in, data 128 in, sense 256 in. Returns io_Error, the SCSI status and the data.
-        self.amiga.writemem(buffer, struct.pack(">IIIIHHBBIHH", buffer + 128, length, 0, buffer + 64, len(cdb), 0, self.SCSIF_READ | self.SCSIF_AUTOSENSE, 0, buffer + 256, 32, 0))
-        self.amiga.writemem(buffer + 64, cdb)
-        self.amiga.poke32(self.ioreqaddr + self.io_Data, buffer)
+    def _scsicmd(self, at, cdb, data, length, read):
+        #The SCSICmd at at, its command block 32 bytes in, sense data 64 in. Returns io_Error, the SCSI status, the bytes moved and the sense data in words.
+        self.amiga.writemem(at, struct.pack(">IIIIHHBBIHH", data, length, 0, at + 32, len(cdb), 0, (self.SCSIF_READ if read else 0) | self.SCSIF_AUTOSENSE, 0, at + 64, 32, 0) + bytes(2) + cdb)
+        self.amiga.poke32(self.ioreqaddr + self.io_Data, at)
         self.amiga.poke32(self.ioreqaddr + self.io_Length, self.SCSICmd_Size)
         self.amiga.poke16(self.ioreqaddr + self.io_Command, self.HD_SCSICMD)
         ioerr = self.execlib.DoIO(self.ioreqaddr)
-        (actual, status) = struct.unpack(">I", self.amiga.readmem(buffer + 8, 4))[0], self.amiga.peek8(buffer + 21)
+        result = self.amiga.readmem(at, self.SCSICmd_Size)
+        (actual, status, sensed) = (struct.unpack(">I", result[8:12])[0], result[21], struct.unpack(">H", result[28:30])[0])
+        sense = self.amiga.readmem(at + 64, 14) if status and sensed >= 14 else None
+        return (ioerr, status, actual, f"sense key {sense[2] & 15:#x}, ASC {sense[12]:#04x}, ASCQ {sense[13]:#04x}" if sense else "no sense data")
+    def scsicmd(self, buffer, cdb, length):
+        #A reading HD_SCSICMD laid out in buffer, the data 128 bytes in. Returns io_Error, the SCSI status and the data.
+        (ioerr, status, actual, sense) = self._scsicmd(buffer, cdb, buffer + 128, length, True)
         return (ioerr, status, self.amiga.readmem(buffer + 128, min(actual, length)) if actual else b"")
     def capacity(self, buffer):
         #READ CAPACITY(10): (block size, blocks), or None.
@@ -285,6 +297,10 @@ class SCSIDevice(object):
     def prepare(self, buffer):
         if self.geometry:
             (self.blocksize, self.blocks) = self.geometry
+        elif self.route == "scsi":
+            if not (found := self.capacity(buffer)):
+                raise IOError("READ CAPACITY gives no size: pass geometry=(blocksize, blocks)")
+            (self.blocksize, self.blocks) = found
         else:
             #CBM's scsi.device 37 refuses TD_GETGEOMETRY and 36 answers it without filling anything in; READ CAPACITY, which both translate for IDE too, gives what they can reach.
             self.amiga.writemem(buffer, bytes(self.dg_Size))
@@ -299,7 +315,7 @@ class SCSIDevice(object):
                     raise IOError(f"neither TD_GETGEOMETRY (io_Error {ioerr}) nor READ CAPACITY gives the disk's size: pass geometry=(blocksize, blocks)")
             (self.blocksize, self.blocks) = found
         #64-bit commands only for a disk that needs them, so a driver older than them never sees one.
-        if self.can64 is None and self.blocks * self.blocksize > 1 << 32:
+        if self.route == "device" and self.can64 is None and self.blocks * self.blocksize > 1 << 32:
             self.can64 = self.detect64(buffer)
         return
     def _done(self, ioerr, length, what):
@@ -309,10 +325,21 @@ class SCSIDevice(object):
         if actual != length:
             raise IOError(f"{what}: {actual} of {length} bytes moved")
         return
+    def _scsiio(self, addr, count, block, write):
+        #READ(10) and WRITE(10): a 32-bit block number and a 16-bit count.
+        cdb = struct.pack(">BBIBHB", 0x2a if write else 0x28, 0, block, 0, count, 0)
+        (ioerr, status, actual, sense) = self._scsicmd(self.cmdbuffer, cdb, addr, count * self.blocksize, not write)
+        if ioerr or status or actual != count * self.blocksize:
+            raise IOError(f"{'WRITE' if write else 'READ'}(10) of {count} blocks at {block}: io_Error {ioerr}, SCSI status {status}, {actual} of {count * self.blocksize} bytes, {sense}")
+        return
     def readblocks(self, addr, count, block):
+        if self.route == "scsi":
+            return self._scsiio(addr, count, block, False)
         self._done(self.read(addr, count * self.blocksize, block * self.blocksize), count * self.blocksize, f"reading {count} blocks at {block}")
         return
     def writeblocks(self, addr, count, block):
+        if self.route == "scsi":
+            return self._scsiio(addr, count, block, True)
         self._done(self.write(addr, count * self.blocksize, block * self.blocksize), count * self.blocksize, f"writing {count} blocks at {block}")
         return
     def flush(self):
