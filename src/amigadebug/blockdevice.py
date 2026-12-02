@@ -1,30 +1,109 @@
+class ReadBackError(IOError):
+    pass
 class BlockDevice(object):
-    #Byte offsets and lengths, as scsi.device's CMD_READ and CMD_WRITE take them, over a device that moves only whole blocks: a subclass sets blocksize and blocks and provides readblocks() and writeblocks().
-    blocksize = 512
-    blocks = 0
-    def readblocks(self, block, count):
-        raise NotImplementedError()
-    def writeblocks(self, block, data):
-        raise NotImplementedError()
-    def _span(self, offset, length):
+    #A disk's blocks in Amiga memory, through a backend driver: any count and any byte offset, split into requests the backend takes. Moving data to or from the host is the caller's, explicitly.
+    #A backend offers prepare(buffer), then blocksize, blocks, maxblocks, mask, readblocks(addr, count, block), writeblocks(addr, count, block) and flush(); it allocates nothing.
+    def __init__(self, **kwargs):
+        for key in ("backend", "snippets", "execlib", "scratch", "scratchsize"):
+            if not key in kwargs:
+                raise ValueError(f"BlockDevice needs {key}")
+        self.backend = kwargs["backend"]
+        self.snippets = kwargs["snippets"]
+        self.execlib = kwargs["execlib"]
+        (self.scratch, self.scratchsize) = (kwargs["scratch"], kwargs["scratchsize"])
+        #While the drivers are young: PIO and DMA alike can end a transfer in a clean status with the data wrong.
+        self.verify = kwargs.get("verify", True)
+        #The block size is learnt by identifying the disk, which takes a buffer, so the scratch is held to the smallest block until then.
+        self._checkscratch(512)
+        if not self.execlib.TypeOfMem(self.scratch) or not self.execlib.TypeOfMem(self.scratch + self.scratchsize - 1):
+            raise ValueError(f"the scratch buffer at {self.scratch:#x}, {self.scratchsize} bytes, is not memory exec knows")
+        self.backend.prepare(self.scratch)
+        self.blocksize = self.backend.blocksize
+        self.blocks = self.backend.blocks
+        self._checkscratch(self.blocksize)
+        self.scratchblocks = self.scratchsize // self.blocksize
+        return
+    def reaches(self, addr, size):
+        #A DosEnvec-style mask: its clear high bits are memory the device cannot reach, its clear low bits the alignment it needs.
+        mask = self.backend.mask
+        low = (mask & -mask) - 1
+        return not (addr & ~mask & 0xffffffff) and not ((addr + size - 1) & ~(mask | low) & 0xffffffff)
+    def _checkscratch(self, need):
+        if self.scratchsize < need:
+            raise ValueError(f"the scratch buffer has {self.scratchsize} bytes, less than one block of {need}")
+        if not self.reaches(self.scratch, self.scratchsize):
+            raise ValueError(f"the scratch buffer at {self.scratch:#x}, {self.scratchsize} bytes, is not memory the device reaches (mask {self.backend.mask:#010x})")
+        return
+    def _span(self, addr, count, block):
+        if block < 0 or count < 0 or block + count > self.blocks:
+            raise ValueError(f"blocks {block} to {block + count - 1} are not on the device's {self.blocks}")
+        if count and not self.reaches(addr, count * self.blocksize):
+            raise ValueError(f"the buffer at {addr:#x} is not memory the device reaches (mask {self.backend.mask:#010x})")
+        return
+    def readblocks(self, addr, count, block):
+        self._span(addr, count, block)
+        while count:
+            n = min(count, self.backend.maxblocks)
+            self.backend.readblocks(addr, n, block)
+            (addr, count, block) = (addr + n * self.blocksize, count - n, block + n)
+        return
+    def writeblocks(self, addr, count, block):
+        self._span(addr, count, block)
+        while count:
+            n = min(count, self.backend.maxblocks)
+            self.backend.writeblocks(addr, n, block)
+            if self.verify:
+                self._readback(addr, n, block)
+            (addr, count, block) = (addr + n * self.blocksize, count - n, block + n)
+        self.backend.flush()
+        return
+    def _readback(self, addr, count, block):
+        while count:
+            n = min(count, self.scratchblocks)
+            #Before the read-back, since the source may be the scratch buffer itself.
+            sent = self.snippets.amigakeysum(addr, n * self.blocksize)
+            self.backend.readblocks(self.scratch, n, block)
+            got = self.snippets.amigakeysum(self.scratch, n * self.blocksize)
+            if got != sent:
+                raise ReadBackError(f"{n} blocks written at {block} read back different (CRC {got:#010x}, written {sent:#010x})")
+            (addr, count, block) = (addr + n * self.blocksize, count - n, block + n)
+        return
+    def _bytes(self, length, offset):
         if offset < 0 or length < 0 or offset + length > self.blocks * self.blocksize:
             raise ValueError(f"{length} bytes at {offset:#x} reach past the device's {self.blocks * self.blocksize:#x}")
-        first = offset // self.blocksize
-        return (first, (offset + length + self.blocksize - 1) // self.blocksize - first)
-    def read(self, offset, length):
-        if not length:
-            return b""
-        (first, count) = self._span(offset, length)
-        skip = offset - first * self.blocksize
-        return self.readblocks(first, count)[skip:skip + length]
-    def write(self, offset, data):
-        if not data:
-            return
-        (first, count) = self._span(offset, len(data))
-        skip = offset - first * self.blocksize
-        tail = count * self.blocksize - skip - len(data)
-        #Only the partial blocks at either end are read back, each once even when they are the same block.
-        head = self.readblocks(first, 1) if skip else b""
-        last = self.readblocks(first + count - 1, 1) if tail and (count > 1 or not skip) else head
-        self.writeblocks(first, head[:skip] + bytes(data) + last[self.blocksize - tail:] if tail else head[:skip] + bytes(data))
+        return
+    def read(self, addr, length, offset):
+        self._bytes(length, offset)
+        while length:
+            (block, skip) = divmod(offset, self.blocksize)
+            if skip or length < self.blocksize:
+                n = min(self.blocksize - skip, length)
+                self.readblocks(self.scratch, 1, block)
+                self.execlib.CopyMem(self.scratch + skip, addr, n)
+            elif self.reaches(addr, (length // self.blocksize) * self.blocksize):
+                n = (length // self.blocksize) * self.blocksize
+                self.readblocks(addr, n // self.blocksize, block)
+            else:
+                n = min(length // self.blocksize, self.scratchblocks) * self.blocksize
+                self.readblocks(self.scratch, n // self.blocksize, block)
+                self.execlib.CopyMem(self.scratch, addr, n)
+            (addr, length, offset) = (addr + n, length - n, offset + n)
+        return
+    def write(self, addr, length, offset):
+        self._bytes(length, offset)
+        while length:
+            (block, skip) = divmod(offset, self.blocksize)
+            if skip or length < self.blocksize:
+                n = min(self.blocksize - skip, length)
+                self.readblocks(self.scratch, 1, block)
+                self.execlib.CopyMem(addr, self.scratch + skip, n)
+                self.writeblocks(self.scratch, 1, block)
+            elif self.reaches(addr, (length // self.blocksize) * self.blocksize):
+                n = (length // self.blocksize) * self.blocksize
+                self.writeblocks(addr, n // self.blocksize, block)
+            else:
+                n = min(length // self.blocksize, self.scratchblocks) * self.blocksize
+                self.execlib.CopyMem(addr, self.scratch, n)
+                self.writeblocks(self.scratch, n // self.blocksize, block)
+            (addr, length, offset) = (addr + n, length - n, offset + n)
         return
