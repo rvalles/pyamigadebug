@@ -1,3 +1,4 @@
+import struct
 class SCSIDevice(object):
     #ioreq: 0x20
     #iostdreq: +0x10 = 0x30
@@ -26,6 +27,8 @@ class SCSIDevice(object):
     TD_FORMAT = 11
     TD_CHANGESTATE = 14
     TD_PROTSTATUS = 15
+    TD_GETGEOMETRY = 22
+    HD_SCSICMD = 28
     #TD64/Trackdisk64
     TD_READ64 = 24
     TD_WRITE64 = 25
@@ -44,6 +47,12 @@ class SCSIDevice(object):
     NSDQR_DeviceSubType = 10
     NSDQR_SupportedCommands = 12 #pointer to 0-terminated array of commands.
     NSDQR_Size = 16
+    #struct DriveGeometry: sector size, total sectors, then cylinders, cylinder sectors, heads, track sectors, buffer memory type, device type, flags.
+    dg_Size = 32
+    #struct SCSICmd: data, length, actual, command, command length, command actual, flags, status, sense data, sense length, sense actual.
+    SCSICmd_Size = 30
+    SCSIF_READ = 1
+    SCSIF_AUTOSENSE = 2
     #flags
     IOTDB_INDEXSYNC = 1<<4
     IOTDB_WORDSYNC = 1<<5
@@ -147,7 +156,18 @@ class SCSIDevice(object):
         self.amiga = kwargs["debugger"]
         self.execlib = kwargs["execlib"]
         self.ioreqaddr = kwargs["ioreqaddr"]
-        self.can64 = None
+        #The buffers its controller reaches, as a DosEnvec Mask: the partition's from the RDB, $00FFFFFE for a 24-bit DMA controller.
+        self.mask = kwargs.get("mask", 0xfffffffe)
+        #0x1FE00 a request, short of the 256 blocks some drivers and drives mishandle; BlockDevice splits anything longer.
+        self.maxblocks = kwargs.get("maxblocks", 255)
+        #None tests for TD64 and NSD in prepare(), for a disk past 4 GB; "td64", "nsd" or "none" (the first 4 GB only) skips the test, for a driver that might not survive it.
+        mode64 = kwargs.get("mode64")
+        if mode64 not in (None, "td64", "nsd", "none"):
+            raise ValueError(f"mode64 {mode64!r} is none of None, 'td64', 'nsd', 'none'")
+        self.can64 = False if mode64 == "none" else mode64
+        #(blocksize, blocks) skips TD_GETGEOMETRY, for a driver older than it.
+        self.geometry = kwargs.get("geometry")
+        (self.blocksize, self.blocks) = (None, None)
         return
     def cmd_read(self, addr, length, offset):
         self.amiga.poke32(self.ioreqaddr + self.io_Data, addr)
@@ -218,81 +238,112 @@ class SCSIDevice(object):
         self.amiga.poke32(self.ioreqaddr + self.io_HighOffset, 0)
         self.amiga.poke16(self.ioreqaddr + self.io_Command, self.TD_READ64)
         ioerr = self.execlib.DoIO(self.ioreqaddr)
-        if self.debug:
-            print(f"td64 test ioerr: {ioerr} {hex(ioerr)}")
         return (ioerr != self.IOERR_NOCMD) and (ioerr != self.IOERR_OPENFAIL)
-    def has_nsd(self):
-        self.amiga.poke32(self.ioreqaddr + self.io_Data, 0)
-        self.amiga.poke32(self.ioreqaddr + self.io_Length, 0)
-        self.amiga.poke16(self.ioreqaddr + self.io_Command, self.NSCMD_DEVICEQUERY)
-        ioerr = self.execlib.DoIO(self.ioreqaddr)
-        if self.debug:
-            print(f"nsd test ioerr: {ioerr} {hex(ioerr)}")
-        if not ((ioerr != self.IOERR_NOCMD) and (ioerr != self.IOERR_OPENFAIL)):
-            print("No NSD.")
-            return False
-        nsdqr = self.execlib.AllocMem(self.NSDQR_Size, 0)
-        self.amiga.poke32(self.ioreqaddr + self.io_Data, nsdqr)
+    def nsdcommands(self, buffer):
+        #NSD's query into buffer: the commands it lists, or None for a device without NSD.
+        self.amiga.writemem(buffer, bytes(self.NSDQR_Size))
+        self.amiga.poke32(self.ioreqaddr + self.io_Data, buffer)
         self.amiga.poke32(self.ioreqaddr + self.io_Length, self.NSDQR_Size)
         self.amiga.poke16(self.ioreqaddr + self.io_Command, self.NSCMD_DEVICEQUERY)
         ioerr = self.execlib.DoIO(self.ioreqaddr)
-        if self.debug:
-            print(f"nsd 2nd test ioerr: {ioerr} {hex(ioerr)}")
-        actual = self.amiga.peek32(self.ioreqaddr+self.io_Actual)
-        if not ((actual >= 16) and (actual <= self.NSDQR_Size)):
-            print(f"NSD test failed. Weird actual: {hex(actual)}.")
-            self.execlib.FreeMem(nsdqr, self.NSDQR_Size)
-            return False
-        devqueryformat = self.amiga.peek32(nsdqr+self.NSDQR_DevQueryFormat)
-        size = self.amiga.peek32(nsdqr+self.NSDQR_SizeAvailable)
-        devicetype = self.amiga.peek16(nsdqr+self.NSDQR_DeviceType)
-        devicesubtype = self.amiga.peek16(nsdqr+self.NSDQR_DeviceSubType)
-        supportedcommandsaddr = self.amiga.peek32(nsdqr+self.NSDQR_SupportedCommands)
-        if self.debug:
-            print(f"nsd devqueryformat: {hex(devqueryformat)}, size: {hex(size)}, devicetype: {hex(devicetype)}, devicesubtype: {hex(devicesubtype)}, *supportedcommands: {hex(supportedcommandsaddr)}.")
-        supportedcommands = []
-        while command := self.amiga.peek16(supportedcommandsaddr):
-            supportedcommands.append(command)
-            supportedcommandsaddr += 2
-        if self.debug:
-            print(f"nsd supportedcommands: {[hex(cmd) for cmd in supportedcommands]}")
-        self.execlib.FreeMem(nsdqr, self.NSDQR_Size)
-        return self.NSCMD_TD_READ64 in supportedcommands
+        actual = self.amiga.peek32(self.ioreqaddr + self.io_Actual)
+        if ioerr or actual != self.NSDQR_Size:
+            return None
+        commands = []
+        at = self.amiga.peek32(buffer + self.NSDQR_SupportedCommands)
+        while command := self.amiga.peek16(at):
+            commands.append(command)
+            at += 2
+        return commands
+    def detect64(self, buffer):
+        #NSD's query first, being made to be asked; TD64 wherever it is there, NSD's own commands otherwise.
+        commands = self.nsdcommands(buffer)
+        if commands is not None:
+            return "td64" if self.TD_READ64 in commands else "nsd" if self.NSCMD_TD_READ64 in commands else False
+        return "td64" if self.has_td64() else False
     def has_64bit(self):
-        if self.can64 != None:
-            return self.can64
-        if self.has_td64():
-            self.can64 = "td64"
-            return "td64"
-        if self.has_nsd():
-            self.can64 = "nsd"
-            return "nsd"
-        self.can64 = False
-        return False
+        if self.can64 is None:
+            raise ValueError("64-bit access needs prepare() first, to find TD64 or NSD")
+        return self.can64
+    def scsicmd(self, buffer, cdb, length):
+        #A reading HD_SCSICMD laid out in buffer, at least 512 bytes: the SCSICmd, the command block 64 bytes in, data 128 in, sense 256 in. Returns io_Error, the SCSI status and the data.
+        self.amiga.writemem(buffer, struct.pack(">IIIIHHBBIHH", buffer + 128, length, 0, buffer + 64, len(cdb), 0, self.SCSIF_READ | self.SCSIF_AUTOSENSE, 0, buffer + 256, 32, 0))
+        self.amiga.writemem(buffer + 64, cdb)
+        self.amiga.poke32(self.ioreqaddr + self.io_Data, buffer)
+        self.amiga.poke32(self.ioreqaddr + self.io_Length, self.SCSICmd_Size)
+        self.amiga.poke16(self.ioreqaddr + self.io_Command, self.HD_SCSICMD)
+        ioerr = self.execlib.DoIO(self.ioreqaddr)
+        (actual, status) = struct.unpack(">I", self.amiga.readmem(buffer + 8, 4))[0], self.amiga.peek8(buffer + 21)
+        return (ioerr, status, self.amiga.readmem(buffer + 128, min(actual, length)) if actual else b"")
+    def capacity(self, buffer):
+        #READ CAPACITY(10): (block size, blocks), or None.
+        (ioerr, status, data) = self.scsicmd(buffer, bytes([0x25] + [0] * 9), 8)
+        if ioerr or status or len(data) < 8:
+            return None
+        (last, blocksize) = struct.unpack(">II", data)
+        return (blocksize, last + 1)
+    def prepare(self, buffer):
+        if self.geometry:
+            (self.blocksize, self.blocks) = self.geometry
+        else:
+            #CBM's scsi.device 37 refuses TD_GETGEOMETRY and 36 answers it without filling anything in; READ CAPACITY, which both translate for IDE too, gives what they can reach.
+            self.amiga.writemem(buffer, bytes(self.dg_Size))
+            self.amiga.poke32(self.ioreqaddr + self.io_Data, buffer)
+            self.amiga.poke32(self.ioreqaddr + self.io_Length, self.dg_Size)
+            self.amiga.poke16(self.ioreqaddr + self.io_Command, self.TD_GETGEOMETRY)
+            ioerr = self.execlib.DoIO(self.ioreqaddr)
+            found = struct.unpack(">II", self.amiga.readmem(buffer, 8))
+            if ioerr or not all(found):
+                found = self.capacity(buffer)
+                if not found:
+                    raise IOError(f"neither TD_GETGEOMETRY (io_Error {ioerr}) nor READ CAPACITY gives the disk's size: pass geometry=(blocksize, blocks)")
+            (self.blocksize, self.blocks) = found
+        #64-bit commands only for a disk that needs them, so a driver older than them never sees one.
+        if self.can64 is None and self.blocks * self.blocksize > 1 << 32:
+            self.can64 = self.detect64(buffer)
+        return
+    def _done(self, ioerr, length, what):
+        if ioerr:
+            raise IOError(f"{what}: io_Error {ioerr}")
+        actual = self.amiga.peek32(self.ioreqaddr + self.io_Actual)
+        if actual != length:
+            raise IOError(f"{what}: {actual} of {length} bytes moved")
+        return
+    def readblocks(self, addr, count, block):
+        self._done(self.read(addr, count * self.blocksize, block * self.blocksize), count * self.blocksize, f"reading {count} blocks at {block}")
+        return
+    def writeblocks(self, addr, count, block):
+        self._done(self.write(addr, count * self.blocksize, block * self.blocksize), count * self.blocksize, f"writing {count} blocks at {block}")
+        return
+    def flush(self):
+        ioerr = self.cmd_update()
+        if ioerr and ioerr != self.IOERR_NOCMD:
+            raise IOError(f"CMD_UPDATE failed with io_Error {ioerr}")
+        return
     def read(self, addr, length, offset):
-        if (offset+length) >= 1<<32:
+        if offset + length > 1 << 32:
             if self.has_64bit() == "td64":
                 ioerr = self.td_read64(addr, length, offset)
             elif self.has_64bit() == "nsd":
                 ioerr = self.nsd_td_read64(addr, length, offset)
             else:
-                raise ValueError()
+                raise ValueError("past 4 GB, and the device has neither TD64 nor NSD")
         else:
             ioerr = self.cmd_read(addr, length, offset)
         return ioerr
     def write(self, addr, length, offset):
-        if (offset+length) >= 1<<32:
+        if offset + length > 1 << 32:
             if self.has_64bit() == "td64":
                 ioerr = self.td_write64(addr, length, offset)
             elif self.has_64bit() == "nsd":
                 ioerr = self.nsd_td_write64(addr, length, offset)
             else:
-                raise ValueError()
+                raise ValueError("past 4 GB, and the device has neither TD64 nor NSD")
         else:
             ioerr = self.cmd_write(addr, length, offset)
         return ioerr
     def read_steps(self, addr, length, start, step):
-        if ((start+length) >= 1<<32) and not self.has_64bit():
+        if start + length > 1 << 32 and not self.has_64bit():
             raise ValueError()
         data = bytearray()
         for offset in range(start, start+length, step):
@@ -307,7 +358,7 @@ class SCSIDevice(object):
             print('Read done')
         return data
     def write_steps(self, addr, data, start, step):
-        if ((start+len(data)) >= 1<<32) and not self.has_64bit():
+        if start + len(data) > 1 << 32 and not self.has_64bit():
             raise ValueError()
         for offset in range(0, len(data), step):
             if self.debug:
@@ -373,7 +424,7 @@ class SCSIDevice(object):
                 self.execlib.FreeMem(iobuf, bufsize)
         return
     def readtofile(self, start, length, step, path):
-        if ((start+length) >= 1<<32) and not self.has_64bit():
+        if start + length > 1 << 32 and not self.has_64bit():
             raise ValueError()
         iobuf = self.execlib.AllocMem(step, 0)
         with open(path,"wb") as fh:
