@@ -136,11 +136,13 @@ class BadBlocks(Block):
         struct.pack_into(f">{2 * len(self._pairs)}I", data, 24, *(long for pair in self._pairs for long in pair))
         return
 class RDB(object):
-    def __init__(self, readblock, blocks, blocksize=512, gayle=None):
+    def __init__(self, readblock, blocks, blocksize=512, gayle=None, chs=None):
         #readblock(n) gives device block n's bytes; blocks is the device's size, past which no pointer is followed.
         (self.read, self.blocks, self.blocksize, self.problems, self.warnings) = (readblock, blocks, blocksize, [], [])
         #Whether the disk is on Gayle's IDE port or the A4000's, where a MaxTransfer above GAYLEMAXTRANSFER is a fault and elsewhere a warning; None asks readblock, which knows when it is a BlockReader.
         self.gayle = getattr(readblock, "gayle", None) if gayle is None else gayle
+        #The drive's own (cylinders, heads, sectors) where it has said, as IDENTIFY does: create() takes its heads and sectors. None asks readblock likewise.
+        self.chs = getattr(readblock, "chs", None) if chs is None else chs
         (self.rdsk, self.partitions, self.filesystems, self.badblockblocks, self.driveinit) = (None, [], [], [], None)
         #Every block the lists reach, by its number: what an edit may rewrite, and what it must not take for free.
         self.inuse = {}
@@ -176,6 +178,11 @@ class RDB(object):
             return (problems, warnings)
         if self.rdsk.blockbytes != self.blocksize:
             problems.append(f"the RDSK says {self.rdsk.blockbytes}-byte blocks, the device has {self.blocksize}")
+        (cylinder, end) = (self.rdsk.cylblocks, (self.rdsk.hicylinder + 1) * self.rdsk.cylblocks)
+        if cylinder and end > self.blocks:
+            warnings.append(f"the RDSK's cylinders run to block {end - 1}, past the disk's last, {self.blocks - 1}")
+        elif cylinder and self.blocks - end >= cylinder:
+            warnings.append(f"the RDSK's cylinders end at block {end - 1}, leaving {self.blocks - end} of the disk's {self.blocks} blocks outside them")
         for part in self.partitions:
             self._place(part, problems)
         placed = sorted((p for p in self.partitions if p.count), key=lambda p: p.first)
@@ -226,11 +233,15 @@ class RDB(object):
         if part.first + part.count > self.blocks:
             problems.append(f"partition {part.name}: ends at block {part.first + part.count - 1}, past the device's {self.blocks}")
         return
-    def create(self, heads, sectors, reserved, flags=2, replace=False):
-        #A table with nothing in it, for a disk that has none: cylinders of heads x sectors blocks, the first reserved of them the table's own. flags' default says only that the unit has no further LUN. replace takes the place of a table that is there, whose other blocks stay where they lie.
-        cylinder = heads * sectors
+    def create(self, heads=None, sectors=None, reserved=2, flags=2, replace=False):
+        #A table with nothing in it, for a disk that has none: cylinders of heads x sectors blocks over the whole disk, the first reserved of them the table's own. Without heads and sectors the drive's own are taken, as HDToolBox writes them, the cylinders counted from the disk's size and not the drive's CHS; refused where the drive has given none. flags' default says only that the unit has no further LUN. replace takes the place of a table that is there, whose other blocks stay where they lie.
         if self.rdsk and not replace:
             raise ValueError(f"the disk has an RDSK at block {self.rdsk.block}: replace=True puts a new table in its place")
+        if heads is None or sectors is None:
+            if not self.chs:
+                raise ValueError("the drive has given no geometry of its own: heads and sectors must be given")
+            (heads, sectors) = self.chs[1:]
+        cylinder = heads * sectors
         if cylinder <= 0 or reserved < 1 or self.blocks // cylinder <= reserved:
             raise ValueError(f"{self.blocks} blocks do not hold {reserved} reserved cylinders of {heads} x {sectors} blocks and one more")
         block = self.rdsk.block if self.rdsk else 0
@@ -382,7 +393,7 @@ class RDB(object):
 class BlockReader(object):
     #A readblock for RDB through a BlockDevice: run blocks at a time into the caller's Amiga buffer, fetched to the host, the last run kept. Runs start at multiples of run, so a list walked backwards stays in one.
     def __init__(self, bd, snippets, buffer, run):
-        (self.bd, self.snippets, self.buffer, self.run, self.gayle) = (bd, snippets, buffer, run, bd.backend.gayle)
+        (self.bd, self.snippets, self.buffer, self.run, self.gayle, self.chs) = (bd, snippets, buffer, run, bd.backend.gayle, bd.backend.chs)
         self.forget()
         return
     def forget(self):
@@ -460,7 +471,7 @@ class PartitionDevice(Mounted):
         (part, inner) = (self.partition, self.disk.backend)
         if part.count is None or part.first + part.count > self.disk.blocks:
             raise ValueError(f"partition {part.name} has no place on the device's {self.disk.blocks} blocks")
-        (self.first, self.blocks, self.blocksize, self.gayle) = (part.first, part.count, self.disk.blocksize, inner.gayle)
+        (self.first, self.blocks, self.blocksize, self.gayle, self.chs) = (part.first, part.count, self.disk.blocksize, inner.gayle, inner.chs)
         self.fsblocksize = part.env["SizeBlock"] * 4 * part.env["SectorPerBlock"]
         (self.maxblocks, self.mask, self.complaints) = (inner.maxblocks, inner.mask, [])
         #A zero counts as not set: AmigaOS's filesystems read one literally, a block a request for MaxTransfer and no caller's buffer for Mask.

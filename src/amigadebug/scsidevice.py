@@ -96,6 +96,8 @@ class SCSIDevice(object):
         self.maxblocks = kwargs.get("maxblocks", 255)
         #Whether the unit is a disk on Gayle's IDE port or the A4000's; Commodore's driver does not say, so None unless the caller does.
         self.gayle = kwargs.get("gayle")
+        #The drive's own cylinders, heads and sectors: not learnt on this route.
+        self.chs = None
         #None tests for TD64 and NSD in prepare(), for a disk past 4 GB; "td64", "nsd" or "none" (the first 4 GB only) skips the test, for a driver that might not survive it.
         mode64 = kwargs.get("mode64")
         if mode64 not in (None, "td64", "nsd", "none"):

@@ -85,6 +85,8 @@ class ATADevice(object):
     blocksize = 512
     #The port Commodore's scsi.device serves, so partitions here come under rdb.py's MaxTransfer rule.
     gayle = True
+    #IDENTIFY's cylinders, heads and sectors, whose heads and sectors rdb.py gives a new table.
+    chs = property(lambda self: self.geometry)
     def __init__(self, ide, unit):
         self.ide = ide
         self.unit = unit
