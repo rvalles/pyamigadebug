@@ -249,10 +249,12 @@ class SCSIDevice(object):
             ioerr = self.execlib.DoIO(self.ioreqaddr)
             found = struct.unpack(">II", self.amiga.readmem(buffer, 8))
             self.fullsize = not ioerr and all(found)
-            if not self.fullsize:
-                found = self.capacity(buffer)
-                if not found:
+            capacity = self.capacity(buffer)
+            #The A4000's scsidisk 40.20 answers TD_GETGEOMETRY with its last block's number for the count, one short of READ CAPACITY's.
+            if not self.fullsize or capacity and capacity[0] == found[0] and capacity[1] > found[1]:
+                if not capacity:
                     raise IOError(f"neither TD_GETGEOMETRY (io_Error {ioerr}) nor READ CAPACITY gives the disk's size: pass geometry=(blocksize, blocks)")
+                (found, self.fullsize) = (capacity, False)
             (self.blocksize, self.blocks) = found
         #64-bit commands only for a disk that needs them, so a driver older than them never sees one.
         if self.route == "device" and self.can64 is None and self.blocks * self.blocksize > 1 << 32:
