@@ -2,9 +2,11 @@ import struct, sys
 from .debugger import DebuggerCallError
 from .doslibrary import DosLibrary
 from .dosutils import DosUtils
+from .hunkfile import parse as hunks
 #The Rigid Disk Block and the blocks it links, after devices/hardblocks.h: every fault found lands in problems and the parse goes on. A block keeps its bytes as read and gives every field of its structure as an attribute, so pack() changes what was changed and nothing else.
 LOCATIONLIMIT = 16
 END = 0xffffffff
+IDENTS = (b"RDSK", b"PART", b"FSHD", b"LSEG", b"BADB")
 #255 blocks. Past 256, Commodore's IDE scsi.device carries on from the address the drive reports, and a drive that leaves it at the command's start has the wrong blocks read or written with no error.
 GAYLEMAXTRANSFER = 0x1fe00
 ENVEC = ("TableSize", "SizeBlock", "SecOrg", "Surfaces", "SectorPerBlock", "BlocksPerTrack", "Reserved", "PreAlloc", "Interleave", "LowCyl", "HighCyl", "NumBuffers", "BufMemType", "MaxTransfer", "Mask", "BootPri", "DosType", "Baud", "Control", "BootBlocks")
@@ -49,6 +51,12 @@ class Block(object):
         return bytes(data)
     def _packmore(self, data):
         return
+    @classmethod
+    def new(cls, block, size, hostid):
+        #A block for a place that holds none of the table's yet: zeros around what its maker then sets.
+        made = cls(block, bytes(size))
+        (made.summedlongs, made.hostid) = (64, hostid)
+        return made
 class RigidDisk(Block):
     IDENT = b"RDSK"
     #driveinitname is 47.1's hardblocks.h; reserved longs before it.
@@ -150,27 +158,36 @@ class RDB(object):
             self.problems.append(f"no RDSK in blocks 0 to {min(LOCATIONLIMIT, blocks) - 1}")
             return
         self.rdsk = self.inuse[found] = RigidDisk(found, readblock(found))
-        if self.rdsk.blockbytes != blocksize:
-            self.problems.append(f"the RDSK says {self.rdsk.blockbytes}-byte blocks, the device has {blocksize}")
         for part in self._chain(self.rdsk.partitionlist, Partition):
             self.partitions.append(part)
-            self._place(part)
         for fs in self._chain(self.rdsk.filesyslist, FileSystem):
             self.filesystems.append(fs)
             fs.segments = list(self._chain(fs.seglist, LoadSeg, f"filesystem {dostypename(fs.dostype)}'s LSEG"))
         self.badblockblocks = list(self._chain(self.rdsk.badblocklist, BadBlocks))
         if self.rdsk.driveinit != END:
             self.driveinit = list(self._chain(self.rdsk.driveinit, LoadSeg, "drive init LSEG"))
+        (found, self.warnings) = self.check()
+        self.problems += found
+        return
+    def check(self):
+        #(problems, warnings) of the table as it stands now, apart from what reading it found; it also places every partition. An edited table is written only with no problem here.
+        (problems, warnings) = ([], [])
+        if not self.rdsk:
+            return (problems, warnings)
+        if self.rdsk.blockbytes != self.blocksize:
+            problems.append(f"the RDSK says {self.rdsk.blockbytes}-byte blocks, the device has {self.blocksize}")
+        for part in self.partitions:
+            self._place(part, problems)
         placed = sorted((p for p in self.partitions if p.count), key=lambda p: p.first)
         for (a, b) in zip(placed, placed[1:]):
             if b.first < a.first + a.count:
-                self.problems.append(f"partitions {a.name} and {b.name} overlap")
+                problems.append(f"partitions {a.name} and {b.name} overlap")
         if placed and placed[0].first <= self.rdsk.rdbblockshi:
-            self.problems.append(f"partition {placed[0].name} starts at block {placed[0].first}, inside the RDB's blocks {self.rdsk.rdbblockslo} to {self.rdsk.rdbblockshi}")
+            problems.append(f"partition {placed[0].name} starts at block {placed[0].first}, inside the RDB's blocks {self.rdsk.rdbblockslo} to {self.rdsk.rdbblockshi}")
         for part in self.partitions:
             if part.env.get("MaxTransfer", 0) > GAYLEMAXTRANSFER:
-                (self.problems if self.gayle else self.warnings).append(f"partition {part.name}: MaxTransfer {part.env['MaxTransfer']:#x} is above {GAYLEMAXTRANSFER:#x}: asked for more than 256 blocks at once, Commodore's IDE scsi.device (Kickstart 2.05 to 3.1 on an A600, A1200 or A4000) moves the wrong blocks on a drive that does not update its address registers, and reports no error" + ("; this disk is on such a port" if self.gayle else ""))
-        return
+                (problems if self.gayle else warnings).append(f"partition {part.name}: MaxTransfer {part.env['MaxTransfer']:#x} is above {GAYLEMAXTRANSFER:#x}: asked for more than 256 blocks at once, Commodore's IDE scsi.device (Kickstart 2.05 to 3.1 on an A600, A1200 or A4000) moves the wrong blocks on a drive that does not update its address registers, and reports no error" + ("; this disk is on such a port" if self.gayle else ""))
+        return (problems, warnings)
     badblocks = property(lambda self: [pair for block in self.badblockblocks for pair in block.pairs])
     def _chain(self, head, kind, label=None):
         #The blocks along one linked list, a block two lists reach being one object; a block of another kind, a pointer off the device or back into the list ends it.
@@ -194,21 +211,155 @@ class RDB(object):
             yield self.inuse[head]
             head = self.inuse[head].next
         return
-    def _place(self, part):
-        env = part.env
+    def _place(self, part, problems):
+        (env, part.first, part.count) = (part.env, None, None)
         if "HighCyl" not in env:
-            self.problems.append(f"partition {part.name}: its environment vector stops before HighCyl")
+            problems.append(f"partition {part.name}: its environment vector stops before HighCyl")
             return
         #SectorPerBlock groups sectors into filesystem blocks and leaves the cylinder's size alone.
         cylbytes = env["Surfaces"] * env["BlocksPerTrack"] * env["SizeBlock"] * 4
         (start, end) = (env["LowCyl"] * cylbytes, (env["HighCyl"] + 1) * cylbytes)
         if not cylbytes or end <= start or start % self.blocksize or end % self.blocksize:
-            self.problems.append(f"partition {part.name}: cylinders {env['LowCyl']} to {env['HighCyl']} of {cylbytes} bytes do not make whole device blocks")
+            problems.append(f"partition {part.name}: cylinders {env['LowCyl']} to {env['HighCyl']} of {cylbytes} bytes do not make whole device blocks")
             return
         (part.first, part.count) = (start // self.blocksize, (end - start) // self.blocksize)
         if part.first + part.count > self.blocks:
-            self.problems.append(f"partition {part.name}: ends at block {part.first + part.count - 1}, past the device's {self.blocks}")
+            problems.append(f"partition {part.name}: ends at block {part.first + part.count - 1}, past the device's {self.blocks}")
         return
+    def create(self, heads, sectors, reserved, flags=2, replace=False):
+        #A table with nothing in it, for a disk that has none: cylinders of heads x sectors blocks, the first reserved of them the table's own. flags' default says only that the unit has no further LUN. replace takes the place of a table that is there, whose other blocks stay where they lie.
+        cylinder = heads * sectors
+        if self.rdsk and not replace:
+            raise ValueError(f"the disk has an RDSK at block {self.rdsk.block}: replace=True puts a new table in its place")
+        if cylinder <= 0 or reserved < 1 or self.blocks // cylinder <= reserved:
+            raise ValueError(f"{self.blocks} blocks do not hold {reserved} reserved cylinders of {heads} x {sectors} blocks and one more")
+        block = self.rdsk.block if self.rdsk else 0
+        if not self.rdsk and not replace and any(self.read(0)):
+            raise ValueError("block 0 holds something that is no RDSK: replace=True writes over it")
+        (self.partitions, self.filesystems, self.badblockblocks, self.driveinit, self.problems, self.warnings) = ([], [], [], None, [], [])
+        r = self.rdsk = RigidDisk.new(block, self.blocksize, 7)
+        self.inuse = {block: r}
+        (r.blockbytes, r.flags, r.badblocklist, r.partitionlist, r.filesyslist, r.driveinit, r.reserved1) = (self.blocksize, flags, END, END, END, END, (END,) * 6)
+        (r.cylinders, r.sectors, r.heads, r.interleave, r.steprate, r.cylblocks) = (self.blocks // cylinder, sectors, heads, 1, 3, cylinder)
+        (r.park, r.writeprecomp, r.reducedwrite) = (r.cylinders,) * 3
+        (r.rdbblockslo, r.rdbblockshi, r.locylinder, r.hicylinder, r.highrdskblock) = (0, reserved * cylinder - 1, reserved, r.cylinders - 1, block)
+        return r
+    def _free(self, count):
+        #count blocks for new entries: above the RDSK, within the table's own range and below every partition, in no list, and holding zeros or a block some table left behind. Anything else lying there is somebody's, and stays.
+        limit = min([self.rdsk.rdbblockshi + 1, self.blocks] + [part.first for part in self.partitions if part.count])
+        found = []
+        for n in range(self.rdsk.block + 1, limit):
+            if n not in self.inuse and (not any(data := self.read(n)) or data[:4] in IDENTS):
+                found.append(n)
+                if len(found) == count:
+                    self.rdsk.highrdskblock = max(self.rdsk.highrdskblock, n)
+                    return found
+        raise ValueError(f"blocks {self.rdsk.block + 1} to {limit - 1} have {len(found)} free for the table, and {count} are wanted")
+    def _fits(self, name, first, count, cylinder, but=None):
+        #Refuses a partition's name or place: a name taken, blocks that are not whole cylinders, lie outside the cylinders the RDSK gives to partitions, or are another partition's.
+        if not 0 < len(name) < 32 or ":" in name or "/" in name or any(part.name.lower() == name.lower() for part in self.partitions if part is not but):
+            raise ValueError(f"the name {name!r} is taken, has no character or more than 31, or holds a : or a /")
+        (low, high) = (self.rdsk.locylinder * self.rdsk.cylblocks, min((self.rdsk.hicylinder + 1) * self.rdsk.cylblocks, self.blocks))
+        if cylinder <= 0 or count <= 0 or first % cylinder or count % cylinder:
+            raise ValueError(f"blocks {first} to {first + count - 1} are not whole cylinders of {cylinder} blocks")
+        if first < low or first + count > high:
+            raise ValueError(f"blocks {first} to {first + count - 1} are outside {low} to {high - 1}, which the RDSK gives to partitions")
+        for part in self.partitions:
+            if part is not but and part.count and first < part.first + part.count and part.first < first + count:
+                raise ValueError(f"blocks {first} to {first + count - 1} run into partition {part.name}, at {part.first} to {part.first + part.count - 1}")
+        return
+    def addpartition(self, name, first, count, dostype, bootable=False, **env):
+        #A PART at the list's end for device blocks first to first + count - 1, in the RDSK's cylinders, its vector through DosType as HDToolBox 3.2.2 fills one and MaxTransfer at what Gayle's IDE needs; env sets other values by ENVEC's names.
+        r = self.rdsk
+        self._fits(name, first, count, r.heads * r.sectors)
+        values = dict(TableSize=16, SizeBlock=self.blocksize // 4, SecOrg=0, Surfaces=r.heads, SectorPerBlock=1, BlocksPerTrack=r.sectors, Reserved=2, PreAlloc=0, Interleave=0, LowCyl=first // (r.heads * r.sectors), HighCyl=(first + count) // (r.heads * r.sectors) - 1, NumBuffers=30, BufMemType=1, MaxTransfer=GAYLEMAXTRANSFER, Mask=0x7ffffffe, BootPri=0, DosType=dostype, Baud=0, Control=0, BootBlocks=0)
+        if set(env) - set(ENVEC):
+            raise ValueError(f"no such environment values: {', '.join(sorted(set(env) - set(ENVEC)))}")
+        values.update(env)
+        values["TableSize"] = max([values["TableSize"]] + [ENVEC.index(key) for key in env])
+        part = Partition.new(self._free(1)[0], self.blocksize, r.hostid)
+        (part.next, part.flags, part.name) = (END, 1 if bootable else 0, name)
+        part.env = {key: values[key] & 0xffffffff for key in ENVEC[:values["TableSize"] + 1]}
+        part.ereserved = (0,) * (32 - len(part.env))
+        if self.partitions:
+            self.partitions[-1].next = part.block
+        else:
+            r.partitionlist = part.block
+        self.partitions.append(part)
+        self.inuse[part.block] = part
+        self._place(part, [])
+        return part
+    def movepartition(self, part, first, count):
+        #The partition's place in the table and nothing else: no block of it is read, moved or written.
+        env = part.env
+        cylinder = env.get("Surfaces", 0) * env.get("BlocksPerTrack", 0) * env.get("SizeBlock", 0) * 4 // self.blocksize
+        self._fits(part.name, first, count, cylinder, part)
+        (env["LowCyl"], env["HighCyl"]) = (first // cylinder, (first + count) // cylinder - 1)
+        self._place(part, [])
+        return
+    def removepartition(self, part):
+        #Out of the list; its PART block and the partition's own blocks stay as they lie.
+        at = self.partitions.index(part)
+        if at:
+            self.partitions[at - 1].next = part.next
+        else:
+            self.rdsk.partitionlist = part.next
+        del self.partitions[at]
+        del self.inuse[part.block]
+        return
+    def addfilesystem(self, dostype, version, data, filesysname=b"", patchflags=0x190, stacksize=2048, priority=0, globalvec=0xffffffff):
+        #An FSHD at the list's end with the hunk file data in LSEGs behind it; version is the major in the high word. The other values are what HDToolBox 3.2.2 gives a filesystem.
+        if any(fs.dostype == dostype for fs in self.filesystems):
+            raise ValueError(f"the table has a filesystem for {dostypename(dostype)}: remove it first")
+        if len(data) % 4 or len(filesysname) > 84:
+            raise ValueError(f"a filesystem is whole longs, and its name 84 bytes at most: {len(data)} and {len(filesysname)} bytes")
+        hunks(data)
+        room = self.blocksize - 20
+        blocks = self._free(1 + -(-len(data) // room))
+        fs = FileSystem.new(blocks[0], self.blocksize, self.rdsk.hostid)
+        (fs.next, fs.dostype, fs.version, fs.patchflags, fs.stacksize, fs.priority, fs.seglist, fs.globalvec, fs.filesysname) = (END, dostype, version, patchflags, stacksize, priority & 0xffffffff, blocks[1], globalvec, filesysname.ljust(84, b"\0"))
+        for (n, block) in enumerate(blocks[1:]):
+            seg = LoadSeg.new(block, self.blocksize, self.rdsk.hostid)
+            (seg.next, seg.loaddata) = (blocks[n + 2] if n + 2 < len(blocks) else END, data[n * room:(n + 1) * room])
+            fs.segments.append(seg)
+        if self.filesystems:
+            self.filesystems[-1].next = fs.block
+        else:
+            self.rdsk.filesyslist = fs.block
+        self.filesystems.append(fs)
+        self.inuse.update({block.block: block for block in [fs] + fs.segments})
+        return fs
+    def removefilesystem(self, fs):
+        #Out of the list, its LSEGs with it where no other list holds them; the blocks stay as they lie.
+        at = self.filesystems.index(fs)
+        if at:
+            self.filesystems[at - 1].next = fs.next
+        else:
+            self.rdsk.filesyslist = fs.next
+        del self.filesystems[at]
+        kept = {id(seg) for other in self.filesystems for seg in other.segments} | {id(seg) for seg in self.driveinit or []}
+        for block in [fs] + [seg for seg in fs.segments if id(seg) not in kept]:
+            del self.inuse[block.block]
+        return
+    def changes(self):
+        #(block, bytes) for each block in use that the device does not hold as it now packs, in the order to write them: every block after the ones it points at, the RDSK last, so the disk never holds a list that leads to a block not yet written.
+        order = [self.rdsk]
+        for fs in self.filesystems:
+            order += [fs] + fs.segments
+        order += self.partitions + self.badblockblocks + (self.driveinit or [])
+        (out, seen) = ([], set())
+        for block in reversed(order):
+            if block.block not in seen and (data := block.pack()) != self.read(block.block):
+                out.append((block.block, data))
+            seen.add(block.block)
+        return out
+    def planned(self):
+        #changes() in words, a line a block, for whoever is asked before they are written.
+        out = []
+        for (block, data) in self.changes():
+            was = self.read(block)
+            out.append(f"block {block}: {data[:4].decode()}, " + ("changed" if was[:4] == data[:4] else "new, in an empty block" if not any(was) else f"new, over {'a block some table left behind' if was[:4] in IDENTS else 'other data'}"))
+        return out
     def lines(self):
         if not self.rdsk:
             return [f"no RDB: {'; '.join(self.problems)}"]
@@ -229,7 +380,7 @@ class RDB(object):
         out += [f"WARNING: {warning}" for warning in self.warnings] + [f"PROBLEM: {problem}" for problem in self.problems]
         return out
 class BlockReader(object):
-    #A readblock for RDB through a BlockDevice: run blocks at a time into the caller's Amiga buffer, fetched to the host, the last run kept.
+    #A readblock for RDB through a BlockDevice: run blocks at a time into the caller's Amiga buffer, fetched to the host, the last run kept. Runs start at multiples of run, so a list walked backwards stays in one.
     def __init__(self, bd, snippets, buffer, run):
         (self.bd, self.snippets, self.buffer, self.run, self.gayle) = (bd, snippets, buffer, run, bd.backend.gayle)
         (self.first, self.data) = (0, b"")
@@ -237,9 +388,10 @@ class BlockReader(object):
     def __call__(self, block):
         size = self.bd.blocksize
         if not self.first <= block < self.first + len(self.data) // size:
-            count = min(self.run, self.bd.blocks - block)
-            self.bd.read(self.buffer, count * size, block * size)
-            (self.first, self.data) = (block, self.snippets.verifiedreadmem(self.buffer, count * size))
+            first = block - block % self.run
+            count = min(self.run, self.bd.blocks - first)
+            self.bd.read(self.buffer, count * size, first * size)
+            (self.first, self.data) = (first, self.snippets.verifiedreadmem(self.buffer, count * size))
         return self.data[(block - self.first) * size:(block - self.first + 1) * size]
 class PartitionDevice(object):
     #One partition as a BlockDevice backend over its disk's own: block n is the disk's first + n, as the filesystem on it numbers them, in requests the PART and the driver both allow. While dos.library runs, every DOS device mounted on those blocks is inhibited from prepare() to close().
