@@ -83,6 +83,8 @@ class ATADevice(object):
     #ATA's 8-bit count: 256 sectors a command, or 65536 with LBA48, which a request this size never needs.
     maxblocks = 256
     blocksize = 512
+    #The port Commodore's scsi.device serves, so partitions here come under rdb.py's MaxTransfer rule.
+    gayle = True
     def __init__(self, ide, unit):
         self.ide = ide
         self.unit = unit

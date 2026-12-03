@@ -92,8 +92,10 @@ class SCSIDevice(object):
         self.ioreqaddr = kwargs["ioreqaddr"]
         #The buffers its controller reaches, as a DosEnvec Mask: the partition's from the RDB, $00FFFFFE for a 24-bit DMA controller.
         self.mask = kwargs.get("mask", 0xfffffffe)
-        #0x1FE00 a request, short of the 256 blocks some drivers and drives mishandle; BlockDevice splits anything longer.
+        #0x1FE00 a request, rdb.py's GAYLEMAXTRANSFER: Commodore's IDE driver moves the wrong blocks past 256 on a drive that does not update its address registers. BlockDevice splits anything longer.
         self.maxblocks = kwargs.get("maxblocks", 255)
+        #Whether the unit is a disk on Gayle's IDE port or the A4000's; Commodore's driver does not say, so None unless the caller does.
+        self.gayle = kwargs.get("gayle")
         #None tests for TD64 and NSD in prepare(), for a disk past 4 GB; "td64", "nsd" or "none" (the first 4 GB only) skips the test, for a driver that might not survive it.
         mode64 = kwargs.get("mode64")
         if mode64 not in (None, "td64", "nsd", "none"):
