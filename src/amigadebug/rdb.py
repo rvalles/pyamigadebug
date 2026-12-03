@@ -191,7 +191,12 @@ class RDB(object):
                 problems.append(f"partitions {a.name} and {b.name} overlap")
         if placed and placed[0].first <= self.rdsk.rdbblockshi:
             problems.append(f"partition {placed[0].name} starts at block {placed[0].first}, inside the RDB's blocks {self.rdsk.rdbblockslo} to {self.rdsk.rdbblockshi}")
+        chsblocks = self.chs[0] * self.chs[1] * self.chs[2] if self.chs else None
         for part in self.partitions:
+            if part.count and (part.first + part.count) * self.blocksize > 1 << 32:
+                warnings.append(f"partition {part.name}: ends at block {part.first + part.count - 1}, past 4 GiB, out of the standard 32-bit commands' reach: it needs a filesystem using TD64, NSD or SCSI commands, and a driver that takes them")
+            if part.count and chsblocks and part.first + part.count > chsblocks:
+                warnings.append(f"partition {part.name}: ends at block {part.first + part.count - 1}, past the drive's CHS size of {chsblocks} blocks, the most Commodore's IDE scsi.device (Kickstart 2.05 to 3.1) reaches on it")
             if part.env.get("MaxTransfer", 0) > GAYLEMAXTRANSFER:
                 (problems if self.gayle else warnings).append(f"partition {part.name}: MaxTransfer {part.env['MaxTransfer']:#x} is above {GAYLEMAXTRANSFER:#x}: asked for more than 256 blocks at once, Commodore's IDE scsi.device (Kickstart 2.05 to 3.1 on an A600, A1200 or A4000) moves the wrong blocks on a drive that does not update its address registers, and reports no error" + ("; this disk is on such a port" if self.gayle else ""))
         return (problems, warnings)
