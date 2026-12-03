@@ -233,12 +233,13 @@ class SCSIDevice(object):
         (last, blocksize) = struct.unpack(">II", data)
         return (blocksize, last + 1)
     def prepare(self, buffer):
+        #fullsize: whether blocks is the disk's own end; READ CAPACITY gives what the driver reaches, the CHS size under Commodore's IDE driver.
         if self.geometry:
-            (self.blocksize, self.blocks) = self.geometry
+            ((self.blocksize, self.blocks), self.fullsize) = (self.geometry, True)
         elif self.route == "scsi":
             if not (found := self.capacity(buffer)):
                 raise IOError("READ CAPACITY gives no size: pass geometry=(blocksize, blocks)")
-            (self.blocksize, self.blocks) = found
+            ((self.blocksize, self.blocks), self.fullsize) = (found, False)
         else:
             #CBM's scsi.device 37 refuses TD_GETGEOMETRY and 36 answers it without filling anything in; READ CAPACITY, which both translate for IDE too, gives what they can reach.
             self.amiga.writemem(buffer, bytes(self.dg_Size))
@@ -247,7 +248,8 @@ class SCSIDevice(object):
             self.amiga.poke16(self.ioreqaddr + self.io_Command, self.TD_GETGEOMETRY)
             ioerr = self.execlib.DoIO(self.ioreqaddr)
             found = struct.unpack(">II", self.amiga.readmem(buffer, 8))
-            if ioerr or not all(found):
+            self.fullsize = not ioerr and all(found)
+            if not self.fullsize:
                 found = self.capacity(buffer)
                 if not found:
                     raise IOError(f"neither TD_GETGEOMETRY (io_Error {ioerr}) nor READ CAPACITY gives the disk's size: pass geometry=(blocksize, blocks)")

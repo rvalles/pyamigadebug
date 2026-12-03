@@ -87,6 +87,8 @@ class ATADevice(object):
     gayle = True
     #IDENTIFY's cylinders, heads and sectors, whose heads and sectors rdb.py gives a new table.
     chs = property(lambda self: self.geometry)
+    #IDENTIFY's size is the drive's own.
+    fullsize = True
     def __init__(self, ide, unit):
         self.ide = ide
         self.unit = unit
