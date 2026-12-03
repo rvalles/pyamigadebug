@@ -1,4 +1,11 @@
 import struct
+def modesensepages(data):
+    #{page code: the page's bytes} of a MODE SENSE(6) answer, its header and block descriptors passed over.
+    (pages, at) = ({}, 4 + data[3] if len(data) > 3 else len(data))
+    while at + 2 <= len(data):
+        pages[data[at] & 0x3f] = data[at:at + 2 + data[at + 1]]
+        at += 2 + data[at + 1]
+    return pages
 class SCSIDevice(object):
     #ioreq: 0x20
     #iostdreq: +0x10 = 0x30
@@ -94,10 +101,12 @@ class SCSIDevice(object):
         self.mask = kwargs.get("mask", 0xfffffffe)
         #0x1FE00 a request, rdb.py's GAYLEMAXTRANSFER: Commodore's IDE driver moves the wrong blocks past 256 on a drive that does not update its address registers. BlockDevice splits anything longer.
         self.maxblocks = kwargs.get("maxblocks", 255)
-        #Whether the unit is a disk on Gayle's IDE port or the A4000's; Commodore's driver does not say, so None unless the caller does.
+        #Whether the unit is a disk on Gayle's IDE port or the A4000's: the caller's word, else prepare()'s finding from MODE SENSE, else None.
         self.gayle = kwargs.get("gayle")
-        #The drive's own cylinders, heads and sectors: not learnt on this route.
+        #The drive's own cylinders, heads and sectors: MODE SENSE pages 3 and 4 where prepare() finds an IDE drive; None on SCSI, whose pages are notional.
         self.chs = None
+        #"ide" or "scsi" as prepare() finds the unit, None where it cannot tell.
+        self.interface = None
         #None tests for TD64 and NSD in prepare(), for a disk past 4 GB; "td64", "nsd" or "none" (the first 4 GB only) skips the test, for a driver that might not survive it.
         mode64 = kwargs.get("mode64")
         if mode64 not in (None, "td64", "nsd", "none"):
@@ -232,14 +241,16 @@ class SCSIDevice(object):
             return None
         (last, blocksize) = struct.unpack(">II", data)
         return (blocksize, last + 1)
+    def sensepages(self, buffer, page):
+        (ioerr, status, data) = self.scsicmd(buffer, bytes([0x1a, 0, page, 0, 252, 0]), 252)
+        return None if ioerr or status or len(data) < 4 else modesensepages(data)
     def prepare(self, buffer):
-        #fullsize: whether blocks is the disk's own end; READ CAPACITY gives what the driver reaches, the CHS size under Commodore's IDE driver.
         if self.geometry:
-            ((self.blocksize, self.blocks), self.fullsize) = (self.geometry, True)
+            ((self.blocksize, self.blocks), whole) = (self.geometry, True)
         elif self.route == "scsi":
             if not (found := self.capacity(buffer)):
                 raise IOError("READ CAPACITY gives no size: pass geometry=(blocksize, blocks)")
-            ((self.blocksize, self.blocks), self.fullsize) = (found, False)
+            ((self.blocksize, self.blocks), whole) = (found, False)
         else:
             #CBM's scsi.device 37 refuses TD_GETGEOMETRY and 36 answers it without filling anything in; READ CAPACITY, which both translate for IDE too, gives what they can reach.
             self.amiga.writemem(buffer, bytes(self.dg_Size))
@@ -248,14 +259,27 @@ class SCSIDevice(object):
             self.amiga.poke16(self.ioreqaddr + self.io_Command, self.TD_GETGEOMETRY)
             ioerr = self.execlib.DoIO(self.ioreqaddr)
             found = struct.unpack(">II", self.amiga.readmem(buffer, 8))
-            self.fullsize = not ioerr and all(found)
+            whole = not ioerr and all(found)
             capacity = self.capacity(buffer)
             #The A4000's scsidisk 40.20 answers TD_GETGEOMETRY with its last block's number for the count, one short of READ CAPACITY's.
-            if not self.fullsize or capacity and capacity[0] == found[0] and capacity[1] > found[1]:
+            if not whole or capacity and capacity[0] == found[0] and capacity[1] > found[1]:
                 if not capacity:
                     raise IOError(f"neither TD_GETGEOMETRY (io_Error {ioerr}) nor READ CAPACITY gives the disk's size: pass geometry=(blocksize, blocks)")
-                (found, self.fullsize) = (capacity, False)
+                (found, whole) = (capacity, False)
             (self.blocksize, self.blocks) = found
+        #Every IDE driver measured (Commodore's 37.x to 40.x, Hyperion's 45.x and 47.x) answers MODE SENSE for all pages with a page $3F of length 0, a number only requests use; a SCSI disk lists its own pages.
+        pages = self.sensepages(buffer, 0x3f)
+        if pages is not None and list(pages) == [0x3f] and pages[0x3f] == bytes([0x3f, 0]):
+            self.interface = "ide"
+            (page3, page4) = (self.sensepages(buffer, 3) or {}, self.sensepages(buffer, 4) or {})
+            if len(page3.get(3, b"")) >= 12 and len(page4.get(4, b"")) >= 6:
+                self.chs = (int.from_bytes(page4[4][2:5], "big"), page4[4][5], int.from_bytes(page3[3][10:12], "big"))
+        elif pages and 0x3f not in pages:
+            self.interface = "scsi"
+        if self.gayle is None and self.interface:
+            self.gayle = self.interface == "ide"
+        #fullsize: whether blocks is the disk's own end. A SCSI disk's READ CAPACITY is; an IDE driver's size is not, capped as it may be at the CHS product (Commodore's) or at 2^28-1 (3.9's 43.35).
+        self.fullsize = bool(self.geometry) or self.interface == "scsi" or whole and self.interface != "ide"
         #64-bit commands only for a disk that needs them, so a driver older than them never sees one.
         if self.route == "device" and self.can64 is None and self.blocks * self.blocksize > 1 << 32:
             self.can64 = self.detect64(buffer)
