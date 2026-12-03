@@ -383,6 +383,9 @@ class BlockReader(object):
     #A readblock for RDB through a BlockDevice: run blocks at a time into the caller's Amiga buffer, fetched to the host, the last run kept. Runs start at multiples of run, so a list walked backwards stays in one.
     def __init__(self, bd, snippets, buffer, run):
         (self.bd, self.snippets, self.buffer, self.run, self.gayle) = (bd, snippets, buffer, run, bd.backend.gayle)
+        self.forget()
+        return
+    def forget(self):
         (self.first, self.data) = (0, b"")
         return
     def __call__(self, block):
@@ -393,15 +396,67 @@ class BlockReader(object):
             self.bd.read(self.buffer, count * size, first * size)
             (self.first, self.data) = (first, self.snippets.verifiedreadmem(self.buffer, count * size))
         return self.data[(block - self.first) * size:(block - self.first + 1) * size]
-class PartitionDevice(object):
+class Mounted(object):
+    #DOS's devices on one disk while dos.library runs, for whatever moves blocks under them: found by their startup messages, and inhibited meanwhile.
+    def __init__(self, disk, dosdevice):
+        #disk is the disk's BlockDevice; dosdevice (exec device name, unit) as DOS's mounts of it name it, which is what tells them from another disk's.
+        (self.disk, self.dosdevice, self.dosutil, self.inhibited) = (disk, dosdevice, None, [])
+        return
+    def _opendos(self, what):
+        (snip, execlib) = (self.disk.snippets, self.disk.execlib)
+        #Not open before the strap has started DOS, as at a bootblock's Debug(): nothing is mounted then.
+        dosbase = execlib.OldOpenLibrary(snip.getaddrstr("dos.library"))
+        if not dosbase:
+            return False
+        doslib = DosLibrary(debugger=snip.amiga, base=dosbase, execlib=execlib)
+        self.dosutil = DosUtils(debugger=snip.amiga, execlib=execlib, doslib=doslib, snippets=snip)
+        if self.dosdevice is None:
+            raise ValueError(f"dos.library is running: dosdevice=(exec device, unit) must say how DOS's mounts name this disk, for those on {what} to be inhibited")
+        return True
+    def _mounts(self):
+        #(name, unit, first byte, end byte) of each of DOS's devices on this disk's exec device, any unit of it. By their startup messages, not by a PART's name: a second DH0 is mounted under another.
+        (amiga, doslib, found) = (self.dosutil.amiga, self.dosutil.doslib, [])
+        for entry in self.dosutil.devicelist()[0]:
+            if entry["type"] != doslib.DLT_DEVICE:
+                continue
+            #A handler's Startup may be a number or a string instead, so only a BPTR into memory exec knows is followed.
+            fssm = self._bptr(amiga.peek32(entry["node"] + doslib.dn_Startup))
+            if not fssm:
+                continue
+            (unit, device, environ) = struct.unpack(">3I", amiga.readmem(fssm, 12))
+            if not self._bptr(device) or not self._bptr(environ) or self.dosutil.bstr(device).rstrip("\0") != self.dosdevice[0]:
+                continue
+            env = struct.unpack(">11I", amiga.readmem(environ << 2, 44))
+            cylinder = env[3] * env[5] * env[1] * 4
+            if env[0] >= 10:
+                found.append((entry["name"], unit, env[9] * cylinder, (env[10] + 1) * cylinder))
+        return found
+    def _bptr(self, value):
+        return value << 2 if 0 < value < 1 << 30 and self.disk.execlib.TypeOfMem(value << 2) else 0
+    def _inhibit(self, names, what):
+        if names and not self.disk.execlib.is_process():
+            raise DebuggerCallError(f"DOS has {', '.join(names)} mounted on {what}, and only a Process can inhibit a filesystem: refused, as moving blocks under a running one is not safe")
+        for name in names:
+            if not self.dosutil.inhibit(f"{name}:", self.dosutil.doslib.DOSTRUE):
+                raise IOError(f"DOS's {name}:, mounted on {what}, would not be inhibited")
+            self.inhibited.append(name)
+        return
+    def _release(self):
+        #Lifts the Inhibits, each filesystem reading its disk again; wanted whatever became of the rest.
+        while self.inhibited:
+            self.dosutil.inhibit(f"{self.inhibited.pop()}:", self.dosutil.doslib.DOSFALSE)
+        if self.dosutil:
+            self.disk.execlib.CloseLibrary(self.dosutil.doslib.base)
+            self.dosutil = None
+        return
+class PartitionDevice(Mounted):
     #One partition as a BlockDevice backend over its disk's own: block n is the disk's first + n, as the filesystem on it numbers them, in requests the PART and the driver both allow. While dos.library runs, every DOS device mounted on those blocks is inhibited from prepare() to close().
     def __init__(self, **kwargs):
         for key in ("disk", "partition"):
             if not key in kwargs:
                 raise ValueError(f"PartitionDevice needs {key}")
-        (self.disk, self.partition) = (kwargs["disk"], kwargs["partition"])
-        #(exec device name, unit) as DOS's mounts of this disk name it, which is what tells them from another disk's.
-        self.dosdevice = kwargs.get("dosdevice")
+        Mounted.__init__(self, kwargs["disk"], kwargs.get("dosdevice"))
+        self.partition = kwargs["partition"]
         (part, inner) = (self.partition, self.disk.backend)
         if part.count is None or part.first + part.count > self.disk.blocks:
             raise ValueError(f"partition {part.name} has no place on the device's {self.disk.blocks} blocks")
@@ -419,58 +474,19 @@ class PartitionDevice(object):
                 self.mask &= part.env["Mask"]
             else:
                 self._complain(f"Mask 0: taken as not set, so the driver's own {self.mask:#010x}")
-        (self.dosutil, self.inhibited) = (None, [])
         return
     def _complain(self, what):
         self.complaints.append(f"partition {self.partition.name}'s PART has {what}")
         print(f"WARNING: {self.complaints[-1]}.", file=sys.stderr)
         return
     def prepare(self, buffer):
-        (snip, execlib) = (self.disk.snippets, self.disk.execlib)
-        #Not open before the strap has started DOS, as at a bootblock's Debug(): nothing is mounted then.
-        dosbase = execlib.OldOpenLibrary(snip.getaddrstr("dos.library"))
-        if not dosbase:
-            return
-        doslib = DosLibrary(debugger=snip.amiga, base=dosbase, execlib=execlib)
-        self.dosutil = DosUtils(debugger=snip.amiga, execlib=execlib, doslib=doslib, snippets=snip)
-        if self.dosdevice is None:
-            raise ValueError("dos.library is running: dosdevice=(exec device, unit) must say how DOS's mounts name this disk, for those on the partition to be inhibited")
-        mounted = self._mounted()
-        if mounted and not execlib.is_process():
-            raise DebuggerCallError(f"DOS has {', '.join(mounted)} mounted on partition {self.partition.name}, and only a Process can inhibit a filesystem: refused, as moving blocks under a running one is not safe")
-        for name in mounted:
-            if not self.dosutil.inhibit(f"{name}:", doslib.DOSTRUE):
-                raise IOError(f"DOS's {name}:, mounted on partition {self.partition.name}, would not be inhibited")
-            self.inhibited.append(name)
+        what = f"partition {self.partition.name}"
+        if self._opendos("the partition"):
+            (start, end) = (self.first * self.blocksize, (self.first + self.blocks) * self.blocksize)
+            self._inhibit([name for (name, unit, low, high) in self._mounts() if unit == self.dosdevice[1] and low < end and start < high], what)
         return
-    def _mounted(self):
-        #The names of DOS's devices on this disk whose cylinders overlap the partition's blocks. By their startup messages, not by the PART's name: a second DH0 is mounted under another.
-        (amiga, doslib) = (self.dosutil.amiga, self.dosutil.doslib)
-        (start, end, names) = (self.first * self.blocksize, (self.first + self.blocks) * self.blocksize, [])
-        for entry in self.dosutil.devicelist()[0]:
-            if entry["type"] != doslib.DLT_DEVICE:
-                continue
-            #A handler's Startup may be a number or a string instead, so only a BPTR into memory exec knows is followed.
-            fssm = self._bptr(amiga.peek32(entry["node"] + doslib.dn_Startup))
-            if not fssm:
-                continue
-            (unit, device, environ) = struct.unpack(">3I", amiga.readmem(fssm, 12))
-            if unit != self.dosdevice[1] or not self._bptr(device) or not self._bptr(environ) or self.dosutil.bstr(device).rstrip("\0") != self.dosdevice[0]:
-                continue
-            env = struct.unpack(">11I", amiga.readmem(environ << 2, 44))
-            cylinder = env[3] * env[5] * env[1] * 4
-            if env[0] >= 10 and env[9] * cylinder < end and start < (env[10] + 1) * cylinder:
-                names.append(entry["name"])
-        return names
-    def _bptr(self, value):
-        return value << 2 if 0 < value < 1 << 30 and self.disk.execlib.TypeOfMem(value << 2) else 0
     def close(self):
-        #Lifts the Inhibits, each filesystem reading its disk again; wanted whatever became of prepare().
-        while self.inhibited:
-            self.dosutil.inhibit(f"{self.inhibited.pop()}:", self.dosutil.doslib.DOSFALSE)
-        if self.dosutil:
-            self.disk.execlib.CloseLibrary(self.dosutil.doslib.base)
-            self.dosutil = None
+        self._release()
         return
     def readblocks(self, addr, count, block):
         return self.disk.backend.readblocks(addr, count, self.first + block)
@@ -478,3 +494,50 @@ class PartitionDevice(object):
         return self.disk.backend.writeblocks(addr, count, self.first + block)
     def flush(self):
         return self.disk.backend.flush()
+def _put(reader, plan, extents, dosdevice):
+    #Writes plan's (block, bytes) in order through reader's disk, each read back. While dos.library runs, DOS's devices on the disk are inhibited for it, and one whose blocks are not among extents, the partitions the disk is about to have, is a refusal: its filesystem would go on writing where the table no longer puts it.
+    (bd, dos) = (reader.bd, Mounted(reader.bd, dosdevice))
+    try:
+        if dos._opendos("the disk"):
+            #Our own driver beside a running one shares the port with it, the other unit's requests included.
+            direct = not hasattr(bd.backend, "ioreqaddr")
+            mounts = [mount for mount in dos._mounts() if direct or mount[1] == dosdevice[1]]
+            stranded = [name for (name, unit, low, high) in mounts if unit == dosdevice[1] and (low, high) not in extents]
+            if stranded:
+                raise ValueError(f"DOS has {', '.join(stranded)} mounted on blocks the table to be written gives to no partition as they are: write it before DOS has started, or with them unmounted")
+            dos._inhibit([mount[0] for mount in mounts], "the disk")
+        for (block, data) in plan:
+            reader.snippets.verifiedwritemem(reader.buffer, data)
+            bd.writeblocks(reader.buffer, 1, block)
+    finally:
+        dos._release()
+        reader.forget()
+    return [block for (block, data) in plan]
+def commit(table, backup, dosdevice=None, force=False):
+    #An edited table onto the disk it was read from through a BlockReader. Refused with a problem in it, unless force has it written all the same. Before any write the disk's blocks from 0 to the last one either table uses go to the host file backup, which restore() puts back. Returns the blocks written.
+    (problems, warnings) = table.check()
+    if problems and not force:
+        raise ValueError("a table with these in it is not written without force: " + "; ".join(problems))
+    for problem in problems:
+        print(f"WARNING: forced, the table is written with this in it: {problem}.", file=sys.stderr)
+    (reader, size) = (table.read, table.blocksize)
+    reader.forget()
+    plan = table.changes()
+    if not plan:
+        return []
+    before = RDB(reader, table.blocks, size)
+    top = max(list(before.inuse) + list(table.inuse) + [table.rdsk.highrdskblock])
+    with open(backup, "wb") as saved:
+        saved.write(b"".join(reader(n) for n in range(top + 1)))
+    written = _put(reader, plan, {(part.first * size, (part.first + part.count) * size) for part in table.partitions if part.count}, dosdevice)
+    left = [block for (block, data) in table.changes()]
+    if left:
+        raise IOError(f"written, and blocks {left} do not read back as the table has them")
+    return written
+def restore(reader, backup, dosdevice=None):
+    #A commit's backup back onto the disk: each block the disk holds otherwise, the highest first so the RDSK comes last. Returns them.
+    (size, image) = (reader.bd.blocksize, open(backup, "rb").read())
+    reader.forget()
+    old = RDB(lambda n: image[n * size:(n + 1) * size].ljust(size, b"\0"), reader.bd.blocks, size)
+    plan = [(n, image[n * size:(n + 1) * size]) for n in reversed(range(len(image) // size)) if reader(n) != image[n * size:(n + 1) * size]]
+    return _put(reader, plan, {(part.first * size, (part.first + part.count) * size) for part in old.partitions if part.count}, dosdevice)
