@@ -46,7 +46,7 @@ def register(subparsers):
     load.add_argument("modules", nargs="+", metavar="module", help="An Amiga executable, or a flat position-independent binary. Either way it must contain a Resident structure -- the $4AFC matchword with rt_MatchTag pointing at itself -- and it is placed in the block's free space and relocated to where it lands. Several are registered in order, and each is checked before any is registered.")
     load.add_argument("--pri", type=int, help="Override rt_Pri, for one module. The KickTag list is merged into ResModules and re-sorted by priority, so this decides when the module runs. expansion.library is 110 on every kickstart we have, and our memory resident sits at 109 just under it.")
     load.add_argument("--type", dest="modtype", type=int, help="Override rt_Type, for one module. 0 is NT_UNKNOWN, matching the ROM residents that merely run code.")
-    load.add_argument("--resident", help="Register the Resident with this rt_Name, for one file that carries more than one. The others stay in the body, unregistered.")
+    load.add_argument("--resident", action="append", help="Register the Resident with this rt_Name, for one file that carries more than one. Given again, each named Resident is registered from the one body, which only a kick block takes. The others stay in the body, unregistered.")
     load.add_argument("--downgrade", action="store_true", help="Register a module the running kickstart's own Resident of that name would beat, which is refused without it: exec keeps a newcomer only with a higher rt_Version, or the same and an rt_Pri at least as high, so its rt_Version is raised to the ROM one's and its rt_Pri to at least the ROM one's.")
     load.add_argument("--memtype", choices=MEMTYPES, help=f"Put the module's BODY in this kind of memory, on its own and named by nothing the incoming exec AllocAbs's, with its RomTag split off into memory exec can read at cold start. That is the only way to reach FAST, which is in no MemHeader when exec walks KickMemPtr: naming a region there fails one AllocAbs and discards every kick tag, silently. It lifts the block's ceiling for the other kinds too, since the body no longer has to fit the free space. The body is claimed on the next boot by a resident of ours at priority {KICKCLAIMPRI} -- one below the 109 that re-adds the board, two below expansion.library's 110 -- which caps a module placed this way at rt_Pri {KICKCLAIMPRI - 1}, because below that priority its body is still free memory. Omit it and the module goes where it always has: the kick block when a kick is armed, a chip chunk of its own against the ROM.")
     load.add_argument("--stub-debug", action="store_true", help=f"Make the claimer say what it did on the serial port, which at RTF_COLDSTART is the only witness there is: {KICKCLAIMMARK:#04x} on entry, and {KICKCLAIMFAILMARK:#04x} if a body was already owned and its module had to be neutered. Against the ROM it also makes the module guard it installs send its marks at ColdCapture: Q on entry, V when every check matched, Z on an escape, D when a body's check did not match.")
@@ -164,7 +164,7 @@ def fromfile(reader, *args, name=None):
     except ValueError as error:
         raise Refused(f"{name}: {error}" if name else str(error)) from None
 def _identify(kicker, execlib, path, image, base, wanted):
-    #The Resident to register from the module laid out at base, as (offset, name, biased), or None when nothing there names itself.
+    #The Residents to register from the module laid out at base, as [(offset, name, biased)], or None when nothing there names itself.
     if (biased := kicker.blizkicktag(image, base)) is not None:
         found = [biased]
     else:
@@ -173,12 +173,12 @@ def _identify(kicker, execlib, path, image, base, wanted):
         return None
     names = [bytes(image[struct.unpack_from(">I", image, offset + execlib.rt_Name)[0] - base:]).split(b"\0")[0].decode("latin-1") for offset in found]
     if wanted is not None:
-        if wanted not in names:
-            raise Refused(f"{path} carries no Resident named {wanted}; it has {', '.join(map(repr, names))}.")
-        return (found[names.index(wanted)], wanted, biased is not None)
+        if missing := [name for name in wanted if name not in names]:
+            raise Refused(f"{path} carries no Resident named {missing[0]}; it has {', '.join(map(repr, names))}.")
+        return [(found[names.index(name)], name, biased is not None) for name in dict.fromkeys(wanted)]
     if len(found) > 1:
-        raise Refused(f"{path} carries {len(found)} Residents ({', '.join(map(repr, names))}), and which one to register is not ours to guess: name it with --resident.")
-    return (found[0], names[0], biased is not None)
+        raise Refused(f"{path} carries {len(found)} Residents ({', '.join(map(repr, names))}), and which to register is not ours to guess: name each with --resident.")
+    return [(found[0], names[0], biased is not None)]
 def _settle(args, kicker, path, name, version, pri, checkable, rivals):
     #Exec keeps one Resident per name: a newcomer replaces the one already listed only with a higher rt_Version, or the same and an rt_Pri at least as high, both compared as SIGNED bytes ($FC09D4 in 34.5, $F80E90 in 40.63), so a version above 127 loses to every ROM module.
     #Answers the rt_Version and rt_Pri to register with and the line that says why; refuses a module that would be dropped, unless --downgrade.
@@ -233,9 +233,13 @@ def runloadmodule(args):
             #The size has to be known before the module has an address, since the address is what it is relocated to. Laying it out at zero costs nothing and answers that.
             image = bytearray(fromfile(flatten, laid, 0, name=path)[0] if ishunk else raw)
             if (found := _identify(kicker, execlib, path, image, 0, args.resident)) is not None:
-                version = image[found[0] + execlib.rt_Version]
-                pri = args.pri if args.pri is not None else struct.unpack_from(">b", image, found[0] + execlib.rt_Pri)[0]
-                _settle(args, kicker, path, found[1], version, pri, checkable, rivals)
+                #A split body gets one RomTag copied out and one claimer entry, and a chunk against the ROM one tag array entry, so several Residents need the block.
+                if len(found) > 1 and (split or onrom or args.pri is not None or args.modtype is not None):
+                    raise Refused(f"{path}: several Residents from one body are registered only inside a kick block, without --memtype, --pri or --type.")
+                for (at, name, _) in found:
+                    version = image[at + execlib.rt_Version]
+                    pri = args.pri if args.pri is not None else struct.unpack_from(">b", image, at + execlib.rt_Pri)[0]
+                    _settle(args, kicker, path, name, version, pri, checkable, rivals)
             modules.append((path, raw, ishunk, laid, len(image)))
         #The triple lives in ExecBase, and a 1.x cold start keeps ExecBase only while MaxLocMem is at most $80000 ($FC019A in 34.5); the guard steps past that test as SetPatch r's ColdCapture does, but only 1.2's and 1.3's cold start has the place it rejoins.
         if onrom and execlib.version < 33 and (maxloc := session.amiga.peek32(execlib.base + execlib.MaxLocMem)) > 0x80000:
@@ -263,17 +267,20 @@ def runloadmodule(args):
             found = _identify(kicker, execlib, path, image, where, args.resident)
             if found is None:
                 raise Refused(f"{path} carries no Resident that names itself: no {execlib.RTC_MATCHWORD:#06x} whose rt_MatchTag points at its own address once placed at {where:#x}.")
-            (offset, name, biased) = found
+            (offset, name, biased) = found[0]
             if biased:
                 print(f"  BlizKick module: its Resident is not relocated in the file, so its fields are biased to {where + kicker.BKMODULE_RESIDENT:#x}")
             romtag = where + offset
             for (option, field, label) in ((args.pri, execlib.rt_Pri, "rt_Pri"), (args.modtype, execlib.rt_Type, "rt_Type")):
                 if option is not None:
                     struct.pack_into(">b" if label == "rt_Pri" else ">B", image, offset + field, option)
-            (version, pri, note) = _settle(args, kicker, path, name, image[offset + execlib.rt_Version], struct.unpack_from(">b", image, offset + execlib.rt_Pri)[0], checkable, rivals)
-            image[offset + execlib.rt_Version] = version
-            struct.pack_into(">b", image, offset + execlib.rt_Pri, pri)
-            kind = image[offset + execlib.rt_Type]
+            settled = []
+            for (at, each, _) in found:
+                (version, pri, note) = _settle(args, kicker, path, each, image[at + execlib.rt_Version], struct.unpack_from(">b", image, at + execlib.rt_Pri)[0], checkable, rivals)
+                image[at + execlib.rt_Version] = version
+                struct.pack_into(">b", image, at + execlib.rt_Pri, pri)
+                settled.append((where + at, each, version, pri, image[at + execlib.rt_Type], note))
+            (version, pri, kind, note) = (settled[0][2], settled[0][3], settled[0][4], settled[0][5])
             #Built before anything is uploaded, since it is what says whether the module's name can travel with its tag at all, and the answer costs nothing to learn early.
             copy = kicker.tagcopy(0, bytes(image), offset, where) if split else b""
             kicker.upload(bytes(image), where)
@@ -314,7 +321,7 @@ def runloadmodule(args):
                 print(f"  triple now KickMemPtr {memlist:#010x} KickTagPtr {tagptr:#010x} KickCheckSum {total:#010x}")
             else:
                 kicker.writemodules(block, kicker.modules(block) + [(where, len(image))])
-                kicker.writekicktags(block, kicker.kicktags(block + KICKBLOCK_TAGS) + [romtag])
+                kicker.writekicktags(block, kicker.kicktags(block + KICKBLOCK_TAGS) + [tag for (tag, *_) in settled])
             if onrom:
                 if guard is None:
                     holder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + kicker.guardspace(method))
@@ -322,8 +329,9 @@ def runloadmodule(args):
                     guard = kicker.guardinfo(holder + kicker.MODULECHUNK_IMAGE)
                     print(f"  module guard installed at {guard['base']:#010x}: hold the left mouse button alone, or send {ESCAPECHAR:#04x}, in the first {ESCAPEFRAMES} frames of a boot to drop every module registered against the ROM")
                 kicker.armguard(guard["base"])
-            print(f"{path}: {len(image)} bytes at {where:#010x}, RomTag {romtag:#010x}, version {version} priority {pri} type {kind}")
-            print(note)
+            for (tag, each, version, pri, kind, note) in settled:
+                print(f"{path}: {len(image)} bytes at {where:#010x}, RomTag {tag:#010x}{f' ({each})' if len(settled) > 1 else ''}, version {version} priority {pri} type {kind}")
+                print(note)
             if ishunk:
                 print(f"  {len(parse(raw))} hunk(s) laid out contiguously at {' '.join(f'{a:#x}' for a in addresses)}")
             if onrom:
