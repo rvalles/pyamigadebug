@@ -36,6 +36,7 @@ LN_TYPE equ 8
 LN_PRI equ 9
 LN_NAME equ 10
 LIB_VERSION equ 20
+LIB_REVISION equ 22
 SoftVer equ 34
 ChkBase equ 38
 ColdCapture equ 42

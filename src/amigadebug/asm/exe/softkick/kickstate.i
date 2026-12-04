@@ -478,3 +478,58 @@ faultmodule:
 kickfaultname:
     dc.b "kickfault",0
     even
+;d0 = the Resident AmigaOS 3.9's ROM update leaves, or 0 with Z set; only exec 40 to 45 can carry it. Keeps every register but d0-d1/a0-a1.
+romupdate:
+    move.l a6,-(sp)
+    movea.l $4.w,a6
+    moveq.l #0,d0
+    cmpi.w #40,LIB_VERSION(a6)
+    blo.b .done
+    cmpi.w #45,LIB_VERSION(a6)
+    bhi.b .done
+    lea.l romupdatename(pc),a1
+    jsr _LVOFindResident(a6)
+.done
+    movea.l (sp)+,a6
+    tst.l d0
+    rts
+;After a foreign ColdCapture is reported: with that update resident, exec 45 is its exec update, which SetPatch keeps there across warm reboots and puts back over a kick's stub.
+setpatchnote:
+    movem.l d0-d1/a0-a1/a6,-(sp)
+    movea.l $4.w,a6
+    cmpi.w #45,LIB_VERSION(a6)
+    blo.b .done
+    bsr.b romupdate
+    beq.b .done
+    moveq.l #0,d0
+    move.w LIB_REVISION(a6),d0
+    move.l d0,-(sp)
+    move.w LIB_VERSION(a6),d0
+    move.l d0,-(sp)
+    lea.l setpatchexecmsg(pc),a0
+    movea.l sp,a1
+    bsr print
+    addq.l #8,sp
+.done
+    movem.l (sp)+,d0-d1/a0-a1/a6
+    rts
+;Before a kick and in the status: the update installed without its exec, which the kicked system's SetPatch installs again.
+updatewarning:
+    movem.l d0-d1/a0-a1/a6,-(sp)
+    movea.l $4.w,a6
+    cmpi.w #45,LIB_VERSION(a6)
+    bhs.b .done
+    bsr.b romupdate
+    beq.b .done
+    lea.l updatewarnmsg(pc),a0
+    bsr puts
+.done
+    movem.l (sp)+,d0-d1/a0-a1/a6
+    rts
+romupdatename:
+    dc.b "AmigaOS ROM Update",0
+setpatchexecmsg:
+    dc.b "It holds exec %ld.%ld, the exec update AmigaOS 3.9's SetPatch installs: a warm reboot keeps it, and SetPatch puts it back over a kick's own. Give SetPatch NOROMUPDATE in S:Startup-Sequence, switch the Amiga off and on, and kick then",10,0
+updatewarnmsg:
+    dc.b "WARNING: AmigaOS 3.9's ROM update is installed, and the SetPatch that installed it will install it again on the kicked system, which can leave it rebooting over and over. Give SetPatch NOROMUPDATE in S:Startup-Sequence, switch the Amiga off and on, and kick then",10,0
+    even

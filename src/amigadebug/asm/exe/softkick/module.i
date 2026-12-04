@@ -149,7 +149,9 @@ runloadmodule:
     beq.b .vector
     move.l d0,g_args(a5)
     lea.l notguardmsg(pc),a0
-    bra refuseargs
+    bsr printargs
+    bsr setpatchnote
+    bra giveup
 .vector
     move.l KickTagPtr(a6),d0
     move.l m_block(a5),d1

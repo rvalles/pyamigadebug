@@ -143,7 +143,9 @@ runkick:
     bne.b .notarmed
     move.l d0,g_args(a5)
     lea.l notoursvectormsg(pc),a0
-    bra refuseargs
+    bsr printargs
+    bsr setpatchnote
+    bra giveup
 .notarmed
     bsr snapheads
     clr.l k_xsize(a5)
@@ -778,6 +780,7 @@ armkick:
     lea.l oneshotmsg(pc),a0
 .shot
     bsr puts
+    bsr updatewarning
     lea.l g_args(a5),a1
     move.l o_pos(a5),(a1)+
     move.l k_dest(a5),(a1)+

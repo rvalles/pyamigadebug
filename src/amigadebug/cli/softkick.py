@@ -5,7 +5,7 @@ from ..kickfile import findtable, read, readtable, resolve
 from ..kickimage import EXTBASE, SIZEOFFSET, SUMOFFSET, imageversion, isaros, relocate, relocatepair, storedsum, validate
 from ..kickpatch import EXTROMBASE, WACKBANNER, applypatches, c0patches, c0sites, extrompatches, extromsites, insized, keymappatches, keymapsites, maskpatches, masksites, ovlpatches, wackmaskpatches, wackmasksites, ovlsites, resetpatches, resetsites, romfixpatches, romfixsites, warmgatepatches, warmgatesites
 from ..romutils import RomUtils, readrom, residents
-from ..softkick import ESCAPECHAR, ESCAPEFRAMES, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, Refused, SoftKick, earlyram, overlaid
+from ..softkick import ESCAPECHAR, ESCAPEFRAMES, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, SETPATCHADVICE, Refused, SoftKick, earlyram, overlaid
 from ..stublayout import CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTPROGRESS, MEMHEADERSIZE
 from ._common import opensession
 from .info import AROSEXEC
@@ -104,9 +104,11 @@ def _report(session, kicker):
     elif (guard := kicker.guardinfo(vector - KICKGUARD_CAPTURE)):
         print(f"ColdCapture: {vector:#x}, the module guard at {guard['base']:#x}, so the next reset opens its escape window and checks {guard['count']} body(s) by {kicker.checkname(guard['method'])}")
     elif not mine:
-        print(f"ColdCapture: {vector:#x}, which is NOT one of our stubs")
+        print(f"ColdCapture: {vector:#x}, which is NOT one of our stubs.{kicker.setpatchexec()}")
     else:
         print(f"ColdCapture: {vector:#x}, armed for {mine['size'] // 1024}K at {mine['base']:#x}, escape {mine['escape']:#04x} for {mine['frames']} frames at serper {mine['serper']}")
+    if kicker.execlib.version < 45 and kicker.romupdate():
+        print(f"AmigaOS 3.9's ROM update is installed, and the SetPatch that installed it will install it again on a kicked system, which can leave it rebooting over and over. {SETPATCHADVICE}")
     #A boot that did not kick leaves its reason in the stub, which outlives ColdCapture because the reset clears the vector but not the block below the image.
     (block, info) = kicker.findstub()
     if info:
@@ -250,7 +252,7 @@ def runloadmodule(args):
         if guard is not None and (args.crc32 or args.fletcher) and guard["method"] != method:
             raise Refused(f"the guard already checks every body by {kicker.checkname(guard['method'])}, one method for all of them; softkick unkick and load again to check by {kicker.checkname(method)}.")
         if onrom and guard is None and (vector := kicker.armed()[0]):
-            raise Refused(f"ColdCapture already points at {vector:#x}, which is not our module guard, and a module registered against the ROM needs that vector for its escape. Refusing to overwrite it.")
+            raise Refused(f"ColdCapture already points at {vector:#x}, which is not our module guard, and a module registered against the ROM needs that vector for its escape. Refusing to overwrite it.{kicker.setpatchexec()}")
         for (path, raw, ishunk, laid, bare) in modules:
             #Read afresh for each module, since registering one against the ROM chains a new tag array in front of the old.
             tags = kicker.triple()[1] if onrom else block + KICKBLOCK_TAGS
@@ -708,6 +710,8 @@ def runkick(args):
         if cool:
             print(f"  --cool-debug: CoolCapture points at {cool:#x}, so the kicked image enters the debugger during its own startup, before the resident walk")
         print("  --one-shot: the next reset after that returns to the ROM" if args.one_shot else "  PERSISTENT: every reset comes up on the image until you unkick, escape or power off")
+        if kicker.romupdate():
+            print(f"WARNING: AmigaOS 3.9's ROM update is installed, and the SetPatch that installed it will install it again on the kicked system, which can leave it rebooting over and over. {SETPATCHADVICE}")
         print(f"The next reset boots {args.image} from {dest:#x}. Hold the left mouse button alone, or send {args.escape_char:#04x}, during the window to boot the ROM instead.")
     except BaseException:
         session.close()

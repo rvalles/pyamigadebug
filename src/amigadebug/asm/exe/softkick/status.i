@@ -130,6 +130,7 @@ report:
     move.l d2,g_args(a5)
     lea.l notoursmsg(pc),a0
     bsr printargs
+    bsr setpatchnote
     bra.b .attempt
 .ours
     movea.l d3,a2
@@ -150,6 +151,7 @@ report:
     lea.l armedmsg(pc),a0
     bsr printargs
 .attempt
+    bsr updatewarning
     bsr findstub
     move.l a0,d0
     beq .reported
