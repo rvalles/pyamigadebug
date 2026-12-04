@@ -548,6 +548,9 @@ def runkick(args):
     try:
         kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
         _report(session, kicker)
+        #Asked again at arm(), but a refusal there comes after the reservation and the upload, minutes at 9600 baud; --save arms nothing.
+        if not args.save:
+            kicker.refuseforeign()
         #The TARGET's version, not the host's: below v36 it is what carves its stack off the top of chip or slow over our placements.
         targetversion = imageversion(image)
         #AROS calls itself 46 there, and differs from Commodore's ROMs in its stack and in how it sums the triple.

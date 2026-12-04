@@ -404,6 +404,10 @@ class SoftKick(object):
         if self.execlib.version < 45 or not self.romupdate():
             return ""
         return f" It holds exec {self.execlib.version}.{self.execlib.revision}, the exec update AmigaOS 3.9's SetPatch installs: a warm reboot keeps it, and SetPatch puts it back over a kick's own. {SETPATCHADVICE}"
+    def refuseforeign(self):
+        (vector, mine) = self.armed()
+        if vector and not mine:
+            raise Refused(f"ColdCapture already points at {vector:#x}, which is not one of our stubs. Refusing to overwrite it.{self.setpatchexec()}")
     def writekicktags(self, block, tags):
         #The array KickTagPtr names: Resident pointers, null terminated. Written whole rather than appended to, so the terminator is never momentarily missing on a machine that could reset mid-write.
         room = (KICKBLOCK_RESIDENT - KICKBLOCK_TAGS) // 4 - 1
@@ -820,9 +824,7 @@ class SoftKick(object):
         self.snip.verifiedwritemem(block + KICKBLOCK_COOL, bytes(cool))
         return block + KICKBLOCK_COOL
     def arm(self, block, dest, size, serper=RAWIOSERPER, frames=ESCAPEFRAMES, escape=ESCAPECHAR, stubdebug=False, retries=RETRIES, retryframes=RETRYFRAMES, memlist=0, cool=0, prepare=False, method=CHECKFLETCHER, check=(0, 0), aros=False, span=0, zorro3=False):
-        (vector, mine) = self.armed()
-        if vector and not mine:
-            raise Refused(f"ColdCapture already points at {vector:#x}, which is not one of our stubs. Refusing to overwrite it.{self.setpatchexec()}")
+        self.refuseforeign()
         stub = bytearray(asmdata("coldkick.o"))
         if len(stub) != COLDKICKSTUBSIZE:
             raise ValueError(f"coldkick.o is {len(stub)} bytes, not the {COLDKICKSTUBSIZE} the layout records.")
