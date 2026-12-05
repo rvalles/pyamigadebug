@@ -176,6 +176,9 @@ install:
     lea.l alonemsg(pc),a0
     cmpi.w #FX_NOTFAULTY,d0
     beq.b .say
+    lea.l aaonmsg(pc),a0
+    cmpi.w #FX_ON,d0
+    beq.b .say
     cmpi.w #FX_NOMEM,d0
     bne.b .next
     moveq.l #RETURN_ERROR,d3
@@ -426,6 +429,8 @@ kickstartmsg:
     dc.b "romfix: nothing done, as it fixes no kickstart before 1.2",10,0
 aaonlymsg:
     dc.b "romfix: nothing done, as after 3.1 it only turns the AA chip set on",10,0
+aaonmsg:
+    dc.b "romfix: found AGA already on",10,0
 oursmsg:
     dc.b "romfix: already in",10,0
 othermsg:

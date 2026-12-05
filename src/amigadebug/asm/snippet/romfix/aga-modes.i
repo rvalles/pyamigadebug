@@ -41,7 +41,7 @@ agm_menuname:
 agm_bootmenu:
     dc.b "bootmenu",0
     even
-;a0 = graphics when d0 = FX_INSTALLED (Z set): AA is on this machine and not on yet.
+;a0 = graphics when d0 = FX_INSTALLED (Z set): AA is on this machine and not on yet; FX_ON when it is on already.
 agm_aa:
     lea.l agm_gfxname(pc),a1
     bsr rf_findlib
@@ -55,15 +55,15 @@ agm_aa:
     moveq.l #AGM_AA,d1
     and.b AGM_CHIPREV(a0),d1
     cmpi.b #AGM_AA,d1
-    beq.b .notfaulty
+    beq.b .on
     moveq.l #FX_INSTALLED,d0
 .done
     rts
 .absent
     moveq.l #FX_ABSENT,d0
     rts
-.notfaulty
-    moveq.l #FX_NOTFAULTY,d0
+.on
+    moveq.l #FX_ON,d0
     rts
 agm_gate:
     bsr.b agm_aa
@@ -83,7 +83,13 @@ agm_gate:
     rts
 agb_gate:
     bsr.b agm_aa
-    bne.b .done
+    beq.b .off
+;AA on already leaves the menu's choice nothing to do, and agm says so.
+    moveq.l #FX_ON,d1
+    cmp.l d1,d0
+    beq.b .absent
+    rts
+.off
     lea.l agm_bootmenu(pc),a1
     jsr _LVOFindResident(a6)
     tst.l d0

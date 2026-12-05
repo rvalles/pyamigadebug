@@ -31,6 +31,7 @@ FX_OTHERROM equ 1 ;outside the fault's version window
 FX_NOTFAULTY equ 2 ;the faulty code is not there: fixed in the image, or already patched by someone else
 FX_ABSENT equ 3 ;what it fixes is not on this machine
 FX_NOMEM equ 4
+FX_ON equ 5 ;what it would turn on is on already
 ;Which passes of init run a fix, one bit each: the first, from cold start, or the second, once dos.library is up (2.0 and later only).
 PASS_COLD equ 1
 PASS_DOS equ 2
