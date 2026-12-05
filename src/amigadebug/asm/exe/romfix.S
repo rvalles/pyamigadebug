@@ -1,7 +1,8 @@
-;romfix [STATUS] [QUIET] [NOAGA]: our own fixes for faults in Commodore's kickstarts 1.2 to 3.1, run from a startup-sequence where SetPatch would be.
-;It copies the resident's body, out/romfixmodule.o, into memory it never frees, so the fixes outlive the command, and runs its init with a request.
-;STATUS names what is in: rc 0 when romfix is, WARN when it is not. A run that does nothing (a kickstart outside 1.2 to 3.1, a SetPatch or romfix already in) is WARN; one that finds nothing to fix still plants the markers, rc 0.
+;romfix [STATUS] [QUIET] [NOAGA]: our own fixes for faults in Commodore's kickstarts 1.2 to 3.1, and the AA chip set on later ones, run from a startup-sequence where SetPatch would be.
+;It copies the resident's body, out/romfixmodule.o, into memory and runs its init with a request; the copy stays once a fix is in, as the fixes run from it, except after 3.1, where the AA chip set leaves nothing in it.
+;STATUS names what is in: rc 0 when romfix is, WARN when it is not. A run that does nothing (a kickstart before 1.2, a SetPatch or romfix already in, or after 3.1 no AA to turn on) is WARN; one that finds nothing to fix still plants the markers, rc 0.
 ;NOAGA leaves an AA machine on the chip set it booted with. Run with romfix already in, as after romfixmodule-noaga.o, it still turns AA on unless given NOAGA.
+;After 3.1 romfix plants no markers, so a later SetPatch still runs and turns AA on unless it is given NOAGA too.
 ;CLI only. It runs on a stack of its own, since the 1.3 Initial CLI has 1600 bytes and 1.3's dos frames every call 1500 below sp.
     include "romfix.i"
 _LVOSupervisor equ -30
@@ -198,6 +199,9 @@ install:
     lea.l othermsg(pc),a0
     cmpi.w #RF_OTHER,d0
     beq.b .result
+    lea.l aaonlymsg(pc),a0
+    cmpi.w #RF_AAONLY,d0
+    beq.b .aaonly
     cmpi.w #RF_NOMEM,d0
     beq.b .freenomem
     moveq.l #0,d2
@@ -212,6 +216,11 @@ install:
     beq.b .free
     moveq.l #0,d2
     bra.b .kept
+.aaonly
+    tst.w g_request+RFQ_INSTALLED(a5)
+    beq.b .result
+    moveq.l #0,d2
+    bra.b .free
 .result
     bsr quiet
 .free
@@ -414,7 +423,9 @@ alonemsg:
 fixmemmsg:
     dc.b "romfix: no memory to fix %s",10,0
 kickstartmsg:
-    dc.b "romfix: nothing done, as it fixes only Commodore's kickstarts 1.2 to 3.1",10,0
+    dc.b "romfix: nothing done, as it fixes no kickstart before 1.2",10,0
+aaonlymsg:
+    dc.b "romfix: nothing done, as after 3.1 it only turns the AA chip set on",10,0
 oursmsg:
     dc.b "romfix: already in",10,0
 othermsg:

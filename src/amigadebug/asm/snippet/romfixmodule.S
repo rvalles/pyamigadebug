@@ -1,6 +1,6 @@
 ;romfix: our own fixes for faults in Commodore's kickstarts 1.2 to 3.1, each written from the fault in the ROM, none from SetPatch's code.
 ;One body, two deliveries: a resident by `softkick loadmodule out/romfixmodule.o`, and C:romfix, which incbins this and calls init itself.
-;It also plants the markers every Commodore SetPatch looks for before patching, so none of theirs lands on ours; on exec 41 and up it does nothing, since Hyperion's SetPatch loads those ROMs' updates.
+;It also plants the markers every Commodore SetPatch looks for before patching, so none of theirs lands on ours; on exec 41 and up it plants none, since Hyperion's SetPatch loads those ROMs' updates, and runs only the AA chip set.
 ;Never written at run time: kickguard re-checks a module body at every reset, so what a boot makes lives in memory that boot allocates.
     include "stublayout.i"
     include "romfix.i"
@@ -65,8 +65,6 @@ init:
     moveq.l #RF_KICKSTART,d7
     cmpi.w #33,LIB_VERSION(a6)
     blo.b .out
-    cmpi.w #40,LIB_VERSION(a6)
-    bhi.b .out
     jsr _LVOForbid(a6)
     lea.l LibList(a6),a0
     lea.l dosname(pc),a1
@@ -76,6 +74,8 @@ init:
     jsr _LVOFindSemaphore(a6)
     tst.l d0
     beq.b .unmarked
+    cmpi.w #40,LIB_VERSION(a6)
+    bhi.b .other
     movea.l d0,a5
     bsr isours
     bne.b .other
@@ -101,6 +101,8 @@ init:
     jsr _LVOFindPort(a6)
     tst.l d0
     bne.b .other
+    cmpi.w #40,LIB_VERSION(a6)
+    bhi.b .newexec
     moveq.l #RF_NOMEM,d7
     bsr plant
     beq.b .permit
@@ -110,6 +112,17 @@ init:
     tst.l d6
     beq.b .permit
     moveq.l #PASS_DOS,d0
+    bsr runfixes
+    bra.b .permit
+;No markers, so a5 = 0 lists no fix, and nothing tells a second call from a first: each runs one pass, the cold one until dos.library is up.
+.newexec
+    suba.l a5,a5
+    moveq.l #RF_AAONLY,d7
+    moveq.l #PASS_COLD41,d0
+    tst.l d6
+    beq.b .pass41
+    moveq.l #PASS_DOS41,d0
+.pass41
     bsr runfixes
     bra.b .permit
 .other
@@ -232,9 +245,12 @@ runfixes:
     adda.w FT_INSTALL(a2),a0
     bsr.b .call
     bne.b .outcome
+    move.l a5,d0
+    beq.b .listed
     lea.l fixtable(pc),a0
     adda.w FT_NAME(a2),a0
     bsr.b addnode
+.listed
     moveq.l #FX_INSTALLED,d0
     move.l a4,d1
     beq.b .next

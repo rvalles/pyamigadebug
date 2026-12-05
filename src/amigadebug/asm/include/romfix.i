@@ -20,10 +20,11 @@ RFQ_ENTRY equ 8
 RFQ_MAXFIXES equ 32
 RFQ_SIZE equ RFQ_FIXES+RFQ_MAXFIXES*RFQ_ENTRY
 RF_DONE equ 0 ;markers planted, the fixes as reported
-RF_KICKSTART equ 1 ;not one of Commodore's 1.2 to 3.1 (exec 33 to 40): nothing done
+RF_KICKSTART equ 1 ;older than 1.2 (exec below 33): nothing done
 RF_OURS equ 2 ;romfix was already in
 RF_OTHER equ 3 ;another SetPatch was already in
 RF_NOMEM equ 4
+RF_AAONLY equ 5 ;exec 41 and up: no markers, and only the fixes that declare those kickstarts' passes
 ;A fix's outcome, from its gate or its install.
 FX_INSTALLED equ 0
 FX_OTHERROM equ 1 ;outside the fault's version window
@@ -34,6 +35,9 @@ FX_NOMEM equ 4
 PASS_COLD equ 1
 PASS_DOS equ 2
 PASS_AGAIN equ 4 ;also C:romfix run with romfix already in, so its options still take effect
+;The same two passes on exec 41 and up, which plant no markers, since Hyperion's SetPatch must still run there.
+PASS_COLD41 equ 8
+PASS_DOS41 equ 16
 ;The state block, made at the first pass of each boot: the three markers Commodore's SetPatches look for, in one allocation.
 RS_SEM equ 0 ;a public SignalSemaphore: a MinList of what is installed at +46, version.w and revision.w at +58/+60, its name at +62
 RS_SEMLIST equ RS_SEM+46
