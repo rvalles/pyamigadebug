@@ -1,6 +1,6 @@
 import os, struct
 from ..kickfile import KickSet, findtable, formatof, merge, read, writekick, writekshd, writepat, writertb
-from ..kickimage import storedsum, validate
+from ..kickimage import execupdate, moduleid, romupdate, storedsum, validate
 from ..kickpatch import applypatches, insized, maskpatches, masksites, ourpatches, romfixpatches, romfixsites
 from ..romutils import RomUtils, readrom
 from ..softkick import overlaid
@@ -10,7 +10,7 @@ HOSTS = {1: 34, 2: 37}
 def number(text):
     return int(text, 0)
 def register(subparsers):
-    parser = subparsers.add_parser("kickfile", help="Read and convert kickstart relocation tables and patch sets: SKick's .RTB and .PAT, MKick's .kshd and .kick, and the patches a kick finds in an image by decode. Needs no Amiga and no serial port.")
+    parser = subparsers.add_parser("kickfile", help="Read and convert kickstart relocation tables and patch sets: SKick's .RTB and .PAT, MKick's .kshd and .kick, and the patches a kick finds in an image by decode; and take AmigaOS 3.9's ROM update apart. Needs no Amiga and no serial port.")
     sub = parser.add_subparsers(dest="kickfilecommand", required=True)
     show = sub.add_parser("show", help="Say what each file holds: the image it is for, its relocation table and every patch, beside the bytes each replaces when given the image.")
     show.add_argument("files", nargs="*", help="Files in any of the four formats, told apart by content, an .RTB from a .PAT by its name. With none, --image is shown the table --tables holds for it, the one softkick kick takes when no --table is given.")
@@ -33,7 +33,35 @@ def register(subparsers):
     fix.add_argument("image", help="A 256K or 512K kickstart image, in any byte order.")
     fix.add_argument("output", help="The file to write; written over if it exists.")
     fix.set_defaults(run=runfix)
+    update = sub.add_parser("romupdate", help="List the entries of an AmigaOS ROM Update, 3.9's DEVS:AmigaOS ROM Update, and with --extract write each out as the hunk executable softkick loadmodule takes.")
+    update.add_argument("file", help="The ROM update: BoingBag 2's carries exec 45.20 among its entries, 3.9's own no exec.")
+    update.add_argument("--extract", metavar="DIR", help="Write each entry into DIR, made if missing, as NN-ID: its index and the id its first Resident gives, such as 03-exec-45.20, written over if it exists. The 16 bytes before it are left out, since nothing here knows what they mean.")
+    update.set_defaults(run=runromupdate)
     return parser
+def runromupdate(args):
+    try:
+        entries = romupdate(open(args.file, "rb").read())
+        print(f"{args.file}: an AmigaOS ROM Update of {len(entries)} entries, each its index, the four longwords before it, its size in bytes and its first Resident's id")
+        if args.extract:
+            os.makedirs(args.extract, exist_ok=True)
+        for (index, (head, hunk)) in enumerate(entries):
+            ident = moduleid(hunk)
+            line = f"  {index:2d}  {' '.join(f'{word:08x}' for word in head)}  {len(hunk):6d}  {ident or 'no Resident'}"
+            try:
+                execupdate(hunk)
+                line += ", the exec 45.20 build softkick kick --exec takes"
+            except ValueError:
+                pass
+            if args.extract:
+                #The id less its date, "exec 45.20 (6.1.2002)" as exec-45.20, and any character a file name could trip on made an underscore.
+                name = "-".join("".join(c if c.isalnum() or c in "._+" else "_" for c in word) for word in (ident or "entry").split(" (")[0].split())
+                path = os.path.join(args.extract, f"{index:02d}-{name}")
+                open(path, "wb").write(hunk)
+                line += f" -> {path}"
+            print(line)
+    except ValueError as error:
+        raise SystemExit(f"{args.file}: {error}")
+    return 0
 def loadimage(path, checksum=None):
     #The half of a 1 MB file the files are for, or with nothing to say which, its base kickstart.
     (image, found) = readrom(open(path, "rb").read())

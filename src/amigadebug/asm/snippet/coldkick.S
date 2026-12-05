@@ -99,6 +99,12 @@ kickresetting:
     dc.w 0 ;non-zero across our own reset, so the entry after it goes on with the kick
 kickresets:
     dc.w 0 ;how many such resets this kick has made
+kickexec:
+    dc.l 0 ;the exec softkick kick --exec placed, which the handover enters instead of the image, or zero
+kickexecsize:
+    dc.l 0
+kickexeccheck:
+    dc.l 0,0 ;what it must come to, by the image's method
 begin:
 ;No stack of our own: the ROM's is valid here, $400 from 2.04 on and $40000 on 1.3, and it is the one every kick has run on.
     lea start(pc),a1
@@ -211,6 +217,16 @@ attempt:
     cmp.l COLDKICK_OFF_CHECK(a1),d0
     bne.b .bad
     cmp.l COLDKICK_OFF_CHECK+4(a1),d1
+    bne.b .bad
+;And the exec it enters instead, wherever that lies, under the same retries.
+    move.l COLDKICK_OFF_EXEC(a1),d0
+    beq.b summed
+    movea.l d0,a0
+    move.l COLDKICK_OFF_EXECSIZE(a1),d0
+    bsr imagecheck
+    cmp.l COLDKICK_OFF_EXECCHECK(a1),d0
+    bne.b .bad
+    cmp.l COLDKICK_OFF_EXECCHECK+4(a1),d1
     beq.b summed
 .bad
 ;What it saw goes in the chip trail before anything else, because "the image is wrong" and "the memory is not there" are the two hypotheses and only the bytes themselves separate them.
@@ -340,6 +356,11 @@ summed:
     machine 68000
 .cacheleft
     move.l COLDKICK_OFF_BASE(a1),a0
+;exec 45.20's header starts as a kickstart's does, so the image's other modules come up under it.
+    move.l COLDKICK_OFF_EXEC(a1),d0
+    beq.b .enter
+    movea.l d0,a0
+.enter
     lea $400.w,sp
     jmp 2(a0) ;the 4EF9 in the image's own header, so it cold starts exactly as a ROM at that address would
 ;A socket whose ExecBase was in a board's memory configured every board before calling us, so nothing asks at $E80000 and no board would get a ConfigDev or run its DiagArea. $4 is the socket's copy in chip by now, so pointed at us it carries one more reset that finds every board asking. Trashes d0, d1, d3, a0, a2.

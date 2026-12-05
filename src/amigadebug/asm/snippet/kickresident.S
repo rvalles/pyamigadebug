@@ -51,7 +51,13 @@ init:
     move.l ln_Name(a6),d0
     sub.l COLDKICK_OFF_BASE(a3),d0
     cmp.l COLDKICK_OFF_SIZE(a3),d0
+    blo.b .kicked
+;Or in the exec softkick kick --exec placed, which the stub enters in the image's stead.
+    move.l ln_Name(a6),d0
+    sub.l COLDKICK_OFF_EXEC(a3),d0
+    cmp.l COLDKICK_OFF_EXECSIZE(a3),d0
     bhs notkicked
+.kicked
     move.w KICKRESIDENT_OFF_FLAGS(a2),d0
     btst #KICKRESIDENT_FREEMEMFLUSH,d0
     beq.b .cacheleft
@@ -77,22 +83,24 @@ init:
     beq.b .absent
 ;The incoming exec listed this memory itself, image and all, as AROS and the A3000/A4000 builds do motherboard RAM, so the image comes out of its free list here: AROS loads top-down, straight over it. A refusal changes nothing.
     move.l COLDKICK_OFF_BASE(a3),d0
-    cmp.l d4,d0
-    blo.b .next
-    cmp.l d1,d0
-    bhs.b .next
-    movea.l d0,a1
-    move.l COLDKICK_OFF_SPAN(a3),d0
-    jsr _LVOAllocAbs(a6)
+    move.l COLDKICK_OFF_SPAN(a3),d2
+    bsr takeout
+;So does kick --exec's exec, which need not lie beside the image.
+    move.l COLDKICK_OFF_EXEC(a3),d0
+    move.l COLDKICK_OFF_EXECSIZE(a3),d2
+    bsr takeout
     bra.b .next
 .absent
-;Truncated against the image and against the block SEPARATELY, because the two need not be adjacent: the block belongs in memory that answers from reset, which is rarely where the image wants to live.
+;Truncated against the image, the block and kick --exec's exec SEPARATELY, because none need lie beside another: the block belongs in memory that answers from reset, which is rarely where the image wants to live.
     move.l COLDKICK_OFF_BASE(a3),d0
     move.l COLDKICK_OFF_SIZE(a3),d2
-    bsr.b clip
+    bsr clip
     move.l a3,d0
     move.l #KICKBLOCK_SIZE,d2
-    bsr.b clip
+    bsr clip
+    move.l COLDKICK_OFF_EXEC(a3),d0
+    move.l COLDKICK_OFF_EXECSIZE(a3),d2
+    bsr clip
     sub.l d4,d1
     cmp.l #MEMHEADER_SIZE,d1
     bls.b .next ;nothing left that could even hold the header exec builds at the base
@@ -189,6 +197,19 @@ inlist:
 .done
     movem.l (sp)+,a0-a1
     tst.l d0
+    rts
+;One reserved range out of a board the incoming exec listed: d0 = its base and d2 = its size, AllocAbs'd when it starts inside the board d4..d1. d1 and d4 survive.
+takeout:
+    cmp.l d4,d0
+    blo.b .out
+    cmp.l d1,d0
+    bhs.b .out
+    move.l d1,-(sp)
+    movea.l d0,a1
+    move.l d2,d0
+    jsr _LVOAllocAbs(a6)
+    move.l (sp)+,d1
+.out
     rts
 ;One reserved range against one board: d0 = its base, d2 = its size, d4 = the board's base, and d1 = the top so far, which comes back cut down to the range's base when the range falls inside the board.
 clip:

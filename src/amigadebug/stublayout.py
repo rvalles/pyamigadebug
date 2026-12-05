@@ -29,7 +29,7 @@ COLDKICKTRAILSIZE = 26
 COLDKICKSTEP = {0: "never ran", 1: "entered", 2: "past the escape window", 3: "image summed, handing over", 4: "configured a board"}
 #coldkick.S, the ColdCapture stub that hands a reset over to a kickstart image in RAM. Written verbatim then patched, so like arossad.S its offsets are checked against the artifact rather than a template.
 COLDKICKMAGIC = 0x434B4943
-COLDKICKSTUBSIZE = 1792
+COLDKICKSTUBSIZE = 1844
 (COLDKICK_MAGIC, COLDKICK_BASE, COLDKICK_SIZE, COLDKICK_SERPER, COLDKICK_FRAMES, COLDKICK_ESCAPE, COLDKICK_PROGRESS, COLDKICK_SYSBASE, COLDKICK_CHKBASE, COLDKICK_DEBUG, COLDKICK_BOOTS) = (4, 8, 12, 16, 18, 20, 22, 24, 28, 32, 34)
 #An image in fast RAM is not necessarily readable when ColdCapture runs, so a checksum failure is retried before the escape hatch is taken. COLDKICK_AUTOCFG says whether the reason is a board with no address yet, which retrying cannot reach.
 (COLDKICK_RETRIES, COLDKICK_RETRYFRAMES, COLDKICK_ATTEMPTS, COLDKICK_AUTOCFG, COLDKICK_MEMLIST, COLDKICK_ADKCON, COLDKICK_CONFIGURED) = (36, 38, 40, 42, 46, 50, 52)
@@ -48,16 +48,18 @@ COLDKICK_MMU = 80
 COLDKICK_ZORRO3 = 82
 #Non-zero across the stub's own reset; and how many it has made, the socket ROM having configured the boards before ColdCapture.
 (COLDKICK_RESETTING, COLDKICK_RESETS) = (84, 86)
+#The exec softkick kick --exec placed, which the stub checks after the image by the same method and enters in its stead; zero for none.
+(COLDKICK_EXEC, COLDKICK_EXECSIZE, COLDKICK_EXECCHECK) = (88, 92, 96)
 (KICKMMU68030, KICKMMU68040) = (1, 2)
 #coldkick's and kickguard's check: asm/include/fletcher64w.i on a 68000 or 68010, crc32sliced.i over four tables on anything faster.
 (CHECKFLETCHER, CHECKCRC32) = (0, 1)
 #'P', sent when a prepare boot has zeroed MaxExtMem and is handing back. Bare ASCII where kickclaim's is $D0, the same rule that keeps stub-time markers apart from the ones sent while the OS is printing.
 COLDKICKPREPMARK = 0x50
 #How far the stub got, which is the only witness a boot that did not kick leaves behind.
-COLDKICKPROGRESS = {0: "never ran", 1: "entered", 2: "stood aside, left button held", 3: "stood aside, escape character received", 4: "refused, the image failed its check on every attempt", 5: "handed over to the image", 6: "prepared: MaxExtMem zeroed and the ROM given the machine back"}
+COLDKICKPROGRESS = {0: "never ran", 1: "entered", 2: "stood aside, left button held", 3: "stood aside, escape character received", 4: "refused, the image or its exec failed its check on every attempt", 5: "handed over to the image", 6: "prepared: MaxExtMem zeroed and the ROM given the machine back"}
 #The kick block: one reserved region below the image, holding everything a kick leaves behind. Reset-proof by construction, since the incoming exec is never told this memory exists, which is what lets KickMemPtr stay null and its all-or-nothing AllocAbs rule stay irrelevant.
 KICKBLOCKSIZE = 0x8000
-(KICKBLOCK_BOARDS, KICKBLOCK_TAGS, KICKBLOCK_RESIDENT, KICKBLOCK_STRINGS, KICKBLOCK_FREE) = (0x700, 0x880, 0x980, 0xC80, 0x1080)
+(KICKBLOCK_BOARDS, KICKBLOCK_TAGS, KICKBLOCK_RESIDENT, KICKBLOCK_STRINGS, KICKBLOCK_FREE) = (0x740, 0x8B0, 0x9B0, 0xCB0, 0x1080)
 #CRC-32's four sliced tables when the kick is checked by CRC; loaded modules end below them.
 KICKBLOCK_TABLES = 0x7000
 #coolcapture.S, which the host points CoolCapture at when a kick has to be diagnosed: ColdCapture is too early for Debug(), and the snippet pool is fast RAM the kicked exec never hears about.
@@ -120,7 +122,7 @@ MEMHEADERSIZE = 32
 EXECMEMLIST = 322
 #kickresident.S, the RTF_COLDSTART module the incoming exec reaches through KickTagPtr. Priority 109 puts it immediately below expansion.library, which is 110 in both 1.3 and 2.04 and is what would normally have added that memory.
 KICKRESIDENTMAGIC = 0x4B524553
-KICKRESIDENTSTUBSIZE = 586
+KICKRESIDENTSTUBSIZE = 636
 KICKRESIDENTPRI = 109
 (KICKRESIDENT_MAGIC, KICKRESIDENT_FLAGS, KICKRESIDENT_PROGRESS, KICKRESIDENT_ROMTAG, KICKRESIDENT_MATCHTAG, KICKRESIDENT_ENDSKIP, KICKRESIDENT_NAME, KICKRESIDENT_IDSTRING, KICKRESIDENT_INIT, KICKRESIDENT_ENTRY) = (0, 4, 6, 8, 10, 14, 22, 26, 30, 34)
 KICKRESIDENTNOADDMEM = 0
@@ -133,7 +135,7 @@ KICKRESIDENTFREEMEMFLUSH = 4
 (KICKRESIDENTMARK, KICKRESIDENTARMMARK, KICKRESIDENTASIDEMARK) = (0xCD, 0xC1, 0xCE)
 KICKRESIDENTPROGRESS = {0: "never ran", 1: "entered", 2: "stood aside, this boot is not the kicked image", 3: "no board table in the block", 4: "the target exec has no AddMemList", 5: "memory re-added, one-shot so the tag is gone", 6: "memory re-added and ColdCapture re-armed"}
 #kickgary.S, which clears the A3000/A4000 cold-boot flag an A500/A600 image's Gayle probe sets. At a fixed place in the block, its strings straight after it.
-KICKBLOCK_GARY = 0xC00
+KICKBLOCK_GARY = 0xC30
 KICKGARYSTUBSIZE = 64
 (KICKGARY_ROMTAG, KICKGARY_MATCHTAG, KICKGARY_ENDSKIP, KICKGARY_NAME, KICKGARY_IDSTRING, KICKGARY_INIT, KICKGARY_ENTRY) = (0, 2, 6, 14, 18, 22, 26)
 KICKGARYPRI = 9

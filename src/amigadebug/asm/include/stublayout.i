@@ -58,7 +58,7 @@ KICKMASK equ $FFF80000 ;kickstart images are 512K and 512K-aligned, in ROM or so
 ;coldkick.S, the ColdCapture stub that hands a reset over to a kickstart image in RAM. Written verbatim then patched, so like arossad.S its offsets are checked against the artifact rather than a template.
 ;The data leads it, behind one jmp d16(pc), so editing the code cannot move a field the host patches.
 COLDKICK_MAGIC equ $434B4943 ;CKIC
-COLDKICK_STUBSIZE equ 1792 ;KICKBLOCK_BOARDS follows it, so growing it past that means moving the board table
+COLDKICK_STUBSIZE equ 1844 ;KICKBLOCK_BOARDS follows it, so growing it past that means moving the board table
 COLDKICK_OFF_MAGIC equ 4
 COLDKICK_OFF_BASE equ 8 ;where the relocated image was uploaded
 COLDKICK_OFF_SIZE equ 12
@@ -97,6 +97,9 @@ COLDKICK_OFF_MMU equ 80 ;which MMU the stub turns off before it reads outside ch
 COLDKICK_OFF_ZORRO3 equ 82 ;non-zero: the stub places a Zorro III board too, for an image whose expansion.library knows none
 COLDKICK_OFF_RESETTING equ 84 ;non-zero across the stub's own reset, so the entry after it does not reset again
 COLDKICK_OFF_RESETS equ 86 ;resets the stub has made so that the boards ask at $E80000 again, the socket ROM having configured them before ColdCapture
+COLDKICK_OFF_EXEC equ 88 ;the exec softkick kick --exec placed, which the stub checks after the image and enters in its stead, or zero
+COLDKICK_OFF_EXECSIZE equ 92
+COLDKICK_OFF_EXECCHECK equ 96 ;the two longwords its check must come to, by the image's method
 KICKMMU_68030 equ 1 ;pmove to TC, TT0 and TT1
 KICKMMU_68040 equ 2 ;cpusha, then movec to CACR, TC and the four TT registers, a 68060's too
 ;The check coldkick makes of an image and kickguard of a body, the host's choice by AttnFlags: fletcher64w.i on a 68000 or 68010, crc32sliced.i on anything faster.
@@ -133,10 +136,10 @@ COLDKICK_AGAINMARK equ $54 ;'T', sent right after K on the entry that follows th
 COLDKICK_PREPMARK equ $50 ;'P', sent when a prepare boot has zeroed MaxExtMem and is handing back to the ROM
 ;The kick block, one reserved region carved out immediately below the image. Everything a kick leaves behind lives here, and is reset-proof by construction: the incoming exec is never told this memory exists, since the resident re-adds the board truncated below it, so nothing can allocate over it and no AllocAbs has to succeed for it. That is what lets KickMemPtr stay null, whose all-or-nothing rule the NDK spells out beside the field: if ANY of its AllocAbs fail, no KickTag runs at all.
 KICKBLOCK_SIZE equ $8000
-KICKBLOCK_BOARDS equ $700 ;the autoconfig memory recorded at kick time, which the incoming exec cannot rediscover
-KICKBLOCK_TAGS equ $880 ;KickTagPtr's array of Resident pointers, null terminated
-KICKBLOCK_RESIDENT equ $980
-KICKBLOCK_STRINGS equ $c80 ;rt_Name and rt_IdString, written by the host so the artifact carries no text
+KICKBLOCK_BOARDS equ $740 ;the autoconfig memory recorded at kick time, which the incoming exec cannot rediscover
+KICKBLOCK_TAGS equ $8B0 ;KickTagPtr's array of Resident pointers, null terminated
+KICKBLOCK_RESIDENT equ $9B0
+KICKBLOCK_STRINGS equ $cb0 ;rt_Name and rt_IdString, written by the host so the artifact carries no text
 ;coolcapture.S, which the host points CoolCapture at when a kick has to be diagnosed. It lives in the block rather than in the snippet pool because the snippet pool is fast RAM the kicked exec never hears about, and because CoolCapture has to survive the reset that is being investigated.
 KICKBLOCK_COOL equ $d80
 COOLCAPTURE_STUBSIZE equ 8
@@ -215,7 +218,7 @@ EXEC_MEMLIST equ 322 ;SysBase->MemList, confirmed on the rig: its head walks $20
 ;Priority 109 puts it immediately below expansion.library, which is 110 in BOTH 1.3 and 2.04 and is what would normally have added that memory: the board appears at exactly the point in the sequence it should, with expansion.library already run and unable to be confused by a list it did not build.
 ;The strings live in the block rather than in the artifact, so editing the code cannot move them.
 KICKRESIDENT_MAGIC equ $4B524553 ;KRES
-KICKRESIDENT_STUBSIZE equ 586
+KICKRESIDENT_STUBSIZE equ 636
 KICKRESIDENT_OFF_MAGIC equ 0
 KICKRESIDENT_OFF_FLAGS equ 4
 KICKRESIDENT_OFF_PROGRESS equ 6
@@ -244,7 +247,7 @@ KICKRESIDENT_NOLVO equ 4
 KICKRESIDENT_DONE equ 5
 KICKRESIDENT_ARMED equ 6
 ;kickgary.S, which clears the A3000/A4000 cold-boot flag an A500/A600 image's Gayle probe sets. At a fixed place in the block, its strings straight after it.
-KICKBLOCK_GARY equ $c00
+KICKBLOCK_GARY equ $c30
 KICKGARY_STUBSIZE equ 64
 KICKGARY_OFF_ROMTAG equ 0
 KICKGARY_OFF_MATCHTAG equ 2
