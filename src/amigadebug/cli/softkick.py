@@ -96,7 +96,7 @@ def _report(session, kicker):
     #exec's own name string is inside the running kickstart, so its 512K window is where the machine is executing from, and the image's own size says where in it.
     window = kicker.runningkick()
     (base, size) = kicker.runningimage()
-    medium = "the ROM" if base >= 0x00F80000 else "flash or extended ROM space, so a soft kick from it is live" if 0xE00000 <= base < 0xE80000 or 0xF00000 <= base < 0xF80000 else "RAM, so a soft kick is live"
+    medium = "the ROM" if 0x00F80000 <= base < 0x01000000 else "flash or extended ROM space, so a soft kick from it is live" if 0xE00000 <= base < 0xE80000 or 0xF00000 <= base < 0xF80000 else "RAM, so a soft kick is live"
     print(f"running kickstart: {base:#x}{f', {size // 1024}K' if size else ''}, {medium}")
     (vector, mine) = kicker.armed()
     if not vector:

@@ -23,7 +23,7 @@ def _isddra(addr):
     return (addr >> 16) == 0xBF and not (addr & 0x1000) and (addr & 0x2000) and ((addr >> 8) & 0xF) == 2 and (addr & 0xFF) == 1
 def ovlsites(image, limit=0x4000):
     #Where a kickstart releases /OVL by making port A an input, since while /OVL is high no chip RAM answers the CPU and an image in chip is replaced by the host ROM under its own PC.
-    #Only 40.63 does it, and only to take PA0 from its power-up input state to a driven low -- a step with nothing left to do on a machine that was never power-cycled in between.
+    #40.60, 40.63, 40.68's A1200 build and 40.69 do it at $160, 46.x and 47.x a little later, and only to take PA0 from its power-up input state to a driven low -- a step with nothing left to do on a machine that was never power-cycled in between.
     sites = []
     for off in range(0, min(len(image), limit) - 8, 2):
         op = struct.unpack_from(">H", image, off)[0]

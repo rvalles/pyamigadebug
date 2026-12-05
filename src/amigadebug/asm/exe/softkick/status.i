@@ -73,6 +73,8 @@ report:
     bsr runningimage
     move.l d0,d2
     move.l d1,d3
+    cmpi.l #$1000000,d2
+    bhs.b .ram
     lea.l romplace(pc),a2
     cmpi.l #$F80000,d2
     bhs.b .placed
