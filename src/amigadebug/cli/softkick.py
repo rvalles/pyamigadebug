@@ -6,7 +6,7 @@ from ..kickimage import EXECLENGTH, EXECRESIDENTS, EXTBASE, SIZEOFFSET, SUMOFFSE
 from ..kickpatch import EXTROMBASE, WACKBANNER, applypatches, c0patches, c0sites, extrompatches, extromsites, insized, keymappatches, keymapsites, maskpatches, masksites, ovlpatches, wackmaskpatches, wackmasksites, ovlsites, resetpatches, resetsites, romfixpatches, romfixsites, warmgatepatches, warmgatesites
 from ..romutils import RomUtils, readrom, residents
 from ..softkick import ESCAPECHAR, ESCAPEFRAMES, KICKWINDOW, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, SETPATCHADVICE, Refused, SoftKick, earlyram, overlaid
-from ..stublayout import CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTPROGRESS, MEMHEADERSIZE
+from ..stublayout import CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTEARLYPRI, KICKRESIDENTPROGRESS, MEMHEADERSIZE
 from ._common import opensession
 from .info import AROSEXEC
 #Big enough that the per-chunk CRC is not the cost, small enough that one bad chunk does not redo the whole image.
@@ -805,7 +805,7 @@ def runkick(args):
         accept = why is None
         if accept:
             relocated = applypatches(relocated, image, storedsum(image), kicker.earlypatches(site, at, block))
-            print(f"  early memory: RTF_SINGLETASK RomTag at {at + site:#010x}, priority 109, so the recorded boards are listed before exec moves ExecBase; checksum now {storedsum(relocated):#010x}")
+            print(f"  early memory: RTF_SINGLETASK RomTag at {at + site:#010x}, priority {KICKRESIDENTEARLYPRI}, so the recorded boards are listed before exec moves ExecBase; checksum now {storedsum(relocated):#010x}")
         else:
             print(f"  early memory: no RomTag written, as {why}; ExecBase stays where this image's own exec puts it without the boards")
         relocated = head + relocated

@@ -374,6 +374,10 @@ installresident:
     bhi.b .cacheleft
     bset.l #KICKRESIDENT_FREEMEMFLUSH,d0
 .cacheleft
+    tst.l k_early(a5)
+    beq.b .unplanted
+    bset.l #KICKRESIDENT_ACCEPT,d0
+.unplanted
     move.w d0,KICKRESIDENT_OFF_FLAGS(a1)
     lea.l KICKRESIDENT_OFF_ROMTAG(a1),a0
     move.l a0,KICKRESIDENT_OFF_MATCHTAG(a1)
@@ -594,6 +598,10 @@ residentname:
     dc.b "softkick.resident",0
 residentid:
     dc.b "softkick.resident 1.0",13,10,0
+earlyname:
+    dc.b "softkick.early",0
+earlyid:
+    dc.b "softkick.early 1.0",13,10,0
 residentend:
 garyname:
     dc.b "softkick.gary",0

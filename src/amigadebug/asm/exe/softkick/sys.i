@@ -75,6 +75,8 @@ RT_IDSTRING equ 18
 RT_INIT equ 22
 RT_SIZEOF equ 26
 RTC_MATCHWORD equ $4AFC
+RTB_SINGLETASK equ 1
+RTF_SINGLETASK equ 1<<RTB_SINGLETASK
 MODE_OLDFILE equ 1005
 MODE_NEWFILE equ 1006
 OFFSET_BEGINNING equ -1
@@ -328,6 +330,9 @@ k_method rs.w 1
 k_ncds rs.w 1
 k_reach rs.w 1
 k_cds rs.l 32
+k_early rs.l 1
+k_earlywhy rs.l 1
+k_earlyarg rs.l 1
 g_scratch rs.b 64
 g_hidlower rs.l 1
 g_hidupper rs.l 1

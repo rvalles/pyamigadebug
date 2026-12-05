@@ -591,11 +591,20 @@ tripleinfo:
     movea.l a0,a3
     moveq.l #0,d0
     move.w KICKCLAIM_OFF_PROGRESS(a3),d0
-;The code only: which pass claimed rides in the word's top bits.
+;The code alone here; which pass claimed rides in the word's top bits, said after it.
     andi.w #$ffff-(1<<KICKCLAIM_EARLYBIT)-(1<<KICKCLAIM_ASIDEBIT),d0
     lea.l claimprogress(pc),a0
     bsr pickname
     lea.l g_args(a5),a1
+    move.l a0,(a1)+
+    lea.l asidepassmsg(pc),a0
+    btst.b #KICKCLAIM_ASIDEBIT-8,KICKCLAIM_OFF_PROGRESS(a3)
+    bne.b .pass
+    lea.l earlypassmsg(pc),a0
+    btst.b #KICKCLAIM_EARLYBIT-8,KICKCLAIM_OFF_PROGRESS(a3)
+    bne.b .pass
+    lea.l claimbodymsg(pc),a0
+.pass
     move.l a0,(a1)+
     moveq.l #0,d0
     move.w KICKCLAIM_OFF_COUNT(a3),d0
@@ -791,7 +800,11 @@ guardmsg:
 guardbodymsg:
     dc.b "      body $%08lx..$%08lx, %s $%08lx $%08lx",10,0
 claimmsg:
-    dc.b "    the body claimer: %s, holding %ld of %ld",10,0
+    dc.b "    the body claimer: %s%s, holding %ld of %ld",10,0
+asidepassmsg:
+    dc.b " in the RTF_SINGLETASK pass, so its RTF_COLDSTART entry stood aside",0
+earlypassmsg:
+    dc.b " in the RTF_SINGLETASK pass, and its RTF_COLDSTART entry has not run since",0
 claimbodyfmt:
     dc.b "      body $%08lx..$%08lx, RomTag copy $%08lx%s",10,0
 claimbodymsg:

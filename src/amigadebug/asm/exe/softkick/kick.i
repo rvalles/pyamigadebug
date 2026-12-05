@@ -423,10 +423,246 @@ kickrom:
     move.l g_keymap(a5),d0
     clr.l 0(a0,d0.l)
 .nokeymap
+    bsr earlytag
     move.l k_size(a5),d0
     bsr resum
     move.l k_total(a5),k_checked(a5)
     movem.l (sp)+,d0-d3/a0-a2
+    rts
+;Whether this kick writes the RTF_SINGLETASK RomTag that lists the recorded boards before exec moves ExecBase into the best memory listed, as softkick.py's _earlygate, earlysite and earlypatches decide it, in their order.
+;k_early = the tag's address once written into the image at k_buf, or 0 with k_earlywhy = the reason, a format taking k_earlyarg.
+earlytag:
+    movem.l d0-d7/a0-a4,-(sp)
+    clr.l k_early(a5)
+    lea.l earlysave(pc),a0
+    tst.l o_save(a5)
+    bne .why
+    tst.w o_inplace(a5)
+    bne .why
+    lea.l earlyaros(pc),a0
+    tst.w k_ishunk(a5)
+    bne .why
+    tst.w k_aros(a5)
+    bne .why
+    lea.l earlyext(pc),a0
+    tst.l k_xsize(a5)
+    bne .why
+    lea.l earlynoaddmem(pc),a0
+    tst.w o_noaddmem(a5)
+    bne .why
+    lea.l earlyold(pc),a0
+    cmpi.l #36,k_version(a5)
+    blo .why
+;The ROM in the socket is the one that runs at the next reset, whatever runs now.
+    move.l $FFFFEC,d0
+    lea.l $1000000,a1
+    suba.l d0,a1
+    moveq.l #0,d0
+    move.w 12(a1),d0
+    move.l d0,k_earlyarg(a5)
+    lea.l earlysocket(pc),a0
+    cmpi.w #36,d0
+    blo .why
+    lea.l earlyzorro(pc),a0
+    lea.l k_cds(a5),a1
+    move.w k_reach(a5),d0
+    bra.b .cdin
+.cd
+    movea.l (a1)+,a2
+    moveq.l #$ffffffc0,d1
+    and.b cd_Rom+er_Type(a2),d1
+    cmpi.b #$c0,d1
+    beq.b .scan
+.cdin
+    dbra d0,.cd
+    bra .why
+;One pass, in the cold start's own steps: a span runs from a Resident's tag to the further of its 26 bytes and rt_EndSkip; a run of 28+ $FF before the checksum is the site when no span reaches into it, so the furthest span end before it decides.
+.scan
+    movea.l k_buf(a5),a3
+    move.l k_size(a5),d7
+    move.l k_dest(a5),d6
+    lea.l -SUMOFFSET(a3,d7.l),a4
+    move.l #$01000100,d2 ;expansion.library's rt_Pri low, exec.library's high, neither seen
+    moveq.l #-1,d4
+    moveq.l #0,d5
+    movea.l a3,a2
+.out
+    cmpa.l a4,a2
+    bhs.b .scanned
+    move.w (a2)+,d0
+    cmpi.w #$ffff,d0
+    beq.b .open
+    cmpi.w #RTC_MATCHWORD,d0
+    bne.b .out
+    lea.l -2(a2),a0
+    bsr.b .resident
+    bra.b .out
+;A run opens on a word of $FFFF, at the byte before it when that is $FF too, and ends at the next other word, through that word's first byte when that is.
+.open
+    lea.l -2(a2),a0
+    move.l a0,d3
+    sub.l a3,d3
+    beq.b .in
+    cmpi.b #$ff,-1(a0)
+    bne.b .in
+    subq.l #1,d3
+.in
+    cmpa.l a4,a2
+    bhs.b .last
+    move.w (a2)+,d0
+    cmpi.w #$ffff,d0
+    beq.b .in
+    lea.l -2(a2),a0
+    move.l a0,d1
+    sub.l a3,d1
+    cmpi.b #$ff,(a0)
+    bne.b .closed
+    addq.l #1,d1
+.closed
+    bsr.b .close
+    cmpi.w #RTC_MATCHWORD,d0
+    bne.b .out
+    bsr.b .resident
+    bra.b .out
+.last
+    move.l a4,d1
+    sub.l a3,d1
+    bsr.b .close
+.scanned
+    lea.l earlylayout(pc),a0
+    cmpi.w #110,d2
+    bne.b .why
+    swap d2
+    cmpi.w #105,d2
+    bne.b .why
+    lea.l earlyroom(pc),a0
+    tst.l d4
+    bmi.b .why
+    addq.l #1,d4
+    andi.w #$fffe,d4
+    lea.l 0(a3,d4.l),a0
+    add.l d6,d4
+    move.l d4,k_early(a5)
+    move.w #RTC_MATCHWORD,(a0)+
+    move.l d4,(a0)+
+    moveq.l #RT_SIZEOF,d0
+    add.l d4,d0
+    move.l d0,(a0)+
+    move.l #(RTF_SINGLETASK<<24)|(1<<16)|KICKRESIDENT_EARLYPRI,(a0)+
+    movea.l k_block(a5),a1
+    lea.l KICKBLOCK_STRINGS+earlyname-residentname(a1),a2
+    move.l a2,(a0)+
+    lea.l KICKBLOCK_STRINGS+earlyid-residentname(a1),a2
+    move.l a2,(a0)+
+    lea.l KICKBLOCK_RESIDENT+KICKRESIDENT_OFF_EARLY(a1),a2
+    move.l a2,(a0)
+    bra.b .done
+.why
+    move.l a0,k_earlywhy(a5)
+.done
+    movem.l (sp)+,d0-d7/a0-a4
+    rts
+;d3 = a run's first byte, d1 = past its last.
+.close
+    sub.l d3,d1
+    cmpi.l #28,d1
+    blo.b .short
+    cmp.l d3,d5
+    bhi.b .short
+    move.l d3,d4
+.short
+    rts
+;a0 = a word of $4AFC: a Resident when it points at itself and lies where softkick.py's scan looks.
+.resident
+    move.l a0,d0
+    sub.l a3,d0
+    move.l d7,d1
+    subi.l #RT_SIZEOF,d1
+    cmp.l d1,d0
+    bhs.b .notone
+    move.l d6,d1
+    add.l d0,d1
+    cmp.l RT_MATCHTAG(a0),d1
+    bne.b .notone
+    movea.l d0,a1
+    lea.l RT_SIZEOF(a1),a1
+    move.l RT_ENDSKIP(a0),d1
+    sub.l d6,d1
+    bcs.b .spanned
+    cmpa.l d1,a1
+    bhs.b .spanned
+    movea.l d1,a1
+.spanned
+    cmpa.l d5,a1
+    bls.b .kept
+    move.l a1,d5
+.kept
+    btst.b #RTB_SINGLETASK,RT_FLAGS(a0)
+    beq.b .notone
+    move.l RT_NAME(a0),d1
+    sub.l d6,d1
+    cmp.l d7,d1
+    bhs.b .notone
+    move.l a2,-(sp)
+    lea.l 0(a3,d1.l),a2
+    lea.l expansionname(pc),a1
+    bsr.b .same
+    beq.b .expansion
+    lea.l 0(a3,d1.l),a2
+    lea.l execname(pc),a1
+    bsr.b .same
+    bne.b .named
+    swap d2
+    bsr.b .pri
+    swap d2
+    bra.b .named
+.expansion
+    bsr.b .pri
+.named
+    movea.l (sp)+,a2
+.notone
+    rts
+.pri
+    move.b RT_PRI(a0),d0
+    ext.w d0
+    move.w d0,d2
+    rts
+;Z set when the name at a2 is the one at a1, through its NUL.
+.same
+    move.b (a1)+,d0
+    cmp.b (a2)+,d0
+    bne.b .differ
+    tst.b d0
+    bne.b .same
+.differ
+    rts
+;softkick.py's line on that RomTag, with the image's checksum once it is summed; the reason is formatted first, on the stack, as it may carry the socket ROM's version.
+earlyreport:
+    lea.l g_args(a5),a1
+    move.l k_early(a5),d0
+    beq.b .none
+    move.l d0,(a1)+
+    move.l #KICKRESIDENT_EARLYPRI,(a1)+
+    movea.l k_buf(a5),a0
+    adda.l k_total(a5),a0
+    move.l -SUMOFFSET(a0),(a1)+
+    lea.l earlymsg(pc),a0
+    bra printargs
+.none
+    lea.l -128(sp),sp
+    movem.l a2-a3/a6,-(sp)
+    movea.l k_earlywhy(a5),a0
+    lea.l k_earlyarg(a5),a1
+    lea.l putch(pc),a2
+    lea.l 12(sp),a3
+    movea.l $4.w,a6
+    jsr _LVORawDoFmt(a6)
+    lea.l 12(sp),a0
+    move.l a0,g_args(a5)
+    movem.l (sp)+,a2-a3/a6
+    lea.l earlynonemsg(pc),a0
+    bsr printargs
+    lea.l 128(sp),sp
     rts
 ;A hunk ROM, AROS's: it carries its own relocations, so it takes no table and no PATCH; laid out at its destination, its MEMF_KICK hunks' RomTags gathered, and summed only where a decoded patch landed.
 kickhunk:
@@ -521,6 +757,7 @@ kickhunk:
     move.l k_dest(a5),d1
     move.l k_block(a5),d2
     bsr decodepatches
+    bsr earlytag
     move.w g_nreset(a5),d0
     or.w g_ngate(a5),d0
     or.w g_novl(a5),d0
@@ -870,6 +1107,7 @@ kickreport:
     move.l d0,(a1)+
     lea.l relocatedmsg(pc),a0
     bsr printargs
+    bsr earlyreport
     movem.l (sp)+,d0-d1/a0-a1
     rts
 ;d0 = MEMTYPE as its index in MEMTYPES' order, or -1 when not given.
@@ -1158,6 +1396,30 @@ asisname:
     dc.b "in the Amiga's byte order",0
 swappedname:
     dc.b "put back in the Amiga's byte order",0
+earlymsg:
+    dc.b "  early memory: RTF_SINGLETASK RomTag at $%08lx, priority %ld, so the recorded boards are listed before exec moves ExecBase; checksum now $%08lx",10,0
+earlynonemsg:
+    dc.b "  early memory: no RomTag written, as %s; ExecBase stays where this image's own exec puts it without the boards",10,0
+earlysave:
+    dc.b "SAVE and INPLACE prepare an image for flash, before the block it would name exists",0
+earlyaros:
+    dc.b "AROS's exec was not examined for it",0
+earlyext:
+    dc.b "a 1 MB image was not tested with it",0
+earlynoaddmem:
+    dc.b "NOADDMEM leaves the boards out altogether",0
+earlyold:
+    dc.b "a 1.x image has no RTF_SINGLETASK pass",0
+earlysocket:
+    dc.b "the socket ROM is kickstart %ld, which cannot reach an ExecBase on a board at the next reset",0
+earlyzorro:
+    dc.b "the stub places no Zorro II board",0
+earlylayout:
+    dc.b "its RTF_SINGLETASK Residents are not expansion.library at 110 and exec.library at 105",0
+earlyroom:
+    dc.b "it has no run of 28 bytes of $FF outside every Resident's span for the RomTag to go in",0
+execname:
+    dc.b "exec.library",0
 relocatedmsg:
     dc.b "  relocated to $%08lx, kick block at $%08lx; patched: reset %ld, keymap %ld, ExecBase gate %ld, alert mask %ld, ROM-Wack mask %ld, ROM fixes %ld, extended ROM %ld, overlay %ld, sizer %ld, %ld write(s) from PATCH files",10,0
 savedmsg:
