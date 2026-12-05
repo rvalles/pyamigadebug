@@ -751,8 +751,12 @@ allocmodule:
     bsr earlyram
     move.l HD_UPPER(a2),d4
     tst.l d1
-    beq.b .limited
+    beq.b .ramend
     subi.l #STACKMARGIN,d4
+    bra.b .limited
+;Outside chip and slow, the RAM's end, a 4K boundary: a TF534's header 8 bytes in puts its mh_Upper 8 bytes into an alias of the board's start.
+.ramend
+    andi.w #$F000,d4
 .limited
     moveq.l #0,d5
     jsr _LVOForbid(a6)

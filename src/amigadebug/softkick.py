@@ -272,7 +272,8 @@ class SoftKick(object):
             #No match leaves both fields zero, which configboards treats as "we do not know where this belongs" and refuses to configure. That is the right answer for memory no board provides: it must not be given an address.
             owner = [dev for dev in boards if dev["base"] <= base < dev["base"] + dev["size"]]
             (manufacturer, product) = (owner[0]["manufacturer"], owner[0]["product"]) if owner else (0, 0)
-            entries.append((len(boards), struct.pack(">IIHhHH", base, head["upper"] - base, head["attributes"], head["pri"], manufacturer, product) + text[:BOARDNAME - 1].ljust(BOARDNAME, b"\0")))
+            #To the RAM's end, a 4K boundary, rather than mh_Upper, which a TF534's header 8 bytes in puts 8 bytes into an alias of the board's start.
+            entries.append((len(boards), struct.pack(">IIHhHH", base, (head["upper"] & ~0xFFF) - base, head["attributes"], head["pri"], manufacturer, product) + text[:BOARDNAME - 1].ljust(BOARDNAME, b"\0")))
         #The table ends where KickTagPtr's array begins, and one entry too many would be written over it.
         if len(entries) > KICKBOARDROOM:
             raise Refused(f"{len(entries)} regions of board memory to record, and the kick block's table holds {KICKBOARDROOM}: this machine cannot be kicked as it is.")
@@ -500,7 +501,8 @@ class SoftKick(object):
         while node:
             runs.append((node, self.amiga.peek32(node + self.execlib.mc_Bytes)))
             node = self.amiga.peek32(node + self.execlib.mc_Next)
-        limit = head["upper"] - (self.STACKMARGIN if earlyram(head["lower"]) else 0)
+        #Outside chip and slow, the RAM's end, a 4K boundary: a TF534's header 8 bytes in puts its mh_Upper 8 bytes into an alias of the board's start.
+        limit = head["upper"] - self.STACKMARGIN if earlyram(head["lower"]) else head["upper"] & ~0xFFF
         fits = [(base, min(base + span, limit)) for (base, span) in runs if base + size <= min(base + span, limit)]
         if not fits:
             raise Refused(f"no free run in {want} below {limit:#x} takes a {size} byte module; the largest of {len(runs)} is {max((span for (base, span) in runs), default=0):#x}.")

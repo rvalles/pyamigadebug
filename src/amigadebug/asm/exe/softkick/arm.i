@@ -102,7 +102,9 @@ saveboards:
     cmpi.w #KICKBOARD_ROOM,d7
     bhs.b .full
     move.l d5,KICKBOARD_BASE(a2)
+;To the RAM's end, a 4K boundary, rather than mh_Upper, which a TF534's header 8 bytes in puts 8 bytes into an alias of the board's start.
     move.l HD_UPPER(a0),d0
+    andi.w #$F000,d0
     sub.l d5,d0
     move.l d0,KICKBOARD_SIZE(a2)
     bsr .identity
