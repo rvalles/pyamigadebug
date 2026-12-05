@@ -6,7 +6,7 @@ from ..kickimage import EXECLENGTH, EXECRESIDENTS, EXTBASE, SIZEOFFSET, SUMOFFSE
 from ..kickpatch import EXTROMBASE, WACKBANNER, applypatches, c0patches, c0sites, extrompatches, extromsites, insized, keymappatches, keymapsites, maskpatches, masksites, ovlpatches, wackmaskpatches, wackmasksites, ovlsites, resetpatches, resetsites, romfixpatches, romfixsites, warmgatepatches, warmgatesites
 from ..romutils import RomUtils, readrom, residents
 from ..softkick import ESCAPECHAR, ESCAPEFRAMES, KICKWINDOW, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, SETPATCHADVICE, Refused, SoftKick, earlyram, overlaid
-from ..stublayout import CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTPROGRESS, MEMHEADERSIZE
+from ..stublayout import CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTPROGRESS, MEMHEADERSIZE
 from ._common import opensession
 from .info import AROSEXEC
 #Big enough that the per-chunk CRC is not the cost, small enough that one bad chunk does not redo the whole image.
@@ -49,7 +49,7 @@ def register(subparsers):
     load.add_argument("--type", dest="modtype", type=int, help="Override rt_Type, for one module. 0 is NT_UNKNOWN, matching the ROM residents that merely run code.")
     load.add_argument("--resident", action="append", help="Register the Resident with this rt_Name, for one file that carries more than one. Given again, each named Resident is registered from the one body, which only a kick block takes. The others stay in the body, unregistered.")
     load.add_argument("--downgrade", action="store_true", help="Register a module the running kickstart's own Resident of that name would beat, which is refused without it: exec keeps a newcomer only with a higher rt_Version, or the same and an rt_Pri at least as high, so its rt_Version is raised to the ROM one's and its rt_Pri to at least the ROM one's.")
-    load.add_argument("--memtype", choices=MEMTYPES, help=f"Put the module's BODY in this kind of memory, on its own and named by nothing the incoming exec AllocAbs's, with its RomTag split off into memory exec can read at cold start. That is the only way to reach FAST, which is in no MemHeader when exec walks KickMemPtr: naming a region there fails one AllocAbs and discards every kick tag, silently. It lifts the block's ceiling for the other kinds too, since the body no longer has to fit the free space. The body is claimed on the next boot by a resident of ours at priority {KICKCLAIMPRI} -- one below the 109 that re-adds the board, two below expansion.library's 110 -- which caps a module placed this way at rt_Pri {KICKCLAIMPRI - 1}, because below that priority its body is still free memory. Omit it and the module goes where it always has: the kick block when a kick is armed, a chip chunk of its own against the ROM.")
+    load.add_argument("--memtype", choices=MEMTYPES, help=f"Put the module's BODY in this kind of memory, on its own and named by nothing the incoming exec AllocAbs's, with its RomTag split off into memory exec can read at cold start. That is the only way to reach FAST, which is in no MemHeader when exec walks KickMemPtr: naming a region there fails one AllocAbs and discards every kick tag, silently. It lifts the block's ceiling for the other kinds too, since the body no longer has to fit the free space. The body is claimed on the next boot by a resident of ours at priority {KICKCLAIMPRI} -- one below the 109 that re-adds the board, two below expansion.library's 110 -- which caps a module placed this way at rt_Pri {KICKCLAIMPRI - 1}, because below that priority its body is still free memory. Under a kick whose image carries our RTF_SINGLETASK RomTag it is claimed as soon as that tag has listed the boards, before exec's own init allocates from them. Omit it and the module goes where it always has: the kick block when a kick is armed, a chip chunk of its own against the ROM.")
     load.add_argument("--stub-debug", action="store_true", help=f"Make the claimer say what it did on the serial port, which at RTF_COLDSTART is the only witness there is: {KICKCLAIMMARK:#04x} on entry, and {KICKCLAIMFAILMARK:#04x} if a body was already owned and its module had to be neutered. Against the ROM it also makes the module guard it installs send its marks at ColdCapture: Q on entry, V when every check matched, Z on an escape, D when a body's check did not match.")
     check = load.add_mutually_exclusive_group()
     check.add_argument("--nocheck", action="store_true", help="Against the ROM, leave this module's body out of the guard's check (Fletcher-64W on a 68000 or 68010, CRC-32 on anything faster), for a module that changes its own body, as kickfault and the faulty crashers do. The guard's escape still covers it. Ignored under a kick, which has no guard.")
@@ -383,7 +383,9 @@ def runstatus(args):
                     for (body, size, first, second) in kicker.guarded(guard["base"]):
                         print(f"      body {body:#010x}..{body + size:#010x}, {kicker.checkname(guard['method'])} {first:#010x} {second:#010x}")
                 if (claim := kicker.claiminfo(tag)):
-                    print(f"    the body claimer: {KICKCLAIMPROGRESS.get(claim['progress'], claim['progress'])}, holding {claim['count']} of {KICKCLAIMENTRIES}")
+                    (code, early, aside) = (claim["progress"] & ~(1 << KICKCLAIMEARLYBIT | 1 << KICKCLAIMASIDEBIT), claim["progress"] >> KICKCLAIMEARLYBIT & 1, claim["progress"] >> KICKCLAIMASIDEBIT & 1)
+                    when = " in the RTF_SINGLETASK pass, so its RTF_COLDSTART entry stood aside" if aside else " in the RTF_SINGLETASK pass, and its RTF_COLDSTART entry has not run since" if early else ""
+                    print(f"    the body claimer: {KICKCLAIMPROGRESS.get(code, code)}{when}, holding {claim['count']} of {KICKCLAIMENTRIES}")
                     for (body, size, copy) in kicker.claimed(claim["base"]):
                         #A zero rt_Flags is the claimer saying it could not have the memory, since InitCode masks that byte before it will run a module.
                         print(f"      body {body:#010x}..{body + size:#010x}, RomTag copy {copy:#010x}"
@@ -610,6 +612,17 @@ def runkickrom(args):
     else:
         session.close()
     return 0
+def _earlygate(args, session, kicker, ext, hunks, aros, targetversion, walk):
+    #Why no RomTag goes in the image, or None. A 1.x socket validates ExecBase before any board has an address, so one on a board loses the kick at the next reset: MEASURED under 34.5 (#504).
+    socketversion = session.amiga.peek16(0x1000000 - session.amiga.peek32(0x1000000 - SIZEOFFSET) + 12)
+    reasons = ((args.save or args.inplace, "--save and --inplace prepare an image for flash, before the block it would name exists"),
+               (hunks or aros, "AROS's exec was not examined for it"),
+               (ext or args.exec, "a 1 MB image or kick --exec was not tested with it"),
+               (args.noaddmem, "--noaddmem leaves the boards out altogether"),
+               (targetversion < 36, "a 1.x image has no RTF_SINGLETASK pass"),
+               (socketversion < 36, f"the socket ROM is kickstart {socketversion}, which cannot reach an ExecBase on a board at the next reset"),
+               (not any(dev["type"] & kicker.ERT_TYPEMASK == kicker.ERT_NEWBOARD for dev in walk[0][:walk[1]]), "the stub places no Zorro II board"))
+    return next((text for (cond, text) in reasons if cond), None)
 def runkick(args):
     if args.image is None:
         if not args.exec:
@@ -785,6 +798,16 @@ def runkick(args):
                     print(f"    {bound:#08x}: the $dc0000 bound becomes this machine's MaxExtMem {maxextmem:#x}, and the call at {call:#08x} becomes movea.l a1,a4, so the image takes that as the answer and never probes over itself")
             else:
                 print("  memory sizer patch: none needed, this image does not size $c00000 for itself")
+        #Lists the boards the stub places before exec moves ExecBase into the best memory listed, so it lands on one as under the socket ROM: an RTF_SINGLETASK RomTag in the image itself, the only place that pass looks.
+        why = _earlygate(args, session, kicker, ext, hunks, aros, targetversion, walk)
+        if why is None:
+            (site, why) = kicker.earlysite(relocated, at)
+        accept = why is None
+        if accept:
+            relocated = applypatches(relocated, image, storedsum(image), kicker.earlypatches(site, at, block))
+            print(f"  early memory: RTF_SINGLETASK RomTag at {at + site:#010x}, priority 109, so the recorded boards are listed before exec moves ExecBase; checksum now {storedsum(relocated):#010x}")
+        else:
+            print(f"  early memory: no RomTag written, as {why}; ExecBase stays where this image's own exec puts it without the boards")
         relocated = head + relocated
         if args.save:
             open(args.save, "wb").write(relocated)
@@ -824,7 +847,7 @@ def runkick(args):
         memlist = kicker.writememlists(block, regions)
         cool = kicker.installcool(block) if args.cool_debug else 0
         #A 1.x exec turns a 68020's or 68030's instruction cache on and never clears it, so the resident clears it after every FreeMem there.
-        resident = kicker.installresident(block, noaddmem=args.noaddmem, oneshot=args.one_shot, stubdebug=args.stub_debug, keepserper=aros, flushcache=targetversion < 36 and kicker.execlib.cputype() in ("68020", "68030"))
+        resident = kicker.installresident(block, noaddmem=args.noaddmem, oneshot=args.one_shot, stubdebug=args.stub_debug, keepserper=aros, flushcache=targetversion < 36 and kicker.execlib.cputype() in ("68020", "68030"), accept=accept)
         if kicker.coldbootflag():
             gary = kicker.installgary(block)
             print(f"  this socket ROM takes a reset that finds the A3000/A4000 cold-boot flag set as a cold boot, so softkick.gary at {gary:#010x} sets it once this one-shot kick has booted: an A3000's then turns off a 68030's MMU, which a reset out of AROS leaves on" if args.one_shot else f"  this socket ROM drops ExecBase at a reset that finds the A3000/A4000 cold-boot flag set, which an A600 image's Gayle probe sets, so softkick.gary at {gary:#010x} clears it after the last probe")

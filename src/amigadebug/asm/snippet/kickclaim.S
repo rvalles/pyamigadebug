@@ -30,18 +30,40 @@ romtag:
     dc.l 0 ;rt_Name, patched
     dc.l 0 ;rt_IdString, patched
     dc.l 0 ;rt_Init, patched
+;The RTF_SINGLETASK claim, at a fixed offset as a jmp d16(pc) that vasm cannot shorten: the resident's early entry calls it once the boards are listed, before exec's init allocates from them.
+early:
+    jmp earlyclaim(pc)
 init:
     movem.l d2-d4/a2-a4,-(sp)
     lea start(pc),a2
+;Once a boot: a second AllocAbs of a body the early pass took would fail and switch its module off. A bit operation on memory takes a byte, so bit 15 of the word is bit 7 of its first.
+    bclr #KICKCLAIM_EARLYBIT-8,KICKCLAIM_OFF_PROGRESS(a2)
+    beq.b .claim
+    bset #KICKCLAIM_ASIDEBIT-8,KICKCLAIM_OFF_PROGRESS(a2)
+    bra.b out
+.claim
+    bsr.b claim
+    bra.b out
+earlyclaim:
+    movem.l d2-d4/a2-a4,-(sp)
+    lea start(pc),a2
+    bsr.b claim
+    bset #KICKCLAIM_EARLYBIT-8,KICKCLAIM_OFF_PROGRESS(a2)
+out:
+    movem.l (sp)+,d2-d4/a2-a4
+    moveq #0,d0
+    rts
+;Both entries' work, with a2 = this module.
+claim:
     move.w #KICKCLAIM_ENTERED,KICKCLAIM_OFF_PROGRESS(a2)
     moveq #KICKCLAIM_MARK-256,d1 ;208
     bsr.b sendmark
 ;AllocAbs is in every kickstart this can run under, but the jump table is what says so rather than faith.
     cmp.w #-_LVOAllocAbs,LIB_NEGSIZE(a6)
-    blo.b nolvo
+    blo.b .nolvo
     moveq #0,d3
     move.w KICKCLAIM_OFF_COUNT(a2),d3
-    beq.b done
+    beq.b .done
     lea KICKCLAIM_OFF_TABLE(a2),a4
     moveq #0,d4
 .entry
@@ -60,20 +82,16 @@ init:
     subq.w #1,d3
     bne.b .entry
     tst.w d4
-    bne.b refused
-done:
+    bne.b .refused
+.done
     move.w #KICKCLAIM_DONE,KICKCLAIM_OFF_PROGRESS(a2)
-    bra.b out
-refused:
+    rts
+.refused
     move.w #KICKCLAIM_REFUSED,KICKCLAIM_OFF_PROGRESS(a2)
     moveq #KICKCLAIM_FAILMARK-256,d1 ;210
-    bsr.b sendmark
-    bra.b out
-nolvo:
+    bra.b sendmark
+.nolvo
     move.w #KICKCLAIM_NOLVO,KICKCLAIM_OFF_PROGRESS(a2)
-out:
-    movem.l (sp)+,d2-d4/a2-a4
-    moveq #0,d0
     rts
 ;The same trick the stub and the resident use and for the same reason: at RTF_COLDSTART nothing owns the serial port yet, and SERPER is taken from what the host recorded since RawIOInit may not have run.
 sendmark:

@@ -58,7 +58,7 @@ KICKMASK equ $FFF80000 ;kickstart images are 512K and 512K-aligned, in ROM or so
 ;coldkick.S, the ColdCapture stub that hands a reset over to a kickstart image in RAM. Written verbatim then patched, so like arossad.S its offsets are checked against the artifact rather than a template.
 ;The data leads it, behind one jmp d16(pc), so editing the code cannot move a field the host patches.
 COLDKICK_MAGIC equ $434B4943 ;CKIC
-COLDKICK_STUBSIZE equ 1844 ;KICKBLOCK_BOARDS follows it, so growing it past that means moving the board table
+COLDKICK_STUBSIZE equ 1854 ;KICKBLOCK_BOARDS follows it, so growing it past that means moving the board table
 COLDKICK_OFF_MAGIC equ 4
 COLDKICK_OFF_BASE equ 8 ;where the relocated image was uploaded
 COLDKICK_OFF_SIZE equ 12
@@ -100,6 +100,8 @@ COLDKICK_OFF_RESETS equ 86 ;resets the stub has made so that the boards ask at $
 COLDKICK_OFF_EXEC equ 88 ;the exec softkick kick --exec placed, which the stub checks after the image and enters in its stead, or zero
 COLDKICK_OFF_EXECSIZE equ 92
 COLDKICK_OFF_EXECCHECK equ 96 ;the two longwords its check must come to, by the image's method
+COLDKICK_OFF_ACCEPT equ 104 ;the resident's last verdict on boards the socket had already placed: the low byte of that boot's count, then a KICKACCEPT code
+COLDKICK_OFF_ACCEPTS equ 106 ;entries that took the boards as the socket placed them, where they used to reset
 KICKMMU_68030 equ 1 ;pmove to TC, TT0 and TT1
 KICKMMU_68040 equ 2 ;cpusha, then movec to CACR, TC and the four TT registers, a 68060's too
 ;The check coldkick makes of an image and kickguard of a body, the host's choice by AttnFlags: fletcher64w.i on a 68000 or 68010, crc32sliced.i on anything faster.
@@ -134,17 +136,25 @@ COLDKICK_RESETMARK equ $55 ;'U', sent just before the stub resets because nothin
 COLDKICK_AGAINMARK equ $54 ;'T', sent right after K on the entry that follows that reset
 ;The two above exist because the trail cannot be read after the fact: COLDKICK_TRAIL sits at $1d0, inside the exception vector table, and a host boot writes a default handler over it. Between the entry mark and the first checksum there was nothing on the wire at all, which is precisely the stretch a kick was dying in on 2026-09-18, so the steps the trail records are now also spoken.
 COLDKICK_PREPMARK equ $50 ;'P', sent when a prepare boot has zeroed MaxExtMem and is handing back to the ROM
+COLDKICK_ACCEPTMARK equ $41 ;'A', sent instead of U when the boards the socket placed are taken as they stand
+;The resident's verdicts, as COLDKICK_OFF_ACCEPT keeps them.
+KICKACCEPT_DISABLED equ 1 ;the host did not ask for it
+KICKACCEPT_EARLY equ 2 ;the cold start's own ColdCapture, where a board answering placed is not the socket's doing
+KICKACCEPT_NOEXPANSION equ 3 ;no expansion.library in the socket's library list
+KICKACCEPT_FOREIGN equ 4 ;a ConfigDev that is not Zorro II, is shut up, or is not a recorded board at its recorded base and size
+KICKACCEPT_MISSING equ 5 ;a recorded board with no ConfigDev
+KICKACCEPT_TAKEN equ 6
 ;The kick block, one reserved region carved out immediately below the image. Everything a kick leaves behind lives here, and is reset-proof by construction: the incoming exec is never told this memory exists, since the resident re-adds the board truncated below it, so nothing can allocate over it and no AllocAbs has to succeed for it. That is what lets KickMemPtr stay null, whose all-or-nothing rule the NDK spells out beside the field: if ANY of its AllocAbs fail, no KickTag runs at all.
 KICKBLOCK_SIZE equ $8000
 KICKBLOCK_BOARDS equ $740 ;the autoconfig memory recorded at kick time, which the incoming exec cannot rediscover
 KICKBLOCK_TAGS equ $8B0 ;KickTagPtr's array of Resident pointers, null terminated
 KICKBLOCK_RESIDENT equ $9B0
-KICKBLOCK_STRINGS equ $cb0 ;rt_Name and rt_IdString, written by the host so the artifact carries no text
+KICKBLOCK_STRINGS equ $e18 ;rt_Name and rt_IdString, written by the host so the artifact carries no text
 ;coolcapture.S, which the host points CoolCapture at when a kick has to be diagnosed. It lives in the block rather than in the snippet pool because the snippet pool is fast RAM the kicked exec never hears about, and because CoolCapture has to survive the reset that is being investigated.
-KICKBLOCK_COOL equ $d80
+KICKBLOCK_COOL equ $e08
 COOLCAPTURE_STUBSIZE equ 8
 ;A copper list that is nothing but an end-of-list wait. The copper fetches only from CHIP RAM, so a stale COP1LC pointing into a 512K image parked there makes it execute kickstart bytes as copper instructions the moment anything enables COPEN -- and a copper can write any custom register, ADKCON and COLOR00 included. Two longwords of $FFFFFFFE make that window inert.
-KICKBLOCK_COPPER equ $e00
+KICKBLOCK_COPPER equ $e10
 COPPERSTOP equ $fffffffe
 ;KickMemPtr's chain of MemLists, one per region that has to be taken out of the incoming exec's free memory. Only regions the motherboard decodes belong here: exec AllocAbs's every one of them before any KickTag runs, and ONE failure means no KickTag runs at all, so naming an expansion board would lose everything. That also rules out trimming MaxLocMem/MaxExtMem for the SAME region -- trimmed memory is not in the list to be allocated from, so the two protections cannot both cover one range.
 KICKBLOCK_MEMLIST equ $e80
@@ -218,7 +228,7 @@ EXEC_MEMLIST equ 322 ;SysBase->MemList, confirmed on the rig: its head walks $20
 ;Priority 109 puts it immediately below expansion.library, which is 110 in BOTH 1.3 and 2.04 and is what would normally have added that memory: the board appears at exactly the point in the sequence it should, with expansion.library already run and unable to be confused by a list it did not build.
 ;The strings live in the block rather than in the artifact, so editing the code cannot move them.
 KICKRESIDENT_MAGIC equ $4B524553 ;KRES
-KICKRESIDENT_STUBSIZE equ 636
+KICKRESIDENT_STUBSIZE equ 1008
 KICKRESIDENT_OFF_MAGIC equ 0
 KICKRESIDENT_OFF_FLAGS equ 4
 KICKRESIDENT_OFF_PROGRESS equ 6
@@ -228,18 +238,22 @@ KICKRESIDENT_OFF_ENDSKIP equ 14
 KICKRESIDENT_OFF_NAME equ 22
 KICKRESIDENT_OFF_IDSTRING equ 26
 KICKRESIDENT_OFF_INIT equ 30
-KICKRESIDENT_OFF_ENTRY equ 34 ;the code, which starts straight after the fixed data block
+KICKRESIDENT_OFF_EARLY equ 34 ;a jmp d16(pc) to the RTF_SINGLETASK entry, which a RomTag the host writes into the image names
+KICKRESIDENT_OFF_ACCEPT equ 38 ;a jmp d16(pc) to the check coldkick calls when the socket has placed the boards itself
+KICKRESIDENT_OFF_ENTRY equ 42 ;rt_Init, past the two
 KICKRESIDENT_PRI equ 109
 KICKRESIDENT_NOADDMEM equ 0 ;bits in the flags word
 KICKRESIDENT_ONESHOT equ 1
 KICKRESIDENT_DEBUG equ 2 ;send the markers below, since at RTF_COLDSTART the wire is the only output there is
 KICKRESIDENT_KEEPSERPER equ 3 ;send them at the rate already set: AROS's DebugInit has run by then, and nothing would set its SAD's rate back
 KICKRESIDENT_FREEMEMFLUSH equ 4 ;a 1.x image on a 68020 or 68030: clear the instruction cache after every FreeMem
+KICKRESIDENT_ACCEPT equ 5 ;the host wrote the RTF_SINGLETASK RomTag into the image, so boards the socket placed are worth taking as they stand
 ;'M' on entry, so "did the KickTag hook run at all" stops being unanswerable: exec processes KickMemPtr FIRST and runs no KickTag whatever if one AllocAbs fails, so an M proves the memory reservation took.
 ;The letters with the high bit set, deliberately: unlike the stub's, these arrive while the OS is booting and printing, and a plain 'A' or 'M' is indistinguishable from the debugger's own register banner.
 KICKRESIDENT_MARK equ $cd ;'M'|$80
 KICKRESIDENT_ARMMARK equ $c1 ;'A'|$80, re-armed for the next reset
 KICKRESIDENT_ASIDEMARK equ $ce ;'N'|$80, stood aside because this boot is not the kicked image
+KICKRESIDENT_EARLYMARK equ $c5 ;'E'|$80, the RTF_SINGLETASK entry, before exec moves ExecBase
 KICKRESIDENT_ENTERED equ 1
 KICKRESIDENT_NOTKICKED equ 2
 KICKRESIDENT_NOTABLE equ 3
@@ -247,7 +261,7 @@ KICKRESIDENT_NOLVO equ 4
 KICKRESIDENT_DONE equ 5
 KICKRESIDENT_ARMED equ 6
 ;kickgary.S, which clears the A3000/A4000 cold-boot flag an A500/A600 image's Gayle probe sets. At a fixed place in the block, its strings straight after it.
-KICKBLOCK_GARY equ $c30
+KICKBLOCK_GARY equ $da0
 KICKGARY_STUBSIZE equ 64
 KICKGARY_OFF_ROMTAG equ 0
 KICKGARY_OFF_MATCHTAG equ 2
@@ -261,7 +275,7 @@ KICKGARY_PRI equ 9 ;below scsi.device's 10, whose probe is the last one in 40.63
 ;Priority 108 puts it below the memory resident's 109, so the board is in the list whichever of the two added it, and above every module it protects, since exec reads a module's rt_Init only when it runs it.
 ;The table leads the code so editing the body cannot move it, and the host writes it from outside.
 KICKCLAIM_MAGIC equ $4B434C4D ;KCLM
-KICKCLAIM_STUBSIZE equ 370
+KICKCLAIM_STUBSIZE equ 410
 KICKCLAIM_OFF_MAGIC equ 0
 KICKCLAIM_OFF_FLAGS equ 4
 KICKCLAIM_OFF_PROGRESS equ 6
@@ -279,9 +293,12 @@ KICKCLAIM_OFF_ENDSKIP equ 198
 KICKCLAIM_OFF_NAME equ 206
 KICKCLAIM_OFF_IDSTRING equ 210
 KICKCLAIM_OFF_INIT equ 214
-KICKCLAIM_OFF_ENTRY equ 218
+KICKCLAIM_OFF_EARLY equ 218 ;a jmp d16(pc) to the RTF_SINGLETASK claim, which the resident's early entry calls once it has listed the boards
+KICKCLAIM_OFF_ENTRY equ 222
 KICKCLAIM_PRI equ 108
 KICKCLAIM_DEBUG equ 0 ;bit in the flags word
+KICKCLAIM_EARLYBIT equ 15 ;in the progress word: the early pass claimed this boot, so the RTF_COLDSTART entry stands aside
+KICKCLAIM_ASIDEBIT equ 14 ;in the progress word: and it did, leaving the early pass's code below it
 KICKCLAIM_MARK equ $d0 ;'P'|$80, entered and about to claim
 KICKCLAIM_FAILMARK equ $d2 ;'R'|$80, at least one body was already owned
 KICKCLAIM_ENTERED equ 1

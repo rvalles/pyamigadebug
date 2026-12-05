@@ -29,7 +29,7 @@ COLDKICKTRAILSIZE = 26
 COLDKICKSTEP = {0: "never ran", 1: "entered", 2: "past the escape window", 3: "image summed, handing over", 4: "configured a board"}
 #coldkick.S, the ColdCapture stub that hands a reset over to a kickstart image in RAM. Written verbatim then patched, so like arossad.S its offsets are checked against the artifact rather than a template.
 COLDKICKMAGIC = 0x434B4943
-COLDKICKSTUBSIZE = 1844
+COLDKICKSTUBSIZE = 1854
 (COLDKICK_MAGIC, COLDKICK_BASE, COLDKICK_SIZE, COLDKICK_SERPER, COLDKICK_FRAMES, COLDKICK_ESCAPE, COLDKICK_PROGRESS, COLDKICK_SYSBASE, COLDKICK_CHKBASE, COLDKICK_DEBUG, COLDKICK_BOOTS) = (4, 8, 12, 16, 18, 20, 22, 24, 28, 32, 34)
 #An image in fast RAM is not necessarily readable when ColdCapture runs, so a checksum failure is retried before the escape hatch is taken. COLDKICK_AUTOCFG says whether the reason is a board with no address yet, which retrying cannot reach.
 (COLDKICK_RETRIES, COLDKICK_RETRYFRAMES, COLDKICK_ATTEMPTS, COLDKICK_AUTOCFG, COLDKICK_MEMLIST, COLDKICK_ADKCON, COLDKICK_CONFIGURED) = (36, 38, 40, 42, 46, 50, 52)
@@ -50,6 +50,11 @@ COLDKICK_ZORRO3 = 82
 (COLDKICK_RESETTING, COLDKICK_RESETS) = (84, 86)
 #The exec softkick kick --exec placed, which the stub checks after the image by the same method and enters in its stead; zero for none.
 (COLDKICK_EXEC, COLDKICK_EXECSIZE, COLDKICK_EXECCHECK) = (88, 92, 96)
+#The resident's verdict on boards the socket had already placed when it called ColdCapture, the low byte of that boot's count first; and how many entries took them as they stood.
+(COLDKICK_ACCEPT, COLDKICK_ACCEPTS) = (104, 106)
+COLDKICKACCEPTMARK = 0x41
+(KICKACCEPT_DISABLED, KICKACCEPT_EARLY, KICKACCEPT_NOEXPANSION, KICKACCEPT_FOREIGN, KICKACCEPT_MISSING, KICKACCEPT_TAKEN) = (1, 2, 3, 4, 5, 6)
+KICKACCEPTVERDICT = {0: "never asked", 1: "not asked for by the host", 2: "the cold start's own call, before any board had an address", 3: "no expansion.library in the socket's list", 4: "a placed board that is not a recorded Zorro II board at its recorded base and size", 5: "a recorded board the socket did not place", 6: "taken as placed"}
 (KICKMMU68030, KICKMMU68040) = (1, 2)
 #coldkick's and kickguard's check: asm/include/fletcher64w.i on a 68000 or 68010, crc32sliced.i over four tables on anything faster.
 (CHECKFLETCHER, CHECKCRC32) = (0, 1)
@@ -59,13 +64,13 @@ COLDKICKPREPMARK = 0x50
 COLDKICKPROGRESS = {0: "never ran", 1: "entered", 2: "stood aside, left button held", 3: "stood aside, escape character received", 4: "refused, the image or its exec failed its check on every attempt", 5: "handed over to the image", 6: "prepared: MaxExtMem zeroed and the ROM given the machine back"}
 #The kick block: one reserved region below the image, holding everything a kick leaves behind. Reset-proof by construction, since the incoming exec is never told this memory exists, which is what lets KickMemPtr stay null and its all-or-nothing AllocAbs rule stay irrelevant.
 KICKBLOCKSIZE = 0x8000
-(KICKBLOCK_BOARDS, KICKBLOCK_TAGS, KICKBLOCK_RESIDENT, KICKBLOCK_STRINGS, KICKBLOCK_FREE) = (0x740, 0x8B0, 0x9B0, 0xCB0, 0x1080)
+(KICKBLOCK_BOARDS, KICKBLOCK_TAGS, KICKBLOCK_RESIDENT, KICKBLOCK_STRINGS, KICKBLOCK_FREE) = (0x740, 0x8B0, 0x9B0, 0xE18, 0x1080)
 #CRC-32's four sliced tables when the kick is checked by CRC; loaded modules end below them.
 KICKBLOCK_TABLES = 0x7000
 #coolcapture.S, which the host points CoolCapture at when a kick has to be diagnosed: ColdCapture is too early for Debug(), and the snippet pool is fast RAM the kicked exec never hears about.
-(KICKBLOCK_COOL, COOLCAPTURESTUBSIZE) = (0xD80, 8)
+(KICKBLOCK_COOL, COOLCAPTURESTUBSIZE) = (0xE08, 8)
 #A copper list of nothing but an end-of-list wait: the copper fetches only from chip RAM, so a stale COP1LC pointing into a 512K image parked there would have it execute kickstart bytes as copper instructions, writing garbage to any custom register including ADKCON and COLOR00.
-(KICKBLOCK_COPPER, COPPERSTOP) = (0xE00, 0xFFFFFFFE)
+(KICKBLOCK_COPPER, COPPERSTOP) = (0xE10, 0xFFFFFFFE)
 #KickMemPtr's chain of MemLists, one per region the incoming exec must AllocAbs away. Only memory the motherboard decodes belongs here: one failed AllocAbs and no KickTag runs at all, so an expansion board would lose the resident too. That also rules out trimming MaxLocMem/MaxExtMem for the SAME region, since trimmed memory is not in the list to be allocated from.
 KICKBLOCK_MEMLIST = 0xE80
 (MEMLIST_NUMENTRIES, MEMLIST_ME) = (14, 16)
@@ -122,32 +127,39 @@ MEMHEADERSIZE = 32
 EXECMEMLIST = 322
 #kickresident.S, the RTF_COLDSTART module the incoming exec reaches through KickTagPtr. Priority 109 puts it immediately below expansion.library, which is 110 in both 1.3 and 2.04 and is what would normally have added that memory.
 KICKRESIDENTMAGIC = 0x4B524553
-KICKRESIDENTSTUBSIZE = 636
+KICKRESIDENTSTUBSIZE = 1008
 KICKRESIDENTPRI = 109
-(KICKRESIDENT_MAGIC, KICKRESIDENT_FLAGS, KICKRESIDENT_PROGRESS, KICKRESIDENT_ROMTAG, KICKRESIDENT_MATCHTAG, KICKRESIDENT_ENDSKIP, KICKRESIDENT_NAME, KICKRESIDENT_IDSTRING, KICKRESIDENT_INIT, KICKRESIDENT_ENTRY) = (0, 4, 6, 8, 10, 14, 22, 26, 30, 34)
+(KICKRESIDENT_MAGIC, KICKRESIDENT_FLAGS, KICKRESIDENT_PROGRESS, KICKRESIDENT_ROMTAG, KICKRESIDENT_MATCHTAG, KICKRESIDENT_ENDSKIP, KICKRESIDENT_NAME, KICKRESIDENT_IDSTRING, KICKRESIDENT_INIT, KICKRESIDENT_ENTRY) = (0, 4, 6, 8, 10, 14, 22, 26, 30, 42)
+#The RTF_SINGLETASK entry a RomTag in the image names, and the check coldkick calls when the socket has placed the boards itself: each a jmp d16(pc) at a fixed offset.
+(KICKRESIDENT_EARLY, KICKRESIDENT_ACCEPT) = (34, 38)
 KICKRESIDENTNOADDMEM = 0
 KICKRESIDENTONESHOT = 1
 KICKRESIDENTDEBUG = 2
 KICKRESIDENTKEEPSERPER = 3
 KICKRESIDENTFREEMEMFLUSH = 4
+KICKRESIDENTACCEPT = 5
 #'M' on entry, which proves the KickTag hook ran at all -- and with it that KickMemPtr's AllocAbs succeeded, since one failure means no KickTag runs. 'A' re-armed, 'N' stood aside because this boot is not the kicked image.
 #The letters with the high bit set, since unlike the stub's these arrive while the OS is booting and printing, and a plain 'A' or 'M' is indistinguishable from the debugger's own register banner.
-(KICKRESIDENTMARK, KICKRESIDENTARMMARK, KICKRESIDENTASIDEMARK) = (0xCD, 0xC1, 0xCE)
+(KICKRESIDENTMARK, KICKRESIDENTARMMARK, KICKRESIDENTASIDEMARK, KICKRESIDENTEARLYMARK) = (0xCD, 0xC1, 0xCE, 0xC5)
 KICKRESIDENTPROGRESS = {0: "never ran", 1: "entered", 2: "stood aside, this boot is not the kicked image", 3: "no board table in the block", 4: "the target exec has no AddMemList", 5: "memory re-added, one-shot so the tag is gone", 6: "memory re-added and ColdCapture re-armed"}
 #kickgary.S, which clears the A3000/A4000 cold-boot flag an A500/A600 image's Gayle probe sets. At a fixed place in the block, its strings straight after it.
-KICKBLOCK_GARY = 0xC30
+KICKBLOCK_GARY = 0xDA0
 KICKGARYSTUBSIZE = 64
 (KICKGARY_ROMTAG, KICKGARY_MATCHTAG, KICKGARY_ENDSKIP, KICKGARY_NAME, KICKGARY_IDSTRING, KICKGARY_INIT, KICKGARY_ENTRY) = (0, 2, 6, 14, 18, 22, 26)
 KICKGARYPRI = 9
 #kickclaim.S, which AllocAbs's the module bodies KickMemPtr cannot name. A body outside chip is in no MemHeader when exec walks KickMemPtr, so one named there would fail and discard every KickTag; claiming it afterwards is what makes a body in fast possible.
 #Priority 108 puts it below the memory resident's 109, so the board is in the list whichever of the two added it, and above every module it protects, since exec reads a module's rt_Init only when it runs it.
 KICKCLAIMMAGIC = 0x4B434C4D
-KICKCLAIMSTUBSIZE = 370
+KICKCLAIMSTUBSIZE = 410
 KICKCLAIMPRI = 108
 (KICKCLAIM_MAGIC, KICKCLAIM_FLAGS, KICKCLAIM_PROGRESS, KICKCLAIM_COUNT, KICKCLAIM_SERPER, KICKCLAIM_TABLE) = (0, 4, 6, 8, 10, 12)
 (KICKCLAIMENTRIES, KICKCLAIMENTRY) = (15, 12)
 (KICKCLAIM_ENTRY_BASE, KICKCLAIM_ENTRY_SIZE, KICKCLAIM_ENTRY_TAG) = (0, 4, 8)
-(KICKCLAIM_ROMTAG, KICKCLAIM_MATCHTAG, KICKCLAIM_ENDSKIP, KICKCLAIM_NAME, KICKCLAIM_IDSTRING, KICKCLAIM_INIT, KICKCLAIM_ENTRY) = (192, 194, 198, 206, 210, 214, 218)
+(KICKCLAIM_ROMTAG, KICKCLAIM_MATCHTAG, KICKCLAIM_ENDSKIP, KICKCLAIM_NAME, KICKCLAIM_IDSTRING, KICKCLAIM_INIT, KICKCLAIM_ENTRY) = (192, 194, 198, 206, 210, 214, 222)
+#A jmp d16(pc) to the RTF_SINGLETASK claim, which the resident's early entry calls once it has listed the boards.
+KICKCLAIM_EARLY = 218
+#The progress word's top bits: the early pass claimed this boot, and the RTF_COLDSTART entry then stood aside, leaving the early pass's code below them.
+(KICKCLAIMEARLYBIT, KICKCLAIMASIDEBIT) = (15, 14)
 KICKCLAIMDEBUG = 0
 (KICKCLAIMMARK, KICKCLAIMFAILMARK) = (0xD0, 0xD2)
 KICKCLAIMPROGRESS = {0: "never ran", 1: "entered", 2: "the target exec has no AllocAbs", 3: "every body claimed", 4: "a body was already owned, and its module was neutered"}

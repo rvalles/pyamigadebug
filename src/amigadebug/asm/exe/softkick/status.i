@@ -591,6 +591,8 @@ tripleinfo:
     movea.l a0,a3
     moveq.l #0,d0
     move.w KICKCLAIM_OFF_PROGRESS(a3),d0
+;The code only: which pass claimed rides in the word's top bits.
+    andi.w #$ffff-(1<<KICKCLAIM_EARLYBIT)-(1<<KICKCLAIM_ASIDEBIT),d0
     lea.l claimprogress(pc),a0
     bsr pickname
     lea.l g_args(a5),a1

@@ -59,14 +59,14 @@ PAIRS = {"NMI_MAGIC": "NMIMAGIC", "NMI_STUBSIZE": "NMISTUBSIZE", "NMI_OFF_COUNTO
          "KICKRESIDENT_MAGIC": "KICKRESIDENTMAGIC", "KICKRESIDENT_STUBSIZE": "KICKRESIDENTSTUBSIZE",
          "KICKRESIDENT_PRI": "KICKRESIDENTPRI", "KICKRESIDENT_NOADDMEM": "KICKRESIDENTNOADDMEM", "KICKRESIDENT_ONESHOT": "KICKRESIDENTONESHOT",
          "KICKRESIDENT_DEBUG": "KICKRESIDENTDEBUG", "KICKRESIDENT_KEEPSERPER": "KICKRESIDENTKEEPSERPER", "KICKRESIDENT_FREEMEMFLUSH": "KICKRESIDENTFREEMEMFLUSH", "KICKRESIDENT_MARK": "KICKRESIDENTMARK",
-         "KICKRESIDENT_ARMMARK": "KICKRESIDENTARMMARK", "KICKRESIDENT_ASIDEMARK": "KICKRESIDENTASIDEMARK",
+         "KICKRESIDENT_ARMMARK": "KICKRESIDENTARMMARK", "COLDKICK_OFF_ACCEPT": "COLDKICK_ACCEPT", "COLDKICK_OFF_ACCEPTS": "COLDKICK_ACCEPTS", "COLDKICK_ACCEPTMARK": "COLDKICKACCEPTMARK", "KICKACCEPT_DISABLED": "KICKACCEPT_DISABLED", "KICKACCEPT_EARLY": "KICKACCEPT_EARLY", "KICKACCEPT_NOEXPANSION": "KICKACCEPT_NOEXPANSION", "KICKACCEPT_FOREIGN": "KICKACCEPT_FOREIGN", "KICKACCEPT_MISSING": "KICKACCEPT_MISSING", "KICKACCEPT_TAKEN": "KICKACCEPT_TAKEN", "KICKRESIDENT_ASIDEMARK": "KICKRESIDENTASIDEMARK",
          "KICKRESIDENT_OFF_MAGIC": "KICKRESIDENT_MAGIC", "KICKRESIDENT_OFF_FLAGS": "KICKRESIDENT_FLAGS",
          "KICKRESIDENT_OFF_PROGRESS": "KICKRESIDENT_PROGRESS",
          "KICKRESIDENT_OFF_ROMTAG": "KICKRESIDENT_ROMTAG",
          "KICKRESIDENT_OFF_MATCHTAG": "KICKRESIDENT_MATCHTAG",
          "KICKRESIDENT_OFF_ENDSKIP": "KICKRESIDENT_ENDSKIP", "KICKRESIDENT_OFF_NAME": "KICKRESIDENT_NAME",
          "KICKRESIDENT_OFF_IDSTRING": "KICKRESIDENT_IDSTRING", "KICKRESIDENT_OFF_INIT": "KICKRESIDENT_INIT",
-         "KICKRESIDENT_OFF_ENTRY": "KICKRESIDENT_ENTRY", "KICKRESIDENT_ENTERED": None,
+         "KICKRESIDENT_OFF_ENTRY": "KICKRESIDENT_ENTRY", "KICKRESIDENT_OFF_EARLY": "KICKRESIDENT_EARLY", "KICKRESIDENT_OFF_ACCEPT": "KICKRESIDENT_ACCEPT", "KICKRESIDENT_ACCEPT": "KICKRESIDENTACCEPT", "KICKRESIDENT_EARLYMARK": "KICKRESIDENTEARLYMARK", "KICKRESIDENT_ENTERED": None,
          "KICKRESIDENT_NOTABLE": None, "KICKRESIDENT_NOLVO": None, "KICKRESIDENT_DONE": None,
          "KICKRESIDENT_NOTKICKED": None, "KICKRESIDENT_ARMED": None,
          "KICKBLOCK_GARY": "KICKBLOCK_GARY", "KICKGARY_STUBSIZE": "KICKGARYSTUBSIZE", "KICKGARY_PRI": "KICKGARYPRI",
@@ -84,7 +84,7 @@ PAIRS = {"NMI_MAGIC": "NMIMAGIC", "NMI_STUBSIZE": "NMISTUBSIZE", "NMI_OFF_COUNTO
          "KICKCLAIM_ENTRY_TAG": "KICKCLAIM_ENTRY_TAG", "KICKCLAIM_OFF_ROMTAG": "KICKCLAIM_ROMTAG",
          "KICKCLAIM_OFF_MATCHTAG": "KICKCLAIM_MATCHTAG", "KICKCLAIM_OFF_ENDSKIP": "KICKCLAIM_ENDSKIP",
          "KICKCLAIM_OFF_NAME": "KICKCLAIM_NAME", "KICKCLAIM_OFF_IDSTRING": "KICKCLAIM_IDSTRING",
-         "KICKCLAIM_OFF_INIT": "KICKCLAIM_INIT", "KICKCLAIM_OFF_ENTRY": "KICKCLAIM_ENTRY",
+         "KICKCLAIM_OFF_INIT": "KICKCLAIM_INIT", "KICKCLAIM_OFF_ENTRY": "KICKCLAIM_ENTRY", "KICKCLAIM_OFF_EARLY": "KICKCLAIM_EARLY", "KICKCLAIM_EARLYBIT": "KICKCLAIMEARLYBIT", "KICKCLAIM_ASIDEBIT": "KICKCLAIMASIDEBIT",
          "KICKCLAIM_ENTERED": None, "KICKCLAIM_NOLVO": None, "KICKCLAIM_DONE": None,
          "KICKCLAIM_REFUSED": None,
          "KICKGUARD_MAGIC": "KICKGUARDMAGIC", "KICKGUARD_STUBSIZE": "KICKGUARDSTUBSIZE", "KICKGUARD_PRI": "KICKGUARDPRI",
@@ -237,7 +237,7 @@ if cold[0:2] != bytes.fromhex("4EFA"):
 #Both stubs are written into the kick block at fixed offsets, so a stub that outgrows its slot silently overwrites whatever follows. That is not theoretical: coldkick grew from 234 to 318 bytes and wrote straight over the board table, and the only symptom was a resident reporting no table to work from.
 for (what, size, limit, next) in ((args.coldkick, host["COLDKICKSTUBSIZE"], host["KICKBLOCK_BOARDS"], "the board table"),
                                   (args.kickresident, host["KICKRESIDENTSTUBSIZE"], host["KICKBLOCK_GARY"] - host["KICKBLOCK_RESIDENT"], "the gary resident"),
-                                  (args.kickgary, host["KICKGARYSTUBSIZE"], host["KICKBLOCK_STRINGS"] - host["KICKBLOCK_GARY"], "the resident's strings")):
+                                  (args.kickgary, host["KICKGARYSTUBSIZE"], host["KICKBLOCK_COOL"] - host["KICKBLOCK_GARY"], "the CoolCapture stub")):
     if size > limit:
         failures.append(f"{what} is {size} bytes but only {limit} are free before {next} in the kick block")
 #The board table ends where KickTagPtr's array begins, so the count both kickers refuse beyond has to follow every move of either.
@@ -258,6 +258,10 @@ if res[host["KICKRESIDENT_ROMTAG"] + 13] != host["KICKRESIDENTPRI"]:
 for (name, width) in (("KICKRESIDENT_FLAGS", 2), ("KICKRESIDENT_PROGRESS", 2), ("KICKRESIDENT_MATCHTAG", 4), ("KICKRESIDENT_ENDSKIP", 4), ("KICKRESIDENT_NAME", 4), ("KICKRESIDENT_IDSTRING", 4), ("KICKRESIDENT_INIT", 4)):
     if res[host[name]:host[name] + width] != bytes(width):
         failures.append(f"{args.kickresident} offset {host[name]} is not the zeroed {name} field")
+#The two extra entries are jmp d16(pc)'s at fixed offsets behind the data block, so the RomTag in the image and the stub's call cannot land mid-instruction.
+for name in ("KICKRESIDENT_EARLY", "KICKRESIDENT_ACCEPT"):
+    if res[host[name]:host[name] + 2] != bytes.fromhex("4EFA"):
+        failures.append(f"{args.kickresident} offset {host[name]} is not the jmp d16(pc) {name} names")
 #The entry is whatever follows the fixed data block, so a movem there is the cheapest proof the block has not grown or shrunk under the host's patch offsets.
 if res[host["KICKRESIDENT_ENTRY"]:host["KICKRESIDENT_ENTRY"] + 2] != bytes.fromhex("48E7"):
     failures.append(f"{args.kickresident} offset {host['KICKRESIDENT_ENTRY']} is not the movem the code starts with, so the data block has moved")
@@ -291,6 +295,8 @@ if claim[host["KICKCLAIM_TABLE"]:host["KICKCLAIM_TABLE"] + host["KICKCLAIMENTRIE
 for (name, width) in (("KICKCLAIM_FLAGS", 2), ("KICKCLAIM_PROGRESS", 2), ("KICKCLAIM_COUNT", 2), ("KICKCLAIM_SERPER", 2), ("KICKCLAIM_MATCHTAG", 4), ("KICKCLAIM_ENDSKIP", 4), ("KICKCLAIM_NAME", 4), ("KICKCLAIM_IDSTRING", 4), ("KICKCLAIM_INIT", 4)):
     if claim[host[name]:host[name] + width] != bytes(width):
         failures.append(f"{args.kickclaim} offset {host[name]} is not the zeroed {name} field")
+if claim[host["KICKCLAIM_EARLY"]:host["KICKCLAIM_EARLY"] + 2] != bytes.fromhex("4EFA"):
+    failures.append(f"{args.kickclaim} offset {host['KICKCLAIM_EARLY']} is not the jmp d16(pc) KICKCLAIM_EARLY names, which the resident's early entry calls")
 if claim[host["KICKCLAIM_ENTRY"]:host["KICKCLAIM_ENTRY"] + 2] != bytes.fromhex("48E7"):
     failures.append(f"{args.kickclaim} offset {host['KICKCLAIM_ENTRY']} is not the movem the code starts with, so the table has moved")
 #The guard is laid out as the claimer is, plus a second entry for ColdCapture, which is where a stale offset would send the cold start.

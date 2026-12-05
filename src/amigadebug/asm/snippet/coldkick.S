@@ -105,6 +105,10 @@ kickexecsize:
     dc.l 0
 kickexeccheck:
     dc.l 0,0 ;what it must come to, by the image's method
+kickaccept:
+    dc.w 0 ;why the last entry with every board already placed took them or reset: the boot's low byte, then a KICKACCEPT code
+kickaccepts:
+    dc.w 0 ;entries that took the boards as the socket placed them
 begin:
 ;No stack of our own: the ROM's is valid here, $400 from 2.04 on and $40000 on 1.3, and it is the one every kick has run on.
     lea start(pc),a1
@@ -387,6 +391,9 @@ unconfigured:
     bsr ercfgbyte
     and.b #$c0,d0
     bmi.b .done
+;Unless every recorded board is where the table puts it and nothing besides, as the resident reads the socket's own ConfigDevs; then they are taken as they stand.
+    jsr KICKBLOCK_RESIDENT+KICKRESIDENT_OFF_ACCEPT(a1)
+    beq.b .done
     move.l $4.w,a2
     move.l a1,ColdCapture(a2)
     move.l a2,d0

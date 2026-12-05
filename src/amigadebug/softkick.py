@@ -1,11 +1,11 @@
-import struct, zlib
+import re, struct, zlib
 from .checksum import Checksum
 from .crc import Crc
 from .executils import SLOWRAM, ExecUtils
 from .expansionlibrary import ExpansionLibrary
-from .kickimage import SIZEOFFSET
+from .kickimage import SIZEOFFSET, SUMOFFSET
 from .resources import asmdata
-from .stublayout import CHECKCRC32, CHECKFLETCHER, COLDKICKMAGIC, COLDKICKPROGRESS, COLDKICKSTUBSIZE, COLDKICK_BASE, COLDKICK_EXEC, COLDKICK_EXECCHECK, COLDKICK_EXECSIZE, COLDKICK_CACR, COLDKICK_CHECK, COLDKICK_METHOD, COLDKICK_TABLES, KICKBLOCK_TABLES, KICKGUARD_METHOD, KICKGUARD_TABLES, COLDKICK_ESCAPE, COLDKICK_FRAMES, COLDKICK_MAGIC, COLDKICK_PROGRESS, COLDKICKTRAIL, COLDKICKTRAILMAGIC, COLDKICKTRAILSIZE, COLDKICKTRAIL_ATTEMPTS, COLDKICKTRAIL_BASE, COLDKICKTRAIL_BOOTS, COLDKICKTRAIL_HEAD, COLDKICKTRAIL_STEP, COLDKICK_ATTEMPTS, COLDKICK_BOOTS, COLDKICK_CHKBASE, COLDKICK_DEBUG, COLDKICK_ADKCON, COLDKICK_AUTOCFG, COLDKICK_CONFIGURED, COLDKICK_RESETS, COLDKICK_MEMLIST, COLDKICK_PREPARE, COLDKICK_AROSSUM, COLDKICK_RETRIES, COLDKICK_RETRYFRAMES, COLDKICK_SERPER, COLDKICK_SIZE, COLDKICK_SPAN, COLDKICK_MMU, COLDKICK_ZORRO3, KICKMMU68030, KICKMMU68040, COLDKICK_SYSBASE, COOLCAPTURESTUBSIZE, KICKBLOCKSIZE, KICKBLOCK_BOARDS, KICKBLOCK_COOL, KICKBLOCK_COPPER, KICKBLOCK_FREE, KICKBLOCK_MEMLIST, KICKBLOCK_MODULES, KICKMODULEENTRY, KICKBLOCK_RESIDENT, KICKBLOCK_STRINGS, KICKBLOCK_TAGS, KICKBLOCK_GARY, KICKGARYSTUBSIZE, KICKGARY_ENDSKIP, KICKGARY_ENTRY, KICKGARY_IDSTRING, KICKGARY_INIT, KICKGARY_MATCHTAG, KICKGARY_NAME, KICKGARY_ROMTAG, KICKBOARDENTRY, KICKBOARDMAGIC, KICKBOARDROOM, KICKBOARD_NAME, KICKBOARD_MANUFACTURER, KICKBOARD_PRODUCT, KICKMASK, KICKFAULTMAGIC, KICKFAULTSIZE, KICKFAULTVECTORS, KICKFAULT_COUNT, KICKFAULT_FRAME, KICKFAULT_FRAMESIZE, KICKFAULT_MAGIC, KICKFAULT_ORIG, KICKFAULT_REGS, KICKFAULT_SSP, KICKFAULT_SYSBASE, KICKFAULT_VECTOR, KICKFAULT_FLAGS, KICKFAULT_HELP, KICKFAULT_ALERTDATA, KICKFAULT_GURUTASK, KICKFAULT_LASTALERT, KICKFAULT_TASK, KICKFAULT_TASKTYPE, KICKFAULT_TASKPRI, KICKFAULT_TASKNAME, KICKFAULT_SPLOWER, KICKFAULT_SPUPPER, KICKFAULT_SYSSTKLOWER, KICKFAULT_SYSSTKUPPER, KICKFAULTHELP, KICKFAULTVECTORS_HOOKED, KICKFAULT_FLAGBIT_CLEAR, KICKFAULT_FLAGBIT_TOOK, KICKRESIDENTMAGIC, KICKRESIDENTDEBUG, KICKRESIDENTFREEMEMFLUSH, KICKRESIDENTKEEPSERPER, KICKRESIDENTNOADDMEM, KICKRESIDENTONESHOT, KICKRESIDENTSTUBSIZE, KICKRESIDENT_ENDSKIP, KICKRESIDENT_ENTRY, KICKRESIDENT_FLAGS, KICKRESIDENT_IDSTRING, KICKRESIDENT_INIT, KICKRESIDENT_MAGIC, KICKRESIDENT_MATCHTAG, KICKRESIDENT_NAME, KICKRESIDENT_PROGRESS, COPPERSTOP, KICKRESIDENT_ROMTAG, KICKCLAIMMAGIC, KICKCLAIMSTUBSIZE, KICKCLAIMPRI, KICKCLAIMENTRIES, KICKCLAIMENTRY, KICKCLAIMDEBUG, KICKCLAIM_MAGIC, KICKCLAIM_FLAGS, KICKCLAIM_PROGRESS, KICKCLAIM_COUNT, KICKCLAIM_SERPER, KICKCLAIM_TABLE, KICKCLAIM_ROMTAG, KICKCLAIM_MATCHTAG, KICKCLAIM_ENDSKIP, KICKCLAIM_NAME, KICKCLAIM_IDSTRING, KICKCLAIM_INIT, KICKCLAIM_ENTRY, KICKGUARDMAGIC, KICKGUARDSTUBSIZE, KICKGUARDENTRIES, KICKGUARDENTRY, KICKGUARDDEBUG, KICKGUARD_MAGIC, KICKGUARD_FLAGS, KICKGUARD_PROGRESS, KICKGUARD_COUNT, KICKGUARD_SERPER, KICKGUARD_BOOTS, KICKGUARD_FAILED, KICKGUARD_FOUND, KICKGUARD_TABLE, KICKGUARD_ROMTAG, KICKGUARD_MATCHTAG, KICKGUARD_ENDSKIP, KICKGUARD_NAME, KICKGUARD_IDSTRING, KICKGUARD_INIT, KICKGUARD_ENTRY, KICKGUARD_CAPTURE, MEMHEADERSIZE, MEMLISTENTRY, MEMLIST_ME, MEMLIST_NUMENTRIES, NT_MEMORY
+from .stublayout import COLDKICK_ACCEPT, COLDKICK_ACCEPTS, KICKRESIDENTACCEPT, KICKRESIDENTPRI, KICKRESIDENT_EARLY, CHECKCRC32, CHECKFLETCHER, COLDKICKMAGIC, COLDKICKPROGRESS, COLDKICKSTUBSIZE, COLDKICK_BASE, COLDKICK_EXEC, COLDKICK_EXECCHECK, COLDKICK_EXECSIZE, COLDKICK_CACR, COLDKICK_CHECK, COLDKICK_METHOD, COLDKICK_TABLES, KICKBLOCK_TABLES, KICKGUARD_METHOD, KICKGUARD_TABLES, COLDKICK_ESCAPE, COLDKICK_FRAMES, COLDKICK_MAGIC, COLDKICK_PROGRESS, COLDKICKTRAIL, COLDKICKTRAILMAGIC, COLDKICKTRAILSIZE, COLDKICKTRAIL_ATTEMPTS, COLDKICKTRAIL_BASE, COLDKICKTRAIL_BOOTS, COLDKICKTRAIL_HEAD, COLDKICKTRAIL_STEP, COLDKICK_ATTEMPTS, COLDKICK_BOOTS, COLDKICK_CHKBASE, COLDKICK_DEBUG, COLDKICK_ADKCON, COLDKICK_AUTOCFG, COLDKICK_CONFIGURED, COLDKICK_RESETS, COLDKICK_MEMLIST, COLDKICK_PREPARE, COLDKICK_AROSSUM, COLDKICK_RETRIES, COLDKICK_RETRYFRAMES, COLDKICK_SERPER, COLDKICK_SIZE, COLDKICK_SPAN, COLDKICK_MMU, COLDKICK_ZORRO3, KICKMMU68030, KICKMMU68040, COLDKICK_SYSBASE, COOLCAPTURESTUBSIZE, KICKBLOCKSIZE, KICKBLOCK_BOARDS, KICKBLOCK_COOL, KICKBLOCK_COPPER, KICKBLOCK_FREE, KICKBLOCK_MEMLIST, KICKBLOCK_MODULES, KICKMODULEENTRY, KICKBLOCK_RESIDENT, KICKBLOCK_STRINGS, KICKBLOCK_TAGS, KICKBLOCK_GARY, KICKGARYSTUBSIZE, KICKGARY_ENDSKIP, KICKGARY_ENTRY, KICKGARY_IDSTRING, KICKGARY_INIT, KICKGARY_MATCHTAG, KICKGARY_NAME, KICKGARY_ROMTAG, KICKBOARDENTRY, KICKBOARDMAGIC, KICKBOARDROOM, KICKBOARD_NAME, KICKBOARD_MANUFACTURER, KICKBOARD_PRODUCT, KICKMASK, KICKFAULTMAGIC, KICKFAULTSIZE, KICKFAULTVECTORS, KICKFAULT_COUNT, KICKFAULT_FRAME, KICKFAULT_FRAMESIZE, KICKFAULT_MAGIC, KICKFAULT_ORIG, KICKFAULT_REGS, KICKFAULT_SSP, KICKFAULT_SYSBASE, KICKFAULT_VECTOR, KICKFAULT_FLAGS, KICKFAULT_HELP, KICKFAULT_ALERTDATA, KICKFAULT_GURUTASK, KICKFAULT_LASTALERT, KICKFAULT_TASK, KICKFAULT_TASKTYPE, KICKFAULT_TASKPRI, KICKFAULT_TASKNAME, KICKFAULT_SPLOWER, KICKFAULT_SPUPPER, KICKFAULT_SYSSTKLOWER, KICKFAULT_SYSSTKUPPER, KICKFAULTHELP, KICKFAULTVECTORS_HOOKED, KICKFAULT_FLAGBIT_CLEAR, KICKFAULT_FLAGBIT_TOOK, KICKRESIDENTMAGIC, KICKRESIDENTDEBUG, KICKRESIDENTFREEMEMFLUSH, KICKRESIDENTKEEPSERPER, KICKRESIDENTNOADDMEM, KICKRESIDENTONESHOT, KICKRESIDENTSTUBSIZE, KICKRESIDENT_ENDSKIP, KICKRESIDENT_ENTRY, KICKRESIDENT_FLAGS, KICKRESIDENT_IDSTRING, KICKRESIDENT_INIT, KICKRESIDENT_MAGIC, KICKRESIDENT_MATCHTAG, KICKRESIDENT_NAME, KICKRESIDENT_PROGRESS, COPPERSTOP, KICKRESIDENT_ROMTAG, KICKCLAIMMAGIC, KICKCLAIMSTUBSIZE, KICKCLAIMPRI, KICKCLAIMENTRIES, KICKCLAIMENTRY, KICKCLAIMDEBUG, KICKCLAIM_MAGIC, KICKCLAIM_FLAGS, KICKCLAIM_PROGRESS, KICKCLAIM_COUNT, KICKCLAIM_SERPER, KICKCLAIM_TABLE, KICKCLAIM_ROMTAG, KICKCLAIM_MATCHTAG, KICKCLAIM_ENDSKIP, KICKCLAIM_NAME, KICKCLAIM_IDSTRING, KICKCLAIM_INIT, KICKCLAIM_ENTRY, KICKGUARDMAGIC, KICKGUARDSTUBSIZE, KICKGUARDENTRIES, KICKGUARDENTRY, KICKGUARDDEBUG, KICKGUARD_MAGIC, KICKGUARD_FLAGS, KICKGUARD_PROGRESS, KICKGUARD_COUNT, KICKGUARD_SERPER, KICKGUARD_BOOTS, KICKGUARD_FAILED, KICKGUARD_FOUND, KICKGUARD_TABLE, KICKGUARD_ROMTAG, KICKGUARD_MATCHTAG, KICKGUARD_ENDSKIP, KICKGUARD_NAME, KICKGUARD_IDSTRING, KICKGUARD_INIT, KICKGUARD_ENTRY, KICKGUARD_CAPTURE, MEMHEADERSIZE, MEMLISTENTRY, MEMLIST_ME, MEMLIST_NUMENTRIES, NT_MEMORY
 #The escape window and the host's poke cadence are one parameter seen from two ends. crashstrap pokes every 0.3s, so two frames would miss nine times in ten; 25 is half a second, which a boot will not miss.
 ESCAPEFRAMES = 25
 #What RawIOInit() sets, and what ROM-Wack, SAD and AROS therefore all talk at, so it is the rate the host will be poking at during the boot. Deriving one from a nominal 9600 gives 368 and is wrong by four.
@@ -22,6 +22,8 @@ class Refused(Exception):
 #The names the resident is given. They live in the block rather than in the artifact, so editing the code cannot move them, and a RomTag's name pointer has to stay valid for as long as the module does.
 (RESIDENTNAME, RESIDENTID) = (b"softkick.resident\0", b"softkick.resident 1.0\r\n\0")
 (GARYNAME, GARYID) = (b"softkick.gary\0", b"softkick.gary 1.0\r\n\0")
+#The RomTag a kick writes into the image, named apart from the resident it enters: exec keeps one Resident per name when it merges KickTagPtr into ResModules.
+(EARLYNAME, EARLYID) = (b"softkick.early\0", b"softkick.early 1.0\r\n\0")
 #btst #7,$DE0002: an A3000 or A4000 socket ROM testing the cold-boot flag early in its cold start, before it looks at $4.
 GARYTEST = bytes.fromhex("0839000700DE0002")
 GARYCOLDBOOT = 0xDE0002
@@ -407,7 +409,9 @@ class SoftKick(object):
                 "method": self.amiga.peek16(addr + COLDKICK_METHOD),
                 "check": (self.amiga.peek32(addr + COLDKICK_CHECK), self.amiga.peek32(addr + COLDKICK_CHECK + 4)),
                 "exec": self.amiga.peek32(addr + COLDKICK_EXEC),
-                "execsize": self.amiga.peek32(addr + COLDKICK_EXECSIZE)}
+                "execsize": self.amiga.peek32(addr + COLDKICK_EXECSIZE),
+                "accept": self.amiga.peek16(addr + COLDKICK_ACCEPT),
+                "accepts": self.amiga.peek16(addr + COLDKICK_ACCEPTS)}
     def trailinfo(self):
         #The chip-RAM copy, which is the only witness left when the block itself could not be read at ColdCapture time. That is not hypothetical: it is how the fast-RAM wake-up race was found at all.
         if self.amiga.peek32(COLDKICKTRAIL) != COLDKICKTRAILMAGIC:
@@ -640,25 +644,48 @@ class SoftKick(object):
         if aros and not total and (memlist or any(not entry & 0x80000000 for (slot, entry) in entries)):
             return 0xFFFFFFFF
         return total
-    def installresident(self, block, noaddmem=False, oneshot=False, stubdebug=False, keepserper=False, flushcache=False):
+    def installresident(self, block, noaddmem=False, oneshot=False, stubdebug=False, keepserper=False, flushcache=False, accept=False):
         #Every RomTag pointer is absolute and only the host knows where the block landed, so all of them are patched here rather than computed on the Amiga.
         resident = bytearray(asmdata("kickresident.o"))
         if len(resident) != KICKRESIDENTSTUBSIZE:
             raise ValueError(f"kickresident.o is {len(resident)} bytes, not the {KICKRESIDENTSTUBSIZE} the layout records.")
         (base, strings) = (block + KICKBLOCK_RESIDENT, block + KICKBLOCK_STRINGS)
-        flags = ((1 << KICKRESIDENTNOADDMEM) if noaddmem else 0) | ((1 << KICKRESIDENTONESHOT) if oneshot else 0) | ((1 << KICKRESIDENTDEBUG) if stubdebug else 0) | ((1 << KICKRESIDENTKEEPSERPER) if keepserper else 0) | ((1 << KICKRESIDENTFREEMEMFLUSH) if flushcache else 0)
+        flags = ((1 << KICKRESIDENTNOADDMEM) if noaddmem else 0) | ((1 << KICKRESIDENTONESHOT) if oneshot else 0) | ((1 << KICKRESIDENTDEBUG) if stubdebug else 0) | ((1 << KICKRESIDENTKEEPSERPER) if keepserper else 0) | ((1 << KICKRESIDENTFREEMEMFLUSH) if flushcache else 0) | ((1 << KICKRESIDENTACCEPT) if accept else 0)
         struct.pack_into(">H", resident, KICKRESIDENT_FLAGS, flags)
         struct.pack_into(">I", resident, KICKRESIDENT_MATCHTAG, base + KICKRESIDENT_ROMTAG)
         struct.pack_into(">I", resident, KICKRESIDENT_ENDSKIP, base + KICKRESIDENTSTUBSIZE)
         struct.pack_into(">I", resident, KICKRESIDENT_NAME, strings)
         struct.pack_into(">I", resident, KICKRESIDENT_IDSTRING, strings + len(RESIDENTNAME))
         struct.pack_into(">I", resident, KICKRESIDENT_INIT, base + KICKRESIDENT_ENTRY)
-        self.snip.verifiedwritemem(strings, RESIDENTNAME + RESIDENTID)
+        self.snip.verifiedwritemem(strings, RESIDENTNAME + RESIDENTID + EARLYNAME + EARLYID)
         self.snip.verifiedwritemem(base, bytes(resident))
         self.writekicktags(block, [base + KICKRESIDENT_ROMTAG])
         #The block is ours again from here, so anything loadmodule placed in the free space is gone and the directory must say so or the allocator would count space nothing occupies.
         self.writemodules(block, [])
         return base
+    #Where a kick can write the RTF_SINGLETASK RomTag that adds the recorded boards before exec moves ExecBase, as the image's offset, or None with the reason. The cold start scans the image's own range word by word, past each Resident's rt_EndSkip, so the tag goes in $FF fill outside every Resident's span; the last such run, nearest the checksum.
+    #Only an image with that pass laid out as 2.0 to 3.2 lay it: expansion.library at 110 and exec.library at 105, both RTF_SINGLETASK, so that 109 falls between them.
+    (RTF_SINGLETASK, EARLYPRI) = (2, 109)
+    def earlysite(self, image, base):
+        (spans, single) = ([], {})
+        for offset in range(0, len(image) - 26, 2):
+            if image[offset:offset + 2] != b"\x4a\xfc" or struct.unpack_from(">I", image, offset + 2)[0] != base + offset:
+                continue
+            (end, flags, pri, name) = struct.unpack_from(">IBxxbI", image, offset + 6)
+            spans.append((offset, max(offset + 26, end - base)))
+            if flags & self.RTF_SINGLETASK and base <= name < base + len(image):
+                single[bytes(image[name - base:image.index(b"\0", name - base)])] = pri
+        if single.get(b"expansion.library") != 110 or single.get(b"exec.library") != 105:
+            return (None, f"its RTF_SINGLETASK Residents are {single or 'none'}, not expansion.library at 110 and exec.library at 105")
+        runs = [(m.start(), m.end()) for m in re.finditer(rb"\xff{28,}", bytes(image[:len(image) - SUMOFFSET])) if not any(start <= m.start() < end or m.start() < start < m.end() for (start, end) in spans)]
+        if not runs:
+            return (None, "it has no run of 28 bytes of $FF outside every Resident's span for the RomTag to go in")
+        return ((runs[-1][0] + 1) & ~1, None)
+    def earlypatches(self, site, base, block):
+        #The writes applypatches makes: rt_Init is the resident's RTF_SINGLETASK entry, and the name and id strings installresident puts after the resident's own.
+        strings = block + KICKBLOCK_STRINGS + len(RESIDENTNAME) + len(RESIDENTID)
+        tag = struct.pack(">HIIBBBbIII", 0x4AFC, base + site, base + site + 26, self.RTF_SINGLETASK, 1, 0, self.EARLYPRI, strings, strings + len(EARLYNAME), block + KICKBLOCK_RESIDENT + KICKRESIDENT_EARLY)
+        return [(site + n, struct.unpack_from(">H", tag, n)[0], 2) for n in range(0, len(tag), 2)]
     def coldbootflag(self):
         #Only a socket that tests the flag drops a kick over it, and clearing the flag is what such a socket does itself on every boot.
         start = 0x1000000 - self.amiga.peek32(0x1000000 - SIZEOFFSET)

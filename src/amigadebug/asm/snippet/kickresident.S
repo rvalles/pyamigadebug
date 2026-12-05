@@ -20,6 +20,18 @@ _LVOPermit equ -138
 _LVOSupervisor equ -30
 _LVOFreeMem equ -210
 _LVOSetFunction equ -420
+LibList equ 378
+EB_BOARDLIST equ 60 ;expansion.library's ConfigDevs, as 2.04, 3.1 and 3.2.2 lay out ExpansionBase
+cd_Flags equ 14
+cd_Type equ 16 ;er_Type, inside cd_Rom
+cd_Product equ 17
+cd_Manufacturer equ 20
+cd_BoardAddr equ 32
+cd_BoardSize equ 36
+CDF_SHUTUP equ 1
+CDF_BADMEMORY equ 4
+ERT_TYPEMASK equ $c0
+ERT_ZORROII equ $c0
 PATTERN equ $a55a3cc3 ;written at a board's base, its complement beside it, before the memory is believed
 ;The module the incoming kickstart runs at RTF_COLDSTART, reached through KickTagPtr. It exists because autoconfig answers once per power-on: a board configured before the kick stays silent through the new exec's scan, so its memory is simply absent unless something puts it back. It is also what makes a kick survive a reset, by putting the stub back in ColdCapture on the way past.
 ;Entered as a subroutine with a6 = SysBase, and THAT IS THE TARGET'S EXEC, not the host's, so nothing here may assume an LVO exists without checking.
@@ -39,6 +51,11 @@ romtag:
     dc.l 0 ;rt_Name, patched to a string the host wrote into the block
     dc.l 0 ;rt_IdString, patched
     dc.l 0 ;rt_Init, patched
+;Two more entries at fixed offsets, so the host can point at them, each a jmp d16(pc) that vasm cannot shorten: the RTF_SINGLETASK one a RomTag in the kicked image enters, and the check the stub calls at ColdCapture.
+early:
+    jmp earlyinit(pc)
+accept:
+    jmp placed(pc)
 init:
     movem.l d2-d4/a2-a4,-(sp)
     lea start(pc),a2
@@ -63,17 +80,77 @@ init:
     beq.b .cacheleft
     bsr cacheguard
 .cacheleft
+    bsr addboards
+    bne out ;its failure is already in progress, and deliberately not re-armed
+persist:
+    move.w KICKRESIDENT_OFF_FLAGS(a2),d0
+    btst #KICKRESIDENT_ONESHOT,d0
+    bne.b oneshot
+;Persistence is only this: put the stub back where the ROM will find it, and fix the checksum that covers it. The triple is left alone because the incoming exec already carried it forward into this ExecBase.
+    move.l a3,ColdCapture(a6)
+    bsr sysvarsum
+    move.w #KICKRESIDENT_ARMED,KICKRESIDENT_OFF_PROGRESS(a2)
+    moveq #KICKRESIDENT_ARMMARK-256,d1 ;193
+    bsr.b sendmark
+    bra.b out
+oneshot:
+;One-shot has to clear the triple as well, or the module stays registered in every ExecBase built from here on and runs on plain ROM boots forever. No checksum work: 546/550/554 are OUTSIDE the covered words.
+    clr.l KickMemPtr(a6)
+    clr.l KickTagPtr(a6)
+    clr.l KickCheckSum(a6)
+    move.w #KICKRESIDENT_DONE,KICKRESIDENT_OFF_PROGRESS(a2)
+    bra.b out
+;A failure of the memory step deliberately does NOT re-arm: if the block is not what we think it is, the safe direction is back to the ROM on the next reset rather than into another kick.
+notkicked:
+    move.w #KICKRESIDENT_NOTKICKED,KICKRESIDENT_OFF_PROGRESS(a2)
+    moveq #KICKRESIDENT_ASIDEMARK-256,d1 ;206
+    bsr.b sendmark
+out:
+    movem.l (sp)+,d2-d4/a2-a4
+    moveq #0,d0
+    rts
+;The RTF_SINGLETASK entry, through a RomTag the host writes into the kicked image itself: it runs between expansion.library at 110 and exec's own init at 105, which moves ExecBase into the best memory listed by then.
+;Only that image's cold start finds the tag, so the ln_Name test is not needed, and it could not be made: exec names only the copy it moves ExecBase to. Nothing is armed either, since exec builds that copy without ColdCapture; the KickTag entry arms it at RTF_COLDSTART.
+earlyinit:
+    movem.l d2-d4/a2-a4,-(sp)
+    lea start(pc),a2
+    lea -KICKBLOCK_RESIDENT(a2),a3
+    moveq #KICKRESIDENT_EARLYMARK-256,d1
+    bsr sendmark
+    bsr addboards
+;A loadmodule body on a board is free memory until claimed, and exec's init allocates from the boards next, so the claimer among the kick tags claims now. Whatever addboards answered, as at 108: a body it cannot have gets its module switched off.
+    lea KICKBLOCK_TAGS(a3),a0
+.tag
+    move.l (a0)+,d0
+    beq.b out
+    bclr #31,d0
+    beq.b .resident
+    movea.l d0,a0
+    bra.b .tag
+;Only a tag inside the block, where both loadmodules put the claimer: below a tag in the image, memory need not answer.
+.resident
+    movea.l d0,a1
+    sub.l a3,d0
+    cmp.l #KICKBLOCK_SIZE,d0
+    bhs.b .tag
+    suba.w #KICKCLAIM_OFF_ROMTAG,a1
+    cmp.l #KICKCLAIM_MAGIC,(a1)
+    bne.b .tag
+    jsr KICKCLAIM_OFF_EARLY(a1)
+    bra.b out
+;d0 = 0 and Z set once the recorded boards are added, or when there is nothing to add; otherwise the progress code it left. Both entries call it with a2 = this module and a3 = the kick block.
+addboards:
     move.w KICKRESIDENT_OFF_FLAGS(a2),d0
     btst #KICKRESIDENT_NOADDMEM,d0
-    bne persist ;asked for, so not a failure: still worth staying armed
+    bne.b .none ;asked for, so not a failure: still worth staying armed
 ;The target exec may predate AddMemList entirely, and its jump table is the one thing that says so.
     cmp.w #-_LVOAddMemList,LIB_NEGSIZE(a6)
-    blo nolvo
+    blo.b .nolvo
     cmp.l #KICKBOARD_MAGIC,KICKBLOCK_BOARDS(a3)
-    bne notable
+    bne.b .notable
     moveq #0,d3
     move.w KICKBLOCK_BOARDS+KICKBOARD_COUNT(a3),d3
-    beq.b persist
+    beq.b .none
     lea KICKBLOCK_BOARDS+KICKBOARD_FIRST(a3),a4
 .board
     move.l KICKBOARD_BASE(a4),d4
@@ -139,39 +216,133 @@ init:
     lea KICKBOARD_ENTRY(a4),a4
     subq.w #1,d3
     bne.b .board
-persist:
-    move.w KICKRESIDENT_OFF_FLAGS(a2),d0
-    btst #KICKRESIDENT_ONESHOT,d0
-    bne.b oneshot
-;Persistence is only this: put the stub back where the ROM will find it, and fix the checksum that covers it. The triple is left alone because the incoming exec already carried it forward into this ExecBase.
-    move.l a3,ColdCapture(a6)
-    bsr sysvarsum
-    move.w #KICKRESIDENT_ARMED,KICKRESIDENT_OFF_PROGRESS(a2)
-    moveq #KICKRESIDENT_ARMMARK-256,d1 ;193
-    bsr.b sendmark
-    bra.b out
-oneshot:
-;One-shot has to clear the triple as well, or the module stays registered in every ExecBase built from here on and runs on plain ROM boots forever. No checksum work: 546/550/554 are OUTSIDE the covered words.
-    clr.l KickMemPtr(a6)
-    clr.l KickTagPtr(a6)
-    clr.l KickCheckSum(a6)
-    move.w #KICKRESIDENT_DONE,KICKRESIDENT_OFF_PROGRESS(a2)
-    bra.b out
-;A failure of the memory step deliberately does NOT re-arm: if the block is not what we think it is, the safe direction is back to the ROM on the next reset rather than into another kick.
-notkicked:
-    move.w #KICKRESIDENT_NOTKICKED,KICKRESIDENT_OFF_PROGRESS(a2)
-    moveq #KICKRESIDENT_ASIDEMARK-256,d1 ;206
-    bsr.b sendmark
-    bra.b out
-notable:
-    move.w #KICKRESIDENT_NOTABLE,KICKRESIDENT_OFF_PROGRESS(a2)
-    bra.b out
-nolvo:
-    move.w #KICKRESIDENT_NOLVO,KICKRESIDENT_OFF_PROGRESS(a2)
-out:
-    movem.l (sp)+,d2-d4/a2-a4
+.none
     moveq #0,d0
     rts
+.nolvo
+    moveq #KICKRESIDENT_NOLVO,d0
+    bra.b .failed
+.notable
+    moveq #KICKRESIDENT_NOTABLE,d0
+.failed
+    move.w d0,KICKRESIDENT_OFF_PROGRESS(a2)
+    rts
+;The stub's question at ColdCapture when nothing asks at $E80000: has the socket ROM placed every recorded board itself, where the table puts it, and nothing besides? It does that only to reach an ExecBase on a board: its expansion.library places the boards, then calls ColdCapture with that ExecBase in a6, while $4 already holds its own new one in chip.
+;Read from the socket's own ConfigDevs, so no board's RAM is touched. Z set to take the boards as they are, Z clear for the stub's reset as before; the reason goes in COLDKICK_OFF_ACCEPT beside the boot it belongs to. a1 = the kick block; d0, d1, d3, a0 and a2 are the stub's to lose.
+placed:
+    movem.l d2/d4-d6/a3-a4,-(sp)
+    lea start(pc),a2
+    moveq #KICKACCEPT_DISABLED,d0
+    move.w KICKRESIDENT_OFF_FLAGS(a2),d1
+    btst #KICKRESIDENT_ACCEPT,d1
+    beq .verdict
+;The cold start's own call has a6 = $4, before any board has an address; only expansion.library's call passes another.
+    moveq #KICKACCEPT_EARLY,d0
+    cmpa.l $4.w,a6
+    beq .verdict
+    moveq #KICKACCEPT_NOEXPANSION,d0
+    movea.l $4.w,a0
+    movea.l LibList(a0),a0
+    moveq #15,d5
+.library
+    move.l (a0),d1
+    beq .verdict
+    movea.l ln_Name(a0),a3
+    lea expansionname(pc),a4
+.name
+    move.b (a4)+,d2
+    cmp.b (a3)+,d2
+    bne.b .another
+    tst.b d2
+    bne.b .name
+    bra.b .found
+.another
+    movea.l d1,a0
+    dbra d5,.library
+    bra .verdict
+.found
+    movea.l EB_BOARDLIST(a0),a0
+    lea KICKBLOCK_BOARDS(a1),a4
+    moveq #0,d4 ;a bit per table entry a ConfigDev matched
+    moveq #31,d5
+.configdev
+    move.l (a0),d1
+    beq.b .counted
+    moveq #KICKACCEPT_FOREIGN,d0
+    move.b cd_Flags(a0),d2
+    and.b #CDF_SHUTUP|CDF_BADMEMORY,d2
+    bne .verdict
+    move.b cd_Type(a0),d2
+    and.b #ERT_TYPEMASK,d2
+    cmp.b #ERT_ZORROII,d2
+    bne .verdict
+    moveq #0,d2
+    move.w KICKBOARD_COUNT(a4),d3
+    beq .verdict
+    lea KICKBOARD_FIRST(a4),a3
+.entry
+    btst d2,d4
+    bne.b .skip
+    move.w KICKBOARD_MANUFACTURER(a3),d6
+    beq.b .skip
+    cmp.w cd_Manufacturer(a0),d6
+    bne.b .skip
+    move.w KICKBOARD_PRODUCT(a3),d6
+    cmp.b cd_Product(a0),d6
+    bne.b .skip
+    move.l KICKBOARD_BASE(a3),d6
+    cmp.l cd_BoardAddr(a0),d6
+    bne.b .skip
+    move.l KICKBOARD_SIZE(a3),d6
+    cmp.l cd_BoardSize(a0),d6
+    beq.b .matched
+.skip
+    lea KICKBOARD_ENTRY(a3),a3
+    addq.w #1,d2
+    subq.w #1,d3
+    bne.b .entry
+    bra.b .verdict
+.matched
+    bset d2,d4
+    movea.l d1,a0
+    dbra d5,.configdev
+    bra.b .verdict
+;Every recorded board with an identity must be among them: one the socket left unplaced would be placed by nobody.
+.counted
+    moveq #KICKACCEPT_MISSING,d0
+    move.w KICKBOARD_COUNT(a4),d3
+    lea KICKBOARD_FIRST(a4),a3
+    moveq #0,d2
+.every
+    tst.w KICKBOARD_MANUFACTURER(a3)
+    beq.b .noboard
+    btst d2,d4
+    beq.b .verdict
+.noboard
+    lea KICKBOARD_ENTRY(a3),a3
+    addq.w #1,d2
+    subq.w #1,d3
+    bne.b .every
+    moveq #KICKACCEPT_TAKEN,d0
+.verdict
+    move.b COLDKICK_OFF_BOOTS+1(a1),COLDKICK_OFF_ACCEPT(a1)
+    move.b d0,COLDKICK_OFF_ACCEPT+1(a1)
+    cmp.b #KICKACCEPT_TAKEN,d0
+    bne.b .refused
+    addq.w #1,COLDKICK_OFF_ACCEPTS(a1)
+    movea.l a1,a3
+    moveq #COLDKICK_ACCEPTMARK,d1
+    bsr sendmark
+    moveq #0,d0
+    bra.b .back
+.refused
+    moveq #1,d0
+.back
+    movem.l (sp)+,d2/d4-d6/a3-a4
+    rts
+expansionname:
+    dc.b "expansion.library",0
+    even
 ;A board some MemHeader already covers has to be left alone. Measured on the boot that crashes: the incoming exec had built its own ExecBase INSIDE the board, $4 reading $200830, which can only happen if the board was in the memory list before this module ran. Adding it again lays a fresh header over memory that is already in use and marks all of it free, so exec hands the same addresses out twice -- the mangled free list the guard above was written for, arriving by a route that guard cannot see.
 ;d4 = the board's base and d1 = its top; comes back with Z CLEAR when something already covers it.
 inlist:
