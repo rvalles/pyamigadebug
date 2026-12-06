@@ -35,13 +35,22 @@ def outputdc16(lut, rowvals=8):
   #lut = createcrclut(reciprocal=True, width=10, poly=0x233, init=0x000, refin=False, refout=False, xorout=0x000, check=0x199, residue=0x000, name="CRC-10/ATM")
   #lut = createcrclut(reciprocal=True, width=3, poly=0x3, init=0x0, refin=False, refout=False, xorout=0x7, check=0x4, residue=0x2, name="CRC-3/GSM")
   #lut = createcrclut(reciprocal=True, width=82, poly=0x0308c0111011401440411, init=0x000000000000000000000, refin=True, refout=True, xorout=0x000000000000000000000, check=0x09ea83f625023801fd612, residue=0x000000000000000000000, name="CRC-82/DARC")
-#crctable.py [MODEL] [--sliced]: the one table, or with --sliced asm/include/crc32sliced.i's four of a reflected 32-bit model, byte-reversed
+#The four tables crc32sliced.i reads for an unreflected model: table k is the CRC of a byte and k zero bytes, each entry moved to the top of the longword, where that loop keeps a CRC narrower than 32 bits
+def slicedmsb(crc):
+  mask = (1 << crc.width) - 1
+  tables = [crc.lut]
+  for k in range(1, 4):
+    tables.append([((value << 8) & mask) ^ crc.lut[value >> (crc.width - 8)] for value in tables[k - 1]])
+  return [[value << (32 - crc.width) for value in table] for table in tables]
+#crctable.py [MODEL] [--sliced]: the one table, or with --sliced the four asm/include/crc32sliced.i reads: a reflected model's byte-reversed, an unreflected one's as slicedmsb() makes them
 def main():
   #sanitytest()
   args = [arg for arg in sys.argv[1:] if arg != "--sliced"]
-  crc = Crc(args[0] if args else "CRC-32/ISO-HDLC", reciprocal=True)
+  model = args[0] if args else "CRC-32/ISO-HDLC"
+  crc = Crc(model, reciprocal=True)
   if "--sliced" in sys.argv[1:]:
-    for table in crc.sliced():
+    plain = Crc(model, reciprocal=False)
+    for table in (crc.sliced() if plain.refin else slicedmsb(plain)):
       outputdc32(table, rowvals=8)
   else:
     outputdc32(crc.lut)

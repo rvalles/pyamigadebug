@@ -11,7 +11,7 @@ checkstublayout = ../../../helpers/checkstublayout.py
 vpath %.S snippet boot exe
 vpath %.i include
 $(shell mkdir -p $(out))
-blobs = arossad nmiprobe nmiarm coldkick kickresident kickgary kickclaim kickguard kickfault coolcapture debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc32 crc32c crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w adler32 memrecv memsend memsend_bne callproxy runexit floppyxfer floppystep flashid flashprog flasherase ataio vbrmodule vbr romfixmodule romfixmodule-noaga
+blobs = arossad nmiprobe nmiarm coldkick kickresident kickgary kickclaim kickguard kickfault coolcapture debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc16_020 crc16_xmodem_020 crc32 crc32c crc32_020 crc32c_020 crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w adler32 adler32_020 memrecv memsend memsend_bne callproxy runexit floppyxfer floppystep flashid flashprog flasherase ataio vbrmodule vbr romfixmodule romfixmodule-noaga
 commands = debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus wbdepth wbmono checkcpu setvbr unsetvbr checkvbr vbrstatus softkick romfix
 bootblocks = dos debug optdebug debugstrap strapexit warmdos noboot
 #Deliberate crashers, one per vector kickfault is meant to catch. Built by `make faultymodules` and NOT part of artifacts: they are test fixtures, not something the package should ship.
@@ -23,7 +23,7 @@ faultyvectors = 0 2 3 4 5 6 7 10 11 14
 descs = $(patsubst boot/%,$(out)/%,$(wildcard boot/*.desc))
 artifacts = $(addsuffix .o,$(addprefix $(out)/,$(blobs))) $(addprefix $(out)/,$(commands)) $(addsuffix .dd,$(addprefix $(out)/bootblock_,$(bootblocks))) $(descs) $(out)/nativeobjs.list
 #All the -Fbin; they get copied/run at arbitrary addr w/o relocation. The hunk tools are relocated by the loader.
-picsources = $(addprefix snippet/,arossad.S nmiprobe.S nmiarm.S coldkick.S kickresident.S kickgary.S kickclaim.S kickguard.S kickfault.S coolcapture.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc32_nolut.S crc32.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S adler32.S memrecv.S memsend.S memsend_bne.S callproxy.S runexit.S floppyxfer.S flashid.S flashprog.S flasherase.S ataio.S floppystep.S vbrmodule.S vbr.S romfixmodule.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
+picsources = $(addprefix snippet/,arossad.S nmiprobe.S nmiarm.S coldkick.S kickresident.S kickgary.S kickclaim.S kickguard.S kickfault.S coolcapture.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc16_020.S crc32_nolut.S crc32.S crc32_020.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S adler32.S adler32_020.S memrecv.S memsend.S memsend_bne.S callproxy.S runexit.S floppyxfer.S flashid.S flashprog.S flasherase.S ataio.S floppystep.S vbrmodule.S vbr.S romfixmodule.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
 .PHONY: all piccheck layoutcheck faultymodules inflatetest clean
 #all leads because the first target is what a bare make builds: with piccheck first, make ran the checks and built nothing.
 all: piccheck $(artifacts)
@@ -32,7 +32,8 @@ piccheck:
 	@echo "* checking every -Fbin source is position independent..."
 	@python3 $(checkpic) --as $(as) --flags "$(asflags)" $(picsources)
 	@python3 $(checkpic) --as $(as) --flags "$(asflags) -DROMFIX_NOAGA" snippet/romfixmodule.S
-	@python3 $(checkpic) --as $(as) --flags "$(asflags) -Dcrc32c" snippet/crc32.S snippet/crc32_1lut.S snippet/crc32_nolut.S
+	@python3 $(checkpic) --as $(as) --flags "$(asflags) -Dcrc32c" snippet/crc32.S snippet/crc32_020.S snippet/crc32_1lut.S snippet/crc32_nolut.S
+	@python3 $(checkpic) --as $(as) --flags "$(asflags) -Dcrc16xmodem" snippet/crc16_020.S
 	@for v in $(faultyvectors); do python3 $(checkpic) --as $(as) --flags "$(asflags) -DFAULTVEC=$$v" snippet/faultymodule.S || exit 1; done
 layoutcheck: include/stublayout.i $(out)/setnmi $(out)/arossad.o $(out)/nmiprobe.o $(out)/nmiarm.o $(out)/coldkick.o $(out)/kickresident.o $(out)/kickgary.o $(out)/kickclaim.o $(out)/kickguard.o $(out)/kickfault.o $(out)/runexit.o $(out)/softkick ../kickpatch.py
 	@echo "* checking the stub layouts agree with the host's and with the assembled stubs..."
@@ -194,11 +195,23 @@ $(out)/crc16_1lut.o: crc16_1lut.S
 $(out)/crc16_xmodem_1lut.o: crc16_xmodem_1lut.S
 	@echo "* assembling crc16_xmodem_1lut (CRC-16/XMODEM, one table)..."
 	$(as) $(asflags) $< -o $@
-$(out)/crc32.o: crc32.S crc32sliced.i
+$(out)/crc16_020.o: crc16_020.S crc16sliced_020.i crc32sliced_020.i crc16tables.i
+	@echo "* assembling crc16_020 (CRC-16/KERMIT for a 68020 and up)..."
+	$(as) $(asflags) $< -o $@
+$(out)/crc16_xmodem_020.o: crc16_020.S crc16sliced_020.i crc32sliced_020.i crc16tables.i
+	@echo "* assembling crc16_xmodem_020 (CRC-16/XMODEM for a 68020 and up)..."
+	$(as) $(asflags) $< -Dcrc16xmodem -o $@
+$(out)/crc32.o: crc32.S crc32sliced.i crc32tables.i
 	@echo "* assembling crc32 (CRC-32/ISO-HDLC)..."
 	$(as) $(asflags) $< -o $@
-$(out)/crc32c.o: crc32.S crc32sliced.i
+$(out)/crc32c.o: crc32.S crc32sliced.i crc32tables.i
 	@echo "* assembling crc32c (CRC-32/ISCSI)..."
+	$(as) $(asflags) $< -Dcrc32c -o $@
+$(out)/crc32_020.o: crc32_020.S crc32sliced_020.i crc32tables.i
+	@echo "* assembling crc32_020 (CRC-32/ISO-HDLC for a 68020 and up)..."
+	$(as) $(asflags) $< -o $@
+$(out)/crc32c_020.o: crc32_020.S crc32sliced_020.i crc32tables.i
+	@echo "* assembling crc32c_020 (CRC-32/ISCSI for a 68020 and up)..."
 	$(as) $(asflags) $< -Dcrc32c -o $@
 $(out)/crc32_1lut.o: crc32_1lut.S
 	@echo "* assembling crc32_1lut (CRC-32/ISO-HDLC, one table)..."
@@ -223,6 +236,9 @@ $(out)/fletcher64w.o: fletcher64w.S fletcher64w.i
 	$(as) $(asflags) $< -o $@
 $(out)/adler32.o: adler32.S
 	@echo "* assembling adler32 (Adler-32)..."
+	$(as) $(asflags) $< -o $@
+$(out)/adler32_020.o: adler32_020.S adler32_020.i
+	@echo "* assembling adler32_020 (Adler-32 for a 68020 and up)..."
 	$(as) $(asflags) $< -o $@
 $(out)/memsend.o: memsend.S
 	@echo "* assembling memory send w/dbra loop..."
