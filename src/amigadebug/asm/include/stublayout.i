@@ -228,7 +228,7 @@ EXEC_MEMLIST equ 322 ;SysBase->MemList, confirmed on the rig: its head walks $20
 ;Priority 109 puts it immediately below expansion.library, which is 110 in BOTH 1.3 and 2.04 and is what would normally have added that memory: the board appears at exactly the point in the sequence it should, with expansion.library already run and unable to be confused by a list it did not build.
 ;The strings live in the block rather than in the artifact, so editing the code cannot move them.
 KICKRESIDENT_MAGIC equ $4B524553 ;KRES
-KICKRESIDENT_STUBSIZE equ 1008
+KICKRESIDENT_STUBSIZE equ 986
 KICKRESIDENT_OFF_MAGIC equ 0
 KICKRESIDENT_OFF_FLAGS equ 4
 KICKRESIDENT_OFF_PROGRESS equ 6

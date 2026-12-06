@@ -199,19 +199,11 @@ addboards:
     move.l d4,a0
     lea KICKBOARD_NAME(a4),a1
     jsr _LVOAddMemList(a6)
-;AROS's MMU maps RAM by MemHeader alone, so its own image has to lie inside one: the header just built at the board's base is stretched over the image's slot, which stays out of its free list as if allocated.
-    tst.w COLDKICK_OFF_AROSSUM(a3)
-    beq.b .next
-    move.l COLDKICK_OFF_BASE(a3),d0
-    cmp.l d4,d0
-    blo.b .next
+;AROS's MMU and AmigaOS 3.2's mmu.library map RAM by MemHeader alone, so what the kick holds on a board has to lie inside one: the header just built at the board's base ends at the board's own top again, and what was cut out stays out of its free list as if allocated.
+    movea.l d4,a0
     move.l KICKBOARD_SIZE(a4),d1
     add.l d4,d1
-    cmp.l d1,d0
-    bhs.b .next
-    add.l COLDKICK_OFF_SPAN(a3),d0
-    movea.l d4,a0
-    move.l d0,MEMHEADER_OFF_UPPER(a0)
+    move.l d1,MEMHEADER_OFF_UPPER(a0)
 .next
     lea KICKBOARD_ENTRY(a4),a4
     subq.w #1,d3
