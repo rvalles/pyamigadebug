@@ -1,6 +1,6 @@
 ;romfix: our own fixes for faults in Commodore's kickstarts 1.2 to 3.1, each written from the fault in the ROM, none from SetPatch's code.
 ;One body, two deliveries: a resident by `softkick loadmodule out/romfixmodule.o`, and C:romfix, which incbins this and calls init itself.
-;It also plants the markers every Commodore SetPatch looks for before patching, so none of theirs lands on ours; on exec 41 and up it plants none, since Hyperion's SetPatch loads those ROMs' updates, and runs only the AA chip set.
+;It also plants the markers every Commodore SetPatch looks for before patching, so none of theirs lands on ours; on exec 41 and up it plants none, since Hyperion's SetPatch loads those ROMs' updates, and runs only what fixes no ROM code: the AA chip set and a 68030's stale TT registers.
 ;Never written at run time: kickguard re-checks a module body at every reset, so what a boot makes lives in memory that boot allocates.
     include "stublayout.i"
     include "romfix.i"
@@ -477,6 +477,7 @@ rf_cacheclear:
     include "romfix/bltbitmap-d7.i"
     include "romfix/writechunkypixels.i"
     include "romfix/exall-errorreport.i"
+    include "romfix/tt-registers.i"
 ;A fix is four words: its gate, install and name as offsets from fixtable, then its pass.
 FT_GATE equ 0
 FT_INSTALL equ 2
@@ -514,6 +515,7 @@ fixtable:
     FIX bbd
     FIX wcp
     FIX xer
+    FIX ttr
     dc.w 0
 dosname:
     dc.b "dos.library",0
