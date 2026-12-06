@@ -1,6 +1,7 @@
 debug.o
 debugloop.o
 crc32.o
+crc32_020.o
 memsend.o
 memrecv.o
 floppyxfer.o

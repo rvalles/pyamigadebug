@@ -45,9 +45,16 @@ REPLYWAIT = 1.0
 NOISE = 16
 #What each debugger says on entering, which a socket port carries intact: SAD's banner and AROS's prompt both start SAD.
 MARKS = (b"SAD", b"rom-wack")
-def buildkey():
+#The CRC routines a session checks and frames by: crc32_020.o needs a 68020's scaled index, which a 68000 or 68010 ignores, and gives the same values faster.
+CRCSNIPPETS = ("crc32.o", "crc32_020.o")
+def crcsnippet(cputype):
+    return CRCSNIPPETS[0] if cputype in ("68000", "68010") else CRCSNIPPETS[1]
+def buildkey(crcname=CRCSNIPPETS[0]):
     #callproxy.o's bytes and those of the CRC routine it frames with.
-    return Crc(model="CRC-32/ISO-HDLC", reciprocal=True).crc(asmdata("callproxy.o") + asmdata("crc32.o"))
+    return Crc(model="CRC-32/ISO-HDLC", reciprocal=True).crc(asmdata("callproxy.o") + asmdata(crcname))
+def buildkeys():
+    #A woken proxy greets before its host has read the CPU, so either CRC routine's key is this build's.
+    return [buildkey(name) for name in CRCSNIPPETS]
 def findsetrbf(mem):
     #setrbf's data area as one read, or None where none is resident or its block ends before the entry fields, as one installed before them does.
     data = mem.peek32(mem.peek32(4) + RBF_IVECT)
@@ -61,14 +68,14 @@ def findsetrbf(mem):
 def hookplace(snip, limit=4096):
     #A run's exit's way into the proxy, and the workspace it greets from: the session's own where it has a proxy, placed and filled in here where it has none.
     fresh = str(snip.bufferkey("callproxy", WSHEAD + limit)) not in snip.snips
-    (proxy, crc, work) = (snip.getaddrasm("callproxy.o"), snip.getaddrasm("crc32.o"), snip.getbuffer("callproxy", WSHEAD + limit))
+    (proxy, crc, work) = (snip.getaddrasm("callproxy.o"), snip.getaddrasm(snip.crcname), snip.getbuffer("callproxy", WSHEAD + limit))
     #A workspace no entry has run from yet holds whatever the memory held, and an exit that read its line as taken would wait for good.
     if fresh:
         snip.amiga.writemem(work + WWOKEN, bytes(WFRAME - WWOKEN))
     #The values a call entry would write, so a proxy running from this workspace is not disturbed; its request number is left alone.
     snip.amiga.poke16(work + WSERPER, snip.amiga.serper)
     snip.amiga.writemem(work + WLIMIT, struct.pack(">II", limit, crc))
-    snip.amiga.poke32(work + WKEY, buildkey())
+    snip.amiga.poke32(work + WKEY, buildkey(snip.crcname))
     return (proxy + HOOKOFF, work)
 def untargetinto(mem, blocks):
     #Whichever session aimed setrbf into one of these (address, size) blocks, the next magic byte must reach Debug() once they are freed.
@@ -144,7 +151,7 @@ class CallProxy(object):
     def start(self, snip, limit=4096):
         if self.live:
             return
-        placed = (snip.getaddrasm("callproxy.o"), snip.getaddrasm("crc32.o"), snip.getbuffer("callproxy", WSHEAD + limit))
+        placed = (snip.getaddrasm("callproxy.o"), snip.getaddrasm(snip.crcname), snip.getbuffer("callproxy", WSHEAD + limit))
         self._launch(snip, limit, *placed)
         #Through the proxy, now it runs; a rebuilt callproxy.o replaces what a stale one pinned.
         snip.pin([(key, addr, size) for ((key, size), addr) in zip(self._needs(snip, limit), placed)])
@@ -161,16 +168,16 @@ class CallProxy(object):
             raise ProxyMismatch("callproxy: the directory found on the Amiga pins another build's call proxy.")
         self._launch(snip, limit, *(addr for (key, addr, size) in snip.pinned))
         return
-    def places(self, limit=4096):
+    def places(self, limit=4096, crcname=CRCSNIPPETS[0]):
         #What start() asks the snippets for, in its order, so a boot's first session can place them in one block with its own.
-        return [asmdata("callproxy.o"), asmdata("crc32.o"), ("callproxy", WSHEAD + limit)]
+        return [asmdata("callproxy.o"), asmdata(crcname), ("callproxy", WSHEAD + limit)]
     def _needs(self, snip, limit):
-        return [(snip.keysum(piece), len(piece)) if isinstance(piece, bytes) else (snip.bufferkey(*piece), piece[1]) for piece in self.places(limit)]
+        return [(snip.keysum(piece), len(piece)) if isinstance(piece, bytes) else (snip.bufferkey(*piece), piece[1]) for piece in self.places(limit, snip.crcname)]
     def _launch(self, snip, limit, proxy, crc, work):
         (self.snip, self.serial, self.limit, self.retries) = (snip, snip.serial, limit, snip.retries)
         debugger = self._debugger
         #At the mask a synchronous call gets, so the calls the proxy makes run as they would through the debugger.
-        debugger.callargs(addr=proxy, d0=snip.serper | (debugger.serper << 16), d1=limit, d2=buildkey(), a0=crc, a1=work, wait=False, ipl=debugger.SYNCIPL)
+        debugger.callargs(addr=proxy, d0=snip.serper | (debugger.serper << 16), d1=limit, d2=buildkey(snip.crcname), a0=crc, a1=work, wait=False, ipl=debugger.SYNCIPL)
         self.resting = self.serial.timeout
         self.serial.baudrate = snip.baudrate
         debugger._settimeout(PORTTIMEOUT)
@@ -215,7 +222,7 @@ class CallProxy(object):
         (protocol, self.limit, self.work) = struct.unpack(">HII", payload[:10])
         (self.live, self.woken, self.regs) = (True, True, [0] * len(REGS))
         self.hooked = struct.unpack(">Ii", payload[-8:]) if code == HOOK else None
-        return protocol == PROTOCOL and len(payload) == (HOOKGREETING if code == HOOK else GREETING) and payload[10:14] == struct.pack(">I", buildkey())
+        return protocol == PROTOCOL and len(payload) == (HOOKGREETING if code == HOOK else GREETING) and struct.unpack(">I", payload[10:14])[0] in buildkeys()
     def wake(self, retries=5, timeout=60.0):
         #The magic byte at the debugger's rate, then what answers it: a proxy's checked greeting, setrbf's or that of a run's exit the machine was waiting at, or anything else, a debugger's banner, which its attach drains.
         #True where this build's proxy greeted; False where a debugger answered, or None where another build's proxy did and has been sent to the debugger.
@@ -257,7 +264,7 @@ class CallProxy(object):
             self.live = False
             debugger._settimeout(self.resting)
             raise ProxyMismatch("callproxy: the call proxy on the Amiga was launched from a debugger, not woken, and what it interrupted went with the host that launched it: nothing can let the machine run on, so reset it.")
-        if protocol != PROTOCOL or key != buildkey():
+        if protocol != PROTOCOL or key not in buildkeys():
             self.handover(attach=False)
             return None
         return True

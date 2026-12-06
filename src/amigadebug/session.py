@@ -12,7 +12,7 @@ from .sad import SAD
 from .arossad import AROSSAD
 from .execlibrary import ExecLibrary
 from .snippets import AmigaSnippets, finddirectory
-from .callproxy import CallProxy, ProxyMismatch, Woken, untargetinto
+from .callproxy import CRCSNIPPETS, CallProxy, ProxyMismatch, Woken, crcsnippet, untargetinto
 from .serialrate import rateforserper, serperforrate, usablerate
 from .systime import ZONEMAX, ZONESTEP, SysTime, hostutc, hostzone, rememberedzone, rememberzone, zonename
 #A registry rather than a chain of comparisons: the old form fell back to RomWack for any name it did not know, so a typo attached the wrong protocol to a live machine.
@@ -90,6 +90,7 @@ class Session(object):
         self.amiga = None
         self.execlib = None
         self.snip = None
+        self.crcname = CRCSNIPPETS[0]
         #What getaddrstr() allocated when there is no snippet transport to key it against, so close() can give it back.
         self.strings = []
         #The loop is entered before the snippets are built, so self.snip cannot stand in for it.
@@ -123,11 +124,14 @@ class Session(object):
                     self.amiga.execbase = self.execlib.base
                 else:
                     self._promote()
+                #Read once: each read is a call through the debugger.
+                cpu = self.execlib.cputype()
                 #A breakpoint moves code, which only a CPU with a cache has to be told about.
-                if self.execlib.cputype() not in ("68000", "68010"):
+                if cpu not in ("68000", "68010"):
                     self.amiga.cacheclear = self.execlib.ClearCacheU
                 #Asked of the CPU rather than assumed, since #39 and #40 were both this assumption made statically: an accelerated machine has RAM well above 24 bits and its frames are honest.
-                self.amiga.maxpc = 0xFFFFFF if self.execlib.cputype() in ("68000", "68010") else None
+                self.amiga.maxpc = 0xFFFFFF if cpu in ("68000", "68010") else None
+                self.crcname = crcsnippet(cpu)
                 #The woken proxy runs in setrbf's own Process and Disables itself; a debugger's attach starts here instead.
                 if not woken:
                     self._startcalltask()
@@ -360,7 +364,8 @@ class Session(object):
             early=self.amiga.startfound if found is not None else self.amiga.startpinned if self.proxy and not self.paranoid else None,
             dirport=found,
             launch=self.amiga.start if self.proxy and not self.paranoid else None,
-            place=self.amiga.places() if self.proxy else ())
+            crcname=self.crcname,
+            place=self.amiga.places(crcname=self.crcname) if self.proxy else ())
         return
     def getaddrstr(self, text):
         #All the library-call subcommands want from the snippet transport is a NUL-terminated string in the Amiga's memory, which needs no transport at all.

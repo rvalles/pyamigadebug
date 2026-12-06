@@ -41,6 +41,8 @@ class AmigaSnippets(object):
         self.retries = kwargs["retries"] if "retries" in kwargs else 5
         self.snips = {}
         self.reusing = False
+        #The CRC routine its checks run, which the session picks by CPU.
+        self.crcname = kwargs.get("crcname", "crc32.o")
         self.crc = Crc(model="CRC-32/ISO-HDLC", reciprocal=True)
         self.verifyupload = False
         self.verifyuse = False
@@ -103,7 +105,7 @@ class AmigaSnippets(object):
                 if self.debug:
                     print(f"snip: reusing {found} snippets from the directory at {hex(self.dirport)}", file=sys.stderr)
             elif not self.dirstale:
-                self._coldplace((["memrecv.o"] if readwritemem else []) + (["crc32.o"] if needcrc else []) + (["memsend.o"] if readwritemem else []) + ["debug.o"], kwargs.get("place", ()), kwargs.get("verifyupload", False), kwargs.get("launch"))
+                self._coldplace((["memrecv.o"] if readwritemem else []) + ([self.crcname] if needcrc else []) + (["memsend.o"] if readwritemem else []) + ["debug.o"], kwargs.get("place", ()), kwargs.get("verifyupload", False), kwargs.get("launch"))
         if readwritemem:
             if self.amiga.debugger == "RomWack":
                 self.readmem_threshold = 321
@@ -121,7 +123,7 @@ class AmigaSnippets(object):
             self.memrecv = self.getaddrasm("memrecv.o")
             self.amiga.writemem = self.writemem
         if needcrc:
-            self.amigacrc = self.getaddrasm("crc32.o")
+            self.amigacrc = self.getaddrasm(self.crcname)
         if "verifyupload" in kwargs:
             self.verifyupload = kwargs["verifyupload"]
         if "verifyuse" in kwargs:
@@ -245,7 +247,7 @@ class AmigaSnippets(object):
             self.amiga.writemem(base, image)
         self.execlib.ClearCacheU()
         if verify:
-            self.amigacrc = dict((key, at) for (key, at, size) in entries)[self.keysum(asmdata("crc32.o"))]
+            self.amigacrc = dict((key, at) for (key, at, size) in entries)[self.keysum(asmdata(self.crcname))]
             amigasum = self.amigakeysum(base, len(image))
             if amigasum != self.keysum(image):
                 self.execlib.FreeMem(base, total)
