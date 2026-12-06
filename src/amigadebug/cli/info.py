@@ -1,3 +1,4 @@
+import struct
 import sys
 from ..executils import ExecUtils
 from ..romutils import RomUtils
@@ -11,6 +12,9 @@ AROSMISCSLOTS = 0x3C
 AROSEXEC = 50
 MISCUNITS = ("MR_SERIALPORT", "MR_SERIALBITS", "MR_PARALLELPORT", "MR_PARALLELBITS")
 NAMEMAX = 64
+#lea 32(pc),a0 / pmove tc,(a0) / pmove tt0,4(a0) / pmove tt1,8(a0) / pmove crp,12(a0) / pmove srp,20(a0) / rte: Supervisor() runs it, and the seven longs land behind it.
+MMUREAD = bytes.fromhex("41fa0020f0104200f0280a000004f0280e000008f0284e00000cf0284a0000144e73")
+MMUREGS = 28
 def register(subparsers):
     parser = subparsers.add_parser("info", help="Report what the Amiga is and where it stopped.")
     parser.set_defaults(run=run)
@@ -24,6 +28,8 @@ def register(subparsers):
     residents.set_defaults(run=runresidents)
     memory = sub.add_parser("memory", help="List exec's memory regions with what is free in each, then the totals AvailMem answers. The list is peeks only; the totals are four calls into exec, so unlike the rest of info this runs code on the machine.")
     memory.set_defaults(run=runmemory)
+    mmu = sub.add_parser("mmu", help="Print a 68030's MMU registers: TC, the two transparent translation registers and the two root pointers, with what the first three enable. Unlike the rest of info this runs code on the machine: one routine in memory it allocates and frees.")
+    mmu.set_defaults(run=runmmu)
     return parser
 def run(args):
     #No snippets: everything here is a handful of peeks, and bootstrapping the transport would allocate memory for nothing. Attaching disables interrupts either way, which the wire needs.
@@ -77,6 +83,49 @@ def _printmemory(executil):
     return
 def runmemory(args):
     return _runprinter(args, _printmemory)
+def ttwords(value):
+    #A transparent translation register: the address base and its mask of bits not compared, enable, cache inhibit.
+    if not value & 0x8000:
+        return "off"
+    (base, mask) = (value >> 24, (value >> 16) & 0xFF)
+    reach = "every address" if mask == 0xFF else f"addresses {base:#04x}xxxxxx" if not mask else f"addresses {base:#04x}xxxxxx under mask {mask:#04x}"
+    return f"on: {reach} untranslated" + (", cache inhibited" if value & 0x400 else "")
+def runmmu(args):
+    session = opensession(args, snippets=False)
+    try:
+        amiga = session.amiga
+        execlib = session.execlib
+        cpu = execlib.cputype()
+        if cpu != "68030":
+            #AttnFlags is all that says so, and a 1.x exec knows nothing after the 68020; the routine is an F-line exception on a CPU without these registers.
+            raise SystemExit(f"exec v{execlib.version} reports a {cpu}: these are a 68030's registers, and nothing is run to read them on anything else.")
+        size = len(MMUREAD) + MMUREGS
+        addr = execlib.AllocMem(size, execlib.MEMF_PUBLIC)
+        try:
+            amiga.writemem(addr, MMUREAD)
+            if amiga.readmem(addr, len(MMUREAD)) != MMUREAD:
+                raise SystemExit(f"The routine did not land intact at {addr:#x}; refusing to run it in supervisor mode.")
+            execlib.ClearCacheU()
+            execlib.libcall(lvo=execlib.LVOSupervisor, a5=addr)
+            (tc, tt0, tt1, crphigh, crplow, srphigh, srplow) = struct.unpack(">7I", amiga.readmem(addr + len(MMUREAD), MMUREGS))
+        finally:
+            execlib.FreeMem(addr, size)
+        if tc & 0x80000000:
+            fields = [(tc >> shift) & 15 for shift in (20, 16, 12, 8, 4, 0)]
+            pages = f"on: {1 << fields[0]} byte pages, initial shift {fields[1]}, index bits {fields[2]}, {fields[3]}, {fields[4]}, {fields[5]}" + (", a supervisor root" if tc & 0x02000000 else "")
+        else:
+            pages = "off"
+        print(f"tc:        {tc:#010x}  {pages}")
+        print(f"tt0:       {tt0:#010x}  {ttwords(tt0)}")
+        print(f"tt1:       {tt1:#010x}  {ttwords(tt1)}")
+        print(f"crp:       {crphigh:#010x} {crplow:#010x}")
+        print(f"srp:       {srphigh:#010x} {srplow:#010x}")
+        if (tt0 & 0xFF8000) == 0xFF8000 or (tt1 & 0xFF8000) == 0xFF8000:
+            print("           a register enabled for every address: no translation table is read, whatever tc says")
+    finally:
+        session.close()
+    print(left(session), file=sys.stderr)
+    return 0
 def findresource(execlib, wanted):
     for (node, header) in execlib.nodeheaders(execlib.base + execlib.ResourceList):
         (lnsucc, lnpred, lntype, lnpri, nameptr, name) = execlib.nodeheaderwithname(header)
