@@ -148,6 +148,7 @@ cleanup:
     include "softkick/hunks.i"
     include "softkick/inflate.i"
     include "softkick/sums.i"
+    include "mmuprobe.i"
     ifd inflatetest
     include "softkick/inflatetest.i"
     endc

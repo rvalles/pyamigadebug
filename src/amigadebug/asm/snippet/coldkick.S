@@ -92,7 +92,7 @@ kickarossum:
 kickspan:
     dc.l 0 ;the image's whole slot, BSS and all, unread here: the resident takes it out of a MemHeader the incoming exec built over it
 kickmmu:
-    dc.w 0 ;KICKMMU_68030 or KICKMMU_68040 by the host's reading of AttnFlags, since a lesser CPU traps on the instructions
+    dc.w 0 ;KICKMMU_68030 or KICKMMU_68040 by AttnFlags, or by the CPU's own answer where exec is older than 36, since a lesser CPU traps on the instructions
 kickzorro3:
     dc.w 0 ;non-zero: a Zorro III board gets its address here too, for an image whose expansion.library knows none
 kickresetting:

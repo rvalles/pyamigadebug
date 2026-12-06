@@ -931,8 +931,7 @@ class SoftKick(object):
         struct.pack_into(">IIII", stub, COLDKICK_EXEC, *execrange, *execcheck)
         #Only a 68020's or 68030's CACR takes these bits; a 68040's has other ones, and its caches go off with its MMU below.
         struct.pack_into(">I", stub, COLDKICK_CACR, 0x0808 if self.execlib.cputype() in ("68020", "68030") else 0)
-        #By AttnFlags, so a 68030 or 68040 under a 1.x exec, which knows neither, keeps its MMU as found.
-        struct.pack_into(">H", stub, COLDKICK_MMU, {"68030": KICKMMU68030, "68040": KICKMMU68040, "68060": KICKMMU68040}.get(self.execlib.cputype(), 0))
+        struct.pack_into(">H", stub, COLDKICK_MMU, self.mmukind())
         #The tables before the stub that names them, as everything else is written before the vector.
         if method == CHECKCRC32:
             self.snip.verifiedwritemem(block + KICKBLOCK_TABLES, self.CRCTABLES)
@@ -953,6 +952,12 @@ class SoftKick(object):
         #exec's alert path marks address 0 with 'HELP' while it runs, and leaving it set makes the next alert read as a recursive one.
         self.amiga.poke32(0, 0)
         return addr
+    def mmukind(self):
+        #Which of the stub's two MMU-off sequences this CPU runs: by AttnFlags from exec 36 on. An older exec calls a 68030 and a 68040 a 68020, so there the CPU is asked.
+        cpu = self.execlib.cputype()
+        if cpu == "68020" and self.execlib.version < 36:
+            return self.amiga.callargs(addr=self.snip.getaddrasm("mmuprobe.o"), a6=self.execlib.base, result="d0")
+        return {"68030": KICKMMU68030, "68040": KICKMMU68040, "68060": KICKMMU68040}.get(cpu, 0)
     def disarm(self):
         (vector, mine) = self.armed()
         base = self.execlib.base

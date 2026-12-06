@@ -519,10 +519,18 @@ armstub:
     move.l #$0808,d1
 .cacr
     move.l d1,COLDKICK_OFF_CACR(a2)
-;By AttnFlags, so a 68030 or 68040 under a 1.x exec, which knows neither, keeps its MMU as found.
+;By AttnFlags from exec 36 on. An older exec calls a 68030 and a 68040 a 68020, so there the CPU is asked.
     moveq.l #0,d1
-    cmpi.w #3,d0
+    cmpi.w #2,d0
     blo.b .mmu
+    bhi.b .mmuknown
+    cmpi.w #36,LIB_VERSION(a6)
+    bhs.b .mmu
+    bsr mmuprobe
+    move.w d0,d1
+    bra.b .mmu
+.mmuknown
+    cmpi.w #3,d0
     beq.b .mmu030
     moveq.l #KICKMMU_68040,d1
     bra.b .mmu
