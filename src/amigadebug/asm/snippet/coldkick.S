@@ -655,9 +655,9 @@ imagecheck:
     move.l a1,-(sp)
     move.l COLDKICK_OFF_TABLES(a1),a1
     moveq #0,d1
-    bsr crc32sliced
+    bsr crc32sliced_cpu
     moveq #0,d1
     move.l (sp)+,a1
     rts
     include "fletcher64w.i"
-    include "crc32sliced.i"
+    include "crc32sliced_cpu.i"

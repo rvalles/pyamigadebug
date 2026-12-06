@@ -207,8 +207,8 @@ bodycheck:
     beq fletcher64w
     movea.l KICKGUARD_OFF_TABLES(a2),a1
     moveq #0,d1
-    bsr crc32sliced
+    bsr crc32sliced_cpu
     moveq #0,d1
     rts
     include "fletcher64w.i"
-    include "crc32sliced.i"
+    include "crc32sliced_cpu.i"

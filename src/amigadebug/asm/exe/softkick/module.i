@@ -960,7 +960,7 @@ attachmodule:
     move.l KickMemPtr(a6),(a1)+
     move.l KickTagPtr(a6),(a1)+
     move.l d0,(a1)+
-    lea.l triplemsg(pc),a0
+    lea.l triplemsg,a0 ;in status.i, past a word's reach from here
     bsr printargs
     movem.l (sp)+,d0-d5/a0-a1
     rts

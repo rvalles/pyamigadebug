@@ -89,10 +89,10 @@ check:
     bra.b .done
 .crc
     moveq.l #0,d1
-    bsr crc32sliced
+    bsr crc32sliced_cpu
     moveq.l #0,d1
 .done
     movem.l (sp)+,a0-a1
     rts
     include "fletcher64w.i"
-    include "crc32sliced.i"
+    include "crc32sliced_cpu.i"

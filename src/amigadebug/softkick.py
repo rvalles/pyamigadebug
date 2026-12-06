@@ -496,7 +496,7 @@ class SoftKick(object):
             raise Refused(f"a {size} byte module does not fit: the free space ends at {block + KICKBLOCK_TABLES:#x}, below CRC-32's tables, and already reaches {top:#x}.")
         return where
     def checkmethod(self):
-        #What coldkick checks an image and kickguard a body with: Fletcher-64W on a 68000 or 68010, about 1s per 512K at 7 MHz where CRC-32 takes 4; CRC-32 on anything faster, 0.9s at 14 MHz. Either runs on any CPU, so a board added or pulled before the reset only changes the time.
+        #What coldkick checks an image and kickguard a body with: Fletcher-64W on a 68000 or 68010, about 1s per 512K at 7 MHz where CRC-32 takes 4; CRC-32 on anything faster, 0.63s at 14 MHz on a 68020. Either runs on any CPU, so a board added or pulled before the reset only changes the time.
         return CHECKFLETCHER if self.execlib.cputype() in ("68000", "68010") else CHECKCRC32
     def check(self, data, method):
         #The two longwords the stubs compare: fletcher64w.i's a and b, or crc32sliced.i's CRC and zero.

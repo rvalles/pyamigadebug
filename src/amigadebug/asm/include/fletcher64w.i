@@ -14,9 +14,9 @@ fletcher64w:
     move.l #FLETCHERKEY,d5
     move.l d6,d3
     lsr.l #2,d3
-    moveq.l #3,d7
-    and.w d3,d7 ;the odd longwords one at a time, the rest four a turn
-    lsr.l #2,d3
+    moveq.l #15,d7
+    and.w d3,d7 ;the odd longwords one at a time, the rest sixteen a turn, a loop that still fits a 68020's 256-byte instruction cache
+    lsr.l #4,d3
     bra.b .onetest
 .one
     move.l (a0)+,d2
@@ -28,9 +28,16 @@ fletcher64w:
 .onetest
     dbra d7,.one
     tst.l d3
-    beq.b .tail
-.four
-    rept 4
+    beq .tail
+    subq.l #1,d3 ;for dbra
+    bra.b .sixteen
+.outer
+    swap d3
+    bra.b .sixteen
+;On a longword boundary, where a 68020 runs a loop fastest
+    cnop 0,4
+.sixteen
+    rept 16
     move.l (a0)+,d2
     eor.l d5,d2
     add.l d2,d0
@@ -38,8 +45,9 @@ fletcher64w:
     add.l d0,d1
     addx.l d4,d1
     endr
-    subq.l #1,d3
-    bne.b .four
+    dbra d3,.sixteen
+    swap d3
+    dbra d3,.outer
 .tail
     moveq.l #3,d7
     and.w d6,d7

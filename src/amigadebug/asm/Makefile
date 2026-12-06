@@ -48,7 +48,7 @@ $(out)/%.desc: boot/%.desc
 $(out)/nativeobjs.list: nativeobjs.list
 	@echo "* copying the GUI's native object list..."
 	@cp $< $@
-$(out)/coldkick.o: coldkick.S stublayout.i fletcher64w.i crc32sliced.i
+$(out)/coldkick.o: coldkick.S stublayout.i fletcher64w.i crc32sliced_cpu.i crc32sliced_020.i crc32sliced.i
 	@echo "* assembling coldkick (ColdCapture stub that hands a reset over to a kickstart image in RAM)..."
 	$(as) $(asflags) $< -o $@
 $(out)/kickresident.o: kickresident.S stublayout.i
@@ -60,7 +60,7 @@ $(out)/kickgary.o: kickgary.S stublayout.i
 $(out)/kickclaim.o: kickclaim.S stublayout.i
 	@echo "* assembling kickclaim (the module that claims a loadmodule body KickMemPtr cannot name, so a body can live in fast RAM)..."
 	$(as) $(asflags) $< -o $@
-$(out)/kickguard.o: kickguard.S stublayout.i fletcher64w.i crc32sliced.i
+$(out)/kickguard.o: kickguard.S stublayout.i fletcher64w.i crc32sliced_cpu.i crc32sliced_020.i crc32sliced.i
 	@echo "* assembling kickguard (the ColdCapture escape window and CRC check for modules registered against the socket ROM)..."
 	$(as) $(asflags) $< -o $@
 $(out)/kickfault.o: kickfault.S stublayout.i
@@ -151,12 +151,12 @@ $(out)/vbrstatus: vbrstatus.S vbr.i getvbr.i
 	@echo "* assembling vbrstatus (cli tool to print where the vector table is and how it differs from the table at 0)..."
 	$(as) $(hunkflags) $< -o $@
 #-Iexe for softkick's own parts in exe/softkick, which only it includes; its code is past 32K, so a far branch becoming an absolute jump, which LoadSeg relocates, is expected and not warned of.
-$(out)/softkick: softkick.S stublayout.i fletcher64w.i crc32sliced.i $(wildcard exe/softkick/*.i) $(out)/coldkick.o $(out)/kickresident.o $(out)/kickgary.o $(out)/coolcapture.o $(out)/kickclaim.o $(out)/kickguard.o
+$(out)/softkick: softkick.S stublayout.i fletcher64w.i crc32sliced_cpu.i crc32sliced_020.i crc32sliced.i $(wildcard exe/softkick/*.i) $(out)/coldkick.o $(out)/kickresident.o $(out)/kickgary.o $(out)/coolcapture.o $(out)/kickclaim.o $(out)/kickguard.o
 	@echo "* assembling softkick (cli tool that soft-kicks an image from the Amiga itself, arming the stubs the host would)..."
 	$(as) $(hunkflags) -nowarn=2047 -Iexe $< -o $@
 #softkick with an INFLATE verb for the inflater's corpus, a fixture like the faulty modules and not shipped.
 inflatetest: $(out)/inflatetest
-$(out)/inflatetest: softkick.S stublayout.i fletcher64w.i crc32sliced.i $(wildcard exe/softkick/*.i) $(out)/coldkick.o $(out)/kickresident.o $(out)/kickgary.o $(out)/coolcapture.o $(out)/kickclaim.o $(out)/kickguard.o
+$(out)/inflatetest: softkick.S stublayout.i fletcher64w.i crc32sliced_cpu.i crc32sliced_020.i crc32sliced.i $(wildcard exe/softkick/*.i) $(out)/coldkick.o $(out)/kickresident.o $(out)/kickgary.o $(out)/coolcapture.o $(out)/kickclaim.o $(out)/kickguard.o
 	@echo "* assembling inflatetest (softkick with an INFLATE verb, for the inflater's corpus test)..."
 	$(as) $(hunkflags) -nowarn=2047 -Iexe -Dinflatetest $< -o $@
 $(out)/vbrmodule.o: vbrmodule.S stublayout.i vbr.i getvbr.i
