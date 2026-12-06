@@ -11,18 +11,19 @@ BPTRMARKER = 0xFFFFFFFF
 PASTTOP = 0x10
 #Where the extended ROM of a 1 MB ROM answers, below the gap before its kickstart ROM at $F80000.
 EXTBASE = 0x00E00000
-#BoingBag 2's exec 45.20 as AmigaOS 3.9's ROM update installs it on an A600 or an A1200, the one build softkick kick --exec takes: its code hunk's length and relocations, its cold-start entry and its range table.
-(EXECLENGTH, EXECRELOCS, EXECENTRY, EXECTABLE) = (0x4238, 65, 0xD2, 0x388)
-#zlib's CRC-32 of that build's whole file as distributed, header, code and relocations ending in HUNK_END, which decides: the facts around it only word the refusal of another build.
-(EXECFILELENGTH, EXECFILECRC) = (17264, 0xDDE3A892)
-#And of its code hunk alone, unrelocated, to say whether a refused copy differs in its code or only around it.
-EXECCRC = 0x95BA7825
+#BoingBag 2's exec 45.20 as AmigaOS 3.9's ROM update installs it, the builds softkick kick --exec takes, each named for the machines it was MEASURED to serve with SetPatch 44.38 as the judge (2026-12-05): the A500+, A600, A2000 and A1200 take one, the A3000 and the A4000 one each.
+#Each as its name, its whole file's length and zlib CRC-32, which decide, then its code hunk's length, relocations and CRC-32, unrelocated, and the offsets of its alert.hook and its range table, which pick the row a file is checked against and word its refusal.
+EXECBUILDS = (("A600 and A1200", 17264, 0xDDE3A892, 0x4238, 65, 0x95BA7825, 0x4186, 0x388),
+              ("A3000", 17300, 0x150BEBD8, 0x4258, 66, 0x1B26DE36, 0x41A6, 0x378),
+              ("A4000", 17280, 0x61F73179, 0x4244, 66, 0x4E6832F1, 0x4192, 0x362))
+#Every build's cold-start entry and exec.library Resident.
+(EXECENTRY, EXECLIBRARY) = (0xD2, 0xAE)
 #Its header's version.revision as BoingBag 2's SetPatch installs it, $FFFFFFFF in the file: SoftVer 57, so Version prints Kickstart 45.57.
 EXECSOFTVER = 0x002D0039
 #AmigaOS 3.9's DEVS:AmigaOS ROM Update: a longword count, that many offsets from the file's start, and at each 16 bytes we do not interpret before a hunk executable that runs to the next offset or the file's end.
 ROMUPDATEHEAD = 16
-#Its Residents as offset, name, rt_Version, rt_Flags and rt_Pri. The table's own range ends at alert.hook, so only KickTagPtr hands that one over.
-EXECRESIDENTS = ((0xAE, b"exec.library", 45, 0x02, 105), (0x4186, b"alert.hook\r\n", 45, 0x01, -55))
+#Its Residents as name, rt_Version, rt_Flags and rt_Pri. The table's own range ends at alert.hook, so only KickTagPtr hands that one over.
+EXECRESIDENTS = ((b"exec.library", 45, 0x02, 105), (b"alert.hook\r\n", 45, 0x01, -55))
 #The table past its own pair: the physical ROM, $F00000 up to it, and the end.
 EXECROMPAIRS = (0x00F80000, 0x01000000, 0x00F00000, 0x00F80000, 0xFFFFFFFF)
 def layout(image):
@@ -153,7 +154,7 @@ def relocatepair(ext, exttable, rom, romtable, dest):
         out.append(bytes(body))
     return b"".join(out)
 def execupdate(data):
-    #The hunks and the offset of the range table, once every fact the kick rests on is found as stated: anything else is refused, another build of exec 45.20 by its numbers.
+    #The build as EXECBUILDS has it, the hunks and the offset of the range table, once every fact the kick rests on is found as stated: anything else is refused, a build --exec does not take by its numbers.
     hunks = parse(data)
     if len(hunks) != 1 or hunks[0][0] != HUNK_CODE or set(hunks[0][3]) - {0}:
         raise ValueError(f"it holds {len(hunks)} hunk(s), not the one code hunk exec 45.20 is, relocated against itself.")
@@ -167,22 +168,26 @@ def execupdate(data):
         if code[at:at + 2] == b"\x4a\xfc" and at + 2 in sites and long(at + 2) == at:
             (flags, version, kind, pri, name) = struct.unpack_from(">BBBbI", code, at + 10)
             found.append((at, bytes(code[name:]).split(b"\0")[0], version, flags, pri))
-    if [tag[1:] for tag in found] != [tag[1:] for tag in EXECRESIDENTS]:
-        describe = lambda tags: " and ".join(f"{name.decode('latin-1')!r} version {version} flags {flags:#x} pri {pri}" for (at, name, version, flags, pri) in tags) or "none"
-        raise ValueError(f"its Residents are {describe(found)}, where exec 45.20's are {describe(EXECRESIDENTS)}.")
+    if [tag[1:] for tag in found] != list(EXECRESIDENTS):
+        describe = lambda tags: " and ".join(f"{name.decode('latin-1')!r} version {version} flags {flags:#x} pri {pri}" for (name, version, flags, pri) in tags) or "none"
+        raise ValueError(f"its Residents are {describe([tag[1:] for tag in found])}, where exec 45.20's are {describe(EXECRESIDENTS)}.")
     tables = [at for at in range(0, len(code) - 28 + 1, 2) if at in sites and at + 4 in sites and not {at + 8, at + 12} & sites and (long(at + 8), long(at + 12)) == EXECROMPAIRS[:2]]
     if len(tables) != 1:
         raise ValueError(f"exec 45.20's range table, a relocated range and then the physical ROM's, is in it {len(tables)} times, where it must be once to be rewritten.")
-    if (len(code), len(sites), long(4), [tag[0] for tag in found], tables[0]) != (EXECLENGTH, EXECRELOCS, EXECENTRY, [tag[0] for tag in EXECRESIDENTS], EXECTABLE):
-        raise ValueError(f"it is exec 45.20, but not the A600 and A1200 build, the only one --exec takes: its code hunk is {len(code):#x} bytes with {len(sites)} relocations, its Residents at {' and '.join(f'{tag[0]:#x}' for tag in found)} and its range table at {tables[0]:#x}, where that build's is {EXECLENGTH:#x} bytes with {EXECRELOCS}, {' and '.join(f'{tag[0]:#x}' for tag in EXECRESIDENTS)}, and {EXECTABLE:#x}.")
-    held = tuple(long(tables[0] + 4 * n) for n in range(7))
-    if held != (0, EXECRESIDENTS[-1][0]) + EXECROMPAIRS:
+    shape = (len(code), len(sites), long(4), found[0][0], found[1][0], tables[0])
+    builds = [build for build in EXECBUILDS if (build[3], build[4], EXECENTRY, EXECLIBRARY, build[6], build[7]) == shape]
+    if not builds:
+        raise ValueError(f"it is exec 45.20, but none of the builds --exec takes: its code hunk is {len(code):#x} bytes with {len(sites)} relocations, its Residents at {found[0][0]:#x} and {found[1][0]:#x} and its range table at {tables[0]:#x}, where "
+                         + ", ".join(f"the {name} build's is {length:#x} bytes with {count}, {EXECLIBRARY:#x} and {alerthook:#x}, and {table:#x}" for (name, filelength, filecrc, length, count, codecrc, alerthook, table) in EXECBUILDS) + ".")
+    (name, filelength, filecrc, length, count, codecrc, alerthook, table) = builds[0]
+    held = tuple(long(table + 4 * n) for n in range(7))
+    if held != (0, alerthook) + EXECROMPAIRS:
         raise ValueError(f"its range table holds {' '.join(f'{value:#x}' for value in held)}, not its own range to alert.hook and then {' '.join(f'{value:#x}' for value in EXECROMPAIRS)}.")
-    if (crc := zlib.crc32(code)) != EXECCRC:
-        raise ValueError(f"it is laid out as the A600 and A1200 build, but its code hunk's CRC-32 is {crc:#010x}, where that build's is {EXECCRC:#010x}: a damaged or altered copy.")
-    if (crc := zlib.crc32(data)) != EXECFILECRC:
-        raise ValueError(f"its code hunk is the A600 and A1200 build's, but the file's CRC-32 over its {len(data)} bytes is {crc:#010x}, where that build's is {EXECFILECRC:#010x} over {EXECFILELENGTH}: its hunk header or relocations differ.")
-    return (hunks, tables[0])
+    if (crc := zlib.crc32(code)) != codecrc:
+        raise ValueError(f"it is laid out as the {name} build, but its code hunk's CRC-32 is {crc:#010x}, where that build's is {codecrc:#010x}: a damaged or altered copy.")
+    if (crc := zlib.crc32(data)) != filecrc:
+        raise ValueError(f"its code hunk is the {name} build's, but the file's CRC-32 over its {len(data)} bytes is {crc:#010x}, where that build's is {filecrc:#010x} over {filelength}: its hunk header or relocations differ.")
+    return (builds[0], hunks, table)
 def placeexec(hunks, table, where, dest, size):
     #Relocated to where, its physical ROM pair naming the kicked image, and the table ended after it: $F00000 is where a flash bank or a CDTV's ROM answers, and every module there would join the kicked system.
     code = bytearray(flatten(hunks, where)[0])
@@ -206,14 +211,17 @@ def moduleid(hunk):
     tags = residents(image, 0)
     return image[struct.unpack_from(">I", image, tags[0] + 18)[0]:].split(b"\0")[0].decode("latin-1").strip() if tags else None
 def execentry(data):
-    #The A600 and A1200 build from a file of its own or from the ROM update that carries it: execupdate's answer and the entry's index, None for a file of its own.
+    #The builds --exec takes from a file of its own or from the ROM update that carries them, each as execupdate's answer and the entry's index, None for a file of its own; of a build an update carries twice, as BoingBag 2's does the A600 and A1200 one, the first entry that passes.
     if data[:4] == struct.pack(">I", HUNK_HEADER):
-        return execupdate(data) + (None,)
-    entries = romupdate(data)
+        return [execupdate(data) + (None,)]
+    (entries, found) = (romupdate(data), {})
     for (index, (head, hunk)) in enumerate(entries):
         try:
-            return execupdate(hunk) + (index,)
+            build = execupdate(hunk)
         except ValueError:
-            pass
-    ids = ", ".join(f"{index} {moduleid(hunk) or 'no Resident'}" for (index, (head, hunk)) in enumerate(entries))
-    raise ValueError(f"it is an AmigaOS ROM Update of {len(entries)} entries and none is exec 45.20's A600 and A1200 build: {ids}.")
+            continue
+        found.setdefault(build[0], build + (index,))
+    if not found:
+        ids = ", ".join(f"{index} {moduleid(hunk) or 'no Resident'}" for (index, (head, hunk)) in enumerate(entries))
+        raise ValueError(f"it is an AmigaOS ROM Update of {len(entries)} entries and none is a build of exec 45.20 that --exec takes: {ids}.")
+    return list(found.values())

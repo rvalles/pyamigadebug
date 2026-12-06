@@ -27,6 +27,8 @@ class Refused(Exception):
 #btst #7,$DE0002: an A3000 or A4000 socket ROM testing the cold-boot flag early in its cold start, before it looks at $4.
 GARYTEST = bytes.fromhex("0839000700DE0002")
 GARYCOLDBOOT = 0xDE0002
+#DENISEID's low byte: AGA's Lisa answers $F8 and ECS Denise $FC, where OCS Denise has no such register. MEASURED 2026-12-06 in fs-uae: an A4000 reads $FCF8, an A3000 $FFFC.
+(DENISEID, LISAID, ECSDENISEID) = (0xDFF07C, 0xF8, 0xFC)
 #The address window a kickstart ROM answers in, which is 512K whatever the image size. Only the granularity KICKMASK works at, and what findstub has to probe both halves of: a 256K image is NOT mirrored into the lower half, since nothing ever reads it, and a kicked one may share its window with other RAM.
 KICKWINDOW = 0x80000
 #The ResModules slots execblock reads: only modules ranked above a kick block's resident precede it, expansion.library at 110 and kickfault at 118 among them.
@@ -690,6 +692,10 @@ class SoftKick(object):
         #Only a socket that tests the flag drops a kick over it, and clearing the flag is what such a socket does itself on every boot.
         start = 0x1000000 - self.amiga.peek32(0x1000000 - SIZEOFFSET)
         return GARYTEST in self.readmem(start, 0x400)
+    def denise(self):
+        #DENISEID's low byte where four reads agree, or None: OCS Denise has no such register, and its reads are whatever the bus held.
+        ids = {self.amiga.peek16(DENISEID) & 0xFF for n in range(4)}
+        return ids.pop() if len(ids) == 1 else None
     def coldboot(self, cold):
         #Sets or clears the cold-boot flag where the socket tests one, and answers it as read back, or None. Set, that ROM takes the next reset as a cold boot: it drops ExecBase, and an A3000's turns off a 68030's MMU.
         if not self.coldbootflag():

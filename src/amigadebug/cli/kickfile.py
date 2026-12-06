@@ -48,8 +48,7 @@ def runromupdate(args):
             ident = moduleid(hunk)
             line = f"  {index:2d}  {' '.join(f'{word:08x}' for word in head)}  {len(hunk):6d}  {ident or 'no Resident'}"
             try:
-                execupdate(hunk)
-                line += ", the exec 45.20 build softkick kick --exec takes"
+                line += f", the {execupdate(hunk)[0][0]} build of exec 45.20 softkick kick --exec takes"
             except ValueError:
                 pass
             if args.extract:

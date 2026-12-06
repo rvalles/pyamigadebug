@@ -2,10 +2,10 @@ import sys
 import gzip, os, struct
 from ..hunkfile import HUNK_BSS, HUNK_HEADER, MEMF_KICK, flatten, memflags, parse
 from ..kickfile import findtable, read, readtable, resolve
-from ..kickimage import EXECLENGTH, EXECRESIDENTS, EXTBASE, SIZEOFFSET, SUMOFFSET, execentry, imageversion, isaros, placeexec, relocate, relocatepair, storedsum, validate
+from ..kickimage import EXTBASE, SIZEOFFSET, SUMOFFSET, execentry, imageversion, isaros, placeexec, relocate, relocatepair, storedsum, validate
 from ..kickpatch import EXTROMBASE, WACKBANNER, applypatches, c0patches, c0sites, extrompatches, extromsites, insized, keymappatches, keymapsites, maskpatches, masksites, ovlpatches, wackmaskpatches, wackmasksites, ovlsites, resetpatches, resetsites, romfixpatches, romfixsites, warmgatepatches, warmgatesites
 from ..romutils import RomUtils, readrom, residents
-from ..softkick import ESCAPECHAR, ESCAPEFRAMES, KICKWINDOW, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, SETPATCHADVICE, Refused, SoftKick, earlyram, overlaid
+from ..softkick import ECSDENISEID, ESCAPECHAR, ESCAPEFRAMES, KICKWINDOW, LISAID, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, SETPATCHADVICE, Refused, SoftKick, earlyram, overlaid
 from ..stublayout import CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTEARLYPRI, KICKRESIDENTPROGRESS, MEMHEADERSIZE
 from ._common import opensession
 from .info import AROSEXEC
@@ -21,7 +21,7 @@ def register(subparsers):
     kick.add_argument("--ext-table", metavar="FILE", help="Relocation table for the extended ROM, from --ext or a 1 MB IMAGE, an SKick .RTB or an MKick .kick, needed unless --tables holds one for it.")
     kick.add_argument("--tables", metavar="DIR", default=os.environ.get("AMIGADEBUG_TABLES"), help="A directory of relocation tables, SKick .RTB and MKick .kick files, to take the table from for each ROM given no --table or --ext-table: the one whose checksum is that ROM's, as C:softkick finds one in DEVS:Kickstarts. Defaults to $AMIGADEBUG_TABLES.")
     kick.add_argument("--patch", action="append", default=[], help="A patch set for exactly this image, an SKick .PAT or an MKick .kshd or .kick, applied after relocation and before the checksum is recomputed. Repeatable, and later sets win where they overlap. No kickstart needs one: the patches a kick depends on, 1.2's and 1.3's ExecBase gate among them, are found in the image and applied without a file. A .kshd's patch1 and patch2 are conditional on the HOST kickstart, not the image, so the running one decides.")
-    kick.add_argument("--exec", metavar="FILE", help="BoingBag 2's exec 45.20, its A600 and A1200 build, for a 3.1 IMAGE to run on in place of its own exec 40, every other module still the image's: that build alone, or BoingBag 2's DEVS:AmigaOS ROM Update, whose entry holding it is taken. It serves 3.1's 40.63, the A500's, A600's and A2000's, and 40.68, the A1200's; another kickstart 40 is not refused, but is untested. An A3000 or A4000, told by its socket ROM's test of their cold-boot flag, is refused, since BoingBag 2 has builds of their own for them; an A3000 on a boot ROM without that test, 34.5, 36.16, 36.143 or 36.207, is not caught. Its header's version.revision is set as BoingBag 2's SetPatch sets it, so Version says Kickstart 45.57. It goes in the highest-ranked memory the stub reaches at a reset, as --memtype ranks it, wherever the image goes; its range table names the image where it named the physical ROM and ends there, its alert.hook joins KickTagPtr's list, and at every reset the stub checks it after the image and enters it in the image's stead. The image itself is left as it is, so --save writes the same file with or without it. Without IMAGE it runs the physical ROM's own modules, where the stub checks the ROM's header too and softkick loadmodule adds modules on top. Another build, a copy whose CRC-32 is not that build's file's, or an image or physical ROM other than a 512K kickstart 40, is refused before anything on the Amiga changes.")
+    kick.add_argument("--exec", metavar="FILE", help="BoingBag 2's exec 45.20, for a 3.1 IMAGE to run on in place of its own exec 40, every other module still the image's: this machine's build of it alone, or BoingBag 2's DEVS:AmigaOS ROM Update, whose entry holding that build is taken. A machine whose socket ROM tests the A3000/A4000 cold-boot flag takes the A4000 build where AGA's Lisa answers DENISEID, the A3000 build where ECS Denise does, and is refused where neither does; any other machine takes the A600 and A1200 build, which serves 3.1's 40.63, the A500's, A600's and A2000's, and 40.68, the A1200's. An A4000T is given the A4000 build, as BoingBag 2's own update does there. Untested though not refused: another kickstart 40, and an A3000 on a boot ROM without that test, 34.5, 36.16, 36.143 or 36.207, which is given the A600 and A1200 build. Its header's version.revision is set as BoingBag 2's SetPatch sets it, so Version says Kickstart 45.57. It goes in the highest-ranked memory the stub reaches at a reset, as --memtype ranks it, wherever the image goes; its range table names the image where it named the physical ROM and ends there, its alert.hook joins KickTagPtr's list, and at every reset the stub checks it after the image and enters it in the image's stead. The image itself is left as it is, so --save writes the same file with or without it. Without IMAGE it runs the physical ROM's own modules, where the stub checks the ROM's header too and softkick loadmodule adds modules on top. Another build, another machine's, a copy whose CRC-32 is not its build's file's, or an image or physical ROM other than a 512K kickstart 40, is refused before anything on the Amiga changes.")
     kick.add_argument("--dest", type=lambda text: int(text, 0), help="Where to put it. Defaults to the top of the memory chosen by --memtype, aligned to the image size, with the kick block immediately below.")
     kick.add_argument("--memtype", choices=MEMTYPES, help=f"Force which kind of memory the image goes in. Automatic otherwise, preferring {' > '.join(MEMTYPES)}, and passing over memory on a board the kick stub cannot give its address at the reset, since the image would then be nowhere in the address space when the stub looks for it. Forcing a kind that has only such memory is refused.")
     kick.add_argument("--frames", type=int, default=ESCAPEFRAMES, help=f"Vblanks the stub holds its escape window open for. Defaults to {ESCAPEFRAMES}.")
@@ -501,10 +501,11 @@ def looked(args, rom, name, kind):
     (filename, (checksum, sites, bptrs)) = found
     print(f"{name}: the {what}'s table from {args.tables}: {filename}, {len(sites)} sites" + (f" and {len(bptrs)} BCPL ones" if bptrs else ""))
     return (checksum, sites, bptrs)
-def _execplace(args, session, kicker, exechunks, exectable, dest, size, block, extrom, targetversion, walk):
+def _execplace(args, session, kicker, chosen, dest, size, block, extrom, targetversion, walk):
     #Where exec 45.20 goes, laid out there for the kickstart at dest with its cold-start patches, printed; answers its address and bytes. The stub checks it after the kickstart and enters its header instead.
     #The image's own automatic choice, whatever placed the image, since the stub's check of exec refuses memory that does not answer as it refuses an image there.
-    (execat, kind) = kicker.chooseexec(EXECLENGTH, ((dest, dest + size), (block, block + KICKBLOCKSIZE)), targetversion, walk)
+    (build, exechunks, exectable, entry) = chosen
+    (execat, kind) = kicker.chooseexec(build[3], ((dest, dest + size), (block, block + KICKBLOCKSIZE)), targetversion, walk)
     execcode = bytearray(placeexec(exechunks, exectable, execat, dest, size))
     print(f"  exec 45.20 at {execat:#010x}..{execat + len(execcode):#010x} in {kind}, which the stub enters in place of the kickstart's own exec; its range table names {dest:#010x}..{dest + size:#010x} where it named the physical ROM, and ends there instead of going on to $f00000..$f80000")
     print("    its header's version.revision set to {0}.{1}, ${2:08X} as BoingBag 2's SetPatch installs it: SoftVer {1}, so Version says Kickstart {0}.{1}".format(*struct.unpack_from(">HH", execcode, 0xC), *struct.unpack_from(">I", execcode, 0xC)))
@@ -546,31 +547,43 @@ def _execplace(args, session, kicker, exechunks, exectable, dest, size, block, e
     return (execat, execcode)
 #kick --exec without an IMAGE: the physical ROM's own modules where they are, and the 16 bytes of its header the stub checks there at every reset, its version among them.
 (ROMBASE, ROMCHECKED) = (0x00F80000, 16)
-#Every A3000 and A4000 socket ROM from 37.175 on tests the cold-boot flag, and no other machine's does; BoingBag 2 installs other exec builds there.
-EXECMACHINE = "this machine's socket ROM is an A3000's or an A4000's, for which BoingBag 2 has exec builds of their own that --exec does not take yet. Nothing on the Amiga was changed."
+def _execbuild(kicker, builds, path):
+    #This machine's build of exec 45.20 among those execentry found in the file, printed; refused where the machine cannot be placed or the file holds no build for it, with nothing on the Amiga written.
+    #An A3000 or A4000 by its socket ROM's test of their cold-boot flag, then the A4000 by AGA's Lisa and the A3000 by ECS Denise; every other machine takes the A600 and A1200 build, as it did when that was the only one.
+    if not kicker.coldbootflag():
+        (machine, why) = ("A600 and A1200", "its socket ROM does not test the A3000/A4000 cold-boot flag")
+    elif (denise := kicker.denise()) in (LISAID, ECSDENISEID):
+        (machine, why) = ("A4000", "its socket ROM tests the A3000/A4000 cold-boot flag, and AGA's Lisa answers DENISEID") if denise == LISAID else ("A3000", "its socket ROM tests the A3000/A4000 cold-boot flag, and ECS Denise answers DENISEID")
+    else:
+        raise Refused(f"this machine's socket ROM tests the A3000/A4000 cold-boot flag, but DENISEID's low byte reads {'differently at each read' if denise is None else f'{denise:#04x}'}, neither AGA's Lisa, an A4000's, nor ECS Denise, an A3000's, so which of BoingBag 2's exec builds it takes is not known. Nothing on the Amiga was changed.")
+    held = [found for found in builds if found[0][0] == machine]
+    if not held:
+        raise Refused(f"{path} holds exec 45.20's {' and '.join(found[0][0] for found in builds)} build{'s' if len(builds) > 1 else ''}, and this machine takes the {machine} build: {why}. Nothing on the Amiga was changed.")
+    (build, hunks, table, entry) = held[0]
+    print(f"{path}: BoingBag 2's exec 45.20, the {machine} build{'' if entry is None else f', entry {entry} of this AmigaOS ROM Update'}, its range table at {table:#x}")
+    print(f"  this machine takes the {machine} build: {why}")
+    return held[0]
 def runkickrom(args):
     #exec 45.20 over the physical ROM's own modules, as AmigaOS 3.9's SetPatch runs it, but placed, checked and entered by our stub, so softkick loadmodule's modules join it and unkick or the escape window boots the plain ROM.
     given = [option for (option, value) in (("--table", args.table), ("--ext", args.ext), ("--ext-table", args.ext_table), ("--patch", args.patch), ("--dest", args.dest), ("--memtype", args.memtype), ("--save", args.save), ("--inplace", args.inplace), ("--nofix", args.nofix)) if value]
     if given:
         raise SystemExit(f"{', '.join(given)} goes with an IMAGE, and --exec without one runs the physical ROM's own modules.")
-    (exechunks, exectable, entry) = fromfile(execentry, open(args.exec, "rb").read(), name=args.exec)
-    print(f"{args.exec}: BoingBag 2's exec 45.20, the A600 and A1200 build{'' if entry is None else f', entry {entry} of this AmigaOS ROM Update'}, its range table at {exectable:#x}")
+    builds = fromfile(execentry, open(args.exec, "rb").read(), name=args.exec)
     session = opensession(args)
     try:
         kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
         _report(session, kicker)
-        if kicker.coldbootflag():
-            raise Refused(EXECMACHINE)
+        chosen = _execbuild(kicker, builds, args.exec)
         kicker.refuseforeign()
         #Its header and the size below its top name a kickstart's version and size as an image's do.
         (head, size) = (session.amiga.readmem(ROMBASE, 0x18), session.amiga.peek32(0x1000000 - SIZEOFFSET))
         if head[:4] != bytes.fromhex("11144EF9") or size != KICKWINDOW or imageversion(head) != 40:
-            raise Refused(f"the physical ROM is kickstart {imageversion(head)}, {size // 1024}K, and exec 45.20's A600 and A1200 build serves a 512K kickstart 40's modules. Nothing on the Amiga was changed.")
+            raise Refused(f"the physical ROM is kickstart {imageversion(head)}, {size // 1024}K, and exec 45.20's {chosen[0][0]} build serves a 512K kickstart 40's modules. Nothing on the Amiga was changed.")
         print("  the physical ROM's own modules, kickstart {}.{}, at {:#x}".format(*struct.unpack_from(">HH", head, 0xC), ROMBASE))
         walk = kicker.stubwalk(40, False)
         block = args.block if args.block is not None else kicker.chooseblock(ROMBASE, 40)
         print(f"  kick block at {block:#010x}")
-        (execat, execcode) = _execplace(args, session, kicker, exechunks, exectable, ROMBASE, KICKWINDOW, block, session.amiga.peek16(EXTROMBASE) == 0x1111, 40, walk)
+        (execat, execcode) = _execplace(args, session, kicker, chosen, ROMBASE, KICKWINDOW, block, session.amiga.peek16(EXTROMBASE) == 0x1111, 40, walk)
         records = kicker.boardrecords()
         execrange = (execat, len(execcode))
         kicker.reserve(ROMBASE, KICKWINDOW, block, execrange)
@@ -587,8 +600,8 @@ def runkickrom(args):
         kicker.upload(bytes(execcode), execat)
         if session.snip.amigakeysum(execat, len(execcode)) != session.snip.keysum(bytes(execcode)):
             raise Refused(f"exec 45.20 at {execat:#x} does not read back as what was sent; nothing has been armed.")
-        kicker.writekicktags(block, kicker.kicktags(block + KICKBLOCK_TAGS) + [execat + EXECRESIDENTS[-1][0]])
-        print(f"  exec 45.20 uploaded to {execat:#010x}, its alert.hook {execat + EXECRESIDENTS[-1][0]:#010x} a kick tag")
+        kicker.writekicktags(block, kicker.kicktags(block + KICKBLOCK_TAGS) + [execat + chosen[0][6]])
+        print(f"  exec 45.20 uploaded to {execat:#010x}, its alert.hook {execat + chosen[0][6]:#010x} a kick tag")
         print(f"  kick block {block:#010x}..{block + KICKBLOCKSIZE:#010x}, resident at {resident:#010x}, tags {[hex(tag) for tag in kicker.kicktags(block + KICKBLOCK_TAGS)]}, KickCheckSum {kicker.sumkickdata(block + KICKBLOCK_TAGS, memlist):#010x}")
         for (base, span) in regions:
             print(f"  KickMemPtr reserves {base:#010x}..{base + span:#010x}, which the incoming exec AllocAbs's away before any KickTag runs")
@@ -680,14 +693,12 @@ def runkick(args):
             raise SystemExit(f"--exec takes a 512K kickstart ROM image alone, and {args.image} is {'a hunk ROM' if hunks else 'kicked with an extended ROM'}.")
         if imageversion(image) != 40:
             raise SystemExit(f"--exec runs a 3.1 image on BoingBag 2's exec 45.20, and {args.image} is kickstart {imageversion(image)}.")
-        (exechunks, exectable, entry) = fromfile(execentry, open(args.exec, "rb").read(), name=args.exec)
-        print(f"{args.exec}: BoingBag 2's exec 45.20, the A600 and A1200 build{'' if entry is None else f', entry {entry} of this AmigaOS ROM Update'}, its range table at {exectable:#x}")
+        builds = fromfile(execentry, open(args.exec, "rb").read(), name=args.exec)
     session = opensession(args)
     try:
         kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
         _report(session, kicker)
-        if args.exec and kicker.coldbootflag():
-            raise Refused(EXECMACHINE)
+        chosen = _execbuild(kicker, builds, args.exec) if args.exec else None
         #Asked again at arm(), but a refusal there comes after the reservation and the upload, minutes at 9600 baud; --save arms nothing.
         if not args.save:
             kicker.refuseforeign()
@@ -820,7 +831,7 @@ def runkick(args):
                 raise Refused(f"the image at {dest:#x} is not the one this kick would place there; burn the --save output there first. Nothing on the Amiga was changed.")
             print(f"  not uploaded: {dest:#010x} already holds exactly this image")
         if args.exec:
-            (execat, execcode) = _execplace(args, session, kicker, exechunks, exectable, dest, size, block, extrom, targetversion, walk)
+            (execat, execcode) = _execplace(args, session, kicker, chosen, dest, size, block, extrom, targetversion, walk)
         #Gathered before anything is reserved, so a machine with more board memory than the table holds is refused with nothing changed.
         records = kicker.boardrecords()
         execrange = (execat, len(execcode)) if args.exec else None
@@ -859,8 +870,8 @@ def runkick(args):
             if session.snip.amigakeysum(execat, len(execcode)) != session.snip.keysum(bytes(execcode)):
                 raise Refused(f"exec 45.20 at {execat:#x} does not read back as what was sent; nothing has been armed.")
             #Its alert.hook lies past the table's own range, where only KickTagPtr hands it over.
-            kicker.writekicktags(block, kicker.kicktags(block + KICKBLOCK_TAGS) + [execat + EXECRESIDENTS[-1][0]])
-            print(f"  exec 45.20 uploaded to {execat:#010x}, its alert.hook {execat + EXECRESIDENTS[-1][0]:#010x} a kick tag")
+            kicker.writekicktags(block, kicker.kicktags(block + KICKBLOCK_TAGS) + [execat + chosen[0][6]])
+            print(f"  exec 45.20 uploaded to {execat:#010x}, its alert.hook {execat + chosen[0][6]:#010x} a kick tag")
         print(f"  kick block {block:#010x}..{block + KICKBLOCKSIZE:#010x}, resident at {resident:#010x}, tags {[hex(tag) for tag in kicker.kicktags(block + KICKBLOCK_TAGS)]}, KickCheckSum {kicker.sumkickdata(block + KICKBLOCK_TAGS, memlist, aros):#010x}")
         for (base, span) in regions:
             print(f"  KickMemPtr reserves {base:#010x}..{base + span:#010x}, which the incoming exec AllocAbs's away before any KickTag runs")
