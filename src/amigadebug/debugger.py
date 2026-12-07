@@ -43,7 +43,7 @@ class AmigaDebugger(object):
     callretries = 3
     #Set at attach when a previous session left the machine parked on a pad it never finished with, or with a frame only half put back from one.
     strandedpad = False
-    #A transfer that could not finish leaves a snippet running, so the machine is not at a prompt and listens at the transfer rate, not the debugger's.
+    #A call proxy that would not end is a snippet still running, so the machine is not at a prompt.
     strandedsnippet = False
     #A drain that never meets a pause is an endless dump (#335), which nothing sent can stop: give up after this long, and fail every later drain at once rather than wait it out again.
     DRAINLIMIT = 60.0
@@ -402,7 +402,7 @@ class AmigaDebugger(object):
         #Entered with sp below the pad, the callee pushes underneath it and cannot reach it.
         #carry maps a register to data placed above the pad, out of the callee's reach in the same way, and written with it: a name for a call made before any memory of ours exists (#339).
         if self.strandedsnippet:
-            raise DebuggerCallError(f"{self.debugger}: refusing to start a call while a snippet is still running from a transfer that could not finish. Writing registers into a machine that is not at a prompt is what executes garbage. Reboot the Amiga.")
+            raise DebuggerCallError(f"{self.debugger}: refusing to start a call while the call proxy is still running, not having ended when told to. Writing registers into a machine that is not at a prompt is what executes garbage. Reboot the Amiga.")
         if self.context is None:
             self._snapshot()
         #A frame that cannot be real is worth refusing here rather than later: the pad goes wherever the frame says, and the call then never returns, which surfaces minutes afterwards as a hang rather than as an error. Measured 2026-08-24, a bootblock entry that had re-entered until the supervisor stack was gone reported pc 0xb200000 on a 68010 and hung every call made from it.

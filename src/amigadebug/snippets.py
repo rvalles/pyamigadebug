@@ -27,8 +27,10 @@ def finddirectory(amiga, execlib):
         return None
     return node
 class AmigaSnippets(object):
-    #What makes up memrecv's count where the data cannot. Past the count it reaches the debugger: a NUL there crashes a ROM-Wack in ROM and DEL breaks into one that is printing, while ^X it drops as it prints and knows at its prompt as our sync's own byte (#80, #386).
-    FILLER = b"\x18"
+    #memsend and memrecv give a wait up by themselves after GAP flips of the beam's bit 7: 5.12s on PAL, less everywhere else. This long after the last byte sent, neither is still waiting for one.
+    GIVENUP = 6.5
+    #Having given up, each takes for its end character one that comes by itself, with QUIET flips of silence behind it, 0.1s on PAL, and drops a longer run; so that one is sent this long after the last thing sent or heard.
+    QUIETWAIT = 1.0
     def __init__(self, **kwargs):
         if not "allocmem" in kwargs or not "debugger" in kwargs:
             raise ValueError()
@@ -322,23 +324,41 @@ class AmigaSnippets(object):
         self.serial.flush()
         self.amiga.endcall()
         return
+    def _answer(self, wanted, since):
+        #The first of wanted's characters to arrive before the snippet's own wait, counted from since, has surely run out, and when it came; None where none did.
+        #Polled, so that the port's timeout stays as it was set before the ping: changing it reconfigures the port, which loses what is arriving.
+        while time.monotonic() < since + self.GIVENUP:
+            if not self.serial.in_waiting:
+                time.sleep(0.001)
+            elif (heard := self.serial.read(1)) and heard in wanted:
+                return (heard, time.monotonic())
+        return (None, time.monotonic())
     def _readmem(self, addr, size):
         ser = self.serial
         if self.debug:
             print(f"snip readmem: addr: {hex(addr)} size: {hex(size)}", file=sys.stderr)
         serper = self.readmemserper | (self.amiga.serper << 16)
-        self.amiga.callargs(addr=self.memsend, a0=addr, d0=size, d1=serper, wait=False)
         resting = ser.timeout
+        (called, sent, started) = (False, time.monotonic(), False)
         try:
+            self.amiga.callargs(addr=self.memsend, a0=addr, d0=size, d1=serper, wait=False)
+            (called, sent) = (True, time.monotonic())
             ser.baudrate = self.readmembaudrate
             #Bound the read before the transfer starts: memsend blasts with no flow control, so a reconfigure once it is under way drops bytes off the end.
             self.amiga._settimeout(self.amiga.iotimeout)
             ser.write(b"S")
             ser.flush()
-            data = self.amiga._read(size, "data", who="memsend")
+            sent = time.monotonic()
+            data = self.amiga._read(1, "data", who="memsend")
+            started = True
+            data += self.amiga._read(size - 1, "data", who="memsend")
         finally:
-            self.amiga._settimeout(resting)
-            self._endsnippet()
+            if called:
+                #With nothing read the ping may not have arrived, and a memsend still waiting for it would take the end character for it and start sending.
+                if not started:
+                    time.sleep(max(0, sent + self.GIVENUP + self.QUIETWAIT - time.monotonic()))
+                self.amiga._settimeout(resting)
+                self._endsnippet()
         return data
     def readmem(self, addr, size):
         if size == 0:
@@ -363,70 +383,40 @@ class AmigaSnippets(object):
         if self.debug:
             print(f"snip writemem: addr: {hex(addr)} size: {hex(len(data))}", file=sys.stderr)
         serper = self.writememserper | (self.amiga.serper << 16)
-        self.amiga.callargs(addr=self.memrecv, a0=addr, d0=len(data), d1=serper, wait=False)
         resting = ser.timeout
-        ended = False
-        #Both recoveries below can still end in memrecv's A with the data landed one byte off, so either makes the write suspect until the Amiga's CRC clears it.
-        suspect = False
+        #ready is memrecv's answer to the ping, empty until it has been listened for to the end; final its answer for the data.
+        (called, sent, ready, final, written) = (False, time.monotonic(), b"", None, False)
         try:
+            self.amiga.callargs(addr=self.memrecv, a0=addr, d0=len(data), d1=serper, wait=False)
+            (called, sent) = (True, time.monotonic())
             ser.baudrate = self.writemembaudrate
             self.amiga._settimeout(self.amiga.iotimeout)
-            #memrecv answers S once ready to store. A lost prompt means it is still waiting, but a late or garbled one means it took the first S and stores the next as data.
-            for attempt in range(self.retries):
-                ser.write(b"S")
-                ser.flush()
+            #One ping and never a second: memrecv answers S once ready to store, and where that S is only late a second ping is stored as data.
+            ser.write(b"S")
+            ser.flush()
+            sent = time.monotonic()
+            (ready, sent) = self._answer(b"ST", sent)
+            if ready == b"S":
                 try:
-                    self.amiga._readuntil(b'S', "ready", who="memrecv")
-                    suspect = attempt > 0
-                    break
-                except DebuggerLinkError:
-                    continue
-            else:
-                raise DebuggerLinkError(f"memrecv never answered S in {self.retries} tries.")
-            self.amiga._writeall(data)
-            #memrecv answers A once its count reaches zero and only then restores SERPER, so a lost byte leaves it mid-loop with the Amiga still at the transfer rate.
-            #Feeding it another whole length gets it out: it stops storing at zero, so an overfeed cannot run past the buffer we are about to rewrite. What it stored is the data one place early with a filler byte last.
-            for attempt in range(self.retries):
-                try:
-                    self.amiga._readuntil(b'A', "acknowledge", who="memrecv")
-                    break
-                except DebuggerLinkError:
-                    suspect = True
-                    self.amiga._writeall(self.FILLER * len(data))
-            else:
-                #A memrecv past its count is at the debugger's own rate, waiting for exactly the byte _endsnippet sends.
-                try:
-                    self._endsnippet()
-                    ended = True
-                except Exception:
-                    self.amiga.strandedsnippet = True
-                    raise DebuggerLinkError(f"memrecv did not acknowledge {hex(len(data))} bytes at {hex(addr)} after {self.retries} refills and would not end. The machine is stuck inside the snippet and needs a reboot.")
-                raise DebuggerLinkError(f"memrecv never acknowledged {hex(len(data))} bytes at {hex(addr)}, so the write did not land. The snippet ended, so this is worth retrying rather than a reboot.")
-        except KeyboardInterrupt:
-            #Broken off, memrecv is short of its count and only the host feeds it; what it stored is nobody's any more. In pieces, its A listened for before each, so that as little as can be passes the count (#386).
-            piece = self.FILLER * 64
-            for fed in range(0, len(data) + len(piece), len(piece)):
-                ser.flush()
-                until = time.monotonic() + len(piece) * 10 / ser.baudrate + 0.03
-                while not ser.in_waiting and time.monotonic() < until:
-                    time.sleep(0.005)
-                heard = b""
-                while ser.in_waiting:
-                    heard += ser.read(ser.in_waiting)
-                if b"A" in heard or fed >= len(data):
-                    break
-                self.amiga._writeall(piece)
-            raise
+                    self.amiga._writeall(data)
+                    written = True
+                finally:
+                    ser.flush()
+                    sent = time.monotonic()
         finally:
-            self.amiga._settimeout(resting)
-            #Leaving the port at the transfer rate is deliberate once stuck: that is what the Amiga still listens at, and endcall() would raise over the real error.
-            if not self.amiga.strandedsnippet and not ended:
+            if called:
+                #Nothing is ever fed to a memrecv short of its count: it answers T by itself. Whatever broke this off, the end character goes out once, and only when memrecv is waiting for it.
+                if ready in (b"", b"S"):
+                    (final, sent) = self._answer(b"AT", sent)
+                elif ready == b"T":
+                    final = ready
+                if final != b"A":
+                    time.sleep(max(0, sent + self.QUIETWAIT - time.monotonic()))
+                self.amiga._settimeout(resting)
                 self._endsnippet()
-        if suspect:
-            #Only on these paths, as it costs a call: a500flash programs its buffer and gdbserver answers OK without reading back. Without the CRC snippet nothing can tell, so the write fails rather than upload one mid-recovery.
-            if not hasattr(self, "amigacrc") or self.amigakeysum(addr, len(data)) != self.keysum(data):
-                raise DebuggerLinkError(f"memrecv needed a second S or a refill, and the {hex(len(data))} bytes at {hex(addr)} cannot be shown to have landed as sent: that is the data one byte off. The snippet ended, so this is worth retrying.")
-            print(f"NOTE: memrecv needed a second S or a refill for {hex(len(data))} bytes at {hex(addr)}; the Amiga's CRC says they landed as sent.", file=sys.stderr)
+        if final != b"A":
+            why = ("it waited for one of them past its limit, so the write did not land" if final else "neither its A nor its T was heard, so whether the write landed is not known") if written else ("they were not sent, memrecv having heard no ping or its S having been lost" if final else "they were not sent, nothing having answered the ping")
+            raise DebuggerLinkError(f"memrecv {'answered T' if final else 'answered nothing'} for {hex(len(data))} bytes at {hex(addr)}: {why}. The snippet ended, so this is worth retrying.")
         return
     def writemem(self, addr, data):
         size = len(data)
