@@ -385,14 +385,14 @@ class AmigaSnippets(object):
                 raise DebuggerLinkError(f"memrecv never answered S in {self.retries} tries.")
             self.amiga._writeall(data)
             #memrecv answers A once its count reaches zero and only then restores SERPER, so a lost byte leaves it mid-loop with the Amiga still at the transfer rate.
-            #Feeding it another whole length gets it out: it stops storing at zero, so an overfeed cannot run past the buffer we are about to rewrite. What it stored is the data one place early with a NUL last.
+            #Feeding it another whole length gets it out: it stops storing at zero, so an overfeed cannot run past the buffer we are about to rewrite. What it stored is the data one place early with a filler byte last.
             for attempt in range(self.retries):
                 try:
                     self.amiga._readuntil(b'A', "acknowledge", who="memrecv")
                     break
                 except DebuggerLinkError:
                     suspect = True
-                    self.amiga._writeall(bytes(len(data)))
+                    self.amiga._writeall(self.FILLER * len(data))
             else:
                 #A memrecv past its count is at the debugger's own rate, waiting for exactly the byte _endsnippet sends.
                 try:
