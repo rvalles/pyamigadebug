@@ -329,7 +329,7 @@ class RDB(object):
         del self.inuse[part.block]
         return
     def addfilesystem(self, dostype, version, data, filesysname=b"", patchflags=0x190, stacksize=2048, priority=0, globalvec=0xffffffff):
-        #An FSHD at the list's end with the hunk file data in LSEGs behind it; version is the major in the high word. The other values are what HDToolBox 3.2.2 gives a filesystem.
+        #An FSHD at the list's end with the hunk file data in LSEGs behind it; version is the major in the high word. The other values are what 3.2's Prod_Prep gives a filesystem.
         if any(fs.dostype == dostype for fs in self.filesystems):
             raise ValueError(f"the table has a filesystem for {dostypename(dostype)}: remove it first")
         if len(data) % 4 or len(filesysname) > 84:

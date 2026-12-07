@@ -9,7 +9,6 @@ def modesensepages(data):
 class SCSIDevice(object):
     #ioreq: 0x20
     #iostdreq: +0x10 = 0x30
-    #http://lclevy.free.fr/adflib/adf_info.html#p6
     io_Message = 0x0
     io_Command = 0x1c
     io_Flags = 0x1e
