@@ -60,6 +60,7 @@ class AROSSAD(AmigaDebugger):
         self.entry = None
         self.banner = None
         self._oldtrap15 = None
+        self._trap15doubt = False
         self.promoted = None
         self._oldtrace = None
         self._ownscallstack = False
@@ -436,29 +437,35 @@ class AROSSAD(AmigaDebugger):
     def _trap15hook(self):
         #The call pad returns through TRAP #15, which under AROS reaches its own exception dispatcher and then an Alert, so the vector is borrowed exactly as SAD borrows it.
         #Absolute: AROS's own C:SetPatch moves VBR on a 68010+ unless given NOVBRMOVE, and the stub and our tools zero it around AROS's Debug(), which keeps it.
-        if self._oldtrap15 is not None:
+        if self._oldtrap15 is not None and not self._trap15doubt:
             return
         if self.stub is None:
             raise DebuggerCallError("AROSSAD: no entry stub is installed, so there is nothing to point TRAP #15 at. Install one with 'nmi install'.")
-        current = self.peek32(self.VEC_TRAP15)
-        if current == self.stub + AROS_TRAP:
-            #Already ours, from a session that died before it could give the vector back. Saving what is there now would record the stub as the original and lose the real one for good.
-            self._oldtrap15 = self.peek32(self.stub + AROS_ORIGTRAP)
-            return
-        self._oldtrap15 = current
+        if self._oldtrap15 is None:
+            current = self.peek32(self.VEC_TRAP15)
+            if current == self.stub + AROS_TRAP:
+                #Already ours, from a session that died before it could give the vector back. Saving what is there now would record the stub as the original and lose the real one for good.
+                self._oldtrap15 = self.peek32(self.stub + AROS_ORIGTRAP)
+                return
+            self._oldtrap15 = current
+        #A break inside these writes, or the unhook's, leaves nobody knowing which vector is there, so the next hook writes its own again rather than take it for done, as SAD's does (#386).
+        self._trap15doubt = True
         #Kept in the stub as well, so a session that dies mid-call leaves the next one something to put back.
         self.poke32(self.stub + AROS_ORIGTRAP, self._oldtrap15)
         #Every TRAP #15 in the machine enters the debugger while this is hooked, not just ours.
         self.poke32(self.VEC_TRAP15, self.stub + AROS_TRAP)
+        self._trap15doubt = False
         return
     def _trap15unhook(self):
         if self._oldtrap15 is None:
             return
+        self._trap15doubt = True
         self.poke32(self.VEC_TRAP15, self._oldtrap15)
         #None after a failed call's re-entry found the vector at 0 rewritten, which AROS's own handler did to the moved-VBR NMI stays of #391.
         if self.stub is not None:
             self.poke32(self.stub + AROS_ORIGTRAP, 0)
         self._oldtrap15 = None
+        self._trap15doubt = False
         return
     def _tracehook(self):
         #Vector 9, borrowed the same way and for the same reason as TRAP #15: the stub already has a trace entry point that stamps cause 9.
