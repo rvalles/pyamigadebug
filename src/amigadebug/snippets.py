@@ -1,5 +1,6 @@
 import sys
 import struct
+import time
 from .debugger import DebuggerLinkError
 from .crc import Crc
 from .resources import asmdata
@@ -26,6 +27,8 @@ def finddirectory(amiga, execlib):
         return None
     return node
 class AmigaSnippets(object):
+    #What makes up memrecv's count where the data cannot. Past the count it reaches the debugger: a NUL there crashes a ROM-Wack in ROM and DEL breaks into one that is printing, while ^X it drops as it prints and knows at its prompt as our sync's own byte (#80, #386).
+    FILLER = b"\x18"
     def __init__(self, **kwargs):
         if not "allocmem" in kwargs or not "debugger" in kwargs:
             raise ValueError()
@@ -399,6 +402,21 @@ class AmigaSnippets(object):
                     self.amiga.strandedsnippet = True
                     raise DebuggerLinkError(f"memrecv did not acknowledge {hex(len(data))} bytes at {hex(addr)} after {self.retries} refills and would not end. The machine is stuck inside the snippet and needs a reboot.")
                 raise DebuggerLinkError(f"memrecv never acknowledged {hex(len(data))} bytes at {hex(addr)}, so the write did not land. The snippet ended, so this is worth retrying rather than a reboot.")
+        except KeyboardInterrupt:
+            #Broken off, memrecv is short of its count and only the host feeds it; what it stored is nobody's any more. In pieces, its A listened for before each, so that as little as can be passes the count (#386).
+            piece = self.FILLER * 64
+            for fed in range(0, len(data) + len(piece), len(piece)):
+                ser.flush()
+                until = time.monotonic() + len(piece) * 10 / ser.baudrate + 0.03
+                while not ser.in_waiting and time.monotonic() < until:
+                    time.sleep(0.005)
+                heard = b""
+                while ser.in_waiting:
+                    heard += ser.read(ser.in_waiting)
+                if b"A" in heard or fed >= len(data):
+                    break
+                self.amiga._writeall(piece)
+            raise
         finally:
             self.amiga._settimeout(resting)
             #Leaving the port at the transfer rate is deliberate once stuck: that is what the Amiga still listens at, and endcall() would raise over the real error.
