@@ -122,6 +122,7 @@ class DosLibrary(Library):
     dp_Arg6 = 40
     dp_Arg7 = 44
     #dos packet types
+    ACTION_DISK_INFO = 25
     ACTION_FLUSH = 27
     ACTION_INHIBIT = 31
     ACTION_DISK_TYPE = 32
@@ -211,6 +212,9 @@ class DosLibrary(Library):
     ID_WRITE_PROTECTED = 80
     ID_VALIDATING = 81
     ID_VALIDATED = 82 #write enabled, too
+    #id_DiskType of a handler without its disk yet: inhibited, or still reading it after the Inhibit was lifted.
+    ID_BUSY = 0x42555359
+    id_sizeof = 36
     def __init__(self, debugger, base, execlib):
         if not base:
             raise ValueError()

@@ -2,6 +2,7 @@ import sys
 import struct
 import time
 from .debugger import DebuggerLinkError
+from .doslibrary import DosLibrary
 class FloppyXferIO(object):
     FX_NOP = 0x00
     FX_EXIT = 0xff
@@ -32,6 +33,7 @@ class FloppyXferIO(object):
     FX_RAWWRITE = 0x34
     FX_MOTOROFF = 0x40
     FX_DOSPACKET = 0x50
+    FX_DELAY = 0x51
     #What the snippet answers for a zero dosbase, "NDOS" as a longword. Checked rather than returned, because it is TRUE and every caller tests the result for truth.
     FXDOS_NOBASE = 0x4e444f53
     TDERR_NotSpecified = 20
@@ -54,6 +56,9 @@ class FloppyXferIO(object):
     IOTIMEOUT = 30.0
     #What FX_PROTOCOL must answer. The snippet object is gitignored package data, so a .S edited without a make is the likely mismatch, and an unknown command answers '!' rather than nothing.
     PROTOCOL = 1
+    #release()'s pace: a fifth of a second of running between askings, ten seconds at most.
+    SETTLETICKS = 10
+    SETTLETRIES = 50
     #Which stage of an open failed. Bit 16 marks a device error so it cannot be read as one of these.
     FXOPEN = {1: "no memory for the reply port", 2: "no signal bit free", 3: "no memory for the io request"}
     FXOPEN_DEVERR = 0x10000
@@ -267,6 +272,31 @@ class FloppyXferIO(object):
         if res1 == self.FXDOS_NOBASE:
             raise ValueError(f"dospacket was handed a zero dosbase and answered NDOS ({res1:#x}); the snippet declined rather than jumping through it.")
         return res1
+    def delay(self, dosbase, ticks):
+        #dos.library's Delay() run by the snippet: at a park the machine runs only inside a call that waits.
+        self._begin(self.FX_DELAY, "host")
+        self.sendlong(dosbase)
+        self.sendlong(ticks)
+        self._result(1, "delay end")
+        self.sync()
+        return
+    def release(self, dosbase, name, info=None):
+        #Lifts an Inhibit and returns once the handler has its disk again: 1.3's answers the packet first and reads the disk after, saying BUSY meanwhile (MEASURED in fs-uae: about 1.5s of running), and a verb or DOS call that comes sooner finds the old disk or none.
+        #info is a longword-aligned buffer the snippet owns, the track buffer, through which ACTION_DISK_INFO's answer is read back; without one the handler is not asked.
+        #The flush last: it is what lets a handler that has its disk stop the motor.
+        self.dospacket(dosbase, name, DosLibrary.ACTION_INHIBIT, DosLibrary.DOSFALSE)
+        if info:
+            length = self.length
+            self.setlength(DosLibrary.id_sizeof)
+            try:
+                for attempt in range(self.SETTLETRIES):
+                    if not self.dospacket(dosbase, name, DosLibrary.ACTION_DISK_INFO, info >> 2) or struct.unpack_from(">I", self.recvbuffer(), DosLibrary.id_DiskType)[0] != DosLibrary.ID_BUSY:
+                        break
+                    self.delay(dosbase, self.SETTLETICKS)
+            finally:
+                self.setlength(length)
+        self.dospacket(dosbase, name, DosLibrary.ACTION_FLUSH, 0)
+        return
     def allocbuf(self, size, flags):
         #The flags are the caller's because a raw read is DMAd straight into this and needs chip, where a decoded track does not. Answers the address, or zero.
         self._begin(self.FX_ALLOCBUF, "host")

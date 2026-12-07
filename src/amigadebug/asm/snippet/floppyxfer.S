@@ -27,6 +27,7 @@ FX_RAWREAD equ $33
 FX_RAWWRITE equ $34
 FX_MOTOROFF equ $40
 FX_DOSPACKET equ $50
+FX_DELAY equ $51
 CMD_READ equ 2
 CMD_CLEAR equ 5
 TD_SEEK equ 10
@@ -64,6 +65,7 @@ IOSTD_SIZE equ $30
 ;A StandardPacket: the exec Message first, the DosPacket at 20, and ln_Name pointing at the packet, which
 ;is how a handler finds it.
 _LVODeviceProc equ -174
+_LVODelay equ -198
 ln_Name equ 10
 SP_SIZE equ 68
 SP_PKT equ 20
@@ -256,6 +258,8 @@ mainloop:
     beq cmdclearchange
     cmp.b #FX_DOSPACKET,d0
     beq cmddospacket
+    cmp.b #FX_DELAY,d0
+    beq cmddelay
     cmp.b #FX_CALLUSR,d0
     beq cmdcallusr
     cmp.b #FX_SENDBUFFER,d0
@@ -421,6 +425,22 @@ cmdsetdev:
     bsr recvlong
     move.l d7,a4
     move.l d0,d3
+    bra mainloop
+cmddelay:
+;dos.library's Delay(dosbase, ticks), answering a byte once it returns: at a park the machine runs only inside a call that waits, and a handler given its disk back needs it to run.
+    bsr recvlong
+    move.l d0,-(sp)
+    bsr recvlong
+    move.l d0,d1
+    move.l (sp)+,d0
+    beq.b .nodos
+    move.l a6,-(sp)
+    move.l d0,a6
+    jsr _LVODelay(a6)
+    move.l (sp)+,a6
+.nodos
+    moveq #0,d0
+    bsr sendbyte
     bra mainloop
 cmddospacket:
 ;One DOS packet sent and waited for from in here, which is what makes an inhibit cost a single serial round

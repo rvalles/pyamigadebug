@@ -20,6 +20,7 @@ class FloppyXferUtils(object):
         self.opened = False
         self.inhibited = False
         self.trackbuffer = None
+        self.settles = False
         try:
             self.fxio = FloppyXferIO(snip) #from here, floppyxfer is running exclusively.
             self.inhibited = self._inhibit(self.doslib.DOSTRUE) if self.dosbase else False
@@ -32,18 +33,20 @@ class FloppyXferUtils(object):
                 raise BufferError(f"no {self.buffersize} bytes of memory for the track buffer")
             self.fxio.setlength(self.tracksize)
             self.fxio.setusr(self.snip.amigacrc)
+            self.settles = True
         except BaseException:
             self._unwind()
             raise
         return
     def _unwind(self):
         #What close() gives back, minus whatever construction never reached. A failed opendev has already given back everything it took.
-        if self.trackbuffer:
-            self.fxio.freebuf(self.buffersize)
         if self.opened:
             self.fxio.closedev()
+        #The handler is asked through the track buffer only where construction got as far as the CRC routine that reads it back.
         if self.inhibited:
-            self._release()
+            self.fxio.release(self.dosbase, self.dosname, self.trackbuffer if self.settles else None)
+        if self.trackbuffer:
+            self.fxio.freebuf(self.buffersize)
         if self.fxio is not None:
             self.fxio.exit()
             self.snip.amiga.sync()
@@ -68,11 +71,6 @@ class FloppyXferUtils(object):
             print(f"DOSInhibit of DF{self.unit}: failed.", file=sys.stderr)
             return False
         return True
-    def _release(self):
-        #The flush belongs AFTER the release, because releasing is what lets the handler finish, and this is where that lands rather than in whatever stops the machine next.
-        self._inhibit(self.doslib.DOSFALSE)
-        self.fxio.dospacket(self.dosbase, self.dosname, self.doslib.ACTION_FLUSH, 0)
-        return
     def _bufferflags(self):
         #Only trackdisk's own decoded reads land here, so chip is needed only where every buffer must be -- unless the raw commands DMA it, which is chip on every exec.
         if self.raw:
@@ -81,10 +79,11 @@ class FloppyXferUtils(object):
             return self.snip.execlib.MEMF_PUBLIC
         return self.snip.execlib.MEMF_CHIP|self.snip.execlib.MEMF_PUBLIC
     def close(self):
-        self.fxio.freebuf(self.buffersize)
         self.fxio.closedev()
+        #Before the buffer goes: the handler's answer about its disk is read back through it.
         if self.inhibited:
-            self._release()
+            self.fxio.release(self.dosbase, self.dosname, self.trackbuffer)
+        self.fxio.freebuf(self.buffersize)
         self.fxio.exit()
         self.snip.amiga.sync()
         if self.dosbase:

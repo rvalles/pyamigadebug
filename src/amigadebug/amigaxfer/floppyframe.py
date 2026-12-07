@@ -237,6 +237,8 @@ class FloppyFrame(wx.Frame):
         self.dosnames = []
         #Counted apart from self.drives, which a drive that inhibits but will not open trims further.
         self.inhibited = 0
+        #Whether each handler can be asked about its disk at the end: only once the CRC routine that reads the buffer back is set.
+        self.settles = False
         self.timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.onTimer, self.timer)
         self.Enablement(False)
@@ -286,6 +288,7 @@ class FloppyFrame(wx.Frame):
             testdata = b"123456789"
             self.fxio.setlength(len(testdata))
             self.fxio.setusr(self.snip.amigacrc)
+            self.settles = True
             self.fxio.sendbuffer(testdata)
             amigacrc = self.fxio.callusr()
             wx.CallAfter(self.UpdateCrc, amigacrc)
@@ -346,12 +349,12 @@ class FloppyFrame(wx.Frame):
             for (ioreq, port) in self._ioreq:
                 self.fxio.setdev(ioreq, port)
                 self.fxio.closedev()
+            #Before exit(), since these go through the snippet, and before the buffer goes, since each handler's answer is read back through it.
+            for drive in range(0, self.inhibited):
+                wx.CallAfter(self.UpdateStatus, f"Release DF{drive}:")
+                self.fxio.release(self.dosbase, self.dosnames[drive], self.trackbuffer if self.settles else None)
             if self.trackbuffer:
                 self.fxio.freebuf(self.tracksize)
-            #Before exit(), not after, because these go through the snippet now. The flush belongs after the release: releasing is what lets the handler finish.
-            for drive in range(0, self.inhibited):
-                self.fxio.dospacket(self.dosbase, self.dosnames[drive], self.doslib.ACTION_INHIBIT, self.doslib.DOSFALSE)
-                self.fxio.dospacket(self.dosbase, self.dosnames[drive], self.doslib.ACTION_FLUSH, 0)
             self.fxio.exit()
         if self.dosbase:
             self.execlib.CloseLibrary(self.dosbase)

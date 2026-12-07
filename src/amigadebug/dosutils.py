@@ -37,6 +37,9 @@ def parsemountlist(text):
         i += 1
     return entries
 class DosUtils(object):
+    #settle()'s pace: a fifth of a second of running between askings, ten seconds at most.
+    SETTLETICKS = 10
+    SETTLETRIES = 50
     def __init__(self, **kwargs):
         self.amiga = kwargs["debugger"]
         self.execlib = kwargs["execlib"]
@@ -296,8 +299,29 @@ class DosUtils(object):
             self.execlib.deletemsgport(msgport)
         #A release lets the handler validate and write again, and this is where that lands rather than in whatever stops the machine next.
         if flag == self.doslib.DOSFALSE and success:
+            self.settle(filesystem)
             self.flush(filesystem)
         return success
+    def settle(self, filesystem):
+        #An Inhibit lifted is not a disk taken back: 1.3's handler reads the disk only after answering, saying BUSY meanwhile, and at a park the machine runs only inside a call that waits (MEASURED in fs-uae: an Open straight after failed with "not a DOS disk").
+        #So the handler is asked between Delay()s until it stops saying BUSY; from 2.04 on the first answer ends it.
+        handlerport = self.doslib.DeviceProc(self.snip.getaddrstr(filesystem))
+        if not handlerport:
+            return
+        msgport = self.execlib.createmsgport()
+        if not msgport:
+            return
+        info = self.execlib.AllocMem(self.doslib.id_sizeof, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)
+        try:
+            for attempt in range(self.SETTLETRIES if info else 0):
+                if not self.sendpacket(msgport, handlerport, self.doslib.ACTION_DISK_INFO, info >> 2) or self.amiga.peek32(info + self.doslib.id_DiskType) != self.doslib.ID_BUSY:
+                    break
+                self.doslib.Delay(self.SETTLETICKS)
+        finally:
+            if info:
+                self.execlib.FreeMem(info, self.doslib.id_sizeof)
+            self.execlib.deletemsgport(msgport)
+        return
     def bstr(self, bptr):
         #A BCPL string: a length byte at bptr<<2, then that many characters, and no terminator.
         if not bptr:
