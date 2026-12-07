@@ -137,6 +137,7 @@ parser.add_argument("--kickguard", required=True, help="the assembled kickguard.
 parser.add_argument("--kickfault", required=True, help="the assembled kickfault.o, whose record and fault entries are checked directly")
 parser.add_argument("--kickpatch", required=True, help="kickpatch.py, whose ROMFIXES C:softkick carries as romfixtable")
 parser.add_argument("--softkick", required=True, help="the assembled C:softkick, which must hold romfixtable as ROMFIXES serializes")
+parser.add_argument("--kickimage", required=True, help="kickimage.py, whose EMULATORBUILDS C:softkick carries as emulatorbuilds")
 args = parser.parse_args()
 asm = readinclude(args.include)
 host = readmodule(args.module)
@@ -359,6 +360,10 @@ sites = [ast.literal_eval(node.value) for node in ast.parse(open(args.kickpatch)
 table = b"".join(struct.pack(">H", int(first, 16)) + b"".join(struct.pack(">2H", off, length) for (off, length) in chunks) + struct.pack(">2HI", 0, 0, crc) for (first, chunks, crc) in sites.values())
 if (count := open(args.softkick, "rb").read().count(table)) != 1:
     failures.append(f"{args.softkick} holds kickpatch.py's ROMSITES as its romsitetable {count} times rather than once")
+builds = [ast.literal_eval(node.value) for node in ast.parse(open(args.kickimage).read()).body if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == "EMULATORBUILDS"][0]
+table = b"".join(struct.pack(">I", checksum) for checksum in builds) + bytes(4)
+if (count := open(args.softkick, "rb").read().count(table)) != 1:
+    failures.append(f"{args.softkick} holds kickimage.py's EMULATORBUILDS as its emulatorbuilds {count} times rather than once")
 if failures:
     print("checkstublayout: " + "\ncheckstublayout: ".join(failures), file=sys.stderr)
     raise SystemExit(1)

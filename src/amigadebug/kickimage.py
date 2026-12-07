@@ -26,6 +26,8 @@ ROMUPDATEHEAD = 16
 EXECRESIDENTS = ((b"exec.library", 45, 0x02, 105), (b"alert.hook\r\n", 45, 0x01, -55))
 #The table past its own pair: the physical ROM, $F00000 up to it, and the end.
 EXECROMPAIRS = (0x00F80000, 0x01000000, 0x00F00000, 0x00F80000, 0xFFFFFFFF)
+#Cloanto's emulator builds of 3.X (45.57) and 3.1 (40.68) for the A4000, by the checksum each stores, which is how a kick knows any image. Their cold start holds MOVEQs with bit 8 of the opcode set, illegal instructions to a real CPU that UAE runs for these ROMs alone; Cloanto's knowledge base gives illegal opcodes as a restriction it made (https://cloanto.com/kb/13-145). Refused, never patched into working.
+EMULATORBUILDS = (0xC197DAC4, 0x44C3115E)
 def layout(image):
     (magic,) = struct.unpack(">H", image[0:2])
     if magic not in KICKLAYOUTS:
@@ -70,6 +72,8 @@ def validate(image):
         raise ValueError(f"entry {entry:#010x} is outside the {size:#x} bytes at {base:#010x}, so this image was not built for that address.")
     if romsum(image) != 0xFFFFFFFF:
         raise ValueError(f"checksum {storedsum(image):#010x} does not validate; the image is damaged or already patched.")
+    if storedsum(image) in EMULATORBUILDS:
+        raise ValueError("Cloanto emulator ROM: Known broken on real hardware via illegal moveq emulator handles, deliberate to prevent rom burning (Cloanto FAQ).")
     return (base, size, entry)
 def _bptrsites(data, pos):
     #Past the delta stream sits a second list, of sites holding BPTRs rather than pointers. 2.04 and 3.1 leave it empty; 1.2 and 1.3 fill it with dos.library's own BCPL seglist chain, which is in ROM and is therefore addressed relative to the ROM. Skipping it costs nothing until dos takes over, and then the machine follows a BPTR into whatever ROM is physically fitted.

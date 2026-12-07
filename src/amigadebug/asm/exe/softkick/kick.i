@@ -842,7 +842,7 @@ reserveboth:
     bsr reserve
     movem.l (sp)+,d0-d1/a0
     rts
-;a2 = a ROM's source, k_size its size; g_head and g_tail = its first and last 32 bytes in the Amiga's byte order, checked as a kickstart's header, and k_sum its stored checksum.
+;a2 = a ROM's source, k_size its size; g_head and g_tail = its first and last 32 bytes in the Amiga's byte order, checked as a kickstart's header, and k_sum its stored checksum, refused where it is one of emulatorbuilds.
 romhead:
     movem.l d1-d2/a0,-(sp)
     moveq.l #0,d1
@@ -856,8 +856,22 @@ romhead:
     bsr byteorder
     bsr validate
     move.l g_tail+32-SUMOFFSET(a5),k_sum(a5)
+    lea.l emulatorbuilds(pc),a0
+.build
+    move.l (a0)+,d1
+    beq.b .ours
+    cmp.l k_sum(a5),d1
+    bne.b .build
+    lea.l g_args(a5),a1
+    move.l SR_PATH(a2),(a1)+
+    lea.l emulatormsg(pc),a0
+    bra refuseargs
+.ours
     movem.l (sp)+,d1-d2/a0
     rts
+;kickimage.py's EMULATORBUILDS as layoutcheck holds it, and a zero: the stored checksums of Cloanto's emulator builds, which a real CPU cannot start.
+emulatorbuilds:
+    dc.l $C197DAC4,$44C3115E,0
 ;d0 = TABLE's path or 0, a1 = the table to fill, a2 = the ROM's source, k_sum its stored checksum; the table loaded, or looked up by that checksum.
 findtable:
     movem.l d0/a0,-(sp)
@@ -1384,6 +1398,8 @@ unreacheddestmsg:
     dc.b "DEST $%08lx is on board $%04lx/$%02lx at $%08lx, which has no address when the kick stub looks for the image, its walk ending at board $%04lx/$%02lx",10,0
 damagedmsg:
     dc.b "%s does not sum to -1 with its checksum $%08lx: the image is damaged or already patched",10,0
+emulatormsg:
+    dc.b "%s: Cloanto emulator ROM: Known broken on real hardware via illegal moveq emulator handles, deliberate to prevent rom burning (Cloanto FAQ).",10,0
 keymapmsg:
     dc.b "the image carries ROM-Wack, but the end of its command keymap was found %ld times rather than once, so it cannot be patched and would jump on control characters once kicked",10,0
 hunkimagemsg:
