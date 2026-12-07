@@ -324,10 +324,10 @@ class AmigaSnippets(object):
         self.serial.flush()
         self.amiga.endcall()
         return
-    def _answer(self, wanted, since):
-        #The first of wanted's characters to arrive before the snippet's own wait, counted from since, has surely run out, and when it came; None where none did.
+    def _answer(self, wanted, since, limit=None):
+        #The first of wanted's characters to arrive before the snippet's own wait, counted from since, has surely run out, and when it came; None where none did. A limit is for a caller that waits on something else.
         #Polled, so that the port's timeout stays as it was set before the ping: changing it reconfigures the port, which loses what is arriving.
-        while time.monotonic() < since + self.GIVENUP:
+        while time.monotonic() < since + (self.GIVENUP if limit is None else limit):
             if not self.serial.in_waiting:
                 time.sleep(0.001)
             elif (heard := self.serial.read(1)) and heard in wanted:

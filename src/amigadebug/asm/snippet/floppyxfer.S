@@ -94,6 +94,9 @@ DEV_BEGINIO equ -30
 TRACKSIZE equ 5632
 ;Moves only when a released protocol changes: amigaXfer 1.0.0 to 1.1.2 have no FX_PROTOCOL and answer it '!', $21, and 1 is the first change since.
 FXPROTOCOL equ 1
+;A wait for the host inside a command is not for good: it counts flips of bit 7 of the beam's line count, two a frame, as memrecv does. GAP is what a byte of a parameter or of a track gets; QUIET is the silence that ends a run once a command was given up.
+GAP equ 512
+QUIET equ 10
 ;The direct access cylinder, and the rate trackdisk itself steps at, well clear of the 1ms FlashFloppy takes to latch one.
 STEPCOUNT equ 255
 STEPLINES equ 48
@@ -110,6 +113,8 @@ floppyxfer:
     move.w d0,26(a2) ;SERPER
     swap d0
     move.w d0,-(sp)
+    lea.l mainsp(pc),a0
+    move.l sp,(a0)
     bsr recvbyte
     bra mainloop
 sendbyte: ;d0 char to send, a2 SERDATR
@@ -134,30 +139,69 @@ recvbyte:  ;a2 SERDATR, returns read char at d0b
     beq recvbyte
     move.w #$0800,132(a2) ;INTREQ RBF clear
     rts
-recvlong: ;a2 SERDATR, returns read long at d0
-    movem.l d2,-(sp)
-    move.b #$48,d0 ;'H' high word, high byte
+recvlong: ;a2 SERDATR, returns read long at d0, a0 and a1 not kept
+;Each byte is asked for by name, H h L l from the highest down, and built on the stack so that giving the command up has no register to put back.
+    subq.l #4,sp
+    move.l sp,a1
+    lea.l .asks(pc),a0
+.next
+    move.b (a0)+,d0
+    beq.b .whole
     bsr sendbyte
-    bsr recvbyte
-    move.b d0,d2
-    lsl.w #8,d2
-    move.b #$68,d0 ;'h' high word, low byte
-    bsr sendbyte
-    bsr recvbyte
-    move.b d0,d2
-    swap d2
-    move.b #$4c,d0 ;'L' low word, high byte
-    bsr sendbyte
-    bsr recvbyte
-    move.b d0,d2
-    lsl.w #8,d2
-    move.b #$6c,d0 ;'l' low word, low byte
-    bsr sendbyte
-    bsr recvbyte
-    move.b d0,d2
-    move.l d2,d0
-    movem.l (sp)+,d2
+    move.w #GAP,d0
+    bsr waitbyte
+    beq giveup
+    move.w (a2),d0 ;SERDATR
+    move.w #$0800,132(a2) ;INTREQ RBF clear
+    move.b d0,(a1)+
+    bra.b .next
+.whole
+    move.l (sp)+,d0
     rts
+.asks
+    dc.b "HhLl",0
+    even
+;d0 = flips to wait for a character; back with Z set where none came.
+waitbyte:
+    btst #14,(a2) ;SERDATR RBF
+    bne.b .waited
+    tst.b -18(a2) ;VHPOSR V7
+    bpl.b waitbyte
+    subq.w #1,d0
+    beq.b .waited
+.hi
+    btst #14,(a2) ;SERDATR RBF
+    bne.b .waited
+    tst.b -18(a2) ;VHPOSR V7
+    bmi.b .hi
+    subq.w #1,d0
+    bne.b waitbyte
+.waited
+    rts
+;The host went quiet inside a command: none of it is done, the stack is the main loop's again, and the host is told with a T.
+;What comes next is taken for a command only once a character has come by itself, a run of up to four with QUIET flips of silence behind it; a longer run is a host still writing a track, and is taken and dropped.
+giveup:
+    move.l mainsp(pc),sp
+    moveq #$54,d0 ;'T'
+    bsr sendbyte
+    moveq #0,d1
+.run
+    move.w #$0800,132(a2) ;INTREQ RBF clear
+    moveq #QUIET,d0
+    bsr waitbyte
+    beq.b .still
+    cmp.w #5,d1
+    beq.b .run
+    addq.w #1,d1
+    bra.b .run
+.still
+    subq.w #1,d1
+    cmp.w #4,d1
+    blo.b mainloop
+    moveq #0,d1
+    bra.b .run
+mainsp:
+    dc.l 0
 ;a6 execbase
 ;a5 usr(), user subroutine addr
 ;a4 ioreq addr
@@ -234,8 +278,11 @@ mainloop:
     bsr sendbyte
     bra mainloop
 cmdexit:
+    moveq #$41,d0 ;'A', so that the host changes its own rate knowing this one is about to
+    bsr sendbyte
+.busy
     btst #12,(a2) ;SERDATR TSRE, as we will change serper.
-    beq cmdexit
+    beq .busy
     move.w (sp)+,d0
     move.w d0,26(a2) ;SERPER restore
 .waitforserialend
@@ -370,8 +417,9 @@ cmdgetdev:
     bra mainloop
 cmdsetdev:
     bsr recvlong
-    move.l d0,a4
+    move.l d0,d7 ;parked, so that a second long that never comes leaves the pair as it was
     bsr recvlong
+    move.l d7,a4
     move.l d0,d3
     bra mainloop
 cmddospacket:
@@ -381,14 +429,21 @@ cmddospacket:
 ;Takes dosbase, a device name the host has already placed, the action and its argument; answers dp_Res1.
 ;Every register the transfer state lives in is saved, since this runs between other commands: a2 is SERDATR
 ;and a6 ExecBase, so those two stay put and everything else goes on the stack.
+;The four longs come first and wait on the stack, so that a command given up for one that never comes has changed no register.
+    bsr recvlong
+    move.l d0,-(sp)
+    bsr recvlong
+    move.l d0,-(sp)
+    bsr recvlong
+    move.l d0,-(sp)
+    bsr recvlong
+    move.l (sp)+,d1
+    move.l (sp)+,a0
+    move.l (sp)+,a1
     movem.l d2-d7/a3-a5,-(sp)
-    bsr recvlong
-    move.l d0,d4
-    bsr recvlong
-    move.l d0,d5
-    bsr recvlong
-    move.l d0,d6
-    bsr recvlong
+    move.l a1,d4
+    move.l a0,d5
+    move.l d1,d6
 ;Parked rather than kept in a register, because d7 is the ANSWER from here on and has to read zero if any
 ;of the allocations below fail: an inhibit's own argument is DOSTRUE, so leaving it there reports success.
     move.l d0,-(sp)
@@ -555,14 +610,42 @@ cmdrecvbuffer:
     move.w d1,24(a2) ;SERDAT
     cmp.l #0,d0
     beq .done
-.loop
-    move.w (a2),d1 ;SERDATR RBF
-    btst #14,d1 ;SERDATR RBF
-    beq .loop
-    move.w #$0800,132(a2) ;INTREQ RBF clear 
+;memrecv's loop, register for register but for a2: two copies, one for each state of the beam's bit 7, a character looked for once more between a flip and its count, and 80 cycles of a 68000 at most from a character's arrival to its clear.
+    movem.l d2/d3,-(sp)
+    move.w #GAP,d3
+    move.w d3,d2
+.lo
+    move.w (a2),d1 ;SERDATR
+    add.w d1,d1 ;RBF
+    bmi.b .took
+    tst.b -18(a2) ;VHPOSR V7
+    bpl.b .lo
+    move.w (a2),d1 ;SERDATR
+    add.w d1,d1 ;RBF
+    bmi.b .took
+    dbra d2,.hi
+    bra.b .late
+.hi
+    move.w (a2),d1 ;SERDATR
+    add.w d1,d1 ;RBF
+    bmi.b .took
+    tst.b -18(a2) ;VHPOSR V7
+    bmi.b .hi
+    move.w (a2),d1 ;SERDATR
+    add.w d1,d1 ;RBF
+    bmi.b .took
+    dbra d2,.lo
+.late
+    movem.l (sp)+,d2/d3
+    bra giveup
+.took
+    move.w #$0800,132(a2) ;INTREQ RBF clear
+    lsr.w #1,d1
     move.b d1,(a0)+
+    move.w d3,d2
     sub.l #1,d0
-    bne .loop
+    bne .lo
+    movem.l (sp)+,d2/d3
 .done
     bra mainloop
 trackclear:

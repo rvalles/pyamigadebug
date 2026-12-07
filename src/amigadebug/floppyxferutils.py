@@ -92,50 +92,56 @@ class FloppyXferUtils(object):
         return
     def readfloppy(self):
         diskdump = bytearray()
-        for track in range(0, 160):
-            print(f'Reading Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True, file=sys.stderr)
-            self.fxio.settrack(track)
-            ioerr = self.fxio.trackread()
-            if ioerr:
-                print(f"DISK IO ERROR. {hex(ioerr)}", file=sys.stderr)
-                raise BufferError()
-            #recvbuffer verifies and retries itself, so a check here would only cost a second Amiga-side CRC pass.
-            diskdump += self.fxio.recvbuffer()
-        print("Done    ", file=sys.stderr)
-        self.fxio.motoroff()
+        #trackdisk's own motor-off timer never fires while the machine is halted, so a failure would leave the drive spinning.
+        try:
+            for track in range(0, 160):
+                print(f'Reading Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True, file=sys.stderr)
+                self.fxio.settrack(track)
+                ioerr = self.fxio.trackread()
+                if ioerr:
+                    print(f"DISK IO ERROR. {hex(ioerr)}", file=sys.stderr)
+                    raise BufferError()
+                #recvbuffer verifies and retries itself, so a check here would only cost a second Amiga-side CRC pass.
+                diskdump += self.fxio.recvbuffer()
+            print("Done    ", file=sys.stderr)
+        finally:
+            self.fxio.motoroff()
         return bytes(diskdump)
     #Verify 0:None/1:CRCxfer/2:CRCread/3:BothPointless.
     def writefloppy(self, diskdump, verify):
         if len(diskdump) != self.tracksize*160:
             print("Data isn't a standard DD floppy ADF image.", file=sys.stderr)
             raise ValueError()
-        for track in range(0, 160):
-            print(f'Writing   Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True, file=sys.stderr)
-            startpos = track*self.tracksize
-            endpos = startpos+self.tracksize
-            trackdump = diskdump[startpos:endpos]
-            self.fxio.settrack(track)
-            self.fxio.sendbuffer(trackdump, verify=verify % 2)
-            ioerr = self.fxio.trackformat()
-            if ioerr:
-                print(f"WRITE IO ERROR. {hex(ioerr)}", file=sys.stderr)
-                raise BufferError()
-        if verify&2:
+        #trackdisk's own motor-off timer never fires while the machine is halted, so a failure would leave the drive spinning.
+        try:
             for track in range(0, 160):
-                print(f'Verifying Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True, file=sys.stderr)
+                print(f'Writing   Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True, file=sys.stderr)
                 startpos = track*self.tracksize
                 endpos = startpos+self.tracksize
                 trackdump = diskdump[startpos:endpos]
                 self.fxio.settrack(track)
-                ioerr = self.fxio.trackread()
+                self.fxio.sendbuffer(trackdump, verify=verify % 2)
+                ioerr = self.fxio.trackformat()
                 if ioerr:
-                    print(f"VERIFY IO ERROR. {hex(ioerr)}", file=sys.stderr)
+                    print(f"WRITE IO ERROR. {hex(ioerr)}", file=sys.stderr)
                     raise BufferError()
-                if self.fxio.callusr() != self.snip.keysum(trackdump):
-                    print("VERIFY CRC ERROR.", file=sys.stderr)
-                    raise BufferError()
-        print("Done     ", file=sys.stderr)
-        self.fxio.motoroff()
+            if verify&2:
+                for track in range(0, 160):
+                    print(f'Verifying Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True, file=sys.stderr)
+                    startpos = track*self.tracksize
+                    endpos = startpos+self.tracksize
+                    trackdump = diskdump[startpos:endpos]
+                    self.fxio.settrack(track)
+                    ioerr = self.fxio.trackread()
+                    if ioerr:
+                        print(f"VERIFY IO ERROR. {hex(ioerr)}", file=sys.stderr)
+                        raise BufferError()
+                    if self.fxio.callusr() != self.snip.keysum(trackdump):
+                        print("VERIFY CRC ERROR.", file=sys.stderr)
+                        raise BufferError()
+            print("Done     ", file=sys.stderr)
+        finally:
+            self.fxio.motoroff()
         return
     def _ioerrwords(self, ioerr):
         return {self.fxio.TDERR_WriteProt: " (write protected)", self.fxio.TDERR_DiskChanged: " (no disk in the drive)"}.get(ioerr, "")

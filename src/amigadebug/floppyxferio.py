@@ -50,11 +50,8 @@ class FloppyXferIO(object):
     TDERR_BadDriveType = 33
     TDERR_DriveInUse = 34
     TDERR_PostReset = 35
-    #Generous because a DoIO waits on a physical floppy, where trackdisk's own retries take seconds.
-    #One value for the whole session: changing it reconfigures the port while the Amiga is answering, and a byte lost there is read as a command rather than as data.
+    #What a command at work gets before its answer has to have begun. Generous because a DoIO waits on a physical floppy, where trackdisk's own retries take seconds.
     IOTIMEOUT = 30.0
-    #Long enough for a byte written at the snippet's rate to have left the server before the port is reconfigured. An rfc2217 flush only reaches the network, and a rate change is a negotiated round trip, so the scale here is the link's latency rather than the byte's own 20us.
-    EXITSETTLE = 0.25
     #What FX_PROTOCOL must answer. The snippet object is gitignored package data, so a .S edited without a make is the likely mismatch, and an unknown command answers '!' rather than nothing.
     PROTOCOL = 1
     #Which stage of an open failed. Bit 16 marks a device error so it cannot be read as one of these.
@@ -72,47 +69,89 @@ class FloppyXferIO(object):
         self.lastcrc = None
         ser = self.serial
         serper = self.snip.serper | (self.amiga.serper << 16)
-        self.amiga.callargs(addr=self.floppyxfer, d0=serper, wait=False)
-        ser.baudrate = self.snip.baudrate
-        #Bound the session up front rather than per call, since cmdsendbuffer starts blasting the instant its command byte lands.
         self.resting = ser.timeout
-        self.amiga._settimeout(self.IOTIMEOUT)
-        #The snippet is already running and owns the wire, so a refusal from here has to hand the machine back before it propagates: otherwise the debugger is unreachable and even the caller's cleanup cannot run.
+        #One timeout for the session, the silence that ends a blast: changing it reconfigures the port while the Amiga answers, and a byte lost there is read as a command rather than as data. Longer waits are polled.
+        self.quiet = self.snip.QUIETWAIT
+        self.amiga.callargs(addr=self.floppyxfer, d0=serper, wait=False)
+        #What a command not seen through to its prompt may have left the snippet in: "work", it takes nothing more from the host (a blast, a DoIO, an answer on its way); "host", it may be waiting for a byte of a parameter or of a track. _begin settles either before it sends anything.
+        (self.pending, self.sent) = ("work", time.monotonic())
+        #The snippet is running and owns the wire, so anything raised from here has to hand the machine back before it propagates: otherwise the debugger is unreachable and even the caller's cleanup cannot run.
         try:
-            ser.write(b"\0")
-            ser.flush()
+            ser.baudrate = self.snip.baudrate
+            self.amiga._settimeout(self.quiet)
+            self._send(b"\0")
             self.sync()
             self.protocol()
-        except DebuggerLinkError:
+        except BaseException:
             self.exit()
             raise
         return
-    def sync(self):
-        self.amiga._readuntil(b'?', "floppyxfer prompt", self.IOTIMEOUT, "floppyxfer")
+    def _send(self, data):
+        #The debugger's bulk writer, which paces a network link at the line's rate: when it returns the data has left, a track included.
+        self.amiga._writeall(data)
+        self.sent = time.monotonic()
         return
-    def resync(self):
-        #A NUL is FX_NOP as a command and harmless as data, so a bufferful both satisfies a store loop still counting down and walks the main loop back to its prompt.
-        #Drain what that produced, then one more NUL answers with exactly one prompt.
+    def _begin(self, command, pending="work"):
+        if self.pending:
+            self._recover(self.IOTIMEOUT)
+        self.pending = pending
+        self._send(struct.pack(">B", command))
+        return
+    def _heard(self, wanted, limit):
+        #The first of wanted to come within limit seconds of the last byte sent, None where none does.
+        return self.snip._answer(wanted, self.sent, limit)[0]
+    def _listen(self, enough=b"", until=0):
+        #Drops what arrives until the line has been quiet for self.quiet, and until `until` unless the last byte heard is one of enough. Answers that byte.
+        (last, still) = (b"", time.monotonic())
+        while time.monotonic() < still + self.quiet or (not (last and last in enough) and time.monotonic() < until):
+            if (waiting := self.serial.in_waiting):
+                (last, still) = (self.serial.read(waiting)[-1:] or last, time.monotonic())
+            else:
+                time.sleep(0.001)
+        return last
+    def _recover(self, limit):
+        #A snippet cut off in a command leaves it by itself: a blast ends, a command at work answers, one waiting for the host gives up after its GAP and says T. Nothing is sent before that: a byte sent sooner could be taken for a parameter's or a track's.
+        #Then one NUL: FX_NOP at the prompt, the lone character after a T. limit is how long the prompt may take, since a command still at work answers first.
         for attempt in range(self.snip.retries):
-            self.serial.write(bytes(max(self.length, 1)))
-            self.serial.flush()
-            self.amiga._drain(0.1)
-            self.serial.write(struct.pack(">B", self.FX_NOP))
-            self.serial.flush()
-            try:
-                self.sync()
+            self._listen(b"T?", self.sent + self.snip.GIVENUP if self.pending == "host" else 0)
+            self._send(struct.pack(">B", self.FX_NOP))
+            heard = self._heard(b"?T", limit)
+            if heard == b"?":
+                #A command that was at work has answered with a prompt of its own before this one.
+                self._listen()
+                self.pending = None
                 return
-            except DebuggerLinkError:
-                continue
-        raise DebuggerLinkError(f"floppyxfer did not answer its prompt in {self.snip.retries} tries.")
+            if heard is None:
+                break
+            self.pending = "work"
+        raise DebuggerLinkError("floppyxfer does not come back to its prompt.")
+    def _result(self, size, what):
+        #A command at work says nothing until it is done, for longer than the port's timeout.
+        while not self.serial.in_waiting:
+            if time.monotonic() > self.sent + self.IOTIMEOUT:
+                raise DebuggerLinkError(f"floppyxfer: nothing in {self.IOTIMEOUT:.0f}s where the {what} was due")
+            time.sleep(0.001)
+        return self.amiga._read(size, what, self.quiet, "floppyxfer")
+    def sync(self):
+        self.amiga._readuntil(b'?', "floppyxfer prompt", self.quiet, "floppyxfer")
+        self.pending = None
+        return
     def exit(self):
         try:
-            self.serial.write(struct.pack(">B", self.FX_EXIT))
-            self.serial.flush()
-            #Nothing may touch port settings until this byte has actually gone: measured 2026-08-25, without the wait the snippet never sees FX_EXIT, stays at its prompt at the fast rate, and endcall waits for a return that never comes. Three runs of three hung, and three of three were clean with it.
-            time.sleep(self.EXITSETTLE)
+            if self.pending:
+                self._recover(self.IOTIMEOUT)
+            #cmdexit answers A before it restores SERPER, so the port's rate changes only once the byte has gone and been taken: an rfc2217 flush only reaches the network.
+            #Unanswered, it is sent once more and nothing else is: a snippet whose A was lost takes whatever comes for its last character, and a NUL after it would be the debugger's.
+            for attempt in range(2):
+                self.pending = "work"
+                self._send(struct.pack(">B", self.FX_EXIT))
+                if self._heard(b"A", self.quiet):
+                    break
+        except DebuggerLinkError:
+            pass
         finally:
-            #cmdexit restores SERPER and waits for one more character, so this ends it either way.
+            #cmdexit now waits for one more character at the debugger's rate. Where it never answered there is nothing better left to send.
+            self.pending = None
             self.amiga._settimeout(self.resting)
             self.serial.baudrate = self.amiga.baudrate
             self.serial.write(b"F")
@@ -120,20 +159,17 @@ class FloppyXferIO(object):
             self.amiga.endcall()
         return
     def nop(self):
-        self.serial.write(struct.pack(">B", self.FX_NOP))
-        self.serial.flush()
+        self._begin(self.FX_NOP)
         self.sync()
         return
     def sendlong(self, value):
         #recvlong prompts for each byte in turn, so this is a handshake rather than a blind write.
         for (prompt, byte) in zip((b'H', b'h', b'L', b'l'), struct.pack(">I", value)):
-            self.amiga._readuntil(prompt, f"sendlong prompt {prompt.decode()}", self.IOTIMEOUT, "floppyxfer")
-            self.serial.write(bytes([byte]))
-            self.serial.flush()
+            self.amiga._readuntil(prompt, f"sendlong prompt {prompt.decode()}", self.quiet, "floppyxfer")
+            self._send(bytes([byte]))
         return
     def _setlong(self, command, value):
-        self.serial.write(struct.pack(">B", command))
-        self.serial.flush()
+        self._begin(command, "host")
         self.sendlong(value)
         self.sync()
         return
@@ -154,39 +190,45 @@ class FloppyXferIO(object):
         self._setlong(self.FX_SETTRACK, track)
         return
     def callusr(self):
-        self.serial.write(struct.pack(">B", self.FX_CALLUSR))
-        self.serial.flush()
-        result = struct.unpack(">I", self.amiga._read(4, "callusr result", self.IOTIMEOUT, "floppyxfer"))[0]
+        self._begin(self.FX_CALLUSR)
+        result = struct.unpack(">I", self._result(4, "callusr result"))[0]
         self.sync()
         return result
     def sendbuffer(self, buf, verify=False):
         #The caller's choice here: writing a floppy and verifying it by reading it back afterwards deliberately skips this and saves the time.
+        #The snippet waits GAP for each byte of the track and says T where one does not come; nothing is fed in a lost byte's place. _begin starts each attempt from the prompt.
         for attempt in range(self.snip.retries):
             try:
-                self.serial.write(struct.pack(">B", self.FX_RECVBUFFER))
-                self.serial.flush()
-                self.amiga._readuntil(b'S', "recvbuffer ready", self.IOTIMEOUT, "floppyxfer")
-                self.serial.write(buf)
-                self.serial.flush()
-                self.sync()
-                if not verify:
-                    return
-                self.lastcrc = self.callusr()
-                if self.lastcrc == self.snip.keysum(buf):
-                    return
-                problem = "CRC mismatch"
+                self._begin(self.FX_RECVBUFFER, "host")
+                if not self._heard(b"S", self.quiet):
+                    raise DebuggerLinkError("floppyxfer: no S for the track, which was not sent")
+                self._send(buf)
+                end = self._heard(b"?T", self.snip.GIVENUP)
+                if end == b"?":
+                    self.pending = None
+                    if not verify:
+                        return
+                    self.lastcrc = self.callusr()
+                    if self.lastcrc == self.snip.keysum(buf):
+                        return
+                    problem = "CRC mismatch"
+                elif end == b"T":
+                    #It has given the track up and wants only the lone character now.
+                    self.pending = "work"
+                    problem = "floppyxfer waited for a byte of the track past its limit"
+                else:
+                    problem = "floppyxfer answered neither its prompt nor a T after the track"
             except DebuggerLinkError as e:
                 problem = str(e)
-                self.resync()
             print(f"floppyxfer sendbuffer: {problem} (attempt {attempt + 1} of {self.snip.retries})", file=sys.stderr)
         raise BufferError(f"Track transfer to the Amiga failed {self.snip.retries} times.")
     def recvbuffer(self):
         #Always verified, unlike sendbuffer: a dump that skipped it could be quietly wrong, and the transfer retries without re-reading the disk.
+        #A blast is continuous, so a silence in it is a byte lost; the snippet is at its prompt by then, and _begin finds it there.
         for attempt in range(self.snip.retries):
             try:
-                self.serial.write(struct.pack(">B", self.FX_SENDBUFFER))
-                self.serial.flush()
-                data = self.amiga._read(self.length, "track buffer", self.IOTIMEOUT, "floppyxfer")
+                self._begin(self.FX_SENDBUFFER)
+                data = self.amiga._read(self.length, "track buffer", self.quiet, "floppyxfer")
                 self.sync()
                 self.lastcrc = self.callusr()
                 if self.lastcrc == self.snip.keysum(data):
@@ -194,13 +236,11 @@ class FloppyXferIO(object):
                 problem = "CRC mismatch"
             except DebuggerLinkError as e:
                 problem = str(e)
-                self.resync()
             print(f"floppyxfer recvbuffer: {problem} (attempt {attempt + 1} of {self.snip.retries})", file=sys.stderr)
         raise BufferError(f"Track transfer from the Amiga failed its CRC {self.snip.retries} times.")
     def _doio(self, command, what):
-        self.serial.write(struct.pack(">B", command))
-        self.serial.flush()
-        ioerr = struct.unpack(">B", self.amiga._read(1, f"{what} result", self.IOTIMEOUT, "floppyxfer"))[0]
+        self._begin(command)
+        ioerr = struct.unpack(">B", self._result(1, f"{what} result"))[0]
         self.sync()
         return ioerr
     def trackread(self):
@@ -217,33 +257,30 @@ class FloppyXferIO(object):
     def dospacket(self, dosbase, name, action, arg):
         #DeviceProc, the reply port and the packet all happen inside the snippet, so this is one round trip where the host needed twenty-one library calls to hand-build the same packet over the 9600 command channel.
         #dosbase and the name are the host's because opening a library and placing a string both want the wire before the snippet takes it. Answers dp_Res1, zero if anything failed.
-        self.serial.write(struct.pack(">B", self.FX_DOSPACKET))
-        self.serial.flush()
+        self._begin(self.FX_DOSPACKET, "host")
         self.sendlong(dosbase)
         self.sendlong(name)
         self.sendlong(action)
         self.sendlong(arg & 0xffffffff)
-        res1 = struct.unpack(">I", self.amiga._read(4, "dospacket result", self.IOTIMEOUT, "floppyxfer"))[0]
+        res1 = struct.unpack(">I", self._result(4, "dospacket result"))[0]
         self.sync()
         if res1 == self.FXDOS_NOBASE:
             raise ValueError(f"dospacket was handed a zero dosbase and answered NDOS ({res1:#x}); the snippet declined rather than jumping through it.")
         return res1
     def allocbuf(self, size, flags):
         #The flags are the caller's because a raw read is DMAd straight into this and needs chip, where a decoded track does not. Answers the address, or zero.
-        self.serial.write(struct.pack(">B", self.FX_ALLOCBUF))
-        self.serial.flush()
+        self._begin(self.FX_ALLOCBUF, "host")
         self.sendlong(size)
         self.sendlong(flags)
-        addr = struct.unpack(">I", self.amiga._read(4, "allocbuf result", self.IOTIMEOUT, "floppyxfer"))[0]
+        addr = struct.unpack(">I", self._result(4, "allocbuf result"))[0]
         self.sync()
         return addr
     def freebuf(self, size):
         self._setlong(self.FX_FREEBUF, size)
         return
     def opendev(self):
-        self.serial.write(struct.pack(">B", self.FX_OPENDEV))
-        self.serial.flush()
-        err = struct.unpack(">I", self.amiga._read(4, "opendev result", self.IOTIMEOUT, "floppyxfer"))[0]
+        self._begin(self.FX_OPENDEV)
+        err = struct.unpack(">I", self._result(4, "opendev result"))[0]
         self.sync()
         return err
     def openerror(self, err, unit):
@@ -255,14 +292,12 @@ class FloppyXferIO(object):
         return
     def getdev(self):
         #Both halves, because closedev frees the port from whatever setdev last put there.
-        self.serial.write(struct.pack(">B", self.FX_GETDEV))
-        self.serial.flush()
-        (ioreq, port) = struct.unpack(">II", self.amiga._read(8, "getdev result", self.IOTIMEOUT, "floppyxfer"))
+        self._begin(self.FX_GETDEV)
+        (ioreq, port) = struct.unpack(">II", self._result(8, "getdev result"))
         self.sync()
         return (ioreq, port)
     def setdev(self, ioreq, port):
-        self.serial.write(struct.pack(">B", self.FX_SETDEV))
-        self.serial.flush()
+        self._begin(self.FX_SETDEV, "host")
         self.sendlong(ioreq)
         self.sendlong(port)
         self.sync()
