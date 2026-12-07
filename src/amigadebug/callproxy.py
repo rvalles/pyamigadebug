@@ -100,7 +100,7 @@ class Woken(AmigaDebugger):
         return
 class CallProxy(object):
     #Session's debugger while --proxy is on: memory access and synchronous calls go to callproxy.o while it runs, anything else exits it first and goes to the debugger, whose own internals never see the proxy.
-    OWN = frozenset(("_debugger", "live", "snip", "serial", "limit", "seq", "regs", "resting", "crc", "retries", "retried", "exits", "noise", "heard", "noisecap", "proxy", "work", "woken", "attach", "hooked", "price", "spent", "move"))
+    OWN = frozenset(("_debugger", "live", "snip", "serial", "limit", "seq", "regs", "resting", "crc", "retries", "retried", "exits", "noise", "heard", "noisecap", "proxy", "work", "woken", "attach", "hooked", "price", "spent", "move", "unanswered"))
     #What a session sets on its debugger, carried to the one a woken session is handed over to.
     CARRIED = ("readmem", "writemem", "execdebug", "maxpc", "cacheclear")
     def __init__(self, debugger, attach=None):
@@ -108,6 +108,8 @@ class CallProxy(object):
         self.live = False
         self.crc = Crc(model="CRC-32/ISO-HDLC", reciprocal=True)
         (self.seq, self.retried, self.exits) = (0, 0, [])
+        #The command a break cut off, whose answer the next one must not meet: its number, code, reply size and whether ACCEPTED had come.
+        self.unanswered = None
         #Woken by setrbf rather than launched from a debugger; attach is the session's, which binds the debugger DEBUG hands over to.
         (self.proxy, self.work, self.woken, self.attach) = (None, None, False, attach)
         #The record and return code of the run whose exit greeted, where the greeting came from one and not from setrbf.
@@ -450,7 +452,31 @@ class CallProxy(object):
             if answer[0] != NAK:
                 return answer
         return None
+    def _settle(self):
+        #What a command broken off was owed is read and dropped. A call may still be running, so its result is waited for as _transact would; anything else is over once the line has been quiet for as long as the proxy takes to drop a frame cut short.
+        (seq, code, replysize, accepted) = self.unanswered
+        if code == CALL:
+            (self.noise, self.heard, self.noisecap) = (0, b"", NOISE + replysize + 18)
+            try:
+                if not accepted:
+                    answer = self._answer(seq, replysize, time.monotonic() + FRAMEDEADLINE + REPLYWAIT)
+                    accepted = answer is not None and answer[0] == ACCEPTED
+                if accepted:
+                    self._answer(seq, replysize, time.monotonic() + self._debugger.syncdeadline)
+            except _Talking:
+                #The debugger has the machine, which the next command finds for itself.
+                pass
+        else:
+            until = time.monotonic() + FRAMEDEADLINE
+            while time.monotonic() < until:
+                if self.serial.read(256):
+                    until = time.monotonic() + FRAMEDEADLINE
+        #Only now, so a second break in here leaves the next command to settle again.
+        self.unanswered = None
+        return
     def _transact(self, code, payload, replysize):
+        if self.unanswered is not None:
+            self._settle()
         while True:
             self.seq = self.seq % 255 + 1
             body = struct.pack(">BBH", self.seq, code, len(payload)) + payload
@@ -461,6 +487,7 @@ class CallProxy(object):
         wire = (len(frame) + replysize + 9) * 10 / self.serial.baudrate
         #Counted over every try, since SAD's banner comes back only every few seconds; a call answers twice, ACCEPTED and its result.
         (self.noise, self.heard, self.noisecap) = (0, b"", NOISE + replysize + 18)
+        accepted = False
         try:
             for attempt in range(self.retries):
                 self._debugger._writeall(frame)
@@ -469,6 +496,7 @@ class CallProxy(object):
                     self.retried += 1
                     answer = self._late(replysize)
                 if answer is not None and answer[0] == ACCEPTED:
+                    accepted = True
                     #A call that blocks leaves us blind until it returns, so silence past syncdeadline is reported; a result that does not check is asked for again, and answered from the kept registers.
                     answer = self._answer(self.seq, replysize, time.monotonic() + self._debugger.syncdeadline)
                     if answer is None:
@@ -484,6 +512,10 @@ class CallProxy(object):
             #A crash in a call, or a bus error in a read, took the machine into the debugger; endcall() reports it as a call that did not come back through its pad.
             self._todebugger(byte=False)
             raise DebuggerCallError("callproxy: the debugger answered where the proxy should have.")
+        except KeyboardInterrupt:
+            #Its answer is still owed. Left unread it is noise to the next command, and a frame's worth of noise reads as a debugger talking, which ended the conversation with the proxy still holding the machine (#386).
+            self.unanswered = (self.seq, code, replysize, accepted)
+            raise
         raise DebuggerLinkError(f"callproxy: no answer to command {code} in {self.retries} tries.")
     #Not _read: that is the debugger's own serial read, which memsend and the rest reach through this wrapper once the proxy has gone.
     def _fetch(self, addr, size):
