@@ -217,7 +217,7 @@ class SAD(AmigaDebugger):
         if self.needquiet:
             self._quiet()
         if self.needsync:
-            self._sync()
+            self._sync(prompt=self._callpad is not None and self._callfed)
         #A parked SAD re-prompts about every six seconds, so spare banners here are expected; anything else is a desync now that every command eats its own reply.
         #Gated on in_waiting so an active session never pays the settle.
         residue = self._drain(0.01) if self.serial.in_waiting else b''
@@ -487,11 +487,12 @@ class SAD(AmigaDebugger):
             self._turnoffsingle(oldvec)
         return
     def _waitcall(self):
-        self._waitstop()
+        #A snippet short of the byte that ends it, or that took it for the byte that starts it, waits for good while this wait says nothing: a break in a transfer leaves both, and a prompt's two bytes bring either home (#386).
+        self._waitstop(prompt=self._callfed)
         return
-    def _waitstop(self, timeout=None):
+    def _waitstop(self, timeout=None, prompt=False):
         #Waiting for the machine to re-enter, not for a reply, so iotimeout has no business here.
-        self._sync(timeout)
+        self._sync(timeout, prompt=prompt)
         #Every re-entry builds a fresh frame on the supervisor stack, so the cached address is stale.
         self._ctxframe = self._get_context_frame()
         return

@@ -81,6 +81,7 @@ class AmigaDebugger(object):
         #The highest pc the CPU could have been executing at, once something knows which CPU it is. A 68000 or 68010 drives 24 address lines, so anything above that in a context frame is not a pc at all.
         self.maxpc = None
         self._callpad = None
+        self._callfed = False
         #A wait for the machine to stop is resumable: a caller polling something else comes back after a TimeoutError, and both the partial banner match and the port's own timeout have to survive until the banner is whole.
         self._stopscan = b''
         self._stopscanwait = False
@@ -423,6 +424,8 @@ class AmigaDebugger(object):
         if sp & 1:
             raise DebuggerCallError(f"Refusing to call: stack top {hex(top)} is odd.")
         self._callpad = sp + 4
+        #A callee nobody waits for is a snippet that ends on a byte from the host, which a debugger that waits in silence has to know.
+        self._callfed = not wait
         resumed = False
         self.frameregs = None
         try:
