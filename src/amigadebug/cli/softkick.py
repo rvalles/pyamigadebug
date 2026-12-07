@@ -582,6 +582,8 @@ def runkickrom(args):
         print("  the physical ROM's own modules, kickstart {}.{}, at {:#x}".format(*struct.unpack_from(">HH", head, 0xC), ROMBASE))
         walk = kicker.stubwalk(40, False)
         block = args.block if args.block is not None else kicker.chooseblock(ROMBASE, 40)
+        if args.block is not None and (word := kicker.sized(block, KICKBLOCKSIZE)) is not None:
+            raise Refused(f"--block {block:#x} {kicker.sizedtext(word)}. The kick would fall back to the ROM at the reset; nothing on the Amiga was changed.")
         print(f"  kick block at {block:#010x}")
         (execat, execcode) = _execplace(args, session, kicker, chosen, ROMBASE, KICKWINDOW, block, session.amiga.peek16(EXTROMBASE) == 0x1111, 40, walk)
         records = kicker.boardrecords()
@@ -710,6 +712,9 @@ def runkick(args):
         walk = kicker.stubwalk(targetversion, aros)
         if args.dest is not None and (stop := kicker.stopped(args.dest, size, walk)):
             raise Refused(f"--dest {args.dest:#x} {kicker.stoptext(stop, walk)}. The kick would fall back to the ROM at the reset; nothing on the Amiga was changed.")
+        #Not for --save, which arms nothing: where its image will lie, and under which ExecBase, is not this machine's to say.
+        if args.dest is not None and not args.save and (word := kicker.sized(args.dest, size)) is not None:
+            raise Refused(f"--dest {args.dest:#x} {kicker.sizedtext(word)}. The kick would fall back to the ROM at the reset; nothing on the Amiga was changed.")
         (dest, kind, passed) = (args.dest, None, []) if args.dest is not None else kicker.choosedest(size, args.memtype, targetversion, aros, args.block, walk)
         for what in passed:
             print(f"  passed over {what}")
@@ -791,6 +796,8 @@ def runkick(args):
             print(f"  past the ROM top, rewritten whole: {site:#x} {old:#010x} -> {new:#010x}")
         #Only the image itself, never the 512K a ROM window spans: a 256K kickstart mirrors into the lower half on real hardware, but nothing reads the mirror. Its own range table covers $FC0000..$1000000 alone, and no relocation site in it names the lower half, so filling one costs 256K of fast RAM and buys nothing.
         block = args.block if args.block is not None else kicker.chooseblock(dest, targetversion, aros=aros)
+        if args.block is not None and not args.save and (word := kicker.sized(block, KICKBLOCKSIZE)) is not None:
+            raise Refused(f"--block {block:#x} {kicker.sizedtext(word)}. The kick would fall back to the ROM at the reset; nothing on the Amiga was changed.")
         print(f"  image in {kind} at {dest:#010x}, kick block at {block:#010x}" if kind else f"  image at {dest:#010x} as asked, kick block at {block:#010x}")
         if not args.one_shot and not earlyram(dest) and not args.inplace and not args.save:
             #What the walk reaches is a board the stub places; everything else out here has to answer by itself.

@@ -796,12 +796,23 @@ kickplace:
     move.l k_dest(a5),d0
     move.l k_total(a5),d1
     bsr stopped
-    beq.b .placed
+    beq.b .reached
     lea.l g_args(a5),a1
     move.l k_dest(a5),(a1)+
     bsr stopargs
     lea.l unreacheddestmsg(pc),a0
     bra refuseargs
+;So would one that holds a word the socket ROM writes before the stub runs. Not for SAVE, which arms nothing: where its image will lie, and under which ExecBase, is not this machine's to say.
+.reached
+    tst.l o_save(a5)
+    bne.b .placed
+    move.l k_dest(a5),d0
+    move.l k_total(a5),d1
+    bsr sizerword
+    beq.b .placed
+    lea.l sizeddestmsg(pc),a0
+    move.l k_dest(a5),d1
+    bra.b .sized
 .choose
     move.l k_total(a5),d0
     move.l k_want(a5),d1
@@ -817,6 +828,20 @@ kickplace:
     move.l d0,k_block(a5)
     tst.l o_save(a5)
     bne.b .buffer
+    move.l #KICKBLOCK_SIZE,d1
+    bsr sizerword
+    beq.b .whole
+    lea.l sizedblockmsg(pc),a0
+    move.l k_block(a5),d1
+;a0 = the refusal, d1 = the address given, d0 = the word it holds.
+.sized
+    lea.l g_args(a5),a1
+    move.l d1,(a1)+
+    move.l d0,(a1)+
+    pea.l sizedwhy(pc)
+    move.l (sp)+,(a1)+
+    bra refuseargs
+.whole
     tst.w o_inplace(a5)
     bne.b .buffer
     bsr reserveboth
@@ -1394,6 +1419,10 @@ wrongheadermsg:
     dc.b "%s names an image for $%08lx, $%lx bytes long, and this one is for $%08lx, $%lx bytes long",10,0
 unalignedmsg2:
     dc.b "$%08lx is not $%lx aligned, and a kickstart's own address arithmetic assumes it is",10,0
+sizeddestmsg:
+    dc.b "DEST $%08lx holds $%08lx, %s",10,0
+sizedblockmsg:
+    dc.b "BLOCK $%08lx holds $%08lx, %s",10,0
 unreacheddestmsg:
     dc.b "DEST $%08lx is on board $%04lx/$%02lx at $%08lx, which has no address when the kick stub looks for the image, its walk ending at board $%04lx/$%02lx",10,0
 damagedmsg:

@@ -132,7 +132,11 @@ class SoftKick(object):
                 if stop and not lost:
                     lost = self.stoptext(stop, walk)
                     passed.append(f"{head['type']} {head['lower']:#x}..{head['upper']:#x}, which {lost}")
-                if not stop and self.takeable(dest, size) and (block is not None or self.blockfree(dest, targetversion, aros)):
+                #A slot that holds a word the socket ROM writes before the stub runs fails the stub's check the same way.
+                if (word := self.sized(dest, size)) is not None and not lost:
+                    lost = self.sizedtext(word)
+                    passed.append(f"{head['type']} {head['lower']:#x}..{head['upper']:#x}, which {lost}")
+                if not stop and word is None and self.takeable(dest, size) and (block is not None or self.blockfree(dest, targetversion, aros)):
                     return (dest, head["type"], passed)
                 dest -= size
             tried.append(f"{head['type']} {head['lower']:#x}..{head['upper']:#x} " + (lost or f"would start at {first:#x}" + (", and no slot below it is free" if first >= head["lower"] else "")))
@@ -234,6 +238,14 @@ class SoftKick(object):
         if end > step - 0x1000:
             return step - 0x1000
         return step - 0x41000 if end - KICKBLOCKSIZE < step - 0x40000 else end
+    def sized(self, base, size):
+        #The first word in this range that the socket ROM will have written before the stub runs, or None: the one blockend keeps the block off, in the last 4K of every 256K of the memory at $C00000.
+        #A 2.0 or later cold start sizes that memory before its ColdCapture call only where it cannot read ExecBase, as one on a board with no address yet. MEASURED 2026-12-07: a 3.1 image at $C80000 lost two such words and its kick was refused at the reset.
+        if earlyram(self.execlib.base) or self.amiga.peek16(0x1000000 - self.amiga.peek32(0x1000000 - SIZEOFFSET) + 12) < 36:
+            return None
+        return next((word for word in range(SLOWRAM[0] + 0x3F09A, SLOWRAM[1], 0x40000) if base - 1 <= word < base + size), None)
+    def sizedtext(self, word):
+        return f"holds {word:#x}, a word the socket ROM's cold start writes when it sizes the memory at $C00000, which it does before it can reach an ExecBase on a board, as this one is"
     def blockfree(self, dest, targetversion, aros):
         #Only the block chooseblock puts directly below the image needs the image's slot to free it; one at the top of another region is placed by its own free run.
         block = self.chooseblock(dest, targetversion, aros=aros)
@@ -249,6 +261,9 @@ class SoftKick(object):
             for (base, end) in sorted(free, key=lambda piece: -piece[1]):
                 #A multiple of 8, as the free list keeps memory; its reboot needs a multiple of 4.
                 at = (end - length) & ~7
+                #Down below each word the socket ROM would write into it, which the stub's check of the exec would not survive.
+                while at >= base and (word := self.sized(at, length)) is not None:
+                    at = ((word & ~0xFFF) - length) & ~7
                 if at >= base and not self.stopped(at, length, walk):
                     return (at, head["type"])
         raise Refused(f"no free run anywhere holds kick --exec's {length} bytes of exec clear of the image and the kick block; nothing on the Amiga was changed.")

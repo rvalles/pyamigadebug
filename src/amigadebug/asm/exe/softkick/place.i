@@ -160,7 +160,25 @@ choosedest:
     lea.l passedmsg(pc),a0
     bsr printargs
     bra.b .down
+;A slot that holds a word the socket ROM writes before the stub runs fails the stub's check the same way, and is passed over the same way.
 .reached
+    move.l d2,d0
+    move.l d7,d1
+    bsr sizerword
+    beq.b .whole
+    bset #9,d3
+    bset #10,d3
+    bne.b .down
+    lea.l g_args(a5),a1
+    move.l HD_LOWER(a2),(a1)+
+    move.l HD_UPPER(a2),(a1)+
+    move.l d0,(a1)+
+    lea.l sizedwhy(pc),a0
+    move.l a0,(a1)+
+    lea.l sizedpassedmsg(pc),a0
+    bsr printargs
+    bra.b .down
+.whole
     move.l d2,d0
     bsr slotfree
     bne.b .free
@@ -385,6 +403,40 @@ blockend:
     move.l d2,d0
 .kept
     movem.l (sp)+,d1-d2
+    rts
+;d0 = a range's start, d1 = its size; d0 = the first word in it that the socket ROM will have written before the stub runs, or 0 with Z set: softkick.py's sized, the word blockend keeps the block off.
+;A 2.0 or later cold start sizes the memory at $C00000 before its ColdCapture call only where it cannot read ExecBase, as one on a board with no address yet.
+sizerword:
+    movem.l d1-d3/a0,-(sp)
+    move.l d0,d2
+    move.l d0,d3
+    add.l d1,d3
+    move.l a6,d0
+    bsr earlyram
+    bne.b .none
+    move.l $FFFFEC,d0
+    lea.l $1000000,a0
+    suba.l d0,a0
+    cmpi.w #36,12(a0)
+    blo.b .none
+    move.l #SLOWBASE+$3F09A,d0
+.word
+    move.l d0,d1
+    addq.l #1,d1
+    cmp.l d2,d1
+    blo.b .next
+    cmp.l d3,d0
+    blo.b .found
+    bra.b .none
+.next
+    addi.l #$40000,d0
+    cmpi.l #SLOWEND,d0
+    blo.b .word
+.none
+    moveq.l #0,d0
+.found
+    movem.l (sp)+,d1-d3/a0
+    tst.l d0
     rts
 ;d0 = an image slot, d7 = its size; Z clear when reserve can take it, and the block chooseblock would put directly below it too, unless BLOCK was given.
 slotfree:
@@ -649,6 +701,10 @@ takenmsg:
     dc.b "no free %ldK slot: the running system holds every aligned one in each region wide enough",10,0
 passedmsg:
     dc.b "  passed over $%08lx..$%08lx: board $%04lx/$%02lx at $%08lx has no address when the kick stub looks for the image, its walk ending at board $%04lx/$%02lx",10,0
+sizedpassedmsg:
+    dc.b "  passed over $%08lx..$%08lx: it holds $%08lx, %s",10,0
+sizedwhy:
+    dc.b "a word the socket ROM's cold start writes when it sizes the memory at $C00000, which it does before it can reach an ExecBase on a board, as this one is",0
 unreachedmsg:
     dc.b "no memory the kick stub can read at the reset holds a %ldK image",10,0
 noblockmsg:
