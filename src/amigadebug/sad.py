@@ -74,6 +74,7 @@ class SAD(AmigaDebugger):
         self.writemem = self._writemem
         self.entry = None
         self._oldtrap15 = None
+        self._trap15doubt = False
         self._sadstub = None
         self.serial.baudrate = self.baudrate
         #self.serial.stopbits = 1
@@ -439,18 +440,25 @@ class SAD(AmigaDebugger):
             self._turnoffsingle(oldvec)
         return self._sadstub
     def _trap15hook(self):
-        if self._oldtrap15 is not None:
+        if self._oldtrap15 is not None and not self._trap15doubt:
             return
         vbr = self._vbr()
-        self._oldtrap15 = self.peek32(vbr + self.VEC_TRAP15)
+        if self._oldtrap15 is None:
+            self._oldtrap15 = self.peek32(vbr + self.VEC_TRAP15)
         #Every TRAP #15 in the machine enters SAD while this is hooked, not just ours.
-        self.poke32(vbr + self.VEC_TRAP15, self._stubaddr())
+        self._trap15poke(vbr, self._stubaddr())
         return
     def _trap15unhook(self):
         if self._oldtrap15 is None:
             return
-        self.poke32(self._vbr() + self.VEC_TRAP15, self._oldtrap15)
+        self._trap15poke(self._vbr(), self._oldtrap15)
         self._oldtrap15 = None
+        return
+    def _trap15poke(self, vbr, vector):
+        #A break inside the write leaves nobody knowing which vector is there, so the next hook writes its own again rather than take it for done: a call whose pad then traps into exec's handler is a crash (#386).
+        self._trap15doubt = True
+        self.poke32(vbr + self.VEC_TRAP15, vector)
+        self._trap15doubt = False
         return
     def _callsetup(self):
         self._trap15hook()
