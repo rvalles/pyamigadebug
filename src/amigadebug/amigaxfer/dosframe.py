@@ -17,6 +17,8 @@ class DosFrame(wx.Frame):
         self.wantclose = False
         self.busy = False
         self.bufaddr = None
+        #The volumes a transfer touched, flushed as the tool ends: at a park a handler's own timers do not run, so nothing else stops a drive it left spinning.
+        self.volumes = set()
         self.delay = 0
         self.delaydisk = 200
         self.timerperiod = 50
@@ -201,6 +203,7 @@ class DosFrame(wx.Frame):
             amigapath = amigapath[:-1]
         wx.CallAfter(self.UpdateStatus, "Checks")
         vol = amigapath.split(':')[0]
+        self.volumes.add(vol)
         if vol.upper() == "RAM":
             self.delay = 0
         else:
@@ -373,6 +376,8 @@ class DosFrame(wx.Frame):
             self.delay = 0
         else:
             self.delay = self.delaydisk
+        if ':' in amigapath:
+            self.volumes.add(amigapath.split(':')[0])
         if amigapath[0:2].upper() == "DF":
             #diskchange, as floppies might have been swapped while interrupts disabled
             self.dosutil.inhibit(amigapath[0:4], self.doslib.DOSTRUE)
@@ -525,6 +530,7 @@ class DosFrame(wx.Frame):
         #CleanUp can run before DosSetupWorker gets anywhere, and app.py reuses the frame, so everything it gives back has to be current and not the last invocation's.
         self.dosbase = None
         self.bufaddr = None
+        self.volumes = set()
         self.timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.onTimer, self.timer)
         self.Enablement(False)
@@ -582,6 +588,8 @@ class DosFrame(wx.Frame):
                 self.execlib.FreeMem(self.bufaddr, self.bufsize)
                 self.bufaddr = None
             if self.dosbase:
+                while self.volumes:
+                    self.dosutil.flush(f"{self.volumes.pop()}:")
                 self.execlib.CloseLibrary(self.dosbase)
                 self.dosbase = None
             print("CleanUp done.")
