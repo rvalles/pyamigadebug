@@ -305,6 +305,9 @@ chooseblock:
     bsr stackmargin
     move.l HD_UPPER(a2),d3
     sub.l d0,d3
+    move.l d3,d0
+    bsr blockend
+    move.l d0,d3
     move.l d3,d4
     subi.l #KICKBLOCK_SIZE,d4
     move.l d4,d0
@@ -325,6 +328,9 @@ chooseblock:
     bls.b .capped
     move.l d3,d1
 .capped
+    exg d0,d1
+    bsr blockend
+    exg d0,d1
     addi.l #KICKBLOCK_SIZE,d0
     cmp.l d1,d0
     bhi.b .nextrun
@@ -351,6 +357,34 @@ chooseblock:
     move.l d4,d0
 .chosen
     movem.l (sp)+,d1-d7/a0-a2
+    rts
+;d0 = an end for the kick block; d0 = the highest end at or below it whose block holds none of the words a 2.0 or later cold start writes when it sizes the memory at $C00000: one in the last 4K of every 256K there. Every other register kept.
+;A socket whose ExecBase lay on a board has sized that memory before it reaches ColdCapture, and the stub then checks the image by the CRC-32 tables at the block's top.
+blockend:
+    movem.l d1-d2,-(sp)
+    move.l d0,d1
+    subq.l #1,d1
+    cmpi.l #SLOWBASE,d1
+    blo.b .kept
+    cmpi.l #SLOWEND,d1
+    bhs.b .kept
+    andi.l #$FFFC0000,d1
+    addi.l #$40000,d1
+    move.l d1,d2
+    subi.l #$1000,d2
+    cmp.l d2,d0
+    bhi.b .moved
+    subi.l #$40000,d1
+    move.l d0,d2
+    subi.l #KICKBLOCK_SIZE,d2
+    cmp.l d1,d2
+    bhs.b .kept
+    move.l d1,d2
+    subi.l #$1000,d2
+.moved
+    move.l d2,d0
+.kept
+    movem.l (sp)+,d1-d2
     rts
 ;d0 = an image slot, d7 = its size; Z clear when reserve can take it, and the block chooseblock would put directly below it too, unless BLOCK was given.
 slotfree:

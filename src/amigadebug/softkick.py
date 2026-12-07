@@ -217,14 +217,23 @@ class SoftKick(object):
         #Not merely because the image is in early memory, which is what used to decide it: an image in chip would drag the block into chip alongside it even where slow RAM existed, spending 32K of the only memory the chipset can reach and parking the block where a stale copper list can execute it. Slow is beyond the chipset entirely.
         if dest is not None and best["lower"] <= dest < best["upper"]:
             return dest - KICKBLOCKSIZE
-        top = best["upper"] - self.stackmargin(targetversion, aros)
+        top = self.blockend(best["upper"] - self.stackmargin(targetversion, aros))
         if self.takeable(top - KICKBLOCKSIZE, KICKBLOCKSIZE):
             return top - KICKBLOCKSIZE
         #The top of the highest free run under the margin, when the running system holds the region's own top.
-        fits = [min(base + span, top) for (base, span) in self.freeruns(best) if base + KICKBLOCKSIZE <= min(base + span, top)]
+        fits = [end for (base, end) in ((base, self.blockend(min(base + span, top))) for (base, span) in self.freeruns(best)) if base + KICKBLOCKSIZE <= end]
         if not fits:
             raise Refused(f"no free run in {best['type']} {best['lower']:#x}..{top:#x} holds the {KICKBLOCKSIZE // 1024}K kick block.")
         return (max(fits) - KICKBLOCKSIZE) & ~7
+    def blockend(self, end):
+        #The highest end at or below this one whose block holds none of the words a 2.0 or later cold start writes when it sizes the memory at $C00000: one in the last 4K of every 256K there.
+        #A socket whose ExecBase lay on a board has sized that memory before it reaches ColdCapture, and the stub then checks the image by the CRC-32 tables at the block's top.
+        if not SLOWRAM[0] <= end - 1 < SLOWRAM[1]:
+            return end
+        step = (end - 1 & ~0x3FFFF) + 0x40000
+        if end > step - 0x1000:
+            return step - 0x1000
+        return step - 0x41000 if end - KICKBLOCKSIZE < step - 0x40000 else end
     def blockfree(self, dest, targetversion, aros):
         #Only the block chooseblock puts directly below the image needs the image's slot to free it; one at the top of another region is placed by its own free run.
         block = self.chooseblock(dest, targetversion, aros=aros)
