@@ -245,6 +245,23 @@ opensource:
     movea.l d0,a1
     bsr tempfree
 .done
+;Cloanto's encrypted format, told by how it starts as romutils.refusekeyed tells it, before its size is taken for anything.
+    moveq.l #12,d2
+    cmp.l SR_SIZE(a2),d2
+    bhi.b .plain
+    moveq.l #0,d1
+    lea.l g_scratch(a5),a0
+    bsr fetch
+    lea.l keyedrom(pc),a1
+    moveq.l #11-1,d0
+.keyed
+    cmpm.b (a0)+,(a1)+
+    dbne d0,.keyed
+    bne.b .plain
+    move.l SR_PATH(a2),g_args(a5)
+    lea.l keyedmsg(pc),a0
+    bra refuseargs
+.plain
     movem.l (sp)+,d0-d3/a0-a1
     rts
 ;a2 = a source; its whole file in memory and the file closed, if it was not already.
@@ -328,6 +345,11 @@ shortwritemsg:
     dc.b "only %ld of %ld bytes went into %s",10,0
 notinflatedmsg2:
     dc.b "%s will not inflate: %s",10,0
+keyedmsg:
+    dc.b "%s: Cloanto encrypted ROM: "
+;romutils.py's KEYEDROM as layoutcheck holds it, where the message names it.
+keyedrom:
+    dc.b "AMIROMTYPE1 file only an emulator reads, with its rom.key, deliberate to prevent rom burning (Cloanto FAQ).",10,0
 nomemmsg:
     dc.b "no memory for %ld bytes",10,0
     even

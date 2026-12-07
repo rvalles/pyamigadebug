@@ -57,6 +57,9 @@ def resum(image):
     return ~romsum(bytes(body)) & 0xFFFFFFFF
 def storedsum(image):
     return struct.unpack(">I", image[len(image) - SUMOFFSET:len(image) - SUMOFFSET + 4])[0]
+def refuseemulator(image):
+    if storedsum(image) in EMULATORBUILDS:
+        raise ValueError("Cloanto emulator ROM: Known broken on real hardware via illegal moveq emulator handles, deliberate to prevent rom burning (Cloanto FAQ).")
 def validate(image):
     (base, size) = layout(image)
     if len(image) != size:
@@ -72,8 +75,7 @@ def validate(image):
         raise ValueError(f"entry {entry:#010x} is outside the {size:#x} bytes at {base:#010x}, so this image was not built for that address.")
     if romsum(image) != 0xFFFFFFFF:
         raise ValueError(f"checksum {storedsum(image):#010x} does not validate; the image is damaged or already patched.")
-    if storedsum(image) in EMULATORBUILDS:
-        raise ValueError("Cloanto emulator ROM: Known broken on real hardware via illegal moveq emulator handles, deliberate to prevent rom burning (Cloanto FAQ).")
+    refuseemulator(image)
     return (base, size, entry)
 def _bptrsites(data, pos):
     #Past the delta stream sits a second list, of sites holding BPTRs rather than pointers. 2.04 and 3.1 leave it empty; 1.2 and 1.3 fill it with dos.library's own BCPL seglist chain, which is in ROM and is therefore addressed relative to the ROM. Skipping it costs nothing until dos takes over, and then the machine follows a BPTR into whatever ROM is physically fitted.

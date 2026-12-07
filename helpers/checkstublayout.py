@@ -138,6 +138,7 @@ parser.add_argument("--kickfault", required=True, help="the assembled kickfault.
 parser.add_argument("--kickpatch", required=True, help="kickpatch.py, whose ROMFIXES C:softkick carries as romfixtable")
 parser.add_argument("--softkick", required=True, help="the assembled C:softkick, which must hold romfixtable as ROMFIXES serializes")
 parser.add_argument("--kickimage", required=True, help="kickimage.py, whose EMULATORBUILDS C:softkick carries as emulatorbuilds")
+parser.add_argument("--romutils", required=True, help="romutils.py, whose KEYEDROM C:softkick carries as keyedrom")
 args = parser.parse_args()
 asm = readinclude(args.include)
 host = readmodule(args.module)
@@ -364,6 +365,9 @@ builds = [ast.literal_eval(node.value) for node in ast.parse(open(args.kickimage
 table = b"".join(struct.pack(">I", checksum) for checksum in builds) + bytes(4)
 if (count := open(args.softkick, "rb").read().count(table)) != 1:
     failures.append(f"{args.softkick} holds kickimage.py's EMULATORBUILDS as its emulatorbuilds {count} times rather than once")
+keyed = [ast.literal_eval(node.value) for node in ast.parse(open(args.romutils).read()).body if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == "KEYEDROM"][0]
+if (count := open(args.softkick, "rb").read().count(keyed)) != 1:
+    failures.append(f"{args.softkick} holds romutils.py's KEYEDROM as its keyedrom {count} times rather than once")
 if failures:
     print("checkstublayout: " + "\ncheckstublayout: ".join(failures), file=sys.stderr)
     raise SystemExit(1)

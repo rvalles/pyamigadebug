@@ -3,7 +3,8 @@ import os
 import struct
 from ..a500flash import A500Flash
 from ..execlibrary import ExecLibrary
-from ..romutils import readrom
+from ..kickimage import refuseemulator
+from ..romutils import readrom, refusekeyed
 from ._common import left, opensession
 BANKSIZE = A500Flash.BANKWORDS * 2
 CACR_EI = 0x0001
@@ -50,10 +51,16 @@ def register(subparsers):
 def _loadimage(path):
     with open(path, "rb") as fh:
         data = fh.read()
-    if not len(data) in (BANKSIZE // 2, BANKSIZE, BANKSIZE * 2):
-        raise SystemExit(f"{path} is {len(data)} bytes; expected {BANKSIZE//2048} KB, {BANKSIZE//1024} KB or {BANKSIZE*2//1024} KB.")
-    #The flash is programmed a word at a time by the CPU, so whatever order the file came in, the Amiga's is the one written.
-    (data, found) = readrom(data)
+    try:
+        refusekeyed(data)
+        if not len(data) in (BANKSIZE // 2, BANKSIZE, BANKSIZE * 2):
+            raise SystemExit(f"{path} is {len(data)} bytes; expected {BANKSIZE//2048} KB, {BANKSIZE//1024} KB or {BANKSIZE*2//1024} KB.")
+        #The flash is programmed a word at a time by the CPU, so whatever order the file came in, the Amiga's is the one written.
+        (data, found) = readrom(data)
+        for bank in range(0, len(data), BANKSIZE):
+            refuseemulator(data[bank:bank + BANKSIZE])
+    except ValueError as error:
+        raise SystemExit(f"{path}: {error}") from None
     print(f"{path}: {found}")
     return data
 def _targets(args, data):

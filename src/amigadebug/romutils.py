@@ -90,8 +90,14 @@ def residents(image, base):
 def romname(rom):
     (sig, ver, rev) = struct.unpack(">I8xHH", rom[:16])
     return f"version {ver}.{rev}" if sig in RomUtils.romsig else f"not a kickstart, header {sig:08x}"
+#How a file in Cloanto's encrypted format starts, the ROM after it XORed with a rom.key file's bytes; UAE knows the format by the same eleven.
+KEYEDROM = b"AMIROMTYPE1"
+def refusekeyed(data):
+    if data.startswith(KEYEDROM):
+        raise ValueError("Cloanto encrypted ROM: AMIROMTYPE1 file only an emulator reads, with its rom.key, deliberate to prevent rom burning (Cloanto FAQ).")
 def readrom(data):
     #Answers the file in the Amiga's byte order, a 1 MB one extended ROM first as emulators and Capitoline lay it out, and a sentence on what was found and done.
+    refusekeyed(data)
     roms = lambda image: [image[:RomUtils.EXTROMSIZE], image[RomUtils.EXTROMSIZE:]] if len(image) == 2 * RomUtils.EXTROMSIZE else [image]
     #swab takes whole words and wordswap whole longwords, and every ROM is a whole number of longwords, so no other size is a ROM in any order.
     if len(data) % 4:

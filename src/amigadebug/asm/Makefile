@@ -35,9 +35,9 @@ piccheck:
 	@python3 $(checkpic) --as $(as) --flags "$(asflags) -Dcrc32c" snippet/crc32.S snippet/crc32_020.S snippet/crc32_1lut.S snippet/crc32_nolut.S
 	@python3 $(checkpic) --as $(as) --flags "$(asflags) -Dcrc16xmodem" snippet/crc16_020.S
 	@for v in $(faultyvectors); do python3 $(checkpic) --as $(as) --flags "$(asflags) -DFAULTVEC=$$v" snippet/faultymodule.S || exit 1; done
-layoutcheck: include/stublayout.i $(out)/setnmi $(out)/arossad.o $(out)/nmiprobe.o $(out)/nmiarm.o $(out)/coldkick.o $(out)/kickresident.o $(out)/kickgary.o $(out)/kickclaim.o $(out)/kickguard.o $(out)/kickfault.o $(out)/runexit.o $(out)/softkick ../kickpatch.py ../kickimage.py
+layoutcheck: include/stublayout.i $(out)/setnmi $(out)/arossad.o $(out)/nmiprobe.o $(out)/nmiarm.o $(out)/coldkick.o $(out)/kickresident.o $(out)/kickgary.o $(out)/kickclaim.o $(out)/kickguard.o $(out)/kickfault.o $(out)/runexit.o $(out)/softkick ../kickpatch.py ../kickimage.py ../romutils.py
 	@echo "* checking the stub layouts agree with the host's and with the assembled stubs..."
-	@python3 $(checkstublayout) --include include/stublayout.i --module ../stublayout.py --artifact $(out)/setnmi --arossad $(out)/arossad.o --nmiprobe $(out)/nmiprobe.o --nmiarm $(out)/nmiarm.o --coldkick $(out)/coldkick.o --kickresident $(out)/kickresident.o --kickgary $(out)/kickgary.o --kickclaim $(out)/kickclaim.o --kickguard $(out)/kickguard.o --kickfault $(out)/kickfault.o --runexit $(out)/runexit.o --kickpatch ../kickpatch.py --softkick $(out)/softkick --kickimage ../kickimage.py
+	@python3 $(checkstublayout) --include include/stublayout.i --module ../stublayout.py --artifact $(out)/setnmi --arossad $(out)/arossad.o --nmiprobe $(out)/nmiprobe.o --nmiarm $(out)/nmiarm.o --coldkick $(out)/coldkick.o --kickresident $(out)/kickresident.o --kickgary $(out)/kickgary.o --kickclaim $(out)/kickclaim.o --kickguard $(out)/kickguard.o --kickfault $(out)/kickfault.o --runexit $(out)/runexit.o --kickpatch ../kickpatch.py --softkick $(out)/softkick --kickimage ../kickimage.py --romutils ../romutils.py
 faultymodules: $(addsuffix .o,$(addprefix $(out)/faulty,$(faultyvectors)))
 $(out)/faulty%.o: snippet/faultymodule.S
 	@echo "* assembling faultymodule for vector $*..."
