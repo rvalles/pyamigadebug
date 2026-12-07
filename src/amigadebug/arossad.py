@@ -579,3 +579,5 @@ class AROSSAD(AmigaDebugger):
         self._sendline("RE AAAAAAAA")
         self.needsync = True
         return
+    def coldreboot(self):
+        return self.reboot()

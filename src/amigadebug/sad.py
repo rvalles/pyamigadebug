@@ -324,6 +324,9 @@ class SAD(AmigaDebugger):
         #Therefore, do not bother waiting.
         #ack = self.serial.read(1)
         return
+    def coldreboot(self):
+        #SAD's own reset goes through exec's ColdReboot vector already.
+        return self.reboot()
     def go(self, addr):
         ctx = self._ctxframe
         self.frameregs = None

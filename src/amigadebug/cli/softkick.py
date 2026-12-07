@@ -155,8 +155,8 @@ def _report(session, kicker):
             print("    a " + " ".join(f"{v:08x}" for v in fault["a"]))
     return window
 def _reboot(session):
-    #The debugger's own reset, as `amigadebug reboot` sends it: an armed ColdCapture is read only by the next reset, so resuming would change nothing.
-    session.amiga.reboot()
+    #The reset `amigadebug reboot` makes: an armed ColdCapture is read only by the next reset, so resuming would change nothing.
+    session.amiga.coldreboot()
     #Not close(): writing a context back into a machine that is already resetting only stalls the link.
     session.serial.close()
     print("Reboot command sent.")

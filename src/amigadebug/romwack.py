@@ -721,6 +721,13 @@ class RomWack(AmigaDebugger):
         self._insist("type ig", lambda: self._typedwhole(b'ig', "reboot echo", cr=False), fatal=DebuggerLinkError)
         self._lonecr()
         return
+    def coldreboot(self):
+        #On Hyperion's exec, 46 and later, through ColdReboot()'s own vector, so that what has hooked it runs first: AmigaOS 3.2's CPU libraries turn the MMU off there and nowhere else, and ig resets from exec's code directly, after which the cold start does not come up with translation left on. Anywhere else ig, which asks nothing of the system it resets.
+        if self.peek16(self.execbase + 20) < 46:
+            return self.reboot()
+        self.setreg("a6", self.execbase)
+        self.go(self.execbase - 726)
+        return
     def _framebase(self):
         #regs' SSP is the context frame's +$0A, which points at the exception frame's SR word, so the
         #frame starts $56 earlier. The exit path copies frame+$00 and frame+$04 into the RTE slots,

@@ -40,7 +40,7 @@ def runreboot(args):
     session = opensession(args, execlib=args.hard, snippets=False, proxy=False)
     if args.hard:
         session.execlib.invalidatesysvars()
-    session.amiga.reboot()
+    session.amiga.coldreboot()
     #Not close(): writing a context back into a machine that is already resetting only stalls the link.
     session.serial.close()
     print("ExecBase checksum invalidated and reboot command sent; the kickstart will rebuild ExecBase." if args.hard else "Reboot command sent.")
