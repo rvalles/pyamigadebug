@@ -459,6 +459,10 @@ class Mounted(object):
             raise DebuggerCallError(f"DOS has {', '.join(names)} mounted on {what}, and only a Process can inhibit a filesystem: refused, as moving blocks under a running one is not safe")
         for name in names:
             if not self.dosutil.inhibit(f"{name}:", self.dosutil.doslib.DOSTRUE):
+                #A device whose handler will not start has no filesystem to stop, as a partition under a DosType nothing serves: its node has no port even after the try. Said aloud all the same.
+                if not any(entry["task"] for entry in self.dosutil.devicelist()[0] if entry["type"] == self.dosutil.doslib.DLT_DEVICE and entry["name"] == name):
+                    print(f"NOTE: DOS's {name}:, mounted on {what}, has no filesystem running and none would start for it, so there is nothing to inhibit.", file=sys.stderr)
+                    continue
                 raise IOError(f"DOS's {name}:, mounted on {what}, would not be inhibited")
             self.inhibited.append(name)
         return
