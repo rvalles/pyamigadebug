@@ -23,17 +23,20 @@ class FloppyXferUtils(object):
         self.settles = False
         try:
             self.fxio = FloppyXferIO(snip) #from here, floppyxfer is running exclusively.
-            self.inhibited = self._inhibit(self.doslib.DOSTRUE) if self.dosbase else False
-            self.fxio.setunit(unit)
-            if (err := self.fxio.opendev()):
-                raise OSError(self.fxio.openerror(err, unit))
-            self.opened = True
             self.trackbuffer = self.fxio.allocbuf(self.buffersize, self._bufferflags())
             if not self.trackbuffer:
                 raise BufferError(f"no {self.buffersize} bytes of memory for the track buffer")
             self.fxio.setlength(self.tracksize)
             self.fxio.setusr(self.snip.amigacrc)
             self.settles = True
+            #Settled before the Inhibit too: a handler still reading a disk something else gave back would keep the old disk's books.
+            if self.dosbase:
+                self.fxio.settle(self.dosbase, self.dosname, self.trackbuffer)
+            self.inhibited = self._inhibit(self.doslib.DOSTRUE) if self.dosbase else False
+            self.fxio.setunit(unit)
+            if (err := self.fxio.opendev()):
+                raise OSError(self.fxio.openerror(err, unit))
+            self.opened = True
         except BaseException:
             self._unwind()
             raise

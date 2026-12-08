@@ -282,6 +282,9 @@ class DosUtils(object):
         if not self.execlib.is_process():
             print("DOSInhibit skipped, as ThisTask is not a Process.", file=sys.stderr)
             return self.doslib.DOSFALSE
+        #Settled before an Inhibit too: a handler still reading a disk something else gave back would keep the old disk's books.
+        if flag != self.doslib.DOSFALSE:
+            self.settle(filesystem)
         filesystemaddr = self.snip.getaddrstr(filesystem)
         if self.execlib.version >= 36:
             success = self.doslib.Inhibit(filesystemaddr, flag)

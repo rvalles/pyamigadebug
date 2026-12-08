@@ -270,25 +270,11 @@ class FloppyFrame(wx.Frame):
                 wx.CallAfter(self.UpdateStatus, "NoDrives")
                 wx.CallAfter(self.CleanUp)
                 return
-            self.drives = self._initdrives(self.drives)
-            #AFTER the drives are known, never before: this loop used to find the end by inhibiting until one failed, which asks DOS about a drive that is not there, and on 1.3 DeviceProc for such a name never returns.
-            #_initdrives already answers the same question with an opendev that fails cleanly.
-            for drive in range(0, self.drives if self.dosbase else 0):
-                wx.CallAfter(self.UpdateStatus, f"Inhibit DF{drive}:")
-                if not self.fxio.dospacket(self.dosbase, self.dosnames[drive], self.doslib.ACTION_INHIBIT, self.doslib.DOSTRUE):
-                    print(f"DOSInhibit of DF{drive}: failed.")
-                    break
-                self.inhibited = drive + 1
-            if self.drives == 0:
-                print("Couldn't open DF0. Aborting.")
-                wx.CallAfter(self.UpdateStatus, "NoDrives")
-                wx.CallAfter(self.CleanUp)
-                return
+            #The transfer test first: settling a drive reads the buffer back through the CRC routine it checks.
             wx.CallAfter(self.UpdateStatus, "Test")
             testdata = b"123456789"
             self.fxio.setlength(len(testdata))
             self.fxio.setusr(self.snip.amigacrc)
-            self.settles = True
             self.fxio.sendbuffer(testdata)
             amigacrc = self.fxio.callusr()
             wx.CallAfter(self.UpdateCrc, amigacrc)
@@ -298,7 +284,24 @@ class FloppyFrame(wx.Frame):
                 wx.CallAfter(self.CleanUp)
                 return
             print("CRC Test Successful.")
+            self.settles = True
             self.fxio.setlength(self.tracksize)
+            self.drives = self._initdrives(self.drives)
+            #AFTER the drives are known, never before: this loop used to find the end by inhibiting until one failed, which asks DOS about a drive that is not there, and on 1.3 DeviceProc for such a name never returns.
+            #_initdrives already answers the same question with an opendev that fails cleanly.
+            for drive in range(0, self.drives if self.dosbase else 0):
+                wx.CallAfter(self.UpdateStatus, f"Inhibit DF{drive}:")
+                #Settled first: a handler still reading a disk something else gave back would keep the old disk's books.
+                self.fxio.settle(self.dosbase, self.dosnames[drive], self.trackbuffer)
+                if not self.fxio.dospacket(self.dosbase, self.dosnames[drive], self.doslib.ACTION_INHIBIT, self.doslib.DOSTRUE):
+                    print(f"DOSInhibit of DF{drive}: failed.")
+                    break
+                self.inhibited = drive + 1
+            if self.drives == 0:
+                print("Couldn't open DF0. Aborting.")
+                wx.CallAfter(self.UpdateStatus, "NoDrives")
+                wx.CallAfter(self.CleanUp)
+                return
             wx.CallAfter(self.XferSetupDone)
         except BaseException as error:
             #Without this the thread dies silently: the drives stay inhibited, the snippet keeps owning the wire, and onCloseSetup vetoes every close, so the frame cannot even be dismissed.
