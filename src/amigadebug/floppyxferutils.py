@@ -29,14 +29,15 @@ class FloppyXferUtils(object):
             self.fxio.setlength(self.tracksize)
             self.fxio.setusr(self.snip.amigacrc)
             self.settles = True
-            #Settled before the Inhibit too: a handler still reading a disk something else gave back would keep the old disk's books.
-            if self.dosbase:
-                self.fxio.settle(self.dosbase, self.dosname, self.trackbuffer)
-            self.inhibited = self._inhibit(self.doslib.DOSTRUE) if self.dosbase else False
+            #The drive before DOS hears of it: a unit with no drive is refused by trackdisk, not looked for by DOS.
             self.fxio.setunit(unit)
             if (err := self.fxio.opendev()):
                 raise OSError(self.fxio.openerror(err, unit))
             self.opened = True
+            #Settled before the Inhibit too: a handler still reading a disk something else gave back would keep the old disk's books.
+            if self.dosbase:
+                self.fxio.settle(self.dosbase, self.dosname, self.trackbuffer)
+            self.inhibited = self._inhibit(self.doslib.DOSTRUE) if self.dosbase else False
         except BaseException:
             self._unwind()
             raise
@@ -54,6 +55,8 @@ class FloppyXferUtils(object):
             self.fxio.exit()
             self.snip.amiga.sync()
         if self.dosbase:
+            #Put back what was there rather than cleared: the field belongs to whatever process the session borrowed.
+            self.snip.amiga.poke32(self.process + DosLibrary.pr_WindowPtr, self.windowptr)
             self.snip.execlib.CloseLibrary(self.dosbase)
         return
     def _opendos(self):
@@ -66,6 +69,10 @@ class FloppyXferUtils(object):
             print("DOSInhibit skipped, as dos.library could not be opened.", file=sys.stderr)
             return (None, 0)
         self.doslib = DosLibrary(debugger=self.snip.amiga, base=dosbase, execlib=self.snip.execlib)
+        #The snippet's packets go through DeviceProc, and a name DOS cannot find is asked for in a requester nobody at a park can answer; -1 makes it answer the error instead.
+        self.process = self.snip.amiga.peek32(self.snip.execlib.base + self.snip.execlib.CurTask)
+        self.windowptr = self.snip.amiga.peek32(self.process + DosLibrary.pr_WindowPtr)
+        self.snip.amiga.poke32(self.process + DosLibrary.pr_WindowPtr, 0xFFFFFFFF)
         return (dosbase, self.snip.getaddrstr(f"DF{self.unit}:"))
     def _inhibit(self, flag):
         #Raw track writes bypass DOS, which otherwise keeps stale cached blocks and asks to validate a disk it never saw change.
@@ -90,6 +97,7 @@ class FloppyXferUtils(object):
         self.fxio.exit()
         self.snip.amiga.sync()
         if self.dosbase:
+            self.snip.amiga.poke32(self.process + DosLibrary.pr_WindowPtr, self.windowptr)
             self.snip.execlib.CloseLibrary(self.dosbase)
         return
     def readfloppy(self):

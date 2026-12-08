@@ -260,6 +260,10 @@ class FloppyFrame(wx.Frame):
                 self.dosbase = None
             if self.dosbase:
                 self.doslib = DosLibrary(debugger=self.amiga, base=self.dosbase, execlib=self.execlib)
+                #The snippet's packets go through DeviceProc, and a name DOS cannot find is asked for in a requester nobody at a park can answer; -1 makes it answer the error instead.
+                self.process = self.amiga.peek32(self.execlib.base + self.execlib.CurTask)
+                self.windowptr = self.amiga.peek32(self.process + self.doslib.pr_WindowPtr)
+                self.amiga.poke32(self.process + self.doslib.pr_WindowPtr, 0xFFFFFFFF)
                 self.dosnames = [self.snip.getaddrstr(f"DF{drive}:") for drive in range(0, self.drives)]
             wx.CallAfter(self.UpdateStatus, "Call")
             self.fxio = FloppyXferIO(self.snip) #from here, floppyxfer is running exclusively.
@@ -360,6 +364,8 @@ class FloppyFrame(wx.Frame):
                 self.fxio.freebuf(self.tracksize)
             self.fxio.exit()
         if self.dosbase:
+            #Put back what was there rather than cleared: the field belongs to whatever process the session borrowed.
+            self.amiga.poke32(self.process + self.doslib.pr_WindowPtr, self.windowptr)
             self.execlib.CloseLibrary(self.dosbase)
         print("CleanUp done.")
         wx.CallAfter(self.endcallback)
