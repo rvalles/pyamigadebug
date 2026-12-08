@@ -277,11 +277,8 @@ class DosUtils(object):
             return self.sendpacket(msgport, handlerport, self.doslib.ACTION_FLUSH, 0)
         finally:
             self.execlib.deletemsgport(msgport)
+    @norequesters
     def inhibit(self, filesystem, flag):
-        #Both branches end in a packet, and a packet is replied to a Process's own port.
-        if not self.execlib.is_process():
-            print("DOSInhibit skipped, as ThisTask is not a Process.", file=sys.stderr)
-            return self.doslib.DOSFALSE
         #Settled before an Inhibit too: a handler still reading a disk something else gave back would keep the old disk's books.
         if flag != self.doslib.DOSFALSE:
             self.settle(filesystem)
