@@ -473,7 +473,7 @@ armstub:
     movem.l (sp)+,d0-d2
     move.l k_dest(a5),COLDKICK_OFF_BASE(a2)
     move.l k_checked(a5),COLDKICK_OFF_SIZE(a2)
-    move.l k_size(a5),COLDKICK_OFF_SPAN(a2)
+    move.l k_total(a5),COLDKICK_OFF_SPAN(a2)
     move.w d0,COLDKICK_OFF_SERPER(a2)
     move.w d1,COLDKICK_OFF_FRAMES(a2)
     move.w d2,COLDKICK_OFF_ESCAPE(a2)
