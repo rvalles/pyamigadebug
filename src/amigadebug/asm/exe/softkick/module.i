@@ -1130,7 +1130,14 @@ rival:
     move.l m_block(a5),d0
     beq.b .running
     movea.l d0,a0
-    move.l COLDKICK_OFF_BASE(a0),d1
+    movea.l COLDKICK_OFF_BASE(a0),a1
+;A mapped or protected kick's stub names the MMU area 4K below its image, a window lower than the image's.
+    lea.l KICKMMU_ENTRY(a1),a0
+    cmpa.l 4(a1),a0
+    bne.b .image
+    lea.l KICKMMU_SIZE(a1),a1
+.image
+    move.l a1,d1
     andi.l #KICKMASK,d1
     bsr runningkick
     cmp.l d0,d1

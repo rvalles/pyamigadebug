@@ -232,8 +232,8 @@ def runloadmodule(args):
         #A --memtype is the third: the body goes in that memory on its own, outside everything KickMemPtr names, and the RomTag is split away from it. That is the only way to reach fast RAM, which is in no MemHeader when exec walks KickMemPtr, and it lifts the block's ceiling for the other kinds too.
         onrom = info is None
         split = args.memtype is not None
-        #Whether the next reset boots the kickstart running now, whose Residents the newcomer is measured against.
-        checkable = onrom or info["base"] & KICKMASK == kicker.runningkick()
+        #Whether the next reset boots the kickstart running now, whose Residents the newcomer is measured against: the image past the MMU area a mapped or protected kick's stub names.
+        checkable = onrom or kicker.imageof((info["base"], info["span"]))[0] & KICKMASK == kicker.runningkick()
         rivals = {}
         #Every file read, laid out at 0 and measured before anything is placed, so a refusal leaves none of them registered. A flat binary that is not a BlizKick module names itself only at the address it was built for, and is identified once placed.
         modules = []
