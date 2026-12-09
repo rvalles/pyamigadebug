@@ -87,6 +87,18 @@ report:
     bhs.b .placed
 .ram
     lea.l ramplace(pc),a2
+    tst.l g_mapped(a5)
+    beq.b .unmapped
+    lea.l mappedplace(pc),a2
+    bra.b .placed
+.unmapped
+    bsr findstub
+    beq.b .placed
+    movea.l COLDKICK_OFF_BASE(a0),a1
+    lea.l KICKMMU_ENTRY(a1),a0
+    cmpa.l 4(a1),a0
+    bne.b .placed
+    lea.l protectedplace(pc),a2
 .placed
     lea.l g_args(a5),a1
     move.l d2,(a1)+
@@ -727,6 +739,10 @@ flashplace:
     dc.b "flash or extended ROM space, so a soft kick from it is live",0
 ramplace:
     dc.b "RAM, so a soft kick is live",0
+mappedplace:
+    dc.b "RAM, mapped by the MMU over the ROM, so a soft kick is live",0
+protectedplace:
+    dc.b "RAM, write protected by the MMU, so a soft kick is live",0
 runningmsg:
     dc.b "running kickstart: $%08lx, %ldK, %s",10,0
 runningnosize:

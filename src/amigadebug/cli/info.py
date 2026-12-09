@@ -130,7 +130,7 @@ def runmmu(args):
     print(left(session), file=sys.stderr)
     return 0
 def translates(amiga, execlib):
-    #mmutest.o: TC and the TT registers as found are put back, and the root pointers where they were ever loaded.
+    #mmutest.o, which the kickers run too: TC and the TT registers as found are put back, and the root pointers where they were ever loaded.
     return uploaded(amiga, execlib, asmdata("mmutest.o"), MMUTEST_SIZE, a6=execlib.base) == 1
 def uploaded(amiga, execlib, code, room, **regs):
     #A snippet this session has no snippet transport for, run from memory of its own with room bytes after it, which a0 names: d0 back.

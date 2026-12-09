@@ -473,6 +473,7 @@ armstub:
     movem.l (sp)+,d0-d2
     move.l k_dest(a5),COLDKICK_OFF_BASE(a2)
     move.l k_checked(a5),COLDKICK_OFF_SIZE(a2)
+;The whole slot, as softkick.py's span: a 1 MB image's two ROMs and the MMU's area under them, which the resident takes out of a board the kicked exec lists itself.
     move.l k_total(a5),COLDKICK_OFF_SPAN(a2)
     move.w d0,COLDKICK_OFF_SERPER(a2)
     move.w d1,COLDKICK_OFF_FRAMES(a2)
@@ -611,6 +612,13 @@ kickresidentstub:
 kickresidentend:
     ifne kickresidentend-kickresidentstub-KICKRESIDENT_STUBSIZE
     fail "kickresident.o is not the size stublayout.i records"
+    endc
+    cnop 0,4
+mmukickstub:
+    incbin "mmukick.o"
+mmukickend:
+    ifne mmukickend-mmukickstub-KICKMMU_STUBSIZE
+    fail "mmukick.o is not the size stublayout.i records"
     endc
 kickgarystub:
     incbin "kickgary.o"

@@ -86,6 +86,12 @@ decodepatches:
     bsr socketreset
     move.l d0,d4
     beq.b .noreset
+;Under the MMU a reboot goes to the area's routine, which turns translation off before the socket ROM's reset.
+    tst.w k_mode(a5)
+    beq.b .target
+    move.l k_area(a5),d4
+    addi.l #KICKMMU_ENTRY,d4
+.target
     movea.l a2,a0
     move.l d7,d3
     subq.l #8,d3
@@ -135,7 +141,9 @@ decodepatches:
 .notmask
     addq.l #2,a0
     dbra d3,.mask
-;ROM-Wack's keymap walk from 0.7 to the 36.x betas cuts every next pointer to 24 bits, so above 16 MB the first byte the host sends takes it into the socket ROM.
+;ROM-Wack's keymap walk from 0.7 to the 36.x betas cuts every next pointer to 24 bits, so above 16 MB the first byte the host sends takes it into the socket ROM; mapped, its pointers stay below.
+    cmpi.w #KMODE_MAP,k_mode(a5)
+    beq.b .nowackmask
     movea.l a2,a0
     move.w #($4000-16)/2-1,d3
     lea.l site_wackmask(pc),a3
@@ -151,6 +159,7 @@ decodepatches:
 .notwackmask
     addq.l #2,a0
     dbra d3,.wackmask
+.nowackmask
     bsr romfixes
 ;Only under a $1111 ROM at $F00000 that is not this image, the one place the jump is taken; every cold start reads that word, so reading it here is safe on any machine.
     cmpi.w #$1111,EXTROMBASE
@@ -413,6 +422,64 @@ romfixes:
     dbra d0,.put
     lea.l FIXRUNMAX(sp),sp
     movem.l (sp)+,d0-d1/a0-a2/a4
+    rts
+;a0 = the kickstart ROM as patched so far, d0 = its size: what the area's routine needs, as softkick.py's mmuentrypatches and rebootpatches make it. The header's jmp enters the routine,
+;the reset before the entry is a nop and the entry a bra.w back to that jmp; each of the four reboot runs jumps to the routine, in the extended ROM too, which sums on its own.
+mmupatches:
+    movem.l d0-d3/a0,-(sp)
+    move.l k_area(a5),d2
+    addi.l #KICKMMU_ENTRY,d2
+    move.l d2,4(a0)
+    move.l k_entryoff(a5),d1
+    move.w #$4E71,-2(a0,d1.l)
+    move.w #$6000,0(a0,d1.l)
+    move.w d1,d3
+    neg.w d3
+    move.w d3,2(a0,d1.l)
+    clr.w g_nreboot(a5)
+    bsr.b rebootruns
+    tst.l k_xsize(a5)
+    beq.b .done
+    movea.l k_buf(a5),a0
+    move.l k_xsize(a5),d0
+    bsr.b rebootruns
+    bsr resum
+.done
+    movem.l (sp)+,d0-d3/a0
+    rts
+;a0 = a ROM, d0 = its size, d2 = the routine: every whole reboot run of the four in romsitetable made a jmp to it, so no RESET runs with translation on. Counted in g_nreboot.
+rebootruns:
+    movem.l d0-d1/d3-d4/a0/a2-a3,-(sp)
+    movea.l a0,a2
+    move.l d0,d4
+    subi.l #22,d4
+    lsr.l #1,d4
+    lea.l site_rebootabs(pc),a3
+    bsr.b .form
+    lea.l site_rebootabs4(pc),a3
+    bsr.b .form
+    lea.l site_reboot2(pc),a3
+    bsr.b .form
+    lea.l site_rebootf8(pc),a3
+    bsr.b .form
+    movem.l (sp)+,d0-d1/d3-d4/a0/a2-a3
+    rts
+.form
+    movea.l a2,a0
+    move.l d4,d3
+    move.w (a3),d1
+.scan
+    cmp.w (a0),d1
+    bne.b .next
+    bsr.w sitehas
+    bne.b .next
+    move.w #$4EF9,(a0)
+    move.l d2,2(a0)
+    addq.w #1,g_nreboot(a5)
+.next
+    addq.l #2,a0
+    subq.l #1,d3
+    bpl.b .scan
     rts
 ;a0 = a place in the image, a3 = one of romsitetable's runs; Z set when that run stands there, by the CRC-32 of its stretches. Changes d0.
 sitehas:
@@ -740,6 +807,18 @@ site_sizer:
 site_reset:
     dc.w $4e70,0,8,0,0
     dc.l $94736926
+site_rebootabs:
+    dc.w $41f9,0,20,0,0
+    dc.l $5d899d37
+site_rebootabs4:
+    dc.w $41f9,0,18,0,0
+    dc.l $29db150c
+site_reboot2:
+    dc.w $41f8,0,8,0,0
+    dc.l $6a57cdc5
+site_rebootf8:
+    dc.w $41f9,0,12,0,0
+    dc.l $aedf41d0
 ;Our in-image ROM fixes, kickpatch.py's ROMFIXES as layoutcheck holds it: per fix the length of its run, how often the run occurs, the first and last kickstart it is in, where in the run its anchor word stands and that word, the run's CRC-32, and its steps with their size before them, padded to a word.
 romfixtable:
 ;dos Open() of paths over 127 characters

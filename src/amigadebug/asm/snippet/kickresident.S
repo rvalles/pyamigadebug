@@ -64,6 +64,11 @@ init:
     moveq #KICKRESIDENT_MARK-256,d1 ;205
     bsr sendmark
 ;Nothing at all unless this really is the kicked image running. An accepted triple is written back into every ExecBase the machine builds afterwards and survives each warm reset, so without this the module also runs on ordinary ROM boots and re-adds a board expansion.library has already added, which mangles the free list. Measured: that is an 8000 0003 address error at the top of the board's own header.
+;Mapped by the MMU: the visible header then names the routine in the area the stub names, which no socket ROM's and no relocated image's does.
+    movea.l COLDKICK_OFF_BASE(a3),a0
+    lea KICKMMU_ENTRY(a0),a0
+    cmpa.l $F80004,a0
+    beq.b .kicked
 ;Anywhere in the image, not in its first 512K window: a 1 MB image names its exec in its kickstart ROM, the upper 512K.
     move.l ln_Name(a6),d0
     sub.l COLDKICK_OFF_BASE(a3),d0

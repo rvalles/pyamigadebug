@@ -8,10 +8,12 @@ _LVOSupervisor equ -30
 _LVOForbid equ -132
 _LVOPermit equ -138
 _LVOAllocMem equ -198
+_LVOFreeMem equ -210
 _LVOAddTail equ -246
 _LVOEnqueue equ -270
 _LVOFindName equ -276
 _LVOAddPort equ -354
+_LVORemPort equ -360
 _LVOFindPort equ -390
 _LVOSetFunction equ -420
 _LVOInitSemaphore equ -558
@@ -31,6 +33,7 @@ SemaphoreList equ 532
 NT_MSGPORT equ 4
 PA_IGNORE equ 2
 MP_FLAGS equ 14
+MP_SIGTASK equ 16
 MP_MSGLIST equ 20
 MEMF_PUBLIC equ 1
 MEMF_CLEAR equ $10000
@@ -100,7 +103,20 @@ init:
     lea.l port01name(pc),a1
     jsr _LVOFindPort(a6)
     tst.l d0
+    beq.b .free
+;kickmark's, marked by an mp_SigTask that is its own address inverted, is no other SetPatch: it comes down where ours go up, and stays on exec 41 and up, where none do.
+    movea.l d0,a1
+    not.l d0
+    cmp.l MP_SIGTASK(a1),d0
     bne.b .other
+    cmpi.w #40,LIB_VERSION(a6)
+    bhi.b .free
+    move.l a1,-(sp)
+    jsr _LVORemPort(a6)
+    movea.l (sp)+,a1
+    moveq.l #KICKMARK_PORTSIZE,d0
+    jsr _LVOFreeMem(a6)
+.free
     cmpi.w #40,LIB_VERSION(a6)
     bhi.b .newexec
     moveq.l #RF_NOMEM,d7

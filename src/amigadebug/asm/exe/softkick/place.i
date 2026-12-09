@@ -90,6 +90,7 @@ choosedest:
     bhs.b .nexthead
     sub.l HD_LOWER(a0),d0
     move.l d7,d1
+    add.l k_below(a5),d1
     tst.l HD_NODE(a0)
     beq.b .wide
     addi.l #KICKBLOCK_SIZE,d1
@@ -143,11 +144,15 @@ choosedest:
     sub.l d7,d0
 ;Down a slot at a time rather than refused at the top: the running system can hold the top of a region, as a CD32's 40.60 holds its last 256K of chip, while a slot below is free.
 .aligned
-    cmp.l HD_LOWER(a2),d0
+    move.l d0,d1
+    sub.l k_below(a5),d1
+    cmp.l HD_LOWER(a2),d1
     blo .pick
 ;A slot on a board the stub's walk does not reach is nowhere in the address space when the stub looks for the image, and the kick falls back to the ROM: said once a region, bit 10, and remembered for the refusal, bit 9.
     move.l d0,d2
     move.l d7,d1
+    sub.l k_below(a5),d0
+    add.l k_below(a5),d1
     bsr stopped
     beq.b .reached
     bset #9,d3
@@ -164,6 +169,8 @@ choosedest:
 .reached
     move.l d2,d0
     move.l d7,d1
+    sub.l k_below(a5),d0
+    add.l k_below(a5),d1
     bsr sizerword
     beq.b .whole
     bset #9,d3
@@ -441,6 +448,8 @@ slotfree:
     movem.l d0-d2,-(sp)
     move.l d0,d2
     move.l d7,d1
+    sub.l k_below(a5),d0
+    add.l k_below(a5),d1
     bsr takeable
     beq.b .done
     tst.w o_blockgiven(a5)
@@ -451,6 +460,7 @@ slotfree:
     subq.w #1,g_nheads(a5)
 .heads
     move.l d2,d0
+    sub.l k_below(a5),d0
     moveq.l #-1,d1
     bsr chooseblock
     tst.l g_hidupper(a5)
@@ -458,6 +468,7 @@ slotfree:
     addq.w #1,g_nheads(a5)
 .counted
     move.l d2,d1
+    sub.l k_below(a5),d1
     subi.l #KICKBLOCK_SIZE,d1
     cmp.l d1,d0
     bne.b .free

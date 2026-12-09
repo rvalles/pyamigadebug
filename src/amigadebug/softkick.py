@@ -4,8 +4,9 @@ from .crc import Crc
 from .executils import SLOWRAM, ExecUtils
 from .expansionlibrary import ExpansionLibrary
 from .kickimage import SIZEOFFSET, SUMOFFSET
+from .mmu030 import walk
 from .resources import asmdata
-from .stublayout import SOCKETSNAP_SIZE, COLDKICK_ACCEPT, COLDKICK_ACCEPTS, KICKRESIDENTACCEPT, KICKRESIDENTEARLYPRI, KICKRESIDENTPRI, KICKRESIDENT_EARLY, CHECKCRC32, CHECKFLETCHER, COLDKICKMAGIC, COLDKICKPROGRESS, COLDKICKSTUBSIZE, COLDKICK_BASE, COLDKICK_EXEC, COLDKICK_EXECCHECK, COLDKICK_EXECSIZE, COLDKICK_CACR, COLDKICK_CHECK, COLDKICK_METHOD, COLDKICK_TABLES, KICKBLOCK_TABLES, KICKGUARD_METHOD, KICKGUARD_TABLES, COLDKICK_ESCAPE, COLDKICK_FRAMES, COLDKICK_MAGIC, COLDKICK_PROGRESS, COLDKICKTRAIL, COLDKICKTRAILMAGIC, COLDKICKTRAILSIZE, COLDKICKTRAIL_ATTEMPTS, COLDKICKTRAIL_BASE, COLDKICKTRAIL_BOOTS, COLDKICKTRAIL_HEAD, COLDKICKTRAIL_STEP, COLDKICK_ATTEMPTS, COLDKICK_BOOTS, COLDKICK_CHKBASE, COLDKICK_DEBUG, COLDKICK_ADKCON, COLDKICK_AUTOCFG, COLDKICK_CONFIGURED, COLDKICK_RESETS, COLDKICK_MEMLIST, COLDKICK_PREPARE, COLDKICK_AROSSUM, COLDKICK_RETRIES, COLDKICK_RETRYFRAMES, COLDKICK_SERPER, COLDKICK_SIZE, COLDKICK_SPAN, COLDKICK_MMU, COLDKICK_ZORRO3, KICKMMU68030, KICKMMU68040, COLDKICK_SYSBASE, COOLCAPTURESTUBSIZE, KICKBLOCKSIZE, KICKBLOCK_BOARDS, KICKBLOCK_COOL, KICKBLOCK_COPPER, KICKBLOCK_FREE, KICKBLOCK_MEMLIST, KICKBLOCK_MODULES, KICKMODULEENTRY, KICKBLOCK_RESIDENT, KICKBLOCK_STRINGS, KICKBLOCK_TAGS, KICKBLOCK_GARY, KICKGARYSTUBSIZE, KICKGARY_ENDSKIP, KICKGARY_ENTRY, KICKGARY_IDSTRING, KICKGARY_INIT, KICKGARY_MATCHTAG, KICKGARY_NAME, KICKGARY_ROMTAG, KICKBOARDENTRY, KICKBOARDMAGIC, KICKBOARDROOM, KICKBOARD_NAME, KICKBOARD_MANUFACTURER, KICKBOARD_PRODUCT, KICKMASK, KICKFAULTMAGIC, KICKFAULTSIZE, KICKFAULTVECTORS, KICKFAULT_COUNT, KICKFAULT_FRAME, KICKFAULT_FRAMESIZE, KICKFAULT_MAGIC, KICKFAULT_ORIG, KICKFAULT_REGS, KICKFAULT_SSP, KICKFAULT_SYSBASE, KICKFAULT_VECTOR, KICKFAULT_FLAGS, KICKFAULT_HELP, KICKFAULT_ALERTDATA, KICKFAULT_GURUTASK, KICKFAULT_LASTALERT, KICKFAULT_TASK, KICKFAULT_TASKTYPE, KICKFAULT_TASKPRI, KICKFAULT_TASKNAME, KICKFAULT_SPLOWER, KICKFAULT_SPUPPER, KICKFAULT_SYSSTKLOWER, KICKFAULT_SYSSTKUPPER, KICKFAULTHELP, KICKFAULTVECTORS_HOOKED, KICKFAULT_FLAGBIT_CLEAR, KICKFAULT_FLAGBIT_TOOK, KICKRESIDENTMAGIC, KICKRESIDENTDEBUG, KICKRESIDENTFREEMEMFLUSH, KICKRESIDENTKEEPSERPER, KICKRESIDENTNOADDMEM, KICKRESIDENTONESHOT, KICKRESIDENTSTUBSIZE, KICKRESIDENT_ENDSKIP, KICKRESIDENT_ENTRY, KICKRESIDENT_FLAGS, KICKRESIDENT_IDSTRING, KICKRESIDENT_INIT, KICKRESIDENT_MAGIC, KICKRESIDENT_MATCHTAG, KICKRESIDENT_NAME, KICKRESIDENT_PROGRESS, COPPERSTOP, KICKRESIDENT_ROMTAG, KICKCLAIMMAGIC, KICKCLAIMSTUBSIZE, KICKCLAIMPRI, KICKCLAIMENTRIES, KICKCLAIMENTRY, KICKCLAIMDEBUG, KICKCLAIM_MAGIC, KICKCLAIM_FLAGS, KICKCLAIM_PROGRESS, KICKCLAIM_COUNT, KICKCLAIM_SERPER, KICKCLAIM_TABLE, KICKCLAIM_ROMTAG, KICKCLAIM_MATCHTAG, KICKCLAIM_ENDSKIP, KICKCLAIM_NAME, KICKCLAIM_IDSTRING, KICKCLAIM_INIT, KICKCLAIM_ENTRY, KICKGUARDMAGIC, KICKGUARDSTUBSIZE, KICKGUARDENTRIES, KICKGUARDENTRY, KICKGUARDDEBUG, KICKGUARD_MAGIC, KICKGUARD_FLAGS, KICKGUARD_PROGRESS, KICKGUARD_COUNT, KICKGUARD_SERPER, KICKGUARD_BOOTS, KICKGUARD_FAILED, KICKGUARD_FOUND, KICKGUARD_TABLE, KICKGUARD_ROMTAG, KICKGUARD_MATCHTAG, KICKGUARD_ENDSKIP, KICKGUARD_NAME, KICKGUARD_IDSTRING, KICKGUARD_INIT, KICKGUARD_ENTRY, KICKGUARD_CAPTURE, MEMHEADERSIZE, MEMLISTENTRY, MEMLIST_ME, MEMLIST_NUMENTRIES, NT_MEMORY
+from .stublayout import MMUTEST_SIZE, SOCKETSNAP_SIZE, KICKMMU_AREATABLE, KICKMMU_BUILD, KICKMMU_COPYTABLE, KICKMMU_MAP, KICKMMU_MAPS, KICKMMU_ENTRY, KICKMMU_HEADERSIZE, KICKMMU_LOWTABLE, KICKMMU_OFF_BLOCK, KICKMMU_OFF_CONTINUE, KICKMMU_OFF_CRP, KICKMMU_OFF_RESET, KICKMMU_OFF_SP, KICKMMU_OFF_TC, KICKMMU_PAGETABLE, KICKMMU_ROOT, KICKMMU_SIZE, KICKMMU_TC, COLDKICK_ACCEPT, COLDKICK_ACCEPTS, KICKRESIDENTACCEPT, KICKRESIDENTEARLYPRI, KICKRESIDENTPRI, KICKRESIDENT_EARLY, CHECKCRC32, CHECKFLETCHER, COLDKICKMAGIC, COLDKICKPROGRESS, COLDKICKSTUBSIZE, COLDKICK_BASE, COLDKICK_EXEC, COLDKICK_EXECCHECK, COLDKICK_EXECSIZE, COLDKICK_CACR, COLDKICK_CHECK, COLDKICK_METHOD, COLDKICK_TABLES, KICKBLOCK_TABLES, KICKGUARD_METHOD, KICKGUARD_TABLES, COLDKICK_ESCAPE, COLDKICK_FRAMES, COLDKICK_MAGIC, COLDKICK_PROGRESS, COLDKICKTRAIL, COLDKICKTRAILMAGIC, COLDKICKTRAILSIZE, COLDKICKTRAIL_ATTEMPTS, COLDKICKTRAIL_BASE, COLDKICKTRAIL_BOOTS, COLDKICKTRAIL_HEAD, COLDKICKTRAIL_STEP, COLDKICK_ATTEMPTS, COLDKICK_BOOTS, COLDKICK_CHKBASE, COLDKICK_DEBUG, COLDKICK_ADKCON, COLDKICK_AUTOCFG, COLDKICK_CONFIGURED, COLDKICK_RESETS, COLDKICK_MEMLIST, COLDKICK_PREPARE, COLDKICK_AROSSUM, COLDKICK_RETRIES, COLDKICK_RETRYFRAMES, COLDKICK_SERPER, COLDKICK_SIZE, COLDKICK_SPAN, COLDKICK_MMU, COLDKICK_ZORRO3, KICKMMU68030, KICKMMU68040, COLDKICK_SYSBASE, COOLCAPTURESTUBSIZE, KICKBLOCKSIZE, KICKBLOCK_BOARDS, KICKBLOCK_COOL, KICKBLOCK_COPPER, KICKBLOCK_FREE, KICKBLOCK_MEMLIST, KICKBLOCK_MODULES, KICKMODULEENTRY, KICKBLOCK_RESIDENT, KICKBLOCK_STRINGS, KICKBLOCK_TAGS, KICKBLOCK_GARY, KICKGARYSTUBSIZE, KICKGARY_ENDSKIP, KICKGARY_ENTRY, KICKGARY_IDSTRING, KICKGARY_INIT, KICKGARY_MATCHTAG, KICKGARY_NAME, KICKGARY_ROMTAG, KICKBOARDENTRY, KICKBOARDMAGIC, KICKBOARDROOM, KICKBOARD_NAME, KICKBOARD_MANUFACTURER, KICKBOARD_PRODUCT, KICKMASK, KICKFAULTMAGIC, KICKFAULTSIZE, KICKFAULTVECTORS, KICKFAULT_COUNT, KICKFAULT_FRAME, KICKFAULT_FRAMESIZE, KICKFAULT_MAGIC, KICKFAULT_ORIG, KICKFAULT_REGS, KICKFAULT_SSP, KICKFAULT_SYSBASE, KICKFAULT_VECTOR, KICKFAULT_FLAGS, KICKFAULT_HELP, KICKFAULT_ALERTDATA, KICKFAULT_GURUTASK, KICKFAULT_LASTALERT, KICKFAULT_TASK, KICKFAULT_TASKTYPE, KICKFAULT_TASKPRI, KICKFAULT_TASKNAME, KICKFAULT_SPLOWER, KICKFAULT_SPUPPER, KICKFAULT_SYSSTKLOWER, KICKFAULT_SYSSTKUPPER, KICKFAULTHELP, KICKFAULTVECTORS_HOOKED, KICKFAULT_FLAGBIT_CLEAR, KICKFAULT_FLAGBIT_TOOK, KICKRESIDENTMAGIC, KICKRESIDENTDEBUG, KICKRESIDENTFREEMEMFLUSH, KICKRESIDENTKEEPSERPER, KICKRESIDENTNOADDMEM, KICKRESIDENTONESHOT, KICKRESIDENTSTUBSIZE, KICKRESIDENT_ENDSKIP, KICKRESIDENT_ENTRY, KICKRESIDENT_FLAGS, KICKRESIDENT_IDSTRING, KICKRESIDENT_INIT, KICKRESIDENT_MAGIC, KICKRESIDENT_MATCHTAG, KICKRESIDENT_NAME, KICKRESIDENT_PROGRESS, COPPERSTOP, KICKRESIDENT_ROMTAG, KICKCLAIMMAGIC, KICKCLAIMSTUBSIZE, KICKCLAIMPRI, KICKCLAIMENTRIES, KICKCLAIMENTRY, KICKCLAIMDEBUG, KICKCLAIM_MAGIC, KICKCLAIM_FLAGS, KICKCLAIM_PROGRESS, KICKCLAIM_COUNT, KICKCLAIM_SERPER, KICKCLAIM_TABLE, KICKCLAIM_ROMTAG, KICKCLAIM_MATCHTAG, KICKCLAIM_ENDSKIP, KICKCLAIM_NAME, KICKCLAIM_IDSTRING, KICKCLAIM_INIT, KICKCLAIM_ENTRY, KICKGUARDMAGIC, KICKGUARDSTUBSIZE, KICKGUARDENTRIES, KICKGUARDENTRY, KICKGUARDDEBUG, KICKGUARD_MAGIC, KICKGUARD_FLAGS, KICKGUARD_PROGRESS, KICKGUARD_COUNT, KICKGUARD_SERPER, KICKGUARD_BOOTS, KICKGUARD_FAILED, KICKGUARD_FOUND, KICKGUARD_TABLE, KICKGUARD_ROMTAG, KICKGUARD_MATCHTAG, KICKGUARD_ENDSKIP, KICKGUARD_NAME, KICKGUARD_IDSTRING, KICKGUARD_INIT, KICKGUARD_ENTRY, KICKGUARD_CAPTURE, MEMHEADERSIZE, MEMLISTENTRY, MEMLIST_ME, MEMLIST_NUMENTRIES, NT_MEMORY
 #The escape window and the host's poke cadence are one parameter seen from two ends. crashstrap pokes every 0.3s, so two frames would miss nine times in ten; 25 is half a second, which a boot will not miss.
 ESCAPEFRAMES = 25
 #What RawIOInit() sets, and what ROM-Wack, SAD and AROS therefore all talk at, so it is the rate the host will be poking at during the boot. Deriving one from a nominal 9600 gives 368 and is wrong by four.
@@ -54,8 +55,8 @@ class SoftKick(object):
         self.snip = kwargs["snippets"]
         self.executil = ExecUtils(debugger=self.amiga, execlib=self.execlib)
         (self.hiddenread, self.hidden) = (False, None)
-        #What runningimage found, and the kick block the running exec lives in under kick --exec.
-        (self.running, self.execat) = (None, None)
+        #What runningimage found, the kick block of a running kick --exec or mapped kick, the ROM address a mapped one answers at, and the MMU area of one the MMU maps or protects.
+        (self.running, self.execat, self.mapped, self.area) = (None, None, None, None)
         #The socket ROM's top 32 bytes and first $400, read once by socket().
         self.socketrom = None
         return
@@ -69,10 +70,12 @@ class SoftKick(object):
         #Under kick --exec the name is in the exec the kick placed, wherever that lies, and its block's stub names the image. Found once, since a verb asks it several times of a machine that does not run meanwhile.
         if self.running is None:
             name = self.amiga.peek32(self.execlib.base + self.execlib.ln_Name)
-            #A name in ROM space is a ROM's own exec, and nothing more is read for it.
-            found = None if 0xE00000 <= name < 0xE80000 or 0xF00000 <= name < 0x1000000 else self.execblock(name)
+            #A name in ROM space is a ROM's own exec, unless the MMU maps one of our kicks there.
+            inrom = 0xE00000 <= name < 0xE80000 or 0xF00000 <= name < 0x1000000
+            found = self.mappedkick() if inrom else self.execblock(name)
             if found is not None:
                 (self.execat, self.running) = found
+                self.mapped = name & KICKMASK if inrom else None
             else:
                 self.running = (name & KICKMASK, None)
                 for size in (KICKWINDOW, KICKWINDOW // 2):
@@ -81,18 +84,41 @@ class SoftKick(object):
                         self.running = (base, size)
                         break
         return self.running
+    def mappedkick(self):
+        #A kick the MMU maps over the ROM: its block's stub names our area, whose header names the routine the visible header at $F80004 names too, which no socket ROM's and no relocated image's does.
+        #Answers (the block, (the image, its size)) as execblock does, or None.
+        tags = self.amiga.peek32(self.execlib.base + self.execlib.KickTagPtr)
+        blocks = [tags - KICKBLOCK_TAGS] if tags else []
+        for (romtag,) in struct.iter_unpack(">I", self.amiga.readmem(self.executil.resmodules(), 4 * RESIDENTHEAD)):
+            if not romtag or romtag & 0x80000000:
+                break
+            blocks.append(romtag - KICKBLOCK_RESIDENT - KICKRESIDENT_ROMTAG)
+        for block in blocks:
+            if (stub := self.stubhead(block)) is not None and stub[1] > KICKMMU_SIZE and self.areaof(stub[0]) and self.amiga.peek32(0xF80004) == stub[0] + KICKMMU_ENTRY:
+                return (block, self.imageof(stub))
+        return None
+    def imageof(self, stub):
+        #The image base and slot a stub names, past the MMU area a kick put below the image.
+        (base, slot) = stub[:2]
+        if slot > KICKMMU_SIZE and self.areaof(base):
+            self.area = base
+            return (base + KICKMMU_SIZE, slot - KICKMMU_SIZE)
+        return (base, slot)
+    def areaof(self, base):
+        #Whether a stub's base is our MMU area: the area's header names its own routine, which no image's does.
+        return self.amiga.peek32(base + 4) == base + KICKMMU_ENTRY
     def execblock(self, name):
         #The kick block whose stub names the exec holding the running exec's name, the test kickresident.S makes, with the image's base and slot; or None.
         #A persistent kick's block holds KickTagPtr's array and decides alone. Any kicked boot has the block's own resident among the first ResModules, where its KICKRESIDENTPRI ranks it.
         tags = self.amiga.peek32(self.execlib.base + self.execlib.KickTagPtr)
         if tags and (stub := self.stubhead(tags - KICKBLOCK_TAGS)) is not None:
-            return (tags - KICKBLOCK_TAGS, stub[:2]) if stub[2] <= name < stub[2] + stub[3] else None
+            return (tags - KICKBLOCK_TAGS, self.imageof(stub)) if stub[2] <= name < stub[2] + stub[3] else None
         for (romtag,) in struct.iter_unpack(">I", self.amiga.readmem(self.executil.resmodules(), 4 * RESIDENTHEAD)):
             if not romtag or romtag & 0x80000000:
                 break
             block = romtag - KICKBLOCK_RESIDENT - KICKRESIDENT_ROMTAG
             if (stub := self.stubhead(block)) is not None and stub[2] <= name < stub[2] + stub[3]:
-                return (block, stub[:2])
+                return (block, self.imageof(stub))
         return None
     def stubhead(self, block):
         #The image base and slot and the exec base and size a stub at block names, in one read; None where no stub is. Only memory the motherboard decodes is read, where every block lies.
@@ -102,13 +128,13 @@ class SoftKick(object):
         if struct.unpack_from(">I", head, COLDKICK_MAGIC)[0] != COLDKICKMAGIC:
             return None
         return struct.unpack_from(">I", head, COLDKICK_BASE) + struct.unpack_from(">I", head, COLDKICK_SPAN) + struct.unpack_from(">II", head, COLDKICK_EXEC)
-    def choosedest(self, size, want=None, targetversion=None, aros=False, block=None, walk=None):
+    def choosedest(self, size, want=None, targetversion=None, aros=False, block=None, walk=None, below=0):
         #The image and the block together, since when both land in the same region they sit at its top as one run: the image aligned to its own size because a kickstart's address arithmetic assumes it, and the block immediately below.
         heads = self.executil.memheaders()
         #Hidden chip only has to hold the image, since chooseblock puts the block back in host chip when it does not fit above it.
         if (hidden := self.hiddenchip()):
             heads.append({"type": "chip", "lower": hidden[0], "upper": hidden[1], "hidden": True})
-        wide = [head for head in heads if head["upper"] - head["lower"] >= size + (0 if head.get("hidden") else KICKBLOCKSIZE)]
+        wide = [head for head in heads if head["upper"] - head["lower"] >= below + size + (0 if head.get("hidden") else KICKBLOCKSIZE)]
         if want is not None:
             wide = [head for head in wide if head["type"] == want]
             if not wide:
@@ -128,17 +154,18 @@ class SoftKick(object):
                 dest -= size
             (first, lost) = (dest, None)
             #Down a slot at a time rather than refused at the top: the running system can hold the top of a region, as a CD32's 40.60 holds its last 256K of chip, while a slot below is free.
-            while dest >= head["lower"]:
+            #below: what a kick under the MMU puts directly beneath the image, held to every test the slot is.
+            while dest - below >= head["lower"]:
                 #A slot on a board the stub's walk does not reach is nowhere in the address space when the stub looks for the image, and the kick falls back to the ROM: MEASURED on a TF534, an 8 MB Zorro II board behind its Zorro III RAM.
-                stop = self.stopped(dest, size, walk)
+                stop = self.stopped(dest - below, below + size, walk)
                 if stop and not lost:
                     lost = self.stoptext(stop, walk)
                     passed.append(f"{head['type']} {head['lower']:#x}..{head['upper']:#x}, which {lost}")
                 #A slot that holds a word the socket ROM writes before the stub runs fails the stub's check the same way.
-                if (word := self.sized(dest, size)) is not None and not lost:
+                if (word := self.sized(dest - below, below + size)) is not None and not lost:
                     lost = self.sizedtext(word)
                     passed.append(f"{head['type']} {head['lower']:#x}..{head['upper']:#x}, which {lost}")
-                if not stop and word is None and self.takeable(dest, size) and (block is not None or self.blockfree(dest, targetversion, aros)):
+                if not stop and word is None and self.takeable(dest - below, below + size) and (block is not None or self.blockfree(dest - below, targetversion, aros)):
                     return (dest, head["type"], passed)
                 dest -= size
             tried.append(f"{head['type']} {head['lower']:#x}..{head['upper']:#x} " + (lost or f"would start at {first:#x}" + (", and no slot below it is free" if first >= head["lower"] else "")))
@@ -567,6 +594,17 @@ class SoftKick(object):
     #BlizKick's own module format, from the blizkickmodule.i its package publishes for third-party module authors: a longword id that is also valid code, a flags word, and then a Resident the header marks "not relocated".
     #Its pointer fields are offsets from the RESIDENT rather than from the module, which two fields pin exactly -- BBlank's rt_EndSkip $52 and MoveVBR's $9a are their hunks' lengths once 6 is added, and rt_Name lands on the name string only with the same bias.
     (BKMODULE_ID, BKMODULE_RESIDENT, RTF_AUTOINIT) = (0x707A4E75, 6, 0x80)
+    def blockmodule(self, block, code):
+        #One of our own modules, BlizKick-shaped as kickmark.o and romfixmodule.o are, put in the armed block's free space and registered as loadmodule registers one there. Answers its RomTag.
+        where = self.blockalloc(block, len(code))
+        image = bytearray(code)
+        self.blizkicktag(image, where)
+        self.upload(bytes(image), where)
+        if self.snip.amigakeysum(where, len(image)) != self.snip.keysum(bytes(image)):
+            raise Refused(f"the module at {where:#x} does not read back as what was sent.")
+        self.writemodules(block, self.modules(block) + [(where, len(image))])
+        self.writekicktags(block, self.kicktags(block + KICKBLOCK_TAGS) + [where + self.BKMODULE_RESIDENT])
+        return where + self.BKMODULE_RESIDENT
     def blizkicktag(self, image, base):
         #Returns the RomTag offset with the module's fields biased to where it landed, or None when this is not one. A BlizKick "patch" carries BKEP_ID $4e71 there instead of a matchword: it is code for editing a ROM image, not a resident, and nothing here can run it.
         if len(image) < self.BKMODULE_RESIDENT + self.execlib.rt_sizeof or struct.unpack_from(">I", image, 0)[0] != self.BKMODULE_ID:
@@ -1006,6 +1044,92 @@ class SoftKick(object):
         if cpu == "68020" and self.execlib.version < 36:
             return self.amiga.callargs(addr=self.snip.getaddrasm("mmuprobe.o"), a6=self.execlib.base, result="d0")
         return {"68030": KICKMMU68030, "68040": KICKMMU68040, "68060": KICKMMU68040}.get(cpu, 0)
+    def translates(self):
+        #Whether a map would be obeyed, asked of the MMU itself by mmutest.o, which C:softkick runs too: a 68030 may take a TC and translate nothing.
+        if self.mmukind() != KICKMMU68030:
+            return False
+        buffer = self.execlib.AllocMem(MMUTEST_SIZE, self.execlib.MEMF_PUBLIC)
+        try:
+            return self.amiga.callargs(addr=self.snip.getaddrasm("mmutest.o"), a0=buffer, a6=self.execlib.base, result="d0") == 1
+        finally:
+            self.execlib.FreeMem(buffer, MMUTEST_SIZE)
+    def mmuentry(self, image, base):
+        #A kick under the MMU enters the image through the area's routine, which has to do what the image's first instruction did: a lea to sp, or a bra.w. Answers (its offset, where the image goes on, the stack or 0).
+        off = struct.unpack_from(">I", image, 4)[0] - base
+        op = struct.unpack_from(">H", image, off)[0] if 2 <= off < len(image) - 6 else None
+        if image[off - 2:off] != b"\x4e\x70" or op not in (0x4FF8, 0x4FF9, 0x6000):
+            raise Refused(f"the image's entry at {base + off:#x} is not a reset followed by a lea to sp or a bra.w, so the MMU's handover cannot be made for it.")
+        if op == 0x4FF8:
+            return (off, base + off + 4, struct.unpack_from(">h", image, off + 2)[0] & 0xFFFFFFFF)
+        if op == 0x4FF9:
+            return (off, base + off + 6, struct.unpack_from(">I", image, off + 2)[0])
+        return (off, base + off + 2 + struct.unpack_from(">h", image, off + 2)[0], 0)
+    def mmuentrypatches(self, off, routine):
+        #The header's jmp to the routine, the reset before the entry a nop, and the entry a bra.w back to that jmp: a reset a program makes with translation on ends at the socket ROM's entry address, and where the image's entry lies there too, it takes this way out.
+        return [(4, routine, 4), (off - 2, 0x4E71, 2), (off, 0x6000, 2), (off + 2, (2 - (off + 2)) & 0xFFFF, 2)]
+    def mmutables(self, area, windows, protected):
+        #The tables at the area's KICKMMU_ROOT in mmu.library's own layout: a root of 16 MB stretches, a table of 256K ones for each 16 MB the map touches, and the area's own stretch in 1K pages so that only its four are write protected.
+        #windows are (logical, physical, length) and protected (address, length), all whole 256K stretches; every descriptor carries used and modified, so the CPU never writes one.
+        root = [(n << 24) | 0x19 for n in range(256)]
+        tables = {}
+        order = (KICKMMU_LOWTABLE, KICKMMU_COPYTABLE, KICKMMU_AREATABLE)
+        def stretches(high):
+            if high not in tables:
+                if len(tables) == len(order):
+                    raise Refused("the map would touch more than three 16 MB stretches, more than the MMU area holds tables for.")
+                tables[high] = (order[len(tables)], [(high << 24) | (n << 18) | 0x19 for n in range(64)])
+                root[high] = (area + tables[high][0]) | 0x0A
+            return tables[high][1]
+        stretches(0)
+        for (logical, physical, length) in windows:
+            for n in range(0, length, 0x40000):
+                stretches((logical + n) >> 24)[((logical + n) >> 18) & 63] = (physical + n) | 0x1D
+        for (addr, length) in protected:
+            for n in range(0, length, 0x40000):
+                stretches((addr + n) >> 24)[((addr + n) >> 18) & 63] = (addr + n) | 0x1D
+        stretch = area >> 18
+        pages = [(stretch << 18) | (n << 10) | 0x19 for n in range(256)]
+        for n in range(KICKMMU_SIZE >> 10):
+            pages[((area & 0x3FFFF) >> 10) + n] |= 4
+        stretches(area >> 24)[stretch & 63] = (area + KICKMMU_PAGETABLE) | 0x0A
+        data = bytearray(KICKMMU_SIZE - KICKMMU_ROOT)
+        struct.pack_into(">256I", data, 0, *root)
+        for (offset, table) in tables.values():
+            struct.pack_into(">64I", data, offset - KICKMMU_ROOT, *table)
+        struct.pack_into(">256I", data, KICKMMU_PAGETABLE - KICKMMU_ROOT, *pages)
+        return bytes(data)
+    def mmuarea(self, header, area, block, reset, goes, stack, windows, protected):
+        #The 4K below the image: its header with the jmp on the routine, mmukick.o with its fields, the tables. Walked here before anything is armed, as the CPU will walk them.
+        data = bytearray(KICKMMU_SIZE)
+        routine = asmdata("mmukick.o")
+        data[:len(routine)] = routine
+        data[:KICKMMU_HEADERSIZE] = header[:KICKMMU_HEADERSIZE]
+        struct.pack_into(">I", data, 4, area + KICKMMU_ENTRY)
+        struct.pack_into(">II", data, KICKMMU_OFF_CRP, 0x80000002, area + KICKMMU_ROOT)
+        struct.pack_into(">I", data, KICKMMU_OFF_TC, KICKMMU_TC)
+        struct.pack_into(">IIII", data, KICKMMU_OFF_CONTINUE, goes, stack, reset, block)
+        if KICKMMU_OFF_BLOCK + 4 > len(routine) or struct.unpack_from(">H", routine, KICKMMU_ENTRY - 2)[0] != 0x4E71:
+            raise Refused("mmukick.o does not match the layout the host fills: rebuild the 68k side.")
+        #The map both kickers' buildtables reads: each window, then each protected range onto itself.
+        triples = windows + [(addr, addr, length) for (addr, length) in protected]
+        if len(triples) >= KICKMMU_MAPS:
+            raise Refused(f"the map has {len(triples)} ranges, more than the MMU area's {KICKMMU_MAPS - 1}.")
+        for (n, triple) in enumerate(triples):
+            struct.pack_into(">III", data, KICKMMU_MAP + 12 * n, *triple)
+        data[KICKMMU_ROOT:] = self.mmutables(area, windows, protected)
+        read = lambda addr: struct.unpack_from(">I", data, addr - area)[0]
+        for (logical, physical, length) in windows:
+            for probe in (logical, logical + length - 4, logical + length // 2 + 0x1234):
+                if walk(read, KICKMMU_TC, area + KICKMMU_ROOT, probe) != (physical + probe - logical, True):
+                    raise Refused(f"the tables built map {probe:#x} wrong; nothing was armed.")
+        for probe in (0, 0x400, area, area + KICKMMU_SIZE - 4):
+            if walk(read, KICKMMU_TC, area + KICKMMU_ROOT, probe) != (probe, area <= probe < area + KICKMMU_SIZE):
+                raise Refused(f"the tables built map {probe:#x} wrong; nothing was armed.")
+        return bytes(data)
+    def buildtables(self, area):
+        #mmukick.o's own builder, where the area lies: what C:softkick builds with, run here so the host's model above is held to it.
+        if self.amiga.callargs(addr=area + KICKMMU_BUILD, a0=area, result="d0") != 0:
+            raise Refused("the MMU area's table builder ran out of tables on the Amiga; nothing has been armed.")
     def disarm(self):
         (vector, mine) = self.armed()
         base = self.execlib.base

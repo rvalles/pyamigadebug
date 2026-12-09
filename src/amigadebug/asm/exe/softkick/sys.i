@@ -56,6 +56,7 @@ MH_FIRST equ 16
 MH_LOWER equ 20
 MH_UPPER equ 24
 MH_FREE equ 28
+MEMF_PUBLIC equ 1
 MEMF_CHIP equ 2
 MEMF_FAST equ 4
 MEMF_CLEAR equ $10000
@@ -208,6 +209,10 @@ CLAIMSIZE equ KICKCLAIM_STUBSIZE+claimnameend-claimname
 GUARDSIZE equ KICKGUARD_STUBSIZE+guardnameend-guardname
 ;Option kinds in the verbs' tables.
 OPT_SWITCH equ 1
+;k_mode: no MMU, the image relocated and write protected where it lies, or mapped over the ROM unrelocated.
+KMODE_PLAIN equ 0
+KMODE_PROTECT equ 1
+KMODE_MAP equ 2
 OPT_NUMBER equ 2
 OPT_STRING equ 3
 OPT_MULTI equ 4
@@ -278,6 +283,8 @@ o_reset rs.w 1
 o_chip rs.w 1
 o_nocheck rs.w 1
 o_downgrade rs.w 1
+o_relocate rs.w 1
+o_nommu rs.w 1
 g_lock rs.l 1
 g_table rs.b TB_SIZEOF
 g_exttable rs.b TB_SIZEOF
@@ -296,6 +303,8 @@ g_npatches rs.w 1
 g_keymap rs.l 1
 g_nkeymap rs.w 1
 g_nreset rs.w 1
+g_nreboot rs.w 1
+g_mapped rs.l 1
 g_ngate rs.w 1
 g_novl rs.w 1
 g_nc0 rs.w 1
@@ -353,6 +362,15 @@ k_align rs.l 1
 k_flat rs.l 1
 k_want rs.l 1
 k_ishunk rs.w 1
+;What the MMU does for this kick and the reason it does less than map; the MMU area below the image, and the image's entry as the area's routine takes it over.
+k_mode rs.w 1
+k_why rs.l 1
+k_below rs.l 1
+k_area rs.l 1
+k_entryoff rs.l 1
+k_goes rs.l 1
+k_stack rs.l 1
+k_tableless rs.w 1
 m_block rs.l 1
 m_file rs.l 1
 m_filesize rs.l 1

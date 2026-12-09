@@ -90,6 +90,14 @@ kickopts:
     dc.b "INPLACE",0
     even
     dc.b OPT_SWITCH,0
+    dc.w o_relocate
+    dc.b "RELOCATE",0
+    even
+    dc.b OPT_SWITCH,0
+    dc.w o_nommu
+    dc.b "NOMMU",0
+    even
+    dc.b OPT_SWITCH,0
     dc.w o_reset
     dc.b "RESET",0
     even
@@ -162,6 +170,9 @@ runkick:
     bsr fetch
     cmpi.l #HUNK_HEADER,g_scratch(a5)
     bne.b .rom
+    lea.l whyaros(pc),a0
+    move.l a0,k_why(a5)
+    bsr mmureport
     bsr kickhunk
     bra.b .built
 .rom
@@ -207,7 +218,9 @@ runkick:
     lea.l notinplacemsg(pc),a0
     bra refuseargs
 .armnow
+    bsr areaarm
     bsr armkick
+    bsr kickmodules
     tst.w o_reset(a5)
     beq.b .done
     lea.l resettingmsg(pc),a0
@@ -221,6 +234,7 @@ runkick:
 ;Then each is read into place in the Amiga's byte order and must sum to -1, then relocated; the patches are the kickstart ROM's alone, and each ROM sums on its own.
 kickrom:
     movem.l d0-d3/a0-a2,-(sp)
+    bsr kickmode
     lea.l k_src(a5),a2
     move.l SR_SIZE(a2),d0
     cmpi.l #$100000,d0
@@ -275,11 +289,10 @@ kickrom:
     move.l #$80000,k_size(a5)
     bsr romhead
     move.l #EXTBASE,k_base(a5)
-    move.l o_exttable(a5),d0
-    lea.l g_exttable(a5),a1
-    bsr findtable
-    lea.l g_exttable(a5),a0
-    bsr matchtable
+    cmpi.w #KMODE_MAP,k_mode(a5)
+    beq.b .exttableless
+    bsr exttable
+.exttableless
     move.l k_sum(a5),x_sum(a5)
     move.w k_order(a5),x_order(a5)
     move.l #$80000,k_xsize(a5)
@@ -296,11 +309,12 @@ kickrom:
 .paired
     bsr romhead
     bsr imagerelease
-    move.l o_table(a5),d0
-    lea.l g_table(a5),a1
-    bsr findtable
-    lea.l g_table(a5),a0
-    bsr matchtable
+;A map needs no table; one looked for only once the image is read, should the map come down to a relocation.
+    move.w #1,k_tableless(a5)
+    cmpi.w #KMODE_MAP,k_mode(a5)
+    beq.b .tableless
+    bsr kicktable
+.tableless
     lea.l o_patch(a5),a1
     move.w o_npatch(a5),d2
     bra.b .patchin
@@ -341,6 +355,20 @@ kickrom:
     bsr undoorder
     move.l k_sum(a5),d1
     bsr intact
+    tst.w k_mode(a5)
+    beq.b .settled
+    bsr kickentry
+    cmpi.w #KMODE_MAP,k_mode(a5)
+    bne.b .settled
+    bsr mmuloads
+.settled
+    tst.w k_tableless(a5)
+    beq.b .tablesin
+    cmpi.w #KMODE_MAP,k_mode(a5)
+    beq.b .tablesin
+    bsr latetables
+.tablesin
+    bsr mmureport
     bsr closesources
     move.l k_base(a5),d1
     bsr keymapsites
@@ -353,6 +381,13 @@ kickrom:
     lea.l keymapmsg(pc),a0
     bra refuseargs
 .nowack
+    cmpi.w #KMODE_MAP,k_mode(a5)
+    bne.b .relocating
+    movea.l k_buf(a5),a0
+    adda.l k_xsize(a5),a0
+    move.l k_size(a5),d0
+    bra .tied
+.relocating
     lea.l g_ranges(a5),a0
     tst.l k_xsize(a5)
     bne.b .pair
@@ -412,11 +447,16 @@ kickrom:
     lea.l alonemsg(pc),a0
     bra refuseargs
 .tied
-    move.l k_dest(a5),d1
-    add.l k_xsize(a5),d1
+    move.l d0,d1
+    bsr runsat
+    exg.l d0,d1
     bsr applypatchfiles
     move.l k_block(a5),d2
     bsr decodepatches
+    tst.w k_mode(a5)
+    beq.b .unmmu
+    bsr mmupatches
+.unmmu
     move.w g_nkeymap(a5),d0
     cmpi.w #1,d0
     bne.b .nokeymap
@@ -476,7 +516,8 @@ earlytag:
 .scan
     movea.l k_buf(a5),a3
     move.l k_size(a5),d7
-    move.l k_dest(a5),d6
+    bsr runsat
+    move.l d0,d6
     lea.l -SUMOFFSET(a3,d7.l),a4
     move.l #$01000100,d2 ;expansion.library's rt_Pri low, exec.library's high, neither seen
     moveq.l #-1,d4
@@ -771,6 +812,11 @@ kickhunk:
 ;k_total and k_align set; k_dest, k_kind and k_block = where the image and its block go, and k_buf where the image is built: its destination, reserved, or for SAVE and INPLACE a buffer.
 kickplace:
     movem.l d0-d1/a0-a1,-(sp)
+    clr.l k_below(a5)
+    tst.w k_mode(a5)
+    beq.b .nobelow
+    move.l #KICKMMU_SIZE,k_below(a5)
+.nobelow
     tst.w o_destgiven(a5)
     beq.b .choose
     move.l o_dest(a5),d0
@@ -791,6 +837,8 @@ kickplace:
     bsr stubwalk
     move.l k_dest(a5),d0
     move.l k_total(a5),d1
+    sub.l k_below(a5),d0
+    add.l k_below(a5),d1
     bsr stopped
     beq.b .reached
     lea.l g_args(a5),a1
@@ -804,6 +852,8 @@ kickplace:
     bne.b .placed
     move.l k_dest(a5),d0
     move.l k_total(a5),d1
+    sub.l k_below(a5),d0
+    add.l k_below(a5),d1
     bsr sizerword
     beq.b .placed
     lea.l sizeddestmsg(pc),a0
@@ -814,10 +864,12 @@ kickplace:
     move.l k_want(a5),d1
     bsr choosedest
 .placed
+    bsr mmuplace
     move.l o_block(a5),d0
     tst.w o_blockgiven(a5)
     bne.b .blocked
     move.l k_dest(a5),d0
+    sub.l k_below(a5),d0
     moveq.l #-1,d1
     bsr chooseblock
 .blocked
@@ -855,6 +907,8 @@ reserveboth:
     movem.l d0-d1/a0,-(sp)
     move.l k_dest(a5),d0
     move.l k_total(a5),d1
+    sub.l k_below(a5),d0
+    add.l k_below(a5),d1
     lea.l imagewhat(pc),a0
     bsr reserve
     move.l k_block(a5),d0
@@ -862,6 +916,376 @@ reserveboth:
     lea.l blockwhat(pc),a0
     bsr reserve
     movem.l (sp)+,d0-d1/a0
+    rts
+;k_mode = what the MMU does for this kick by its options and the CPU, k_why the reason it does less than map; kickrom lowers it once the image is read, where the image asks that.
+kickmode:
+    movem.l d0/a0-a1,-(sp)
+    lea.l whynommu(pc),a0
+    tst.w o_nommu(a5)
+    bne.b .plain
+    lea.l whyflash(pc),a0
+    tst.l o_save(a5)
+    bne.b .plain
+    tst.w o_inplace(a5)
+    bne.b .plain
+    lea.l whycpu(pc),a0
+    bsr mmukind
+    cmpi.w #KICKMMU_68030,d0
+    bne.b .plain
+    lea.l whyoff(pc),a0
+    bsr translates
+    tst.l d0
+    beq.b .plain
+    bsr socketreset
+    tst.l d0
+    bne.b .reset
+    lea.l noresetmsg(pc),a0
+    bra refuse0
+.reset
+    move.w #KMODE_MAP,k_mode(a5)
+    suba.l a0,a0
+    tst.w o_relocate(a5)
+    beq.b .set
+    move.w #KMODE_PROTECT,k_mode(a5)
+    lea.l whyrelocate(pc),a0
+    bra.b .set
+.plain
+    move.w #KMODE_PLAIN,k_mode(a5)
+.set
+    move.l a0,k_why(a5)
+    movem.l (sp)+,d0/a0-a1
+    rts
+;k_area = where the MMU's area goes, directly below the image, which has to answer after a RESET a program makes with translation still on: past 16 MB, where chip under /OVL and Zorro II boards are not.
+;Lower than that, no MMU: RELOCATE asked for it and is refused, and without DEST the image is placed again without the area.
+mmuplace:
+    movem.l d0-d1/a0-a1,-(sp)
+    tst.w k_mode(a5)
+    beq.b .done
+    move.l k_dest(a5),d0
+    sub.l k_below(a5),d0
+    cmpi.l #$01000000,d0
+    bhs.b .high
+    lea.l g_args(a5),a1
+    move.l k_dest(a5),(a1)+
+    lea.l lowrelocatemsg(pc),a0
+    tst.w o_relocate(a5)
+    bne refuseargs
+    move.w #KMODE_PLAIN,k_mode(a5)
+    lea.l whylow(pc),a0
+    move.l a0,k_why(a5)
+    clr.l k_below(a5)
+    tst.w o_destgiven(a5)
+    bne.b .done
+    move.l k_total(a5),d0
+    move.l k_want(a5),d1
+    bsr choosedest
+    bra.b .done
+.high
+    move.l d0,k_area(a5)
+.done
+    movem.l (sp)+,d0-d1/a0-a1
+    rts
+;The image's entry as the area's routine takes it over, as softkick.py's mmuentry reads it: a reset before it, then a lea to sp or a bra.w. k_goes is where the image goes on, an offset in the kickstart ROM.
+;Any other entry and the MMU is not used, with the reason.
+kickentry:
+    movem.l d0-d1/a0,-(sp)
+    movea.l k_buf(a5),a0
+    adda.l k_xsize(a5),a0
+    move.l 4(a0),d0
+    sub.l k_base(a5),d0
+    cmpi.l #2,d0
+    blo.b .unknown
+    move.l k_size(a5),d1
+    subq.l #6,d1
+    cmp.l d1,d0
+    bhs.b .unknown
+    btst #0,d0
+    bne.b .unknown
+    move.l d0,k_entryoff(a5)
+    cmpi.w #$4E70,-2(a0,d0.l)
+    bne.b .unknown
+    move.w 0(a0,d0.l),d1
+    cmpi.w #$4FF8,d1
+    beq.b .leaw
+    cmpi.w #$4FF9,d1
+    beq.b .leal
+    cmpi.w #$6000,d1
+    bne.b .unknown
+    move.w 2(a0,d0.l),d1
+    ext.l d1
+    add.l d0,d1
+    addq.l #2,d1
+    move.l d1,k_goes(a5)
+    clr.l k_stack(a5)
+    bra.b .known
+.leaw
+    move.w 2(a0,d0.l),d1
+    ext.l d1
+    move.l d1,k_stack(a5)
+    addq.l #4,d0
+    move.l d0,k_goes(a5)
+    bra.b .known
+.leal
+    move.l 2(a0,d0.l),k_stack(a5)
+    addq.l #6,d0
+    move.l d0,k_goes(a5)
+    bra.b .known
+.unknown
+    move.w #KMODE_PLAIN,k_mode(a5)
+    lea.l whyentry(pc),a0
+    move.l a0,k_why(a5)
+.known
+    movem.l (sp)+,d0-d1/a0
+    rts
+;k_mode lowered to KMODE_PROTECT where the kickstart ROM loads the MMU's own registers by a 68030 PMOVE (the A3000 builds), as kickpatch.py's mmuwrites finds them: it is relocated, not mapped under its feet.
+mmuloads:
+    movem.l d0-d3/a0-a1,-(sp)
+    movea.l k_buf(a5),a0
+    adda.l k_xsize(a5),a0
+    move.l k_size(a5),d3
+    subq.l #6,d3
+    lsr.l #1,d3
+.scan
+    move.w (a0),d0
+    move.w d0,d1
+    andi.w #$FFC0,d1
+    cmpi.w #$F000,d1
+    bne.b .next
+    move.w d0,d1
+    lsr.w #3,d1
+    andi.w #7,d1
+    cmpi.w #2,d1
+    beq.b .ea
+    cmpi.w #5,d1
+    beq.b .ea
+    cmpi.w #6,d1
+    beq.b .ea
+    cmpi.w #7,d1
+    bne.b .next
+    move.w d0,d1
+    andi.w #7,d1
+    cmpi.w #1,d1
+    bhi.b .next
+.ea
+    move.w 2(a0),d1
+    lea.l mmuloadops(pc),a1
+.op
+    move.w (a1)+,d2
+    beq.b .next
+    cmp.w d2,d1
+    bne.b .op
+    move.w #KMODE_PROTECT,k_mode(a5)
+    lea.l whyloads(pc),a1
+    move.l a1,k_why(a5)
+    bra.b .done
+.next
+    addq.l #2,a0
+    subq.l #1,d3
+    bpl.b .scan
+.done
+    movem.l (sp)+,d0-d3/a0-a1
+    rts
+;A 68030 PMOVE's second word into TC, SRP, CRP, TT0 or TT1, FD or not.
+mmuloadops:
+    dc.w $4000,$4100,$4800,$4900,$4C00,$4D00,$0800,$0900,$0C00,$0D00,0
+;The tables a relocation needs, for a map that came down to one once the image was read: the extended ROM's under its own checksum and base, then the kickstart ROM's.
+latetables:
+    movem.l d0/a2,-(sp)
+    tst.l k_xsize(a5)
+    beq.b .kick
+    move.l k_sum(a5),-(sp)
+    move.l k_base(a5),-(sp)
+    move.l k_size(a5),-(sp)
+    move.l x_sum(a5),k_sum(a5)
+    move.l #EXTBASE,k_base(a5)
+    move.l #$80000,k_size(a5)
+    lea.l x_src(a5),a2
+    bsr.b exttable
+    move.l (sp)+,k_size(a5)
+    move.l (sp)+,k_base(a5)
+    move.l (sp)+,k_sum(a5)
+.kick
+    lea.l k_src(a5),a2
+    bsr.b kicktable
+    movem.l (sp)+,d0/a2
+    rts
+;a2 = the kickstart ROM's source: its table found and matched.
+kicktable:
+    movem.l d0/a0-a1,-(sp)
+    clr.w k_tableless(a5)
+    move.l o_table(a5),d0
+    lea.l g_table(a5),a1
+    bsr findtable
+    lea.l g_table(a5),a0
+    bsr matchtable
+    movem.l (sp)+,d0/a0-a1
+    rts
+;a2 = the extended ROM's source: its table found and matched.
+exttable:
+    movem.l d0/a0-a1,-(sp)
+    move.l o_exttable(a5),d0
+    lea.l g_exttable(a5),a1
+    bsr findtable
+    lea.l g_exttable(a5),a0
+    bsr matchtable
+    movem.l (sp)+,d0/a0-a1
+    rts
+;Says what the MMU does for this kick, as softkick.py's kick says it.
+mmureport:
+    movem.l d0/a0-a1,-(sp)
+    lea.l g_args(a5),a1
+    move.l k_why(a5),(a1)
+    lea.l mmumapmsg(pc),a0
+    cmpi.w #KMODE_MAP,k_mode(a5)
+    beq.b .say
+    lea.l mmuprotectmsg(pc),a0
+    cmpi.w #KMODE_PROTECT,k_mode(a5)
+    beq.b .say
+    lea.l mmuplainmsg(pc),a0
+.say
+    bsr printargs
+    movem.l (sp)+,d0/a0-a1
+    rts
+;The MMU's area below the image, made where it lies as softkick.py's mmuarea makes it: mmukick.o, the image's header with its jmp on the routine, the fields, the map, and the tables
+;buildtables makes of the map, the very routine the host runs there. The area is the image's start from here on, since the stub checks and enters the two as one.
+areaarm:
+    movem.l d0-d2/a0-a2,-(sp)
+    tst.w k_mode(a5)
+    beq .done
+    movea.l k_area(a5),a2
+    movea.l a2,a0
+    move.w #KICKMMU_SIZE/4-1,d0
+.clear
+    clr.l (a0)+
+    dbra d0,.clear
+    lea.l mmukickstub(pc),a0
+    movea.l a2,a1
+    move.w #KICKMMU_STUBSIZE/2-1,d0
+.copy
+    move.w (a0)+,(a1)+
+    dbra d0,.copy
+    movea.l k_buf(a5),a0
+    movea.l a2,a1
+    moveq.l #KICKMMU_HEADERSIZE/2-1,d0
+.head
+    move.w (a0)+,(a1)+
+    dbra d0,.head
+    lea.l KICKMMU_ENTRY(a2),a0
+    move.l a0,4(a2)
+    move.l #$80000002,KICKMMU_OFF_CRP(a2)
+    lea.l KICKMMU_ROOT(a2),a0
+    move.l a0,KICKMMU_OFF_CRP+4(a2)
+    move.l #KICKMMU_TC,KICKMMU_OFF_TC(a2)
+    bsr runsat
+    add.l k_goes(a5),d0
+    move.l d0,KICKMMU_OFF_CONTINUE(a2)
+    move.l k_stack(a5),KICKMMU_OFF_SP(a2)
+    bsr socketreset
+    move.l d0,KICKMMU_OFF_RESET(a2)
+    move.l k_block(a5),KICKMMU_OFF_BLOCK(a2)
+;The map: under a map the kickstart ROM's window on its copy, a 256K image's mirror below it and a 1 MB image's extended ROM; then the image where it lies, onto itself.
+    lea.l KICKMMU_MAP(a2),a1
+    cmpi.w #KMODE_MAP,k_mode(a5)
+    bne.b .lies
+    move.l k_base(a5),(a1)+
+    move.l k_dest(a5),d0
+    add.l k_xsize(a5),d0
+    move.l d0,(a1)+
+    move.l k_size(a5),(a1)+
+    cmpi.l #$40000,k_size(a5)
+    bne.b .nomirror
+    move.l k_base(a5),d1
+    sub.l k_size(a5),d1
+    move.l d1,(a1)+
+    move.l d0,(a1)+
+    move.l k_size(a5),(a1)+
+.nomirror
+    tst.l k_xsize(a5)
+    beq.b .lies
+    move.l #EXTBASE,(a1)+
+    move.l k_dest(a5),(a1)+
+    move.l k_xsize(a5),(a1)+
+.lies
+    move.l k_dest(a5),(a1)+
+    move.l k_dest(a5),(a1)+
+    move.l k_total(a5),(a1)+
+    clr.l (a1)+
+    clr.l (a1)+
+    clr.l (a1)
+    movea.l a2,a0
+    lea.l mmukickstub+KICKMMU_BUILD(pc),a1
+    jsr (a1)
+    beq.b .built
+    lea.l tablesmsg(pc),a0
+    bra refuse0
+.built
+    move.l a2,g_args(a5)
+    lea.l areamsg(pc),a0
+    bsr printargs
+    move.l a2,k_dest(a5)
+    move.l #KICKMMU_SIZE,d0
+    add.l d0,k_total(a5)
+    add.l d0,k_checked(a5)
+.done
+    movem.l (sp)+,d0-d2/a0-a2
+    rts
+;The modules a kick under the MMU carries in its block: romfix for a 1.x image, which plants SetPatch-01 and stands in for SetPatch 1.x there, then kickmark, which plants a marked one where none is.
+kickmodules:
+    movem.l d0/a0,-(sp)
+    tst.w k_mode(a5)
+    beq.b .none
+    move.l k_block(a5),m_block(a5)
+    cmpi.l #36,k_version(a5)
+    bhs.b .mark
+    lea.l romfixstub,a0
+    move.l #romfixend-romfixstub,d0
+    bsr.b kickmodule
+.mark
+    lea.l kickmarkstub,a0
+    move.l #kickmarkend-kickmarkstub,d0
+    bsr.b kickmodule
+.none
+    movem.l (sp)+,d0/a0
+    rts
+;a0 = one of our BlizKick-shaped modules, d0 = its bytes: put in the armed block's free space and registered as LOADMODULE registers one there.
+kickmodule:
+    movem.l d0-d3/a0-a2,-(sp)
+    movea.l a0,a2
+    move.l d0,d2
+    bsr blockalloc
+    move.l d0,d3
+    movea.l a2,a0
+    movea.l d3,a1
+    move.l d2,d0
+    jsr _LVOCopyMem(a6)
+    movea.l d3,a1
+    lea.l BKMODULE_RESIDENT(a1),a1
+    move.l a1,d0
+    add.l d0,RT_MATCHTAG(a1)
+    add.l d0,RT_ENDSKIP(a1)
+    add.l d0,RT_NAME(a1)
+    add.l d0,RT_IDSTRING(a1)
+    add.l d0,RT_INIT(a1)
+    move.l d3,d0
+    move.l d2,d1
+    bsr addmodule
+    move.l a1,d0
+    bsr addkicktag
+    lea.l g_args(a5),a0
+    move.l RT_NAME(a1),(a0)+
+    move.l a1,(a0)+
+    lea.l kickmodulemsg(pc),a0
+    bsr printargs
+    movem.l (sp)+,d0-d3/a0-a2
+    rts
+;d0 = where this kick's kickstart ROM runs: its own address under a map, else where it is relocated to.
+runsat:
+    move.l k_base(a5),d0
+    cmpi.w #KMODE_MAP,k_mode(a5)
+    beq.b .at
+    move.l k_dest(a5),d0
+    add.l k_xsize(a5),d0
+.at
     rts
 ;a2 = a ROM's source, k_size its size; g_head and g_tail = its first and last 32 bytes in the Amiga's byte order, checked as a kickstart's header, and k_sum its stored checksum, refused where it is one of emulatorbuilds.
 romhead:
@@ -1367,6 +1791,41 @@ matchtable:
     rts
 autovectors:
     dc.w $19,$1A,$1B,$1C,$1D,$1E,$1F
+areamsg:
+    dc.b "  MMU area at $%08lx: the routine, then mmu.library's own layout of tables (TC $82A08680), built from the area's map; the stub checks and enters it with the image",10,0
+tablesmsg:
+    dc.b "the map needs more tables than the MMU area holds.",10,0
+kickmodulemsg:
+    dc.b "  %s in the block, its RomTag at $%08lx",10,0
+mmumapmsg:
+    dc.b "  MMU: the image mapped over the ROM, unrelocated",10,0
+mmuprotectmsg:
+    dc.b "  MMU: the image relocated, write protected where it lies (%s)",10,0
+mmuplainmsg:
+    dc.b "  MMU: not used, as %s",10,0
+whynommu:
+    dc.b "NOMMU asks",0
+whyflash:
+    dc.b "SAVE and INPLACE place an image for flash",0
+whycpu:
+    dc.b "this CPU has no MMU this kick drives",0
+whyoff:
+    dc.b "this 68030's MMU translates nothing: a page of a map of ours read its own memory, as on a 68EC030 or with the MMU disabled by a jumper",0
+whyrelocate:
+    dc.b "RELOCATE asks",0
+whyentry:
+    dc.b "the image's entry is not a reset followed by a lea to sp or a bra.w, which the MMU's handover takes over",0
+whyloads:
+    dc.b "the image loads the MMU's registers itself, so it is not mapped under its feet",0
+whylow:
+    dc.b "the image goes below 16 MB, where a RESET hides chip and unplaces Zorro II boards, so the MMU's tables cannot live there",0
+whyaros:
+    dc.b "AROS sets up the MMU its own way",0
+lowrelocatemsg:
+    dc.b "RELOCATE: the image would go at $%08lx, below 16 MB, where a RESET hides chip and unplaces Zorro II boards, so the MMU's tables cannot live there; NOMMU kicks it there unprotected.",10,0
+noresetmsg:
+    dc.b "the socket ROM has no reset just before the entry its header names, so the image's reboots would have nowhere to go once translation is off; NOMMU kicks it without the MMU.",10,0
+    even
 noimagemsg:
     dc.b "KICK needs the image's path",10,0
 needdestmsg:

@@ -3,10 +3,11 @@ import gzip, os, struct
 from ..hunkfile import HUNK_BSS, HUNK_HEADER, MEMF_KICK, flatten, memflags, parse
 from ..kickfile import findtable, read, readtable, resolve
 from ..kickimage import EXTBASE, SUMOFFSET, execentry, imageversion, isaros, placeexec, relocate, relocatepair, storedsum, validate
-from ..kickpatch import EXTROMBASE, WACKBANNER, applypatches, c0patches, c0sites, extrompatches, extromsites, insized, keymappatches, keymapsites, maskpatches, masksites, ovlpatches, wackmaskpatches, wackmasksites, ovlsites, resetpatches, resetsites, romfixpatches, romfixsites, warmgatepatches, warmgatesites
+from ..kickpatch import EXTROMBASE, mmuwrites, rebootpatches, rebootsites, WACKBANNER, applypatches, c0patches, c0sites, extrompatches, extromsites, insized, keymappatches, keymapsites, maskpatches, masksites, ovlpatches, wackmaskpatches, wackmasksites, ovlsites, resetpatches, resetsites, romfixpatches, romfixsites, warmgatepatches, warmgatesites
+from ..resources import asmdata
 from ..romutils import RomUtils, readrom, residents
 from ..softkick import ECSDENISEID, ESCAPECHAR, ESCAPEFRAMES, KICKWINDOW, LISAID, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, SETPATCHADVICE, Refused, SoftKick, earlyram, overlaid
-from ..stublayout import CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTEARLYPRI, KICKRESIDENTPROGRESS, MEMHEADERSIZE
+from ..stublayout import KICKMMU68030, KICKMMU_ENTRY, KICKMMU_HEADERSIZE, KICKMMU_ROOT, KICKMMU_SIZE, CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTEARLYPRI, KICKRESIDENTPROGRESS, MEMHEADERSIZE
 from ._common import opensession
 from .info import AROSEXEC
 #Big enough that the per-chunk CRC is not the cost, small enough that one bad chunk does not redo the whole image.
@@ -14,7 +15,7 @@ BLOCKSIZE = 0x10000
 def register(subparsers):
     parser = subparsers.add_parser("softkick", help="Boot the Amiga from a kickstart image in RAM instead of from its ROM.")
     sub = parser.add_subparsers(dest="softkickcommand", required=True)
-    kick = sub.add_parser("kick", help="Relocate an image into RAM and arm ColdCapture so the next reset boots it.")
+    kick = sub.add_parser("kick", help="Put a kickstart image in RAM, mapped by a 68030's MMU over the ROM or relocated, and arm ColdCapture so the next reset boots it.")
     kick.add_argument("image", nargs="?", help="Kickstart image: 256K or 512K as it would be burnt into a ROM, or 1 MB as emulators take it, the extended ROM first and the kickstart ROM second, kicked as IMAGE with --ext would be; a byte-swapped or word-swapped file is put back in the Amiga's order first. Or a hunk ROM such as AROS's aros.rom.gz, gzipped or not, which its own relocations place. AROS is kicked only in that form. Left out with --exec, the physical ROM's own modules run on exec 45.20 instead.")
     kick.add_argument("--table", help="Relocation table for exactly this image, an SKick .RTB or an MKick .kick. A ROM image needs one unless --tables holds one for it, and a hunk ROM refuses one. Its header names the image checksum it belongs to and a mismatch is refused.")
     kick.add_argument("--ext", metavar="FILE", help="The extended ROM of a 1 MB ROM, built for $E00000, kicked together with IMAGE as its kickstart ROM: one 1 MB image with this one first, each relocated by its own table, entered through this one's header as a 1 MB ROM is.")
@@ -22,7 +23,7 @@ def register(subparsers):
     kick.add_argument("--tables", metavar="DIR", default=os.environ.get("AMIGADEBUG_TABLES"), help="A directory of relocation tables, SKick .RTB and MKick .kick files, to take the table from for each ROM given no --table or --ext-table: the one whose checksum is that ROM's, as C:softkick finds one in DEVS:Kickstarts. Defaults to $AMIGADEBUG_TABLES.")
     kick.add_argument("--patch", action="append", default=[], help="A patch set for exactly this image, an SKick .PAT or an MKick .kshd or .kick, applied after relocation and before the checksum is recomputed. Repeatable, and later sets win where they overlap. No kickstart needs one: the patches a kick depends on, 1.2's and 1.3's ExecBase gate among them, are found in the image and applied without a file. A .kshd's patch1 and patch2 are conditional on the HOST kickstart, not the image, so the running one decides.")
     kick.add_argument("--exec", metavar="FILE", help="BoingBag 2's exec 45.20, for a 3.1 IMAGE to run on in place of its own exec 40, every other module still the image's: this machine's build of it alone, or BoingBag 2's DEVS:AmigaOS ROM Update, whose entry holding that build is taken. A machine whose socket ROM tests the A3000/A4000 cold-boot flag takes the A4000 build where AGA's Lisa answers DENISEID, the A3000 build where ECS Denise does, and is refused where neither does; any other machine takes the A600 and A1200 build, which serves 3.1's 40.63, the A500's, A600's and A2000's, and 40.68, the A1200's. An A4000T is given the A4000 build, as BoingBag 2's own update does there. Untested though not refused: another kickstart 40, and an A3000 on a boot ROM without that test, 34.5, 36.16, 36.143 or 36.207, which is given the A600 and A1200 build. Its header's version.revision is set as BoingBag 2's SetPatch sets it, so Version says Kickstart 45.57. It goes in the highest-ranked memory the stub reaches at a reset, as --memtype ranks it, wherever the image goes; its range table names the image where it named the physical ROM and ends there, its alert.hook joins KickTagPtr's list, and at every reset the stub checks it after the image and enters it in the image's stead. The image itself is left as it is, so --save writes the same file with or without it. Without IMAGE it runs the physical ROM's own modules, where the stub checks the ROM's header too and softkick loadmodule adds modules on top. Another build, another machine's, a copy whose CRC-32 is not its build's file's, or an image or physical ROM other than a 512K kickstart 40, is refused before anything on the Amiga changes.")
-    kick.add_argument("--dest", type=lambda text: int(text, 0), help="Where to put it. Defaults to the top of the memory chosen by --memtype, aligned to the image size, with the kick block immediately below.")
+    kick.add_argument("--dest", type=lambda text: int(text, 0), help="Where to put it. Defaults to the top of the memory chosen by --memtype, aligned to the image size, with the kick block below it, and under a 68030's MMU its 4K area between the two.")
     kick.add_argument("--memtype", choices=MEMTYPES, help=f"Force which kind of memory the image goes in. Automatic otherwise, preferring {' > '.join(MEMTYPES)}, and passing over memory on a board the kick stub cannot give its address at the reset, since the image would then be nowhere in the address space when the stub looks for it. Forcing a kind that has only such memory is refused.")
     kick.add_argument("--frames", type=int, default=ESCAPEFRAMES, help=f"Vblanks the stub holds its escape window open for. Defaults to {ESCAPEFRAMES}.")
     kick.add_argument("--escape-char", type=lambda t: int(t, 0), default=ESCAPECHAR, help=f"The character that makes the stub stand aside. Defaults to {ESCAPECHAR:#04x}, chosen above 0x80 because 0x7f and 0xed are poked at boot for other reasons.")
@@ -41,6 +42,9 @@ def register(subparsers):
     inflash = kick.add_mutually_exclusive_group()
     inflash.add_argument("--save", metavar="FILE", help="Write the image as this kick would place it at --dest, relocated and patched, to FILE and stop, changing nothing on the Amiga: for burning into flash that answers at --dest, then kicking with --inplace. Several patches depend on the host ROM, so save on the host that will run the kick.")
     inflash.add_argument("--inplace", action="store_true", help="The image is already at --dest, burnt there from --save: check on the Amiga that it is exactly the image this kick would place, then build the block and arm without uploading anything. A kick from flash costs no RAM but the block.")
+    mmu = kick.add_mutually_exclusive_group()
+    mmu.add_argument("--relocate", action="store_true", help="On a 68030 whose MMU translates, relocate the image as on any other CPU, with the MMU write protecting it where it lies, rather than map it over the ROM unrelocated.")
+    mmu.add_argument("--no-mmu", dest="nommu", action="store_true", help="Leave the MMU alone: the image relocated and unprotected, as on any other CPU.")
     kick.add_argument("--reset", action="store_true", help="Reboot through the debugger once armed. Without it the machine is left halted in the debugger, which is where softkick loadmodule has to run before that reset.")
     kick.set_defaults(run=runkick)
     load = sub.add_parser("loadmodule", help="Put an m68k resident module in the kick block and register it, so it runs on every kicked boot. Run it AFTER softkick kick: arming rewrites the block and drops whatever was loaded.")
@@ -97,7 +101,9 @@ def _report(session, kicker):
     #exec's own name string is inside the running kickstart, so its 512K window is where the machine is executing from, and the image's own size says where in it.
     window = kicker.runningkick()
     (base, size) = kicker.runningimage()
-    medium = "the ROM" if 0x00F80000 <= base < 0x01000000 else "flash or extended ROM space, so a soft kick from it is live" if 0xE00000 <= base < 0xE80000 or 0xF00000 <= base < 0xF80000 else "RAM, so a soft kick is live"
+    #A relocated image is found by its own size field, so whether the MMU protects it is asked of the stub that names it.
+    protected = kicker.area is not None or (not kicker.mapped and 0x01000000 <= base and (info := kicker.findstub()[1]) is not None and kicker.areaof(info["base"]))
+    medium = "RAM, mapped by the MMU over the ROM, so a soft kick is live" if kicker.mapped else "RAM, write protected by the MMU, so a soft kick is live" if protected else "the ROM" if 0x00F80000 <= base < 0x01000000 else "flash or extended ROM space, so a soft kick from it is live" if 0xE00000 <= base < 0xE80000 or 0xF00000 <= base < 0xF80000 else "RAM, so a soft kick is live"
     print(f"running kickstart: {base:#x}{f', {size // 1024}K' if size else ''}, {medium}")
     (vector, mine) = kicker.armed()
     if not vector:
@@ -490,6 +496,29 @@ def _refusearos(path, image):
     #Neither of its ROMs carries relocations, and tables for them can only be guessed, build by build.
     if isaros(image):
         raise SystemExit(f"{path} holds AROS's flat ROM, which is not kicked: use aros.rom.gz from the same build (boot/amiga/aros.rom.gz on its boot floppy), which carries its own relocations.")
+def _mmumode(args, kicker, image, hunks, aros, base):
+    #What the MMU does for this kick, "map", "protect" or "plain", and why it does less than map where it does.
+    if args.nommu:
+        return ("plain", "--no-mmu asks")
+    if args.save or args.inplace:
+        return ("plain", "--save and --inplace place an image for flash")
+    if hunks or aros:
+        return ("plain", "AROS sets up the MMU its own way")
+    if args.exec:
+        return ("plain", "kick --exec enters exec 45.20 past the MMU's routine")
+    if kicker.mmukind() != KICKMMU68030:
+        return ("plain", f"a {kicker.execlib.cputype()} has no MMU this kick drives")
+    if not kicker.translates():
+        return ("plain", "this 68030's MMU translates nothing: a page of a map of ours read its own memory, as on a 68EC030 or with the MMU disabled by a jumper")
+    try:
+        kicker.mmuentry(image, base)
+    except Refused as refusal:
+        return ("plain", str(refusal)[0].lower() + str(refusal)[1:-1])
+    if args.relocate:
+        return ("protect", "--relocate asks")
+    if (sites := mmuwrites(image)):
+        return ("protect", f"the image loads the MMU's registers itself, {len(sites)} time(s), so it is not mapped under its feet")
+    return ("map", None)
 def looked(args, rom, name, kind):
     #The table --tables holds for this kickstart or extended ROM, by the checksum every table names.
     (what, option) = (f"{len(rom) // 1024}K {kind} ROM", "--ext-table" if kind == "extended" else "--table")
@@ -678,12 +707,12 @@ def runkick(args):
         if ext:
             _refusearos(args.ext or args.image, ext)
         (base, size, entry) = fromfile(validate, image)
-        table = fromfile(readtable, open(args.table, "rb").read()) if args.table else looked(args, image, args.image, "kickstart")
+        table = fromfile(readtable, open(args.table, "rb").read()) if args.table else None
         print(f"{args.image}: {size // 1024}K for {base:#x}, entry {entry:#010x}, checksum {storedsum(image):#010x}")
     original = image
     if ext:
         fromfile(validate, ext)
-        exttable = fromfile(readtable, open(args.ext_table, "rb").read()) if args.ext_table else looked(args, ext, args.ext or args.image, "extended")
+        exttable = fromfile(readtable, open(args.ext_table, "rb").read()) if args.ext_table else None
         print(f"{args.ext or args.image}: the extended ROM, {len(ext) // 1024}K for {EXTBASE:#x}, entry {struct.unpack('>I', ext[4:8])[0]:#010x}, checksum {storedsum(ext):#010x}; kicked as one {(size + len(ext)) // 1024}K image, this ROM first")
         (original, size) = (ext + image, size + len(ext))
     #Before the machine is touched: kicked unpatched, ROM-Wack's line editor jumps on control characters, the host's own ^X included.
@@ -710,12 +739,28 @@ def runkick(args):
         aros = isaros(image)
         zorro3 = kicker.zorro3(targetversion, aros)
         walk = kicker.stubwalk(targetversion, aros)
-        if args.dest is not None and (stop := kicker.stopped(args.dest, size, walk)):
+        (mode, why) = _mmumode(args, kicker, image, hunks, aros, None if hunks else base)
+        below = KICKMMU_SIZE if mode != "plain" else 0
+        if args.dest is not None and (stop := kicker.stopped(args.dest - below, below + size, walk)):
             raise Refused(f"--dest {args.dest:#x} {kicker.stoptext(stop, walk)}. The kick would fall back to the ROM at the reset; nothing on the Amiga was changed.")
         #Not for --save, which arms nothing: where its image will lie, and under which ExecBase, is not this machine's to say.
-        if args.dest is not None and not args.save and (word := kicker.sized(args.dest, size)) is not None:
+        if args.dest is not None and not args.save and (word := kicker.sized(args.dest - below, below + size)) is not None:
             raise Refused(f"--dest {args.dest:#x} {kicker.sizedtext(word)}. The kick would fall back to the ROM at the reset; nothing on the Amiga was changed.")
-        (dest, kind, passed) = (args.dest, None, []) if args.dest is not None else kicker.choosedest(size, args.memtype, targetversion, aros, args.block, walk)
+        if mode != "plain" and args.dest is not None and args.dest & 0x3FFFF:
+            raise Refused(f"--dest {args.dest:#x}: the MMU maps and protects whole 256K stretches, so the image has to start on one; --no-mmu kicks it there unprotected.")
+        (dest, kind, passed) = (args.dest, None, []) if args.dest is not None else kicker.choosedest(size, args.memtype, targetversion, aros, args.block, walk, below=below)
+        #The MMU's area has to answer after a RESET a program makes with translation still on, as on a 68030 that keeps it: chip goes under /OVL and a Zorro II board loses its address there.
+        if mode != "plain" and dest - below < 0x01000000:
+            if args.relocate:
+                raise Refused(f"--relocate: the image would go at {dest:#x}, below 16 MB, where a RESET hides chip and unplaces Zorro II boards, so the MMU's tables cannot live there; --no-mmu kicks it there unprotected.")
+            (mode, why, below) = ("plain", "the image goes below 16 MB, where a RESET hides chip and unplaces Zorro II boards, so the MMU's tables cannot live there", 0)
+            if args.dest is None:
+                (dest, kind, passed) = kicker.choosedest(size, args.memtype, targetversion, aros, args.block, walk)
+        print(f"  MMU: " + {"map": "the image mapped over the ROM, unrelocated", "protect": f"the image relocated, write protected where it lies ({why})", "plain": f"not used, as {why}"}[mode])
+        if not hunks and mode != "map":
+            table = table or looked(args, image, args.image, "kickstart")
+            if ext:
+                exttable = exttable or looked(args, ext, args.ext or args.image, "extended")
         for what in passed:
             print(f"  passed over {what}")
         if hunks:
@@ -724,15 +769,37 @@ def runkick(args):
             #AROS scans only its .rom segment for residents, and AROSBootstrap hands it those of the MEMF_KICK one; KickTagPtr hands them over at the same point, RTF_COLDSTART.
             kicktagged = [tag for (n, flags) in enumerate(memtypes) if flags & MEMF_KICK for tag in residents(flat[addresses[n] - dest:addresses[n] - dest + hunks[n][2]], addresses[n])]
         else:
-            (relocated, beyond) = (fromfile(relocatepair, ext, exttable, image, table, dest), []) if ext else fromfile(relocate, image, table, dest)
+            (relocated, beyond) = ((ext + image if ext else image), []) if mode == "map" else (fromfile(relocatepair, ext, exttable, image, table, dest), []) if ext else fromfile(relocate, image, table, dest)
         #BSS is working memory every boot writes, so the check stops before it: MEASURED, AROS's .ss stack was the only hunk boot 1 changed.
         checked = max(addresses[n] - dest + hunk[2] for (n, hunk) in enumerate(hunks) if hunk[0] != HUNK_BSS) if hunks else size
         print(f"relocated to {dest:#x}: {sum(1 for (a, b) in zip(original, relocated) if a != b)} bytes differ" + ("" if hunks else f", new checksum {storedsum(relocated):#010x}"))
         #Every patch is the kickstart ROM's, and each ROM sums alone: MEASURED, one 1 MB-wide pass put 3.2.2's keymap patch in workbench.library and exec ColdRebooted.
         (head, relocated, at) = (relocated[:len(ext)], relocated[len(ext):], dest + len(ext)) if ext else (b"", relocated, dest)
+        #Mapped, the image runs at its own address, so what names an address in it names that.
+        runsat = base if mode == "map" else at
+        socketreset = kicker.socketreset()
+        if mode != "plain":
+            if socketreset is None:
+                raise Refused("the socket ROM has no reset just before the entry its header names, so the image's reboots would have nowhere to go once translation is off; --no-mmu kicks it without the MMU.")
+            area = dest - KICKMMU_SIZE
+            routine = area + KICKMMU_ENTRY
+            (off, goes, stack) = kicker.mmuentry(relocated, runsat)
+            relocated = applypatches(relocated, image, storedsum(image), kicker.mmuentrypatches(off, routine))
+            #Each half sums alone: a 1 MB image's reboots are looked for in its extended ROM too.
+            reboots = rebootsites(relocated)
+            if reboots:
+                relocated = applypatches(relocated, image, storedsum(image), rebootpatches(reboots, routine))
+            extreboots = rebootsites(head) if ext else []
+            if extreboots:
+                head = applypatches(head, ext, storedsum(ext), rebootpatches(extreboots, routine))
+            windows = [] if mode == "protect" else [(base, at, len(relocated))] + ([(base - len(relocated), at, len(relocated))] if len(relocated) == 0x40000 else []) + ([(EXTBASE, dest, len(ext))] if ext else [])
+            if windows:
+                print(f"  mapped: not relocated; the MMU puts {', '.join(f'{logical:#x}..{logical + length:#x} on {physical:#x}' for (logical, physical, length) in windows)}, write protected there and where it lies")
+            print(f"    the header's jmp now enters the routine at {routine:#x}; the reset before the entry at {runsat + off:#x} is a nop and the entry a bra.w to that jmp; the handover goes on at {goes:#x}" + (f" with sp {stack:#x}" if stack else ""))
+            print(f"    {len(reboots) + len(extreboots)} reboot run(s) made a jmp to the routine, so none resets with translation on: {', '.join(f'{site:#x}' for site in reboots + extreboots)}")
         for path in args.patch:
             patchset = fromfile(read, open(path, "rb").read(), path)
-            (patches, skipped) = resolve(patchset, kicker.runningkick() and session.execlib.version, at)
+            (patches, skipped) = resolve(patchset, kicker.runningkick() and session.execlib.version, runsat)
             relocated = fromfile(applypatches, relocated, image, patchset.checksum, patches)
             print(f"  patched from {path}: {len(patches)} write(s), checksum now {storedsum(relocated):#010x}")
             for (where, value, width) in patches:
@@ -740,8 +807,8 @@ def runkick(args):
             for what in skipped:
                 print(f"    not applied: {what}, which is for another host or for a kick to $C00000, whose sizer c0sites finds itself")
         if (resets := resetsites(relocated)):
-            target = kicker.socketreset()
-            if target is not None:
+            target = routine if mode != "plain" else socketreset
+            if socketreset is not None:
                 relocated = applypatches(relocated, image, storedsum(image), resetpatches(resets, target))
                 print(f"  reboot patch: {len(resets)} site(s), checksum now {storedsum(relocated):#010x}")
                 for site in resets:
@@ -762,7 +829,7 @@ def runkick(args):
             print(f"  alert mask patch: {len(masks)} site(s), checksum now {storedsum(relocated):#010x}")
             for site in masks:
                 print(f"    {site:#08x}: andi.l #$00ff0001 becomes #$ff000001, so an alert takes the ExecBase coldkick moves into slow RAM rather than reboot for want of one")
-        if (wackmasks := wackmasksites(relocated)):
+        if mode != "map" and (wackmasks := wackmasksites(relocated)):
             relocated = applypatches(relocated, image, storedsum(image), wackmaskpatches(wackmasks))
             print(f"  ROM-Wack mask patch: {len(wackmasks)} site(s), checksum now {storedsum(relocated):#010x}")
             for site in wackmasks:
@@ -794,7 +861,7 @@ def runkick(args):
         for (site, old, new) in beyond:
             print(f"  past the ROM top, rewritten whole: {site:#x} {old:#010x} -> {new:#010x}")
         #Only the image itself, never the 512K a ROM window spans: a 256K kickstart mirrors into the lower half on real hardware, but nothing reads the mirror. Its own range table covers $FC0000..$1000000 alone, and no relocation site in it names the lower half, so filling one costs 256K of fast RAM and buys nothing.
-        block = args.block if args.block is not None else kicker.chooseblock(dest, targetversion, aros=aros)
+        block = args.block if args.block is not None else kicker.chooseblock(dest - below, targetversion, aros=aros)
         if args.block is not None and not args.save and (word := kicker.sized(block, KICKBLOCKSIZE)) is not None:
             raise Refused(f"--block {block:#x} {kicker.sizedtext(word)}. The kick would fall back to the ROM at the reset; nothing on the Amiga was changed.")
         print(f"  image in {kind} at {dest:#010x}, kick block at {block:#010x}" if kind else f"  image at {dest:#010x} as asked, kick block at {block:#010x}")
@@ -818,14 +885,18 @@ def runkick(args):
         #Lists the boards the stub places before exec moves ExecBase into the best memory listed, so it lands on one as under the socket ROM: an RTF_SINGLETASK RomTag in the image itself, the only place that pass looks.
         why = _earlygate(args, session, kicker, ext, hunks, aros, targetversion, walk)
         if why is None:
-            (site, why) = kicker.earlysite(relocated, at)
+            (site, why) = kicker.earlysite(relocated, runsat)
         accept = why is None
         if accept:
-            relocated = applypatches(relocated, image, storedsum(image), kicker.earlypatches(site, at, block))
-            print(f"  early memory: RTF_SINGLETASK RomTag at {at + site:#010x}, priority {KICKRESIDENTEARLYPRI}, so the recorded boards are listed before exec moves ExecBase; checksum now {storedsum(relocated):#010x}")
+            relocated = applypatches(relocated, image, storedsum(image), kicker.earlypatches(site, runsat, block))
+            print(f"  early memory: RTF_SINGLETASK RomTag at {runsat + site:#010x}, priority {KICKRESIDENTEARLYPRI}, so the recorded boards are listed before exec moves ExecBase; checksum now {storedsum(relocated):#010x}")
         else:
             print(f"  early memory: no RomTag written, as {why}; ExecBase stays where this image's own exec puts it without the boards")
         relocated = head + relocated
+        if mode != "plain":
+            relocated = kicker.mmuarea(relocated[:KICKMMU_HEADERSIZE], area, block, socketreset, goes, stack, windows, [(dest, size)]) + relocated
+            (dest, size, checked) = (area, size + KICKMMU_SIZE, checked + KICKMMU_SIZE)
+            print(f"  MMU area at {area:#010x}: the routine, then mmu.library's own layout of tables (TC $82A08680), walked here before arming; the stub checks and enters it with the image")
         if args.save:
             open(args.save, "wb").write(relocated)
             print(f"  saved to {args.save} for {dest:#010x}, checksum {storedsum(relocated):#010x}; nothing on the Amiga was changed")
@@ -848,11 +919,18 @@ def runkick(args):
         if zorro3:
             print("  the stub places a Zorro III board too: this image's expansion.library knows none, and would leave it and every board behind it without an address")
         if not args.inplace:
-            for offset in range(0, len(relocated), BLOCKSIZE):
-                kicker.upload(relocated[offset:offset + BLOCKSIZE], dest + offset)
+            #Under --map the tables go up as zeros, so that what stands there once the Amiga's builder has run is its own work.
+            sent = relocated[:KICKMMU_ROOT] + bytes(KICKMMU_SIZE - KICKMMU_ROOT) + relocated[KICKMMU_SIZE:] if mode != "plain" else relocated
+            for offset in range(0, len(sent), BLOCKSIZE):
+                kicker.upload(sent[offset:offset + BLOCKSIZE], dest + offset)
             print(f"  uploaded {size // 1024}K to {dest:#010x}")
-            if session.snip.amigakeysum(dest, len(relocated)) != session.snip.keysum(relocated):
+            if session.snip.amigakeysum(dest, len(sent)) != session.snip.keysum(sent):
                 raise Refused(f"the image at {dest:#x} does not read back as what was sent; nothing has been armed.")
+            if mode != "plain":
+                kicker.buildtables(dest)
+                if session.snip.amigakeysum(dest, len(relocated)) != session.snip.keysum(relocated):
+                    raise Refused("the tables the Amiga built are not the ones the host's model built; nothing has been armed.")
+                print("  the Amiga built the tables from the area's map, byte for byte the host's model")
         #What the stub checks the image against at every reset, computed from the very bytes just verified.
         method = checkmethod(args, kicker)
         check = kicker.check(bytes(relocated[:checked]), method)
@@ -884,6 +962,10 @@ def runkick(args):
         #The vector last, so a fault part way through cannot leave a reset pointing at a half-built stub.
         stub = kicker.arm(block, dest, checked, args.kickserper, args.frames, args.escape_char, stubdebug=args.stub_debug, retries=retries, retryframes=args.retry_frames, memlist=memlist, cool=cool, method=method, check=check, aros=aros, span=size, zorro3=zorro3, execrange=execrange or (0, 0), execcheck=execcheck)
         print(f"verified on the Amiga. ColdCapture armed at {stub:#x}, escape {args.escape_char:#04x} for {args.frames} frames at serper {args.kickserper}.")
+        #SetPatch 1.x writes $F80000 on every run unless a SetPatch-01 port is up: romfix plants one and stands in for it on a 1.x image, and kickmark plants a marked one where nothing else has.
+        if mode != "plain":
+            for name in (["romfixmodule.o"] if targetversion < 36 else []) + ["kickmark.o"]:
+                print(f"  {name} in the block, its RomTag at {kicker.blockmodule(block, asmdata(name)):#010x}")
         print(f"  every reset checks the image by {kicker.checkname(method)}, which must come to {check[0]:#010x} {check[1]:#010x}" + (f", up to {dest + checked:#x}, where its BSS begins" if checked != size else ""))
         if args.exec:
             print(f"  and then exec 45.20, which must come to {execcheck[0]:#010x} {execcheck[1]:#010x} before the stub enters it")

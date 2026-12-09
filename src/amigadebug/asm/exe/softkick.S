@@ -150,6 +150,7 @@ cleanup:
     include "softkick/sums.i"
     include "mmuprobe.i"
     include "socketsnap.i"
+    include "mmutest.i"
     ifd inflatetest
     include "softkick/inflatetest.i"
     endc
@@ -210,12 +211,22 @@ usagemsg:
     dc.b "usage: softkick KICK <image> [TABLE f] [EXT f] [EXTTABLE f] [TABLES dir] [PATCH f]... [DEST a] [BLOCK a]",10
     dc.b "         [MEMTYPE CHIP|SLOW|FAST|FAST32]",10
     dc.b "         [FRAMES n] [ESCAPE c] [SERPER n] [RETRIES n] [RETRYFRAMES n] [ONESHOT] [NOADDMEM] [NOFIX] [CRC32|FLETCHER]",10
-    dc.b "         [STUBDEBUG] [COOLDEBUG] [SAVE f | INPLACE] [RESET]",10
+    dc.b "         [STUBDEBUG] [COOLDEBUG] [RELOCATE | NOMMU] [SAVE f | INPLACE] [RESET]",10
     dc.b "       softkick LOADMODULE <module> [PRI n] [TYPE n] [RESIDENT name] [MEMTYPE CHIP|SLOW|FAST|FAST32] [DOWNGRADE] [STUBDEBUG]",10
     dc.b "         [NOCHECK|CRC32|FLETCHER]",10
     dc.b "       softkick PREPARE [CHIP] [BLOCK a] [FRAMES n] [ESCAPE c] [SERPER n] [STUBDEBUG]",10
     dc.b "       softkick STATUS | UNKICK | RESTOREMEM",10,0
     even
+;The modules a kick under the MMU puts in its block, carried whole and out of the code, which they would push beyond its 16-bit reach.
+    section modules,data
+    cnop 0,4
+kickmarkstub:
+    incbin "kickmark.o"
+kickmarkend:
+    cnop 0,4
+romfixstub:
+    incbin "romfixmodule.o"
+romfixend:
     section globals,bss
 globals:
     ds.b g_size

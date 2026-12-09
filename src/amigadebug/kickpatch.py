@@ -48,7 +48,11 @@ ROMSITES = {
     "handoffabsl": ("0c79", ((0, 12), (16, 6)), 0x45c8238c),
     "handoffaros": ("41f9", ((0, 13),), 0xb9ba6a7f),
     "sizer": ("41f9", ((0, 12),), 0xd221e1eb),
-    "reset": ("4e70", ((0, 8),), 0x94736926)}
+    "reset": ("4e70", ((0, 8),), 0x94736926),
+    "rebootabs": ("41f9", ((0, 20),), 0x5d899d37),
+    "rebootabs4": ("41f9", ((0, 18),), 0x29db150c),
+    "reboot2": ("41f8", ((0, 8),), 0x6a57cdc5),
+    "rebootf8": ("41f9", ((0, 12),), 0xaedf41d0)}
 def romsites(image, name, stop):
     #The even offsets below stop where that run stands; stop leaves room for the whole run.
     (first, chunks, crc) = ROMSITES[name]
@@ -184,6 +188,22 @@ def resetsites(image):
     return romsites(image, "reset", len(image) - 8)
 def resetpatches(sites, target):
     #A jmp.l over the reset alone, so the countdown before it stays and the reset and cold start at target run from the socket ROM, which no reset takes away.
+    return [patch for site in sites for patch in ((site, 0x4EF9, 2), (site + 2, target, 4))]
+def mmuwrites(image):
+    #Every 68030 PMOVE into TC, SRP, CRP, TT0 or TT1, FD or not, by its encoding: an image that sets up the MMU itself (the A3000 builds) is relocated rather than mapped under its feet.
+    targets = {0x4000, 0x4100, 0x4800, 0x4900, 0x4C00, 0x4D00, 0x0800, 0x0900, 0x0C00, 0x0D00}
+    found = []
+    for at in range(0, len(image) - 4, 2):
+        (op, ext) = struct.unpack_from(">HH", image, at)
+        (mode, reg) = ((op >> 3) & 7, op & 7)
+        if op & 0xFFC0 == 0xF000 and (mode in (2, 5, 6) or mode == 7 and reg in (0, 1)) and ext in targets:
+            found.append(at)
+    return found
+def rebootsites(image):
+    #Every whole run from the lea that loads a0 to the reset and jmp (a0) of a 2.0-and-later reboot, in its four forms over the 78 dumps: 65, 3, 4 and 2 of them.
+    #Under the MMU each becomes a jmp to the area's routine, so no RESET runs translated: the CPU keeps its MMU through a RESET, and /OVL then hides chip.
+    return sorted(site for name in ("rebootabs", "rebootabs4", "reboot2", "rebootf8") for site in romsites(image, name, len(image) - 20))
+def rebootpatches(sites, target):
     return [patch for site in sites for patch in ((site, 0x4EF9, 2), (site + 2, target, 4))]
 def ourpatches(image, maxlocmem=None, maxextmem=None, reset=None, overlay=False, sizer=False, extrom=False):
     #What a kick of this image applies by decode, as named groups of writes, and the groups that need a value this call was not given. Every site is found on the original image: none of the patterns holds a ROM address, so relocation does not move what they match.

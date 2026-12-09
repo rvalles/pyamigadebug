@@ -228,7 +228,26 @@ EXEC_MEMLIST equ 322 ;SysBase->MemList, confirmed on the rig: its head walks $20
 ;Priority 109 puts it immediately below expansion.library, which is 110 in BOTH 1.3 and 2.04 and is what would normally have added that memory: the board appears at exactly the point in the sequence it should, with expansion.library already run and unable to be confused by a list it did not build.
 ;The strings live in the block rather than in the artifact, so editing the code cannot move them.
 KICKRESIDENT_MAGIC equ $4B524553 ;KRES
-KICKRESIDENT_STUBSIZE equ 986
+KICKRESIDENT_STUBSIZE equ 1002
+;The MMU area a kick on a 68030 puts directly below its image, BASE and SIZE covering both: mmukick.o, then the tables in mmu.library's own layout.
+KICKMMU_SIZE equ $1000
+KICKMMU_STUBSIZE equ 468 ;mmukick.o, which C:softkick carries
+KICKMMU_HEADERSIZE equ 16 ;the image's header, its jmp pointed at the entry below
+KICKMMU_OFF_CRP equ 16
+KICKMMU_OFF_TC equ 24
+KICKMMU_OFF_CONTINUE equ 28
+KICKMMU_OFF_SP equ 32
+KICKMMU_OFF_RESET equ 36
+KICKMMU_OFF_BLOCK equ 40
+KICKMMU_ENTRY equ 54 ;past the nop a reboot to the header's entry less 2 lands on
+KICKMMU_BUILD equ 48 ;buildtables, a0 the area
+KICKMMU_MAP equ $300 ;the map's (logical, physical, length) triples, ended by a zero length
+KICKMMU_MAPS equ 16 ;triples the map holds, its end included
+KICKMMU_ROOT equ $400
+KICKMMU_LOWTABLE equ $800 ;the 64 stretches of 256K of the first 16 MB, the windows among them
+KICKMMU_COPYTABLE equ $900 ;those of the copy's 16 MB
+KICKMMU_AREATABLE equ $A00 ;those of the area's, when that is another
+KICKMMU_PAGETABLE equ $C00 ;the 256 pages of 1K of the area's own stretch
 SOCKETSNAP_SIZE equ $420 ;socketsnap.i's: the socket ROM's top 32 bytes, then its first $400
 MMUTEST_SIZE equ $1600 ;mmutest.i's buffer: its three tables on 16 bytes, then two 1K pages on 1K
 KICKMMU_TC equ $82A08680 ;mmu.library's own: 1K pages, 8, 6 and 8 index bits, a supervisor root
@@ -274,6 +293,7 @@ KICKGARY_OFF_NAME equ 14
 KICKGARY_OFF_IDSTRING equ 18
 KICKGARY_OFF_INIT equ 22
 KICKGARY_OFF_ENTRY equ 26
+KICKMARK_PORTSIZE equ 34 ;its port, MP_SIZE, which romfix frees when it takes the port down
 KICKGARY_PRI equ 9 ;below scsi.device's 10, whose probe is the last one in 40.63
 ;kickclaim.S, the module that claims a loadmodule body KickMemPtr cannot name. A body in fast RAM is in no MemHeader when exec walks KickMemPtr, so naming one there would fail its AllocAbs and discard every KickTag with it; claiming it afterwards, once expansion.library or our own resident has added the board, is what makes a body outside chip possible at all.
 ;Priority 108 puts it below the memory resident's 109, so the board is in the list whichever of the two added it, and above every module it protects, since exec reads a module's rt_Init only when it runs it.
