@@ -252,6 +252,7 @@ o_ext rs.l 1
 o_exttable rs.l 1
 o_tables rs.l 1
 o_save rs.l 1
+o_exec rs.l 1
 o_memtype rs.l 1
 o_resident rs.l 1
 o_patch rs.l MAXPATCH
@@ -376,6 +377,15 @@ k_entryoff rs.l 1
 k_goes rs.l 1
 k_stack rs.l 1
 k_tableless rs.w 1
+;EXEC's exec 45.20: its file, its code hunk's bytes, the offsets of its range table and alert.hook there, the MEMTYPE it goes in, where it went and the stub's check of it.
+e_file rs.l 1
+e_filesize rs.l 1
+e_size rs.l 1
+e_table rs.l 1
+e_hook rs.l 1
+e_kind rs.w 1
+k_exec rs.l 1
+k_execcheck rs.l 2
 m_block rs.l 1
 m_file rs.l 1
 m_filesize rs.l 1

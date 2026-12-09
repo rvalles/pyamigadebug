@@ -525,6 +525,10 @@ armstub:
     move.w k_method(a5),COLDKICK_OFF_METHOD(a2)
     move.l k_checka(a5),COLDKICK_OFF_CHECK(a2)
     move.l k_checkb(a5),COLDKICK_OFF_CHECK+4(a2)
+    move.l k_exec(a5),COLDKICK_OFF_EXEC(a2)
+    move.l e_size(a5),COLDKICK_OFF_EXECSIZE(a2)
+    move.l k_execcheck(a5),COLDKICK_OFF_EXECCHECK(a2)
+    move.l k_execcheck+4(a5),COLDKICK_OFF_EXECCHECK+4(a2)
     moveq.l #0,d0
     tst.w k_method(a5)
     beq.b .tables

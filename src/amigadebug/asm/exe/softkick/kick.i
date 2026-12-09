@@ -85,6 +85,10 @@ kickopts:
     dc.w o_save
     dc.b "SAVE",0
     even
+    dc.b OPT_STRING,0
+    dc.w o_exec
+    dc.b "EXEC",0
+    even
     dc.b OPT_SWITCH,0
     dc.w o_inplace
     dc.b "INPLACE",0
@@ -116,6 +120,13 @@ runkick:
     lea.l noimagemsg(pc),a0
     bra refuse0
 .image
+    tst.w g_fastrom(a5)
+    beq.b .notfast
+    tst.l o_exec(a5)
+    beq.b .notfast
+    lea.l fastexecmsg(pc),a0
+    bra refuse0
+.notfast
     tst.l o_save(a5)
     bne.b .needdest
     tst.w o_inplace(a5)
@@ -176,6 +187,12 @@ runkick:
     bsr fetch
     cmpi.l #HUNK_HEADER,g_scratch(a5)
     bne.b .rom
+    tst.l o_exec(a5)
+    beq.b .hunk
+    move.l o_pos(a5),g_args(a5)
+    lea.l exechunkmsg(pc),a0
+    bra refuseargs
+.hunk
     lea.l whyaros(pc),a0
     move.l a0,k_why(a5)
     bsr mmureport
@@ -225,6 +242,7 @@ runkick:
     bra refuseargs
 .armnow
     bsr areaarm
+    bsr execplace
     bsr armkick
     bsr kickmodules
     tst.w o_reset(a5)
@@ -328,6 +346,7 @@ kickrom:
 .paired
     bsr romhead
     bsr imagerelease
+    bsr execgate
 ;A map needs no table; one looked for only once the image is read, should the map come down to a relocation.
     move.w #1,k_tableless(a5)
     cmpi.w #KMODE_MAP,k_mode(a5)
@@ -352,6 +371,7 @@ kickrom:
     add.l d1,d0
     move.l d0,k_total(a5)
     bsr kickplace
+    bsr execroom
     move.l k_xsize(a5),d2
     beq.b .kickread
     lea.l x_src(a5),a2
@@ -506,6 +526,8 @@ earlytag:
     bne .why
     lea.l earlyext(pc),a0
     tst.l k_xsize(a5)
+    bne .why
+    tst.l o_exec(a5)
     bne .why
     lea.l earlynoaddmem(pc),a0
     tst.w o_noaddmem(a5)
@@ -891,6 +913,13 @@ kickplace:
     move.l k_dest(a5),d0
     sub.l k_below(a5),d0
     moveq.l #-1,d1
+;Never slow under EXEC, which exec 45.20 sizes for itself; SAVE places no exec, so its file is the one it saves without EXEC.
+    tst.l o_exec(a5)
+    beq.b .anyblock
+    tst.l o_save(a5)
+    bne.b .anyblock
+    moveq.l #3,d1
+.anyblock
     bsr chooseblock
 .blocked
     move.l d0,k_block(a5)
@@ -947,6 +976,9 @@ kickmode:
     tst.l o_save(a5)
     bne.b .plain
     tst.w o_inplace(a5)
+    bne.b .plain
+    lea.l whyexec(pc),a0
+    tst.l o_exec(a5)
     bne.b .plain
     lea.l whycpu(pc),a0
     bsr mmukind
@@ -1298,6 +1330,263 @@ kickmodule:
     bsr printargs
     movem.l (sp)+,d0-d3/a0-a2
     rts
+;BoingBag 2's SetPatch installs exec 45.20 as 45.57: SoftVer 57.
+EXECSOFTVER equ $002D0039
+;EXEC: a 512K kickstart 40 alone, as kick --exec takes, and EXEC's file checked before anything is reserved.
+execgate:
+    movem.l d0/a0-a1,-(sp)
+    tst.l o_exec(a5)
+    beq.b .done
+    lea.l g_args(a5),a1
+    move.l o_pos(a5),(a1)+
+    lea.l execextmsg(pc),a0
+    tst.l k_xsize(a5)
+    bne refuseargs
+    move.l k_version(a5),(a1)+
+    lea.l execversionmsg(pc),a0
+    cmpi.l #40,k_version(a5)
+    bne refuseargs
+    bsr.b execload
+.done
+    movem.l (sp)+,d0/a0-a1
+    rts
+;EXEC's file, checked as far as the kick needs it and no further: one code hunk from the $1114 jmp the stub enters, the range table in it once by the physical ROM's pairs, and alert.hook's RomTag where the table's own range ends.
+execload:
+    movem.l d0-d3/a0-a2,-(sp)
+    movea.l o_exec(a5),a0
+    bsr loadfile
+    move.l a0,e_file(a5)
+    move.l d0,e_filesize(a5)
+    lea.l notexechunkmsg(pc),a2
+    cmpi.l #4,d0
+    blo.b .refuse
+    cmpi.l #HUNK_HEADER,(a0)
+    bne.b .refuse
+    bsr.b execscan
+    move.l d0,e_size(a5)
+    lea.l notexeccodemsg(pc),a2
+    cmpi.w #1,g_nhunks(a5)
+    bne.b .refuse
+    cmpi.w #HUNK_CODE,g_hunks+HK_TYPE(a5)
+    bne.b .refuse
+    movea.l e_file(a5),a0
+    adda.l g_hunks+HK_DATA(a5),a0
+    move.l g_hunks+HK_DATALEN(a5),d2
+    lea.l notexecheadmsg(pc),a2
+    moveq.l #RT_SIZEOF,d0
+    cmp.l d0,d2
+    blo.b .refuse
+    cmpi.l #$11144EF9,(a0)
+    bne.b .refuse
+    moveq.l #0,d3
+    movea.l a0,a1
+    move.l d2,d1
+    subi.l #20,d1
+    lsr.l #1,d1
+.scan
+    cmpi.l #$F80000,(a1)
+    bne.b .next
+    cmpi.l #$1000000,4(a1)
+    bne.b .next
+    cmpi.l #EXTROMBASE,8(a1)
+    bne.b .next
+    cmpi.l #$F80000,12(a1)
+    bne.b .next
+    cmpi.l #-1,16(a1)
+    bne.b .next
+    addq.l #1,d3
+    move.l a1,d0
+    sub.l a0,d0
+    subq.l #8,d0
+    move.l d0,e_table(a5)
+.next
+    addq.l #2,a1
+    subq.l #1,d1
+    bpl.b .scan
+    cmpi.l #1,d3
+    beq.b .once
+    lea.l g_args(a5),a1
+    move.l o_exec(a5),(a1)+
+    move.l d3,(a1)+
+    lea.l notexectablemsg(pc),a0
+    bra refuseargs
+.once
+    lea.l notexechookmsg(pc),a2
+    move.l e_table(a5),d0
+    bmi.b .refuse
+    tst.l 0(a0,d0.l)
+    bne.b .refuse
+    move.l 4(a0,d0.l),d1
+    move.l d1,e_hook(a5)
+    btst.l #0,d1
+    bne.b .refuse
+    move.l d1,d0
+    addi.l #RT_SIZEOF,d0
+    cmp.l d2,d0
+    bhi.b .refuse
+    cmpi.w #RTC_MATCHWORD,0(a0,d1.l)
+    bne.b .refuse
+    cmp.l RT_MATCHTAG(a0,d1.l),d1
+    bne.b .refuse
+    movem.l (sp)+,d0-d3/a0-a2
+    rts
+.refuse
+    move.l o_exec(a5),g_args(a5)
+    movea.l a2,a0
+    bra refuseargs
+;a0 = EXEC's file, d0 = its bytes: hunkscan of it, its refusals naming it rather than the image.
+execscan:
+    move.l o_pos(a5),-(sp)
+    move.l o_exec(a5),o_pos(a5)
+    bsr hunkscan
+    move.l (sp)+,o_pos(a5)
+    rts
+;EXEC refused where the host's kick --exec patches exec 45.20 instead: a $1111 ROM at $F00000, which its cold start hands the machine to, or the image or the block in the $C00000 memory it sizes by writing there.
+;In fast RAM it is clear of chip's /OVL too; e_kind = the fast RAM it goes in, FAST32 where there is any.
+execroom:
+    movem.l d0-d1/a0-a1,-(sp)
+    tst.l o_exec(a5)
+    beq .done
+    tst.l o_save(a5)
+    bne .done
+    cmpi.w #$1111,EXTROMBASE
+    bne.b .noext
+    move.l k_dest(a5),d0
+    cmpi.l #EXTROMBASE,d0
+    bhi.b .ext
+    add.l k_total(a5),d0
+    cmpi.l #EXTROMBASE,d0
+    bhi.b .noext
+.ext
+    lea.l execextrommsg(pc),a0
+    bra refuse0
+.noext
+    move.l k_dest(a5),d0
+    bsr insized
+    beq.b .sized
+    move.l k_block(a5),d0
+    bsr insized
+    bne.b .unsized
+.sized
+    lea.l g_args(a5),a1
+    move.l k_dest(a5),(a1)+
+    move.l k_block(a5),(a1)+
+    lea.l execsizedmsg(pc),a0
+    bra refuseargs
+.unsized
+    moveq.l #2,d0
+    lea.l g_heads(a5),a0
+    move.w g_nheads(a5),d1
+    bra.b .headin
+.head
+    tst.l HD_NODE(a0)
+    beq.b .nexthead
+    cmp.b HD_TYPE(a0),d0
+    bls.b .nexthead
+    move.b HD_TYPE(a0),d0
+.nexthead
+    lea.l HD_SIZE(a0),a0
+.headin
+    dbra d1,.head
+    cmpi.w #2,d0
+    blo.b .fast
+    lea.l execnofastmsg(pc),a0
+    bra refuse0
+.fast
+    move.w d0,e_kind(a5)
+.done
+    movem.l (sp)+,d0-d1/a0-a1
+    rts
+;EXEC's exec 45.20 at the top of the fast RAM's highest free run that holds it, as allocmodule places a module, laid out and relocated there.
+;Its range table then names the image where it named the physical ROM and ends there, and its header's version.revision is 45.57.
+execplace:
+    movem.l d0-d2/a0-a2,-(sp)
+    tst.l o_exec(a5)
+    beq .done
+    move.l e_size(a5),d0
+    moveq.l #0,d1
+    move.w e_kind(a5),d1
+    bsr allocmodule
+    move.l d0,k_exec(a5)
+    move.l e_file(a5),k_src+SR_MEM(a5)
+    move.l e_filesize(a5),k_src+SR_SIZE(a5)
+    move.l o_pos(a5),-(sp)
+    move.l o_exec(a5),o_pos(a5)
+    movea.l d0,a0
+    move.l e_size(a5),d1
+    bsr hunkflatten
+    move.l (sp)+,o_pos(a5)
+    movea.l k_exec(a5),a0
+    movea.l a0,a1
+    adda.l e_table(a5),a1
+    move.l k_dest(a5),d0
+    move.l d0,8(a1)
+    add.l k_total(a5),d0
+    move.l d0,12(a1)
+    moveq.l #-1,d0
+    move.l d0,16(a1)
+    move.l d0,20(a1)
+    move.l #EXECSOFTVER,12(a0)
+    moveq.l #0,d0
+    move.w e_kind(a5),d0
+    lea.l memtypenames(pc),a0
+    bsr pickname
+    movea.l a0,a2
+    lea.l g_args(a5),a1
+    move.l k_exec(a5),d0
+    move.l d0,(a1)+
+    add.l e_size(a5),d0
+    move.l d0,(a1)+
+    move.l a2,(a1)+
+    move.l k_dest(a5),d0
+    move.l d0,(a1)+
+    add.l k_total(a5),d0
+    move.l d0,(a1)+
+    lea.l execplacedmsg(pc),a0
+    bsr printargs
+    lea.l execsoftvermsg(pc),a0
+    bsr puts
+    tst.w o_oneshot(a5)
+    bne.b .done
+    lea.l execselfmsg(pc),a2
+    move.l k_exec(a5),d0
+    lea.l k_cds(a5),a0
+    move.w k_reach(a5),d1
+    bra.b .cdin
+.cd
+    movea.l (a0)+,a1
+    move.l cd_BoardAddr(a1),d2
+    cmp.l d2,d0
+    blo.b .cdin
+    add.l cd_BoardSize(a1),d2
+    cmp.l d2,d0
+    bhs.b .cdin
+    lea.l execboardmsg(pc),a2
+    bra.b .said
+.cdin
+    dbra d1,.cd
+.said
+    movea.l a2,a0
+    bsr puts
+.done
+    movem.l (sp)+,d0-d2/a0-a2
+    rts
+;EXEC's alert.hook after the rest in KickTagPtr's array: it lies past the range table's own range, where only KickTagPtr hands it over.
+exectag:
+    movem.l d0/a0-a1,-(sp)
+    move.l k_exec(a5),d0
+    beq.b .done
+    move.l k_block(a5),m_block(a5)
+    add.l e_hook(a5),d0
+    bsr addkicktag
+    lea.l g_args(a5),a1
+    move.l k_exec(a5),(a1)+
+    move.l d0,(a1)+
+    lea.l exectagmsg(pc),a0
+    bsr printargs
+.done
+    movem.l (sp)+,d0/a0-a1
+    rts
 ;FASTROM, softkick.py's fastrom: KICK of the socket ROM's own image, mapped over itself so its code runs from RAM.
 runfastrom:
     move.w #1,g_fastrom(a5)
@@ -1484,8 +1773,21 @@ armkick:
     bsr check
     move.l d0,k_checka(a5)
     move.l d1,k_checkb(a5)
+    move.l k_exec(a5),d0
+    beq.b .noexec
+    movea.l d0,a0
+    move.l e_size(a5),d0
+    move.w k_method(a5),d1
+    bsr check
+    move.l d0,k_execcheck(a5)
+    move.l d1,k_execcheck+4(a5)
+.noexec
     move.l o_retries(a5),d3
     tst.w o_retriesgiven(a5)
+    bne.b .retries
+;EXEC's exec is in fast RAM, which may not have woken up when ColdCapture runs.
+    moveq.l #RETRIES,d3
+    tst.l k_exec(a5)
     bne.b .retries
     moveq.l #0,d3
     tst.w o_inplace(a5)
@@ -1502,6 +1804,7 @@ armkick:
     bsr installresident
     bsr installgary
     bsr writekicktags
+    bsr exectag
     move.l #RAWIOSERPER,d0
     tst.w o_serpergiven(a5)
     beq.b .serper
@@ -1556,13 +1859,28 @@ armkick:
     move.l d4,(a1)+
     lea.l armedkickmsg(pc),a0
     bsr printargs
+    tst.l k_exec(a5)
+    beq.b .nothen
+    lea.l g_args(a5),a1
+    move.l k_execcheck(a5),(a1)+
+    move.l k_execcheck+4(a5),(a1)+
+    lea.l execthenmsg(pc),a0
+    bsr printargs
+.nothen
     lea.l persistentmsg(pc),a0
     tst.w o_oneshot(a5)
     beq.b .shot
     lea.l oneshotmsg(pc),a0
 .shot
     bsr puts
+    tst.l k_exec(a5)
+    beq.b .update
+    lea.l execwarnmsg(pc),a0
+    bsr puts
+    bra.b .warned
+.update
     bsr updatewarning
+.warned
     lea.l g_args(a5),a1
     move.l o_pos(a5),(a1)+
     move.l k_dest(a5),(a1)+
@@ -1892,6 +2210,44 @@ tablesmsg:
     dc.b "the map needs more tables than the MMU area holds.",10,0
 kickmodulemsg:
     dc.b "  %s in the block, its RomTag at $%08lx",10,0
+fastexecmsg:
+    dc.b "FASTROM runs the socket ROM's own exec, so it takes no EXEC",10,0
+exechunkmsg:
+    dc.b "EXEC takes a 512K kickstart ROM image alone, and %s is a hunk ROM",10,0
+execextmsg:
+    dc.b "EXEC takes a 512K kickstart ROM image alone, and %s is kicked with an extended ROM",10,0
+execversionmsg:
+    dc.b "EXEC runs a 3.1 image on BoingBag 2's exec 45.20, and %s is kickstart %ld",10,0
+notexechunkmsg:
+    dc.b "%s is not a hunk executable, as exec 45.20 is",10,0
+notexeccodemsg:
+    dc.b "%s is not one code hunk, as exec 45.20 is",10,0
+notexecheadmsg:
+    dc.b "%s does not begin as exec 45.20 does, with the word $1114 and a jmp",10,0
+notexectablemsg:
+    dc.b "exec 45.20's range table, its own range and then the physical ROM's, is in %s %ld times, where it must be once to be rewritten",10,0
+notexechookmsg:
+    dc.b "%s's range table does not run from its own start to its alert.hook RomTag, as exec 45.20's does",10,0
+execextrommsg:
+    dc.b "a $1111 ROM answers at $F00000, as a CDTV's extended ROM does, and exec 45.20's cold start would hand the machine to it: EXEC does not patch exec 45.20, the host's softkick kick --exec does",10,0
+execsizedmsg:
+    dc.b "the image at $%08lx or the kick block at $%08lx lies in the $C00000 memory exec 45.20 sizes by writing to it: EXEC does not patch exec 45.20, so place both elsewhere, or use the host's softkick kick --exec, which does",10,0
+execnofastmsg:
+    dc.b "EXEC puts exec 45.20 in fast RAM, and this machine has none: the host's softkick kick --exec places it in chip or slow RAM too, patched for it",10,0
+execplacedmsg:
+    dc.b "  exec 45.20 at $%08lx..$%08lx in %s, which the stub enters in place of the kickstart's own exec; its range table names $%08lx..$%08lx where it named the physical ROM, and ends there instead of going on to $F00000..$F80000",10,0
+execsoftvermsg:
+    dc.b "    its header's version.revision set to 45.57, $002D0039 as BoingBag 2's SetPatch installs it: SoftVer 57, so Version says Kickstart 45.57",10,0
+execboardmsg:
+    dc.b "    exec 45.20 is on a board, which the stub gives its address at ColdCapture from the recorded table before checking it",10,0
+execselfmsg:
+    dc.b "    exec 45.20 is in memory the stub gives no address at ColdCapture, so the kick holds only if that memory answers by itself at the reset, as motherboard RAM and a TF534's RAM do; where it does not, its check fails and the ROM boots",10,0
+exectagmsg:
+    dc.b "  exec 45.20 at $%08lx, its alert.hook $%08lx a kick tag",10,0
+execthenmsg:
+    dc.b "  and then exec 45.20, which must come to $%08lx $%08lx before the stub enters it",10,0
+execwarnmsg:
+    dc.b "WARNING: if the kicked system's startup runs AmigaOS 3.9's SetPatch with its ROM update in DEVS:, give that SetPatch NOROMUPDATE before the reset, or it installs its own exec update over this kick, takes ColdCapture and reboots into the physical ROM's modules",10,0
 mmumapmsg:
     dc.b "  MMU: the image mapped over the ROM, unrelocated",10,0
 mmuprotectmsg:
@@ -1908,6 +2264,8 @@ whyoff:
     dc.b "this 68030's MMU translates nothing: a page of a map of ours read its own memory, as on a 68EC030 or with the MMU disabled by a jumper",0
 whyrelocate:
     dc.b "RELOCATE asks",0
+whyexec:
+    dc.b "EXEC enters exec 45.20 past the MMU's routine",0
 whyentry:
     dc.b "the image's entry is not a reset followed by a lea to sp or a bra.w, which the MMU's handover takes over",0
 whyloads:
@@ -2000,7 +2358,7 @@ earlysave:
 earlyaros:
     dc.b "AROS's exec was not examined for it",0
 earlyext:
-    dc.b "a 1 MB image was not tested with it",0
+    dc.b "a 1 MB image or EXEC was not tested with it",0
 earlynoaddmem:
     dc.b "NOADDMEM leaves the boards out altogether",0
 earlyold:
