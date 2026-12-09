@@ -115,10 +115,14 @@ RETRIES equ 5
 RETRYFRAMES equ 25
 runkick:
     movem.l d2-d7/a2-a4,-(sp)
-    move.l o_pos(a5),d0
+    tst.l o_pos(a5)
     bne.b .image
+    tst.l o_exec(a5)
+    bne.b .romexec
     lea.l noimagemsg(pc),a0
     bra refuse0
+.romexec
+    bsr romoptions
 .image
     tst.w g_fastrom(a5)
     beq.b .notfast
@@ -170,6 +174,11 @@ runkick:
     clr.l k_xsize(a5)
     clr.w k_ishunk(a5)
     move.w #-1,g_nkeymap(a5)
+    tst.l o_pos(a5)
+    bne.b .opening
+    bsr kickexec
+    bra .armnow
+.opening
     movea.l o_pos(a5),a0
     lea.l k_src(a5),a2
     tst.w g_fastrom(a5)
@@ -1587,6 +1596,95 @@ exectag:
 .done
     movem.l (sp)+,d0/a0-a1
     rts
+;The bytes of the physical ROM's header the stub checks at every reset, as kick --exec without an image checks them.
+ROMCHECKED equ 16
+;KICK EXEC without an image: what goes with an image refused, as kick --exec without one refuses it.
+romoptions:
+    move.l o_table(a5),d0
+    or.l o_ext(a5),d0
+    or.l o_exttable(a5),d0
+    or.l o_save(a5),d0
+    or.l o_memtype(a5),d0
+    or.w o_npatch(a5),d0
+    or.w o_destgiven(a5),d0
+    or.w o_inplace(a5),d0
+    or.w o_nofix(a5),d0
+    tst.l d0
+    beq.b .alone
+    lea.l romoptionsmsg(pc),a0
+    bra refuse0
+.alone
+    rts
+;KICK EXEC without an image, cli/softkick.py's runkickrom: exec 45.20 over the physical ROM's own modules where they lie, a 512K kickstart 40 in the socket, whose header's first 16 bytes the stub checks.
+kickexec:
+    movem.l d0-d1/a0-a1,-(sp)
+    bsr execload
+    bsr socketrom
+    move.l 12(a0),d1
+    moveq.l #0,d0
+    move.w 32+12(a0),d0
+    cmpi.l #$11144EF9,32(a0)
+    bne.b .other
+    cmpi.l #$80000,d1
+    bne.b .other
+    cmpi.w #40,d0
+    beq.b .forty
+.other
+    lea.l g_args(a5),a1
+    move.l d0,(a1)+
+    moveq.l #10,d0
+    lsr.l d0,d1
+    move.l d1,(a1)+
+    lea.l romexecmsg(pc),a0
+    bra refuseargs
+.forty
+    lea.l g_args(a5),a1
+    move.l d0,(a1)+
+    move.w 32+14(a0),d0
+    move.l d0,(a1)+
+    lea.l romownmsg(pc),a0
+    bsr printargs
+    move.l #$F80000,d0
+    move.l d0,k_dest(a5)
+    move.l d0,k_base(a5)
+    move.l #$80000,d0
+    move.l d0,k_size(a5)
+    move.l d0,k_total(a5)
+    moveq.l #ROMCHECKED,d0
+    move.l d0,k_checked(a5)
+    moveq.l #40,d0
+    move.l d0,k_version(a5)
+    bsr snapcds
+    bsr stubwalk
+    move.l o_block(a5),d0
+    tst.w o_blockgiven(a5)
+    bne.b .blocked
+    move.l #$F80000,d0
+    moveq.l #3,d1
+    bsr chooseblock
+.blocked
+    move.l d0,k_block(a5)
+    move.l #KICKBLOCK_SIZE,d1
+    bsr sizerword
+    beq.b .whole
+    lea.l g_args(a5),a1
+    move.l k_block(a5),(a1)+
+    move.l d0,(a1)+
+    pea.l sizedwhy(pc)
+    move.l (sp)+,(a1)+
+    lea.l sizedblockmsg(pc),a0
+    bra refuseargs
+.whole
+    move.l k_block(a5),g_args(a5)
+    lea.l romblockmsg(pc),a0
+    bsr printargs
+    bsr execroom
+    move.l k_block(a5),d0
+    move.l #KICKBLOCK_SIZE,d1
+    lea.l blockwhat(pc),a0
+    bsr reserve
+    movem.l (sp)+,d0-d1/a0-a1
+    rts
 ;FASTROM, softkick.py's fastrom: KICK of the socket ROM's own image, mapped over itself so its code runs from RAM.
 runfastrom:
     move.w #1,g_fastrom(a5)
@@ -1768,6 +1866,14 @@ armkick:
     bsr crctables
 .summed
     movea.l k_dest(a5),a0
+;Without an image, the physical ROM as the snapshot read it, translation off on a 68030, as the stub reads it at the reset.
+    tst.l o_pos(a5)
+    bne.b .read
+    move.l a1,-(sp)
+    bsr socketrom
+    movea.l (sp)+,a1
+    lea.l 32(a0),a0
+.read
     move.l k_checked(a5),d0
     move.w k_method(a5),d1
     bsr check
@@ -1802,7 +1908,11 @@ armkick:
     bsr writememlists
     bsr installcool
     bsr installresident
+;The physical ROM's own modules take its own cold-boot flag as they always do.
+    tst.l o_pos(a5)
+    beq.b .nogary
     bsr installgary
+.nogary
     bsr writekicktags
     bsr exectag
     move.l #RAWIOSERPER,d0
@@ -1858,6 +1968,10 @@ armkick:
     move.l k_retries(a5),(a1)+
     move.l d4,(a1)+
     lea.l armedkickmsg(pc),a0
+    tst.l o_pos(a5)
+    bne.b .armedsay
+    lea.l armedromexecmsg(pc),a0
+.armedsay
     bsr printargs
     tst.l k_exec(a5)
     beq.b .nothen
@@ -1868,6 +1982,10 @@ armkick:
     bsr printargs
 .nothen
     lea.l persistentmsg(pc),a0
+    tst.l o_pos(a5)
+    bne.b .persist
+    lea.l persistentromexecmsg(pc),a0
+.persist
     tst.w o_oneshot(a5)
     beq.b .shot
     lea.l oneshotmsg(pc),a0
@@ -1882,10 +2000,18 @@ armkick:
     bsr updatewarning
 .warned
     lea.l g_args(a5),a1
+    tst.l o_pos(a5)
+    bne.b .next
+    move.l k_exec(a5),(a1)+
+    move.l d2,(a1)+
+    lea.l nextromexecmsg(pc),a0
+    bra.b .said
+.next
     move.l o_pos(a5),(a1)+
     move.l k_dest(a5),(a1)+
     move.l d2,(a1)+
     lea.l nextresetmsg(pc),a0
+.said
     bsr printargs
     movem.l (sp)+,d0-d7/a0-a2
     rts
@@ -2280,7 +2406,7 @@ noresetmsg:
     dc.b "the socket ROM has no reset just before the entry its header names, so the image's reboots would have nowhere to go once translation is off; NOMMU kicks it without the MMU.",10,0
     even
 noimagemsg:
-    dc.b "KICK needs the image's path",10,0
+    dc.b "KICK needs the image's path, or EXEC without one to run the physical ROM's own modules on exec 45.20",10,0
 needdestmsg:
     dc.b "SAVE and INPLACE need DEST, the address the flash answers at",10,0
 saveinplacemsg:
@@ -2389,6 +2515,20 @@ persistentmsg:
     dc.b "  PERSISTENT: every reset comes up on the image until UNKICK, an escape or a power-off",10,0
 oneshotmsg:
     dc.b "  ONESHOT: the reset after that returns to the ROM",10,0
+armedromexecmsg:
+    dc.b "armed: ColdCapture $%08lx, escape $%02lx for %ld frames at serper %ld; every reset checks the physical ROM's header by %s, which must come to $%08lx $%08lx, %ld retries %ld frames apart",10,0
+persistentromexecmsg:
+    dc.b "  PERSISTENT: every reset comes up on exec 45.20 until UNKICK, an escape or a power-off",10,0
+nextromexecmsg:
+    dc.b "The next reset boots the physical ROM's own modules on exec 45.20 at $%08lx. Hold the left mouse button alone, or send $%02lx, during the window to boot the plain ROM instead.",10,0
+romoptionsmsg:
+    dc.b "TABLE, EXT, EXTTABLE, PATCH, DEST, MEMTYPE, SAVE, INPLACE and NOFIX go with an image, and EXEC without one runs the physical ROM's own modules",10,0
+romexecmsg:
+    dc.b "the physical ROM is kickstart %ld, %ldK, and exec 45.20 serves a 512K kickstart 40's modules",10,0
+romownmsg:
+    dc.b "  the physical ROM's own modules, kickstart %ld.%ld, at $00F80000",10,0
+romblockmsg:
+    dc.b "  kick block at $%08lx",10,0
 nextresetmsg:
     dc.b "The next reset boots %s from $%08lx. Hold the left mouse button alone, or send $%02lx, during the window to boot the ROM instead.",10,0
 kicktagsmsg:
