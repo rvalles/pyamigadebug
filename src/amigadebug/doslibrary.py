@@ -43,6 +43,7 @@ class DosLibrary(Library):
     pr_COS = 160
     pr_ConsoleTask = 164
     pr_CLI = 172
+    pr_ReturnAddr = 176
     pr_WindowPtr = 184
     #struct CommandLineInterface, which pr_CLI is a BPTR to. Same on every version: 1.3 through 3.2.
     cli_Result2 = 0

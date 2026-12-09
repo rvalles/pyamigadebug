@@ -27,6 +27,7 @@ class ExecLibrary(Library):
     LVOPermit = -138
     LVOAllocMem = -198
     LVOAllocAbs = -204
+    LVOFindTask = -294
     LVOAddMemList = -618
     LVOCopyMem = -624
     LVOFreeMem = -210

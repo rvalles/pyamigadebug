@@ -175,18 +175,13 @@ class DosUtils(object):
         #Every offset is derived rather than fixed, since the block holds absolute pointers into itself and a change to the code's length would otherwise silently move what they name.
         #A BSTR is a length byte then the characters, addressed as a BPTR, so each one starts on a longword.
         linebytes = line.encode("ascii") + b"\0"
-        #lea line.l,a0 / move.l #len,d0 / jsr program.l / clr.l slot.l when there is a CLI number to give back / jsr hook.l / rts: an opcode word and a long each, bar the rts.
-        argsoff = 8 + 6 * (5 if slot else 4) + 2
+        argsoff = 8 + len(self._wrappercode(0, seglist, exitcode, linebytes, slot))
         clioff = (argsoff + len(linebytes) + 3) & ~3
         (setnameoff, nameoff, promptoff, fileoff) = (clioff + 64 + n * self.CLIBSTRSIZE for n in range(4))
         block = bytearray(fileoff + self.CLIBSTRSIZE)
         #A seglist is a length, the next segment's BPTR and then the code, and the BPTR names the next-segment longword rather than the block.
         block[0:8] = struct.pack(">II", len(block), 0)
-        #a0 and d0 are the shell's own entry convention, and a startup taking the CLI branch writes its terminator back over the newline, so that buffer has to be ours and writable.
-        #The hook sees the d0 the program returned, exactly as NP_ExitCode does, and the rts goes on into dos's own teardown.
-        #The number goes back before the hook, which a detached child may never get past, as 34.5's own G_START gives its number back just before its teardown.
-        code = [(0x41F9, base + argsoff), (0x203C, len(linebytes) - 1), (0x4EB9, (seglist << 2) + 4)] + ([(0x42B9, slot)] if slot else []) + [(0x4EB9, exitcode)]
-        block[8:argsoff] = b"".join(struct.pack(">HI", op, value) for (op, value) in code) + b"\x4e\x75"
+        block[8:argsoff] = self._wrappercode(base + argsoff, seglist, exitcode, linebytes, slot)
         block[argsoff:argsoff + len(linebytes)] = linebytes
         #struct CommandLineInterface in 1.3's own field order: Result2, SetName, CommandDir, ReturnCode, CommandName, FailLevel, Prompt, StandardInput, CurrentInput, CommandFile, Interactive, Background, CurrentOutput, DefaultStack, StandardOutput, Module.
         #Background rather than Interactive, since nothing is going to answer a prompt, and DefaultStack alone is counted in longwords.
@@ -197,6 +192,15 @@ class DosUtils(object):
         #The prompt 1.3's own CLIs start with, so a shell run in this one numbers its prompt as theirs do.
         block[promptoff:promptoff + 5] = b"\x04%N> "
         return (bytes(block), clioff)
+    def _wrappercode(self, args, seglist, exitcode, linebytes, slot):
+        #pr_ReturnAddr kept, then set just above the return address the jsr pushes, as the 1.3 CLI leaves it: a startup that exits through it (SetPatch 1.34's) otherwise pops this frame and takes our code for its data.
+        #a0 and d0 are the shell's own entry convention, and a startup taking the CLI branch writes its terminator back over the newline, so that buffer has to be ours and writable.
+        #The number goes back before the hook, which a detached child may never get past, as 34.5's own G_START gives its number back just before its teardown; the hook sees the d0 the program returned, as NP_ExitCode does, and the rts goes on into dos's teardown.
+        returnaddr = self.doslib.pr_ReturnAddr
+        return (struct.pack(">HHHHhHHhHHH", 0x2C78, 4, 0x93C9, 0x4EAE, self.execlib.LVOFindTask, 0x2440, 0x45EA, returnaddr, 0x2F12, 0x2F0A, 0x248F)
+                + b"".join(struct.pack(">HI", op, value) for (op, value) in ((0x41F9, args), (0x203C, len(linebytes) - 1), (0x4EB9, (seglist << 2) + 4)))
+                + struct.pack(">HH", 0x245F, 0x249F)
+                + b"".join(struct.pack(">HI", op, value) for (op, value) in ([(0x42B9, slot)] if slot else []) + [(0x4EB9, exitcode)]) + b"\x4e\x75")
     def _oldproc(self, name, seglist, fh, exitcode, stacksize, priority, cli, line):
         #CreateProc has no exit hook and no way to hand the child a stream or a CLI, so the program is reached through a seglist of our own and the fields are poked once it exists. A running system could not poke them, the child being dispatchable the moment CreateProc returns; here nothing runs until the caller resumes.
         #The CLI number is chosen before the process exists, so a full table fails the launch instead of leaving a child that has none.
