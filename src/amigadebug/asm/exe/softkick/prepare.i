@@ -32,8 +32,7 @@ runprepare:
     tst.w o_chip(a5)
     bne .chip
 ;The socket ROM's cold start runs the stub: 2.x and later rebuild ExecBase and size slow again once it returns, and 1.x rejects a 2.x ExecBase.
-    moveq.l #0,d0
-    move.w $F8000C,d0
+    bsr socketversion
     moveq.l #0,d1
     move.w LIB_VERSION(a6),d1
     cmpi.w #36,d0

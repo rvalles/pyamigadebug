@@ -2,7 +2,7 @@ import sys
 import gzip, os, struct
 from ..hunkfile import HUNK_BSS, HUNK_HEADER, MEMF_KICK, flatten, memflags, parse
 from ..kickfile import findtable, read, readtable, resolve
-from ..kickimage import EXTBASE, SIZEOFFSET, SUMOFFSET, execentry, imageversion, isaros, placeexec, relocate, relocatepair, storedsum, validate
+from ..kickimage import EXTBASE, SUMOFFSET, execentry, imageversion, isaros, placeexec, relocate, relocatepair, storedsum, validate
 from ..kickpatch import EXTROMBASE, WACKBANNER, applypatches, c0patches, c0sites, extrompatches, extromsites, insized, keymappatches, keymapsites, maskpatches, masksites, ovlpatches, wackmaskpatches, wackmasksites, ovlsites, resetpatches, resetsites, romfixpatches, romfixsites, warmgatepatches, warmgatesites
 from ..romutils import RomUtils, readrom, residents
 from ..softkick import ECSDENISEID, ESCAPECHAR, ESCAPEFRAMES, KICKWINDOW, LISAID, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, SETPATCHADVICE, Refused, SoftKick, earlyram, overlaid
@@ -446,7 +446,7 @@ def runprepare(args):
             print("  it lasts as long as this ExecBase does: softkick unkick, a hard reboot or a power-off gives the chip back")
         else:
             #The socket ROM's cold start runs the stub: 2.x and later rebuild ExecBase and size slow again once it returns, and 1.x rejects a 2.x ExecBase.
-            socket = session.amiga.peek16(0xF8000C)
+            socket = kicker.socketversion()
             if socket >= 36 or session.execlib.version >= 36:
                 print(f"the socket ROM is v{socket} and exec v{session.execlib.version}: a 2.x or later cold start sizes slow RAM itself once ColdCapture returns, so a prepare boot would change nothing; nothing armed, no reboot.")
                 session.close()
@@ -576,7 +576,7 @@ def runkickrom(args):
         chosen = _execbuild(kicker, builds, args.exec)
         kicker.refuseforeign()
         #Its header and the size below its top name a kickstart's version and size as an image's do.
-        (head, size) = (session.amiga.readmem(ROMBASE, 0x18), session.amiga.peek32(0x1000000 - SIZEOFFSET))
+        (head, size) = (kicker.socket()[32:32 + 0x18], 0x1000000 - kicker.socketbase())
         if head[:4] != bytes.fromhex("11144EF9") or size != KICKWINDOW or imageversion(head) != 40:
             raise Refused(f"the physical ROM is kickstart {imageversion(head)}, {size // 1024}K, and exec 45.20's {chosen[0][0]} build serves a 512K kickstart 40's modules. Nothing on the Amiga was changed.")
         print("  the physical ROM's own modules, kickstart {}.{}, at {:#x}".format(*struct.unpack_from(">HH", head, 0xC), ROMBASE))
@@ -629,7 +629,7 @@ def runkickrom(args):
     return 0
 def _earlygate(args, session, kicker, ext, hunks, aros, targetversion, walk):
     #Why no RomTag goes in the image, or None. A 1.x socket validates ExecBase before any board has an address, so one on a board loses the kick at the next reset: MEASURED under 34.5 (#504).
-    socketversion = session.amiga.peek16(0x1000000 - session.amiga.peek32(0x1000000 - SIZEOFFSET) + 12)
+    socketversion = kicker.socketversion()
     reasons = ((args.save or args.inplace, "--save and --inplace prepare an image for flash, before the block it would name exists"),
                (hunks or aros, "AROS's exec was not examined for it"),
                (ext or args.exec, "a 1 MB image or kick --exec was not tested with it"),
@@ -740,9 +740,8 @@ def runkick(args):
             for what in skipped:
                 print(f"    not applied: {what}, which is for another host or for a kick to $C00000, whose sizer c0sites finds itself")
         if (resets := resetsites(relocated)):
-            #The socket ROM's own bare reset, just before the start its header names, wherever its size at $FFFFEC puts that header: $FC00D0 under 1.2 and 1.3, $F800D0 under 2.04 and 3.1.
-            target = session.amiga.peek32(0x1000000 - session.amiga.peek32(0x1000000 - SIZEOFFSET) + 4) - 2
-            if session.amiga.peek16(target) == 0x4E70:
+            target = kicker.socketreset()
+            if target is not None:
                 relocated = applypatches(relocated, image, storedsum(image), resetpatches(resets, target))
                 print(f"  reboot patch: {len(resets)} site(s), checksum now {storedsum(relocated):#010x}")
                 for site in resets:

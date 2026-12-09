@@ -229,6 +229,7 @@ EXEC_MEMLIST equ 322 ;SysBase->MemList, confirmed on the rig: its head walks $20
 ;The strings live in the block rather than in the artifact, so editing the code cannot move them.
 KICKRESIDENT_MAGIC equ $4B524553 ;KRES
 KICKRESIDENT_STUBSIZE equ 986
+SOCKETSNAP_SIZE equ $420 ;socketsnap.i's: the socket ROM's top 32 bytes, then its first $400
 KICKRESIDENT_OFF_MAGIC equ 0
 KICKRESIDENT_OFF_FLAGS equ 4
 KICKRESIDENT_OFF_PROGRESS equ 6

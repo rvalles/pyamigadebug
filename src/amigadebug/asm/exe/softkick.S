@@ -149,6 +149,7 @@ cleanup:
     include "softkick/inflate.i"
     include "softkick/sums.i"
     include "mmuprobe.i"
+    include "socketsnap.i"
     ifd inflatetest
     include "softkick/inflatetest.i"
     endc

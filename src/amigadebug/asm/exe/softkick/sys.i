@@ -374,6 +374,9 @@ m_claimchunk rs.l 1
 m_tagchunk rs.l 1
 m_guardchunk rs.l 1
 m_guardsize rs.l 1
+;The socket ROM as the hardware holds it, taken once by socketrom: its top 32 bytes, then its first $400.
+g_socket rs.b SOCKETSNAP_SIZE
+g_socketread rs.w 1
 g_argbuf rs.b ARGSIZE
 g_line rs.b LINESIZE
 g_size rs.b 0

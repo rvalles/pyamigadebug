@@ -414,10 +414,8 @@ sizerword:
     move.l a6,d0
     bsr earlyram
     bne.b .none
-    move.l $FFFFEC,d0
-    lea.l $1000000,a0
-    suba.l d0,a0
-    cmpi.w #36,12(a0)
+    bsr socketversion
+    cmpi.w #36,d0
     blo.b .none
     move.l #SLOWBASE+$3F09A,d0
 .word

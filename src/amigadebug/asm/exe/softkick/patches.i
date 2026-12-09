@@ -83,15 +83,9 @@ decodepatches:
     clr.w g_nmask(a5)
     clr.w g_nwackmask(a5)
     clr.w g_nextrom(a5)
-    move.l $FFFFEC,d0
-    move.l #$1000000,d1
-    sub.l d0,d1
-    movea.l d1,a0
-    move.l 4(a0),d4
-    subq.l #2,d4
-    movea.l d4,a0
-    cmpi.w #$4E70,(a0)
-    bne.b .noreset
+    bsr socketreset
+    move.l d0,d4
+    beq.b .noreset
     movea.l a2,a0
     move.l d7,d3
     subq.l #8,d3

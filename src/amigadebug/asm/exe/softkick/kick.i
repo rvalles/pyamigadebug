@@ -454,11 +454,7 @@ earlytag:
     cmpi.l #36,k_version(a5)
     blo .why
 ;The ROM in the socket is the one that runs at the next reset, whatever runs now.
-    move.l $FFFFEC,d0
-    lea.l $1000000,a1
-    suba.l d0,a1
-    moveq.l #0,d0
-    move.w 12(a1),d0
+    bsr socketversion
     move.l d0,k_earlyarg(a5)
     lea.l earlysocket(pc),a0
     cmpi.w #36,d0

@@ -519,25 +519,8 @@ armstub:
     move.l #$0808,d1
 .cacr
     move.l d1,COLDKICK_OFF_CACR(a2)
-;By AttnFlags from exec 36 on. An older exec calls a 68030 and a 68040 a 68020, so there the CPU is asked.
-    moveq.l #0,d1
-    cmpi.w #2,d0
-    blo.b .mmu
-    bhi.b .mmuknown
-    cmpi.w #36,LIB_VERSION(a6)
-    bhs.b .mmu
-    bsr mmuprobe
-    move.w d0,d1
-    bra.b .mmu
-.mmuknown
-    cmpi.w #3,d0
-    beq.b .mmu030
-    moveq.l #KICKMMU_68040,d1
-    bra.b .mmu
-.mmu030
-    moveq.l #KICKMMU_68030,d1
-.mmu
-    move.w d1,COLDKICK_OFF_MMU(a2)
+    bsr mmukind
+    move.w d0,COLDKICK_OFF_MMU(a2)
     move.w k_method(a5),COLDKICK_OFF_METHOD(a2)
     move.l k_checka(a5),COLDKICK_OFF_CHECK(a2)
     move.l k_checkb(a5),COLDKICK_OFF_CHECK+4(a2)

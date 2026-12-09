@@ -361,9 +361,8 @@ spoilsysvars:
 ;Z clear when the socket ROM tests the A3000's and A4000's cold-boot flag in its first $400 bytes, as btst #7,$DE0002. d0 = that answer.
 coldbootflag:
     movem.l d1/a0,-(sp)
-    move.l #$1000000,d1
-    sub.l $FFFFEC,d1
-    movea.l d1,a0
+    bsr socketrom
+    lea.l 32(a0),a0
     move.w #($400-8)/2,d1
     moveq.l #1,d0
 .scan
@@ -387,6 +386,75 @@ warmboot:
     bclr.b #7,GARYCOLDBOOT
 .none
     move.l (sp)+,d0
+    rts
+;d0 = which of the stub's two MMU-off sequences this CPU runs, KICKMMU_68030, KICKMMU_68040 or 0: by AttnFlags from exec 36 on. An older exec calls a 68030 and a 68040 a 68020, so there the CPU is asked.
+mmukind:
+    move.l d1,-(sp)
+    bsr.b cpu
+    moveq.l #0,d1
+    cmpi.w #2,d0
+    blo.b .kind
+    bhi.b .known
+    cmpi.w #36,LIB_VERSION(a6)
+    bhs.b .kind
+    bsr mmuprobe
+    move.w d0,d1
+    bra.b .kind
+.known
+    cmpi.w #3,d0
+    beq.b .is030
+    moveq.l #KICKMMU_68040,d1
+    bra.b .kind
+.is030
+    moveq.l #KICKMMU_68030,d1
+.kind
+    move.l d1,d0
+    move.l (sp)+,d1
+    rts
+;a0 = the socket ROM as the hardware holds it, read once into the globals: its top 32 bytes, then its first $400. A 68030 reads it through socketsnap with translation off for the moment, since a mapped kick shows its image at those addresses.
+socketrom:
+    lea.l g_socket(a5),a0
+    tst.w g_socketread(a5)
+    bne.b .done
+    movem.l d0/a0/a2,-(sp)
+    bsr.b mmukind
+    cmpi.w #KICKMMU_68030,d0
+    bne.b .plain
+    bsr socketsnap
+    bra.b .read
+.plain
+    bsr socketcopy
+.read
+    move.w #1,g_socketread(a5)
+    movem.l (sp)+,d0/a0/a2
+.done
+    rts
+;d0 = the socket ROM's version, from its header.
+socketversion:
+    move.l a0,-(sp)
+    bsr.b socketrom
+    moveq.l #0,d0
+    move.w 32+12(a0),d0
+    movea.l (sp)+,a0
+    rts
+;d0 = the socket ROM's own bare reset, just before the start its header names: $FC00D0 under 1.2 and 1.3, $F800D0 under 2.04 and 3.1. 0 where no reset is there.
+socketreset:
+    movem.l d1/a0,-(sp)
+    bsr.b socketrom
+    move.l 32+4(a0),d0
+    subq.l #2,d0
+;Its offset in the snapshot's first $400: the address less the ROM's base, which is 16 MB less its size.
+    move.l d0,d1
+    add.l 12(a0),d1
+    sub.l #$1000000,d1
+    cmp.l #$400-2,d1
+    bhs.b .none
+    cmpi.w #$4E70,32(a0,d1.w)
+    beq.b .found
+.none
+    moveq.l #0,d0
+.found
+    movem.l (sp)+,d1/a0
     rts
 ;d0 = the CPU from AttnFlags: 0 for a 68000, 1 a 68010, 2 a 68020, 3 a 68030, 4 a 68040, 5 a 68060.
 cpu:

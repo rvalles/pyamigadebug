@@ -128,6 +128,7 @@ EXECMEMLIST = 322
 #kickresident.S, the RTF_COLDSTART module the incoming exec reaches through KickTagPtr. Priority 109 puts it immediately below expansion.library, which is 110 in both 1.3 and 2.04 and is what would normally have added that memory.
 KICKRESIDENTMAGIC = 0x4B524553
 KICKRESIDENTSTUBSIZE = 986
+SOCKETSNAP_SIZE = 0x420
 KICKRESIDENTPRI = 109
 #The RTF_SINGLETASK RomTag both kickers write into the image, between expansion.library's 110 and exec.library's 105.
 KICKRESIDENTEARLYPRI = 109
