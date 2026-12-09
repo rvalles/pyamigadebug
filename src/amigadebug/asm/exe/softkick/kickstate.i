@@ -56,16 +56,35 @@ covered:
     movem.l (sp)+,d2/a0
     tst.l d0
     rts
-;d0 = the 512K window the running kickstart answers in, from exec's own name string, which lives inside it.
+;d0 = the 512K window the running kickstart answers in, the running image's.
 runningkick:
-    move.l LN_NAME(a6),d0
+    move.l d1,-(sp)
+    bsr.b runningimage
     andi.l #KICKMASK,d0
+    move.l (sp)+,d1
     rts
-;d0 = the running image's base, d1 = its size, or 0 when neither size's own size field agrees, in which case d0 is the window. A kick the MMU maps over the ROM answers its copy.
+;d0 = the running image's base, d1 = its size, or 0 when neither size's own size field agrees, in which case d0 is the window exec's own name string lies in.
+;A kick whose exec lies apart from its image, or which the MMU maps over the ROM, answers the image its stub names. g_mapped = the ROM window the name lies in when the MMU maps a kick there, else 0.
 runningimage:
     movem.l d2-d3/a0,-(sp)
-    bsr.b mappedimage
-    bne.b .found
+    clr.l g_mapped(a5)
+    bsr.b kickblock
+    beq.b .window
+    subq.l #1,d0
+    bne.b .mapped
+    move.l COLDKICK_OFF_BASE(a0),d0
+    move.l COLDKICK_OFF_SPAN(a0),d1
+    bra.b .found
+.mapped
+    move.l LN_NAME(a6),d0
+    andi.l #KICKMASK,d0
+    move.l d0,g_mapped(a5)
+    move.l COLDKICK_OFF_BASE(a0),d0
+    addi.l #KICKMMU_SIZE,d0
+    move.l COLDKICK_OFF_SIZE(a0),d1
+    subi.l #KICKMMU_SIZE,d1
+    bra.b .found
+.window
     move.l LN_NAME(a6),d2
     move.l #KICKWINDOW,d1
 .size
@@ -87,45 +106,81 @@ runningimage:
 .found
     movem.l (sp)+,d2-d3/a0
     rts
-;Z clear with d0 = the image a kick the MMU maps over the ROM runs and d1 = its size, when exec's name lies in ROM space and KickTagPtr's block names our area below the image:
-;the visible header at $F80004 names the routine the area's own header names, which no socket ROM's does. g_mapped = the ROM window the name lies in, else 0.
-mappedimage:
-    movem.l d2/a0-a1,-(sp)
-    clr.l g_mapped(a5)
+;a0 = the block of the running kick when exec's name lies outside the image, found as the host finds it: KickTagPtr's array, else among the first Residents, where the block's own ranks, so a one-shot kick is found too.
+;d0 = 1 when its stub names an exec holding the name, 2 when the name lies in ROM space and the visible header at $F80004 names the routine the block's MMU area names, which no socket ROM's does; d0 = 0 and a0 = 0 with Z set when neither.
+kickblock:
+    movem.l d1-d3/a1-a2,-(sp)
     move.l LN_NAME(a6),d2
-    cmpi.l #$F00000,d2
+    move.l KickTagPtr(a6),d0
+    beq.b .residents
+    bclr.l #31,d0
+    subi.l #KICKBLOCK_TAGS,d0
+    bsr.b .judge
+    bne.b .done
+.residents
+    movea.l ResModules(a6),a2
+    moveq.l #RESIDENTHEAD-1,d3
+.resident
+    move.l (a2)+,d0
+    beq.b .none
+    bmi.b .none
+    subi.l #KICKBLOCK_RESIDENT+KICKRESIDENT_OFF_ROMTAG,d0
+    bsr.b .judge
+    bne.b .done
+    dbra d3,.resident
+.none
+    suba.l a0,a0
+    moveq.l #0,d0
+.done
+    movem.l (sp)+,d1-d3/a1-a2
+    tst.l d0
+    rts
+.judge
+    movea.l d0,a0
+    bsr.b stubin
+    beq.b .no
+    move.l COLDKICK_OFF_EXEC(a0),d0
+    beq.b .rom
+    cmp.l d0,d2
+    blo.b .rom
+    add.l COLDKICK_OFF_EXECSIZE(a0),d0
+    cmp.l d0,d2
     bhs.b .rom
+    moveq.l #1,d0
+    rts
+.rom
+    cmpi.l #$F00000,d2
+    bhs.b .inrom
     cmpi.l #$E00000,d2
     blo.b .no
     cmpi.l #$E80000,d2
     bhs.b .no
-.rom
-    move.l KickTagPtr(a6),d0
-    beq.b .no
-    bclr.l #31,d0
-    subi.l #KICKBLOCK_TAGS,d0
-    movea.l d0,a0
-    bsr.b stubinfo
-    beq.b .no
+.inrom
     movea.l COLDKICK_OFF_BASE(a0),a1
-    lea.l KICKMMU_ENTRY(a1),a0
-    cmpa.l 4(a1),a0
+    move.l a1,d0
+    addi.l #KICKMMU_ENTRY,d0
+    cmp.l 4(a1),d0
     bne.b .no
-    cmpa.l $F80004,a0
+    cmp.l $F80004,d0
     bne.b .no
-    move.l d2,d0
-    andi.l #KICKMASK,d0
-    move.l d0,g_mapped(a5)
-    lea.l KICKMMU_SIZE(a1),a0
-    move.l a0,d0
-    movea.l KickTagPtr(a6),a0
-    move.l -KICKBLOCK_TAGS+COLDKICK_OFF_SIZE(a0),d1
-    subi.l #KICKMMU_SIZE,d1
-    movem.l (sp)+,d2/a0-a1
-    tst.l g_mapped(a5)
+    moveq.l #2,d0
     rts
 .no
-    movem.l (sp)+,d2/a0-a1
+    moveq.l #0,d0
+    rts
+;a0 = a candidate block; d0 = a0 when a coldkick stub starts there, else 0, with the flags set from it.
+;Only chip and slow as exec sized them are read, where every block lies: under an MMU that maps only what its exec lists, as AROS's does, a read past either is a bus fault.
+stubin:
+    move.l a0,d0
+    bmi.b .not
+    addi.l #KICKBLOCK_SIZE,d0
+    cmp.l MaxLocMem(a6),d0
+    bls.b stubinfo
+    cmpa.l #SLOWBASE,a0
+    blo.b .not
+    cmp.l MaxExtMem(a6),d0
+    bls.b stubinfo
+.not
     moveq.l #0,d0
     rts
 ;a0 = an address; d0 = a0 when a coldkick stub starts there, else 0, with the flags set from it.
@@ -155,10 +210,12 @@ armed:
 .done
     movea.l (sp)+,a0
     rts
-;a0 = the kick block whose stub names the running image, found as findstub finds it, or ColdCapture's stub when a kick is armed but not yet booted; 0 when neither.
-;Only candidates in chip and slow as exec sized them are read, where every block the host or this tool places lives: the window's neighbours of a ROM kickstart are I/O and ROM space, and under an MMU that maps only what its exec lists, as AROS's does, a read past the end of either is a bus fault.
+;a0 = the kick block whose stub names the running image, found as the host's findstub finds it, or ColdCapture's stub when a kick is armed but not yet booted; 0 when neither.
+;stubin reads only chip and slow, where every block the host or this tool places lives: a ROM kickstart's window has I/O and ROM space for neighbours.
 findstub:
     movem.l d0-d4/a1,-(sp)
+    bsr kickblock
+    bne.b .done
     bsr runningkick
     move.l d0,d3
     move.l d0,d4
@@ -188,18 +245,8 @@ findstub:
     movea.l d1,a0
     bra.b .done
 .try
-    move.l d4,d0
-    bmi.b .tried
-    addi.l #KICKBLOCK_SIZE,d0
-    cmp.l MaxLocMem(a6),d0
-    bls.b .ram
-    cmpi.l #SLOWBASE,d4
-    blo.b .tried
-    cmp.l MaxExtMem(a6),d0
-    bhi.b .tried
-.ram
     movea.l d4,a0
-    bsr stubinfo
+    bsr stubin
     beq.b .tried
     move.l COLDKICK_OFF_BASE(a0),d0
     andi.l #KICKMASK,d0

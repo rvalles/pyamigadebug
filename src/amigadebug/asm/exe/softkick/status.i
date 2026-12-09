@@ -151,6 +151,10 @@ report:
     lea.l g_args(a5),a1
     move.l d2,(a1)+
     move.l COLDKICK_OFF_SIZE(a2),d0
+    tst.l COLDKICK_OFF_EXEC(a2)
+    beq.b .span
+    move.l COLDKICK_OFF_SPAN(a2),d0
+.span
     moveq.l #10,d1
     lsr.l d1,d0
     move.l d0,(a1)+
@@ -211,6 +215,15 @@ report:
     lea.l configuredmsg(pc),a0
     bsr printargs
 .noconfig
+    move.l COLDKICK_OFF_EXEC(a4),d0
+    beq.b .noexec
+    lea.l g_args(a5),a1
+    move.l d0,(a1)+
+    add.l COLDKICK_OFF_EXECSIZE(a4),d0
+    move.l d0,(a1)+
+    lea.l execmsg(pc),a0
+    bsr printargs
+.noexec
     moveq.l #0,d0
     move.w COLDKICK_OFF_RESETS(a4),d0
     beq.b .noresets
@@ -763,6 +776,8 @@ chkwrongmsg:
     dc.b "NOT ~ExecBase",0
 configuredmsg:
     dc.b "  and gave %ld board(s) the address the kick recorded, before checking the image",10,0
+execmsg:
+    dc.b "  its exec, placed by kick --exec, at $%08lx..$%08lx, checked after the image and entered in its stead",10,0
 resetsmsg:
     dc.b "  having reset %ld time(s) since the kick because the socket ROM had configured the boards before ColdCapture",10,0
 autocfgmsg:

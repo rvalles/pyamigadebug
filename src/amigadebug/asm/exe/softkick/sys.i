@@ -93,6 +93,8 @@ RETURN_ERROR equ 10
 RETURN_FAIL equ 20
 ;The window a kickstart ROM answers in, 512K whatever the image size.
 KICKWINDOW equ $80000
+;The first Residents, among which a kick block's own ranks by its pri.
+RESIDENTHEAD equ 32
 SIZEOFFSET equ $14
 SUMOFFSET equ $18
 SLOWBASE equ $C00000

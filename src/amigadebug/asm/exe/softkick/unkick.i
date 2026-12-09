@@ -35,7 +35,7 @@ rununkick:
     moveq.l #0,d0
     rts
 MEMPATTERN equ $a55a3cc3
-;RESTOREMEM, the host's restore: the boards the running kick recorded, put back in the memory list truncated clear of the image and the block, unless one is there already.
+;RESTOREMEM, the host's restore: the boards the running kick recorded, put back in the memory list truncated clear of the image, the block and an exec placed apart, unless one is there already.
 runrestore:
     movem.l d2-d7/a2-a4,-(sp)
     clr.l -(sp) ;boards left out, which make it a WARN so a script can tell
@@ -87,10 +87,18 @@ runrestore:
     move.l a4,d0
     addi.l #KICKBLOCK_SIZE,d0
     cmp.l d0,d2
-    bhs.b .clear
+    bhs.b .pastblock
     cmp.l a4,d3
-    bls.b .clear
+    bls.b .pastblock
     move.l a4,d3
+.pastblock
+    move.l COLDKICK_OFF_EXEC(a4),d0
+    add.l COLDKICK_OFF_EXECSIZE(a4),d0
+    cmp.l d0,d2
+    bhs.b .clear
+    cmp.l COLDKICK_OFF_EXEC(a4),d3
+    bls.b .clear
+    move.l COLDKICK_OFF_EXEC(a4),d3
 .clear
     move.l d3,d0
     sub.l d2,d0
