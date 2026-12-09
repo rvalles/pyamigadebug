@@ -1,73 +1,60 @@
-import struct
 import socket
+import struct
 class NBDServer(object):
+    #One export over NBD's fixed-newstyle handshake and simple replies, to one client at a time, until interrupted.
     NBD_CMD_READ = 0
     NBD_CMD_WRITE = 1
     NBD_CMD_DISC = 2
+    NBD_CMD_FLUSH = 3
     NBD_INIT_PASSWD = b'NBDMAGIC'
     NBD_INIT_IHAVEOPT = b'IHAVEOPT'
-    NBD_CLISERV_MAGIC = struct.pack('>Q', 0x00420281861253)
     NBD_REPLY_MAGIC = 0x3e889045565a9
     NBD_SIMPLE_REPLY_MAGIC = 0x67446698
     NBD_REQUEST_MAGIC = 0x25609513
     #errno values, which is what an NBD simple reply carries.
+    NBD_EPERM = 1
     NBD_EIO = 5
     NBD_EINVAL = 22
-    #handshake flags
+    NBD_EOVERFLOW = 75
+    #handshake flags, the server's and the client's
     NBD_FLAG_FIXED_NEWSTYLE = 1
     NBD_FLAG_NO_ZEROES = 1<<1
+    NBD_FLAG_C_FIXED_NEWSTYLE = 1
+    NBD_FLAG_C_NO_ZEROES = 1<<1
     #transmission flags
     NBD_FLAG_HAS_FLAGS = 1
     NBD_FLAG_READ_ONLY = 1<<1
     NBD_FLAG_SEND_FLUSH = 1<<2
-    NBD_FLAG_SEND_FUA = 1<<3
-    NBD_FLAG_ROTATIONAL = 1<<4
-    NBD_FLAG_SEND_TRIM = 1<<5
-    NBD_FLAG_SEND_WRITE_ZEROES = 1<<6
-    NBD_FLAG_SEND_DF = 1<<7
-    NBD_FLAG_CAN_MULTI_CONN = 1<<8
-    NBD_FLAG_SEND_RESIZE = 1<<9
-    NBD_FLAG_SEND_CACHE = 1<<10
-    NBD_FLAG_SEND_FAST_ZERO = 1<<11
     #option types
     NBD_OPT_EXPORT_NAME = 1
     NBD_OPT_ABORT = 2
     NBD_OPT_LIST = 3
-    NBD_OPT_PEEK_EXPORT = 4
-    NBD_OPT_STARTTLS = 5
     NBD_OPT_INFO = 6
     NBD_OPT_GO = 7
-    NBD_OPT_STRUCTURED_REPLY = 8
-    NBD_OPT_LIST_META_CONTEXT = 9
-    NBD_OPT_SET_META_CONTEXT = 10
     #option reply types
     NBD_REP_ACK = 1
     NBD_REP_SERVER = 2
     NBD_REP_INFO = 3
-    NBD_REP_META_CONTEXT = 4
     NBD_REP_ERR_UNSUP = 2**31 + 1
-    NBD_REP_ERR_POLICY = 2**31 + 2
     NBD_REP_ERR_INVALID = 2**31 + 3
-    NBD_REP_ERR_PLATFORM = 2**31 + 4
-    NBD_REP_ERR_TLS_REQD = 2**31 + 5
     NBD_REP_ERR_UNKNOWN = 2**31 + 6
-    NBD_REP_ERR_SHUTDOWN = 2**31 + 7
-    NBD_REP_ERR_BLOCK_SIZE_REQD = 2**31 + 8
-    NBD_REP_ERR_TOO_BIG = 2**31 + 9
     #information types (for NBD_REP_INFO)
     NBD_INFO_EXPORT = 0
-    NBD_INFO_NAME = 1
-    NBD_INFO_DESCRIPTION = 2
     NBD_INFO_BLOCK_SIZE = 3
+    #2^25, the request size NBD's spec has clients keep to unless told otherwise; a longer one is refused.
+    MAXPAYLOAD = 32 << 20
     def __init__(self, **kwargs):
-        if (not "read" in kwargs) or (not "write" in kwargs) or (not "disksize" in kwargs):
-            raise ValueError()
-        self.debug = False
-        if "debug" in kwargs:
-            self.debug = kwargs["debug"]
-        self.read = kwargs["read"]
-        self.write = kwargs["write"]
-        self.disksize = kwargs["disksize"]
+        for key in ("read", "write", "disksize"):
+            if not key in kwargs:
+                raise ValueError(f"NBDServer needs {key}")
+        (self.read, self.write, self.disksize) = (kwargs["read"], kwargs["write"], kwargs["disksize"])
+        self.flush = kwargs.get("flush")
+        #The export's name; a client may also ask for "", the default export.
+        self.name = kwargs.get("name", "")
+        self.readonly = kwargs.get("readonly", True)
+        self.blocksize = kwargs.get("blocksize", 512)
+        self.debug = kwargs.get("debug", False)
+        self.log = kwargs.get("log", print)
         return
     def recvall(self, conn, size):
         data = bytearray()
@@ -79,118 +66,139 @@ class NBDServer(object):
         return bytes(data)
     def simplereply(self, conn, handle, error=0, data=b''):
         #Every request that is not a disconnect gets exactly one of these, or the client waits for a reply that never comes.
-        conn.sendall(struct.pack('>IIQ', self.NBD_SIMPLE_REPLY_MAGIC, error, handle))
-        if data:
-            conn.sendall(data)
+        conn.sendall(struct.pack('>IIQ', self.NBD_SIMPLE_REPLY_MAGIC, error, handle) + data)
         return
-    def handshake_oldstyle(self, conn, disksize):
-        conn.sendall(self.NBD_INIT_PASSWD)
-        conn.sendall(self.NBD_CLISERV_MAGIC)
-        conn.sendall(struct.pack('>Q', disksize))
-        conn.sendall(bytes(4)) #flags
-        conn.sendall(bytes(124)) #reserved
+    def optreply(self, conn, option, reply, data=b''):
+        conn.sendall(struct.pack('>QIII', self.NBD_REPLY_MAGIC, option, reply, len(data)) + data)
         return
-    def handshake_fixednewstyle(self, conn, disksize):
-        transmissionflags = self.NBD_FLAG_HAS_FLAGS
-        handshakeflags = self.NBD_FLAG_FIXED_NEWSTYLE
-        conn.sendall(self.NBD_INIT_PASSWD)
-        conn.sendall(self.NBD_INIT_IHAVEOPT)
-        conn.sendall(struct.pack('>H', handshakeflags))
+    def flags(self):
+        return self.NBD_FLAG_HAS_FLAGS | self.NBD_FLAG_SEND_FLUSH | (self.NBD_FLAG_READ_ONLY if self.readonly else 0)
+    def known(self, name):
+        return name in ("", self.name)
+    def handshake(self, conn):
+        #Fixed newstyle: options until one starts transmission. True to go on to it, False when the client ended the session instead.
+        conn.sendall(self.NBD_INIT_PASSWD + self.NBD_INIT_IHAVEOPT + struct.pack('>H', self.NBD_FLAG_FIXED_NEWSTYLE | self.NBD_FLAG_NO_ZEROES))
         clientflags = struct.unpack('>I', self.recvall(conn, 4))[0]
         if self.debug:
-            print(f'NBD client flags: {clientflags}')
+            self.log(f'NBD client flags: {clientflags:#x}')
         while True:
-            clientihaveopts = self.recvall(conn, 8)
-            if clientihaveopts!=self.NBD_INIT_IHAVEOPT:
-                print(f'NBD client IHAVEOPT was nonsense: {clientihaveopts}')
-            clientopt = struct.unpack('>I', self.recvall(conn, 4))[0]
-            clientoptsize = struct.unpack('>I', self.recvall(conn, 4))[0]
+            (magic, option, size) = struct.unpack('>8sII', self.recvall(conn, 16))
+            if magic != self.NBD_INIT_IHAVEOPT:
+                raise ConnectionError(f"the client's option magic is {magic!r}, not IHAVEOPT")
+            if size > 4096:
+                raise ConnectionError(f"the client's option {option} carries {size} bytes, more than any option this server takes")
+            data = self.recvall(conn, size)
             if self.debug:
-                print(f'NBD client opt: {clientopt} size: {clientoptsize}')
-            clientoptparam = self.recvall(conn, clientoptsize)
+                self.log(f'NBD client option {option}, {size} bytes: {data!r}')
+            if option == self.NBD_OPT_EXPORT_NAME:
+                #No error reply exists for this option: an unknown name can only end the session.
+                if not self.known(data.decode('latin-1')):
+                    raise ConnectionError(f"the client asked for export {data.decode('latin-1')!r}, which this server does not have")
+                conn.sendall(struct.pack('>QH', self.disksize, self.flags()) + (b'' if clientflags & self.NBD_FLAG_C_NO_ZEROES else bytes(124)))
+                return True
+            if option == self.NBD_OPT_ABORT:
+                self.optreply(conn, option, self.NBD_REP_ACK)
+                return False
+            if option == self.NBD_OPT_LIST:
+                if size:
+                    self.optreply(conn, option, self.NBD_REP_ERR_INVALID)
+                    continue
+                name = self.name.encode('latin-1')
+                self.optreply(conn, option, self.NBD_REP_SERVER, struct.pack('>I', len(name)) + name)
+                self.optreply(conn, option, self.NBD_REP_ACK)
+                continue
+            if option in (self.NBD_OPT_INFO, self.NBD_OPT_GO):
+                #The name's length and the name, then a count of information requests and the requests.
+                length = struct.unpack_from('>I', data)[0] if size >= 6 else None
+                if length is None or size < 6 + length or size != 6 + length + 2 * struct.unpack_from('>H', data, 4 + length)[0]:
+                    self.optreply(conn, option, self.NBD_REP_ERR_INVALID)
+                    continue
+                name = data[4:4 + length].decode('latin-1')
+                wanted = struct.unpack_from(f'>{(size - 6 - length) // 2}H', data, 6 + length)
+                if not self.known(name):
+                    self.optreply(conn, option, self.NBD_REP_ERR_UNKNOWN, f"no export named {name!r}".encode('latin-1'))
+                    continue
+                self.optreply(conn, option, self.NBD_REP_INFO, struct.pack('>HQH', self.NBD_INFO_EXPORT, self.disksize, self.flags()))
+                #Only when asked: any offset and length is served, so there is no minimum to impose, and clients keep to 2^25 untold.
+                if self.NBD_INFO_BLOCK_SIZE in wanted:
+                    self.optreply(conn, option, self.NBD_REP_INFO, struct.pack('>HIII', self.NBD_INFO_BLOCK_SIZE, 1, self.blocksize, self.MAXPAYLOAD))
+                self.optreply(conn, option, self.NBD_REP_ACK)
+                if option == self.NBD_OPT_GO:
+                    return True
+                continue
+            self.optreply(conn, option, self.NBD_REP_ERR_UNSUP)
+    def transmission(self, conn):
+        sreq = '>IHHQQI'
+        while True:
+            try:
+                header = self.recvall(conn, struct.calcsize(sreq))
+            except ConnectionError:
+                self.log("NBD client disconnected.")
+                return
+            (magic, cmdflags, cmdtype, handle, offset, length) = struct.unpack(sreq, header)
             if self.debug:
-                print(f'NBD client opt param: {clientoptparam}')
-            if clientopt == self.NBD_OPT_EXPORT_NAME:
-                if self.debug:
-                    print(f'NBD client sent NBD_OPT_EXPORT_NAME.')
-                conn.sendall(struct.pack('>Q', disksize))
-                conn.sendall(struct.pack('>H', transmissionflags)) #transmission flags
-                conn.sendall(bytes(124)) #reserved
-                break
+                self.log(f'NBD request {cmdtype}, flags {cmdflags:#x}, handle {handle:#x}, offset {offset:#x}, length {length:#x}')
+            if magic != self.NBD_REQUEST_MAGIC:
+                raise ConnectionError(f"the client's request magic is {magic:#x}")
+            inrange = length <= self.disksize and offset <= self.disksize - length
+            if cmdtype == self.NBD_CMD_READ:
+                if not inrange or length > self.MAXPAYLOAD:
+                    self.simplereply(conn, handle, self.NBD_EINVAL)
+                    continue
+                try:
+                    data = self.read(offset, length)
+                except Exception as error:
+                    self.log(f'NBD read of {length} bytes at {offset:#x} failed: {error}')
+                    self.simplereply(conn, handle, self.NBD_EIO)
+                    continue
+                self.simplereply(conn, handle, 0, data)
+            elif cmdtype == self.NBD_CMD_WRITE:
+                if length > self.MAXPAYLOAD:
+                    #A payload this long is not drained to resynchronise, so the connection is what is given back.
+                    self.simplereply(conn, handle, self.NBD_EOVERFLOW)
+                    raise ConnectionError(f"a write of {length} bytes, past the {self.MAXPAYLOAD} a request may carry")
+                data = self.recvall(conn, length)
+                if self.readonly:
+                    self.simplereply(conn, handle, self.NBD_EPERM)
+                    continue
+                if not inrange:
+                    self.simplereply(conn, handle, self.NBD_EINVAL)
+                    continue
+                try:
+                    self.write(offset, data)
+                except Exception as error:
+                    self.log(f'NBD write of {length} bytes at {offset:#x} failed: {error}')
+                    self.simplereply(conn, handle, self.NBD_EIO)
+                    continue
+                self.simplereply(conn, handle)
+            elif cmdtype == self.NBD_CMD_FLUSH:
+                try:
+                    if self.flush:
+                        self.flush()
+                except Exception as error:
+                    self.log(f'NBD flush failed: {error}')
+                    self.simplereply(conn, handle, self.NBD_EIO)
+                    continue
+                self.simplereply(conn, handle)
+            elif cmdtype == self.NBD_CMD_DISC:
+                self.log("NBD client sent its disconnect.")
+                return
             else:
-                print(f'NBD replying NBD_REP_ERR_UNSUP at unknown client option: {clientopt}.')
-                conn.sendall(struct.pack(">Q", self.NBD_REPLY_MAGIC))
-                conn.sendall(struct.pack('>I', clientopt))
-                conn.sendall(struct.pack('>I', self.NBD_REP_ERR_UNSUP))
-                conn.sendall(bytes(4)) #reply length = 0
-        return
+                self.simplereply(conn, handle, self.NBD_EINVAL)
     def server(self, host, port):
-        #FIXME: TCP_NODELAY
+        #Until interrupted: KeyboardInterrupt, which the CLI makes of SIGTERM too, ends it from accept() or from a transfer alike.
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind((host, port))
             sock.listen(1)
-            conn, addr = sock.accept()
-            with conn:
-                print(f'Client {addr} connected')
-                #self.handshake_oldstyle(conn, self.disksize)
-                self.handshake_fixednewstyle(conn, self.disksize)
-                sreq = '>IHHQQI'
-                while True:
+            while True:
+                (conn, addr) = sock.accept()
+                with conn:
+                    #Each request and reply is small and answered in turn, so Nagle's delay would be on every one.
+                    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    self.log(f'NBD client {addr[0]}:{addr[1]} connected.')
                     try:
-                        header = self.recvall(conn, struct.calcsize(sreq))
-                    except ConnectionError:
-                        print("NBD client disconnected.")
-                        break
-                    (magic, cmdflags, cmdtype, handle, offset, length) = struct.unpack(sreq, header)
-                    if self.debug:
-                        print(f'NBD req magic: {hex(magic)}, cmdflags: {cmdflags}, type: {cmdtype},  handle: {hex(handle)}, offset: {offset}, length: {length}.')
-                    if magic != self.NBD_REQUEST_MAGIC:
-                        print(f'NBD req wrong request magic: {magic}.')
-                        break
-                    inrange = length <= self.disksize and offset <= self.disksize - length
-                    if cmdtype == self.NBD_CMD_READ:
-                        if self.debug:
-                            print("NBD NBD_CMD_READ")
-                        if not inrange:
-                            print(f'NBD read outside the export: offset {offset} length {length}.')
-                            self.simplereply(conn, handle, self.NBD_EINVAL)
-                            continue
-                        try:
-                            data = self.read(offset, length)
-                        except Exception as error:
-                            print(f'NBD read failed: {error}')
-                            self.simplereply(conn, handle, self.NBD_EIO)
-                            continue
-                        if len(data) != length:
-                            print(f'NBD read returned {len(data)} of {length} bytes.')
-                            self.simplereply(conn, handle, self.NBD_EIO)
-                            continue
-                        self.simplereply(conn, handle, 0, data)
-                    elif cmdtype == self.NBD_CMD_WRITE:
-                        if self.debug:
-                            print("NBD NBD_CMD_WRITE")
-                        if length > self.disksize:
-                            #The payload cannot be drained to resynchronise, so the connection is all that can be given back.
-                            print(f'NBD write length {length} is larger than the export.')
-                            self.simplereply(conn, handle, self.NBD_EINVAL)
-                            break
-                        data = self.recvall(conn, length)
-                        if not inrange:
-                            print(f'NBD write outside the export: offset {offset} length {length}.')
-                            self.simplereply(conn, handle, self.NBD_EINVAL)
-                            continue
-                        try:
-                            self.write(offset, data)
-                        except Exception as error:
-                            print(f'NBD write failed: {error}')
-                            self.simplereply(conn, handle, self.NBD_EIO)
-                            continue
-                        self.simplereply(conn, handle)
-                    elif cmdtype == self.NBD_CMD_DISC:
-                        if self.debug:
-                            print("NBD NBD_CMD_DISC")
-                        break
-                    else:
-                        print(f'NBD unsupported type: {cmdtype}.')
-                        self.simplereply(conn, handle, self.NBD_EINVAL)
-            return
+                        if self.handshake(conn):
+                            self.transmission(conn)
+                    except ConnectionError as error:
+                        self.log(f'NBD client {addr[0]}:{addr[1]} dropped: {error}')
