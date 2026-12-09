@@ -246,6 +246,8 @@ class AmigaSnippets(object):
         if names[:1] == ["memrecv.o"]:
             #By the debugger's own writes, as nothing faster exists until it is in; the rest then goes through it in one transfer.
             self.amiga._writemem(base, code[0])
+            #Before memrecv's first call: what ran here last can still be in the instruction cache, and under a kick running in chip nothing evicts it.
+            self.execlib.ClearCacheU()
             self.memrecv = base
             self._writemem(base + slot(len(code[0])), image[slot(len(code[0])):])
         else:
