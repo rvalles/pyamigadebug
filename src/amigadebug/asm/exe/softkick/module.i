@@ -874,6 +874,7 @@ addmodule:
     bra refuseargs
 .end
     clr.l KICKMODULE_ENTRY(a0)
+    clr.l KICKMODULE_ENTRY+4(a0)
     move.l d1,4(a0)
     move.l d0,(a0)
     movem.l (sp)+,d2/a0
