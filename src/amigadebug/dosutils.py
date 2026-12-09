@@ -262,7 +262,6 @@ class DosUtils(object):
         self.amiga.poke32(pkt+self.doslib.dp_Port, replyport)
         self.amiga.poke32(pkt+self.doslib.dp_Type, action)
         self.amiga.poke32(pkt+self.doslib.dp_Arg1, arg1)
-        print(f"PutMsg handler {hex(handlerport)} msg {hex(msg)}", file=sys.stderr)
         self.execlib.PutMsg(handlerport, msg)
         self.execlib.WaitPort(replyport)
         self.execlib.GetMsg(replyport)
