@@ -1,6 +1,8 @@
 import struct
 import sys
 from ..executils import ExecUtils
+from ..resources import asmdata
+from ..stublayout import KICKMMU68030, MMUTEST_SIZE
 from ..romutils import RomUtils
 from ._common import left, opensession
 #misc.resource arbitrates the serial and parallel hardware and is only a name table: four owner-name pointers, one per unit, which is what a failed AllocMiscResource hands back.
@@ -96,8 +98,8 @@ def runmmu(args):
         amiga = session.amiga
         execlib = session.execlib
         cpu = execlib.cputype()
-        if cpu != "68030":
-            #AttnFlags is all that says so, and a 1.x exec knows nothing after the 68020; the routine is an F-line exception on a CPU without these registers.
+        #A 1.x exec knows nothing after the 68020, so there the CPU is asked; the routine is an F-line exception on a CPU without these registers.
+        if cpu != "68030" and not (cpu == "68020" and execlib.version < 36 and uploaded(amiga, execlib, asmdata("mmuprobe.o"), 0, a6=execlib.base) == KICKMMU68030):
             raise SystemExit(f"exec v{execlib.version} reports a {cpu}: these are a 68030's registers, and nothing is run to read them on anything else.")
         size = len(MMUREAD) + MMUREGS
         addr = execlib.AllocMem(size, execlib.MEMF_PUBLIC)
@@ -122,10 +124,25 @@ def runmmu(args):
         print(f"srp:       {srphigh:#010x} {srplow:#010x}")
         if (tt0 & 0xFF8000) == 0xFF8000 or (tt1 & 0xFF8000) == 0xFF8000:
             print("           a register enabled for every address: no translation table is read, whatever tc says")
+        print(f"translates: {'yes, a page of a map of ours read another page' if translates(amiga, execlib) else 'no, a page of a map of ours read its own memory: the MMU is disabled or missing, whatever tc says'}")
     finally:
         session.close()
     print(left(session), file=sys.stderr)
     return 0
+def translates(amiga, execlib):
+    #mmutest.o: TC and the TT registers as found are put back, and the root pointers where they were ever loaded.
+    return uploaded(amiga, execlib, asmdata("mmutest.o"), MMUTEST_SIZE, a6=execlib.base) == 1
+def uploaded(amiga, execlib, code, room, **regs):
+    #A snippet this session has no snippet transport for, run from memory of its own with room bytes after it, which a0 names: d0 back.
+    addr = execlib.AllocMem(len(code) + room, execlib.MEMF_PUBLIC)
+    try:
+        amiga.writemem(addr, code)
+        if amiga.readmem(addr, len(code)) != code:
+            raise SystemExit(f"The routine did not land intact at {addr:#x}; refusing to run it in supervisor mode.")
+        execlib.ClearCacheU()
+        return amiga.callargs(addr=addr, a0=addr + len(code), result="d0", **regs)
+    finally:
+        execlib.FreeMem(addr, len(code) + room)
 def findresource(execlib, wanted):
     for (node, header) in execlib.nodeheaders(execlib.base + execlib.ResourceList):
         (lnsucc, lnpred, lntype, lnpri, nameptr, name) = execlib.nodeheaderwithname(header)

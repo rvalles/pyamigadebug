@@ -230,6 +230,8 @@ EXEC_MEMLIST equ 322 ;SysBase->MemList, confirmed on the rig: its head walks $20
 KICKRESIDENT_MAGIC equ $4B524553 ;KRES
 KICKRESIDENT_STUBSIZE equ 986
 SOCKETSNAP_SIZE equ $420 ;socketsnap.i's: the socket ROM's top 32 bytes, then its first $400
+MMUTEST_SIZE equ $1600 ;mmutest.i's buffer: its three tables on 16 bytes, then two 1K pages on 1K
+KICKMMU_TC equ $82A08680 ;mmu.library's own: 1K pages, 8, 6 and 8 index bits, a supervisor root
 KICKRESIDENT_OFF_MAGIC equ 0
 KICKRESIDENT_OFF_FLAGS equ 4
 KICKRESIDENT_OFF_PROGRESS equ 6
