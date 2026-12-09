@@ -239,7 +239,8 @@ class SCSIDevice(object):
         if ioerr or status or len(data) < 8:
             return None
         (last, blocksize) = struct.unpack(">II", data)
-        return (blocksize, last + 1)
+        #SBC's "too large, ask READ CAPACITY(16)", never a size; 3.9's and 3.2's IDE drivers also send it after fs-uae hands them a stale IDENTIFY.
+        return None if last == 0xffffffff else (blocksize, last + 1)
     def sensepages(self, buffer, page):
         (ioerr, status, data) = self.scsicmd(buffer, bytes([0x1a, 0, page, 0, 252, 0]), 252)
         return None if ioerr or status or len(data) < 4 else modesensepages(data)
