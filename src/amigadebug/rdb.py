@@ -519,6 +519,28 @@ class PartitionDevice(Mounted):
         return self.disk.backend.writeblocks(addr, count, self.first + block)
     def flush(self):
         return self.disk.backend.flush()
+class DiskDevice(Mounted):
+    #The whole disk as a backend over its own BlockDevice: while dos.library runs, every DOS device mounted on its unit is inhibited from prepare() to close().
+    def __init__(self, **kwargs):
+        if not "disk" in kwargs:
+            raise ValueError("DiskDevice needs disk")
+        Mounted.__init__(self, kwargs["disk"], kwargs.get("dosdevice"))
+        inner = self.disk.backend
+        (self.blocks, self.blocksize, self.gayle, self.chs, self.fullsize, self.maxblocks, self.mask) = (self.disk.blocks, self.disk.blocksize, inner.gayle, inner.chs, inner.fullsize, inner.maxblocks, inner.mask)
+        return
+    def prepare(self, buffer):
+        if self._opendos("the disk"):
+            self._inhibit([name for (name, unit, low, high) in self._mounts() if unit == self.dosdevice[1]], "the disk")
+        return
+    def close(self):
+        self._release()
+        return
+    def readblocks(self, addr, count, block):
+        return self.disk.backend.readblocks(addr, count, block)
+    def writeblocks(self, addr, count, block):
+        return self.disk.backend.writeblocks(addr, count, block)
+    def flush(self):
+        return self.disk.backend.flush()
 def _put(reader, plan, extents, dosdevice):
     #Writes plan's (block, bytes) in order through reader's disk, each read back. While dos.library runs, DOS's devices on the disk are inhibited for it, and one whose blocks are not among extents, the partitions the disk is about to have, is a refusal: its filesystem would go on writing where the table no longer puts it.
     (bd, dos) = (reader.bd, Mounted(reader.bd, dosdevice))
