@@ -182,6 +182,10 @@ verbs:
     dc.l noopts
     dc.l -1
     dc.l rununkick
+    dc.l fastromverb
+    dc.l kickopts
+    dc.l -1
+    dc.l runfastrom
     dc.l restorename
     dc.l noopts
     dc.l -1
@@ -205,6 +209,8 @@ statusname:
     dc.b "STATUS",0
 unkickname:
     dc.b "UNKICK",0
+fastromverb:
+    dc.b "FASTROM",0
 restorename:
     dc.b "RESTOREMEM",0
 usagemsg:
@@ -214,6 +220,7 @@ usagemsg:
     dc.b "         [STUBDEBUG] [COOLDEBUG] [RELOCATE | NOMMU] [SAVE f | INPLACE] [RESET]",10
     dc.b "       softkick LOADMODULE <module> [PRI n] [TYPE n] [RESIDENT name] [MEMTYPE CHIP|SLOW|FAST|FAST32] [DOWNGRADE] [STUBDEBUG]",10
     dc.b "         [NOCHECK|CRC32|FLETCHER]",10
+    dc.b "       softkick FASTROM [DEST a] [BLOCK a] [MEMTYPE FAST32] [FRAMES n] [ESCAPE c] [SERPER n] [ONESHOT] [STUBDEBUG] [RESET]",10
     dc.b "       softkick PREPARE [CHIP] [BLOCK a] [FRAMES n] [ESCAPE c] [SERPER n] [STUBDEBUG]",10
     dc.b "       softkick STATUS | UNKICK | RESTOREMEM",10,0
     even

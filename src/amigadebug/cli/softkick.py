@@ -1,5 +1,5 @@
 import sys
-import gzip, os, struct
+import argparse, gzip, os, struct
 from ..hunkfile import HUNK_BSS, HUNK_HEADER, MEMF_KICK, flatten, memflags, parse
 from ..kickfile import findtable, read, readtable, resolve
 from ..kickimage import EXTBASE, SUMOFFSET, execentry, imageversion, isaros, placeexec, relocate, relocatepair, storedsum, validate
@@ -15,7 +15,26 @@ BLOCKSIZE = 0x10000
 def register(subparsers):
     parser = subparsers.add_parser("softkick", help="Boot the Amiga from a kickstart image in RAM instead of from its ROM.")
     sub = parser.add_subparsers(dest="softkickcommand", required=True)
-    kick = sub.add_parser("kick", help="Put a kickstart image in RAM, mapped by a 68030's MMU over the ROM or relocated, and arm ColdCapture so the next reset boots it.")
+    #What a kick of an image file and a kick of the socket ROM's own image share: where it goes and how the stub is armed.
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--dest", type=lambda text: int(text, 0), help="Where to put it. Defaults to the top of the memory chosen by --memtype, aligned to the image size, with the kick block below it, and under a 68030's MMU its 4K area between the two.")
+    common.add_argument("--memtype", choices=MEMTYPES, help=f"Force which kind of memory the image goes in. Automatic otherwise, preferring {' > '.join(MEMTYPES)}, and passing over memory on a board the kick stub cannot give its address at the reset, since the image would then be nowhere in the address space when the stub looks for it. Forcing a kind that has only such memory is refused.")
+    common.add_argument("--frames", type=int, default=ESCAPEFRAMES, help=f"Vblanks the stub holds its escape window open for. Defaults to {ESCAPEFRAMES}.")
+    common.add_argument("--escape-char", type=lambda t: int(t, 0), default=ESCAPECHAR, help=f"The character that makes the stub stand aside. Defaults to {ESCAPECHAR:#04x}, chosen above 0x80 because 0x7f and 0xed are poked at boot for other reasons.")
+    common.add_argument("--serper", dest="kickserper", type=int, default=RAWIOSERPER, help=f"SERPER the stub sets before its escape window. Defaults to {RAWIOSERPER}, which is what RawIOInit sets and therefore what the debug link is using.")
+    common.add_argument("--block", type=lambda t: int(t, 0), help="Put the kick block at this address instead of directly below the image. Chip RAM answers from reset, where autoconfig fast RAM only exists once expansion.library has configured it, so a block there is readable when ColdCapture runs whatever the expansion bus is doing.")
+    common.add_argument("--stub-debug", action="store_true", help="Make the stub and the resident name every step of themselves on the serial port, since a boot that goes wrong afterwards leaves no other witness. Stub: K entered, R a check attempt failed, S the retries are spent, X stood aside, E handing back to the ROM, H jumping into the image. Resident: M the KickTag hook ran, A re-armed, N stood aside. Not Debug(): there is no task or stack for it that early, and calling it kills the machine.")
+    common.add_argument("--cool-debug", action="store_true", help="Point CoolCapture at a Debug() in the kick block, so the KICKED kickstart drops into the debugger partway through its own startup: with exec up, the serial initialised, and before the resident walk. That is the window a kicked boot dies in, and ColdCapture is too early for Debug() to survive. Registers are preserved and the return taken properly, so resuming carries the boot on. NOTE it also fires on an ordinary ROM boot if the kick is escaped or refused, until softkick unkick.")
+    common.add_argument("--retries", type=int, help=f"Check attempts beyond the first, when the image is somewhere that may not answer yet. A failure at ColdCapture usually means the memory is not there rather than that the image is bad. Defaults to {RETRIES} for an image in fast RAM and to 0 for one in chip or slow, which answer immediately.")
+    common.add_argument("--retry-frames", type=int, default=RETRYFRAMES, help=f"Vblanks between check attempts. Defaults to {RETRYFRAMES}. The escape character and the left button are polled throughout, so retrying never makes the machine harder to reach.")
+    common.add_argument("--one-shot", action="store_true", help="Boot the image once and then go back to the ROM. By default the kick is PERSISTENT: the resident puts the stub back in ColdCapture on every boot, so the machine keeps coming up on the image until it is unkicked, escaped or powered off. One-shot also clears the Kick triple, which persistence deliberately leaves in place.")
+    common.add_argument("--noaddmem", action="store_true", help="Do not have the resident re-add the autoconfig memory. A kick then comes up with chip RAM only, as it did before the resident existed, and softkick restoremem is the way back.")
+    common.add_argument("--nofix", action="store_true", help="Leave out our in-image fixes for ROM faults, which a kick of a kickstart 33 to 40 image otherwise writes (kickfile fix's): for an image burnt by an earlier --save, or to run the ROM's own code.")
+    method = common.add_mutually_exclusive_group()
+    method.add_argument("--crc32", action="store_true", help="Check the image by CRC-32 at every reset, whatever the CPU. By default a 68000 or 68010 gets Fletcher-64W, about 1s per 512K at 7 MHz against CRC-32's 4s, and anything faster CRC-32.")
+    method.add_argument("--fletcher", action="store_true", help="Check the image by Fletcher-64W at every reset, whatever the CPU.")
+    common.add_argument("--reset", action="store_true", help="Reboot through the debugger once armed. Without it the machine is left halted in the debugger, which is where softkick loadmodule has to run before that reset.")
+    kick = sub.add_parser("kick", parents=[common], help="Put a kickstart image in RAM, mapped by a 68030's MMU over the ROM or relocated, and arm ColdCapture so the next reset boots it.")
     kick.add_argument("image", nargs="?", help="Kickstart image: 256K or 512K as it would be burnt into a ROM, or 1 MB as emulators take it, the extended ROM first and the kickstart ROM second, kicked as IMAGE with --ext would be; a byte-swapped or word-swapped file is put back in the Amiga's order first. Or a hunk ROM such as AROS's aros.rom.gz, gzipped or not, which its own relocations place. AROS is kicked only in that form. Left out with --exec, the physical ROM's own modules run on exec 45.20 instead.")
     kick.add_argument("--table", help="Relocation table for exactly this image, an SKick .RTB or an MKick .kick. A ROM image needs one unless --tables holds one for it, and a hunk ROM refuses one. Its header names the image checksum it belongs to and a mismatch is refused.")
     kick.add_argument("--ext", metavar="FILE", help="The extended ROM of a 1 MB ROM, built for $E00000, kicked together with IMAGE as its kickstart ROM: one 1 MB image with this one first, each relocated by its own table, entered through this one's header as a 1 MB ROM is.")
@@ -23,30 +42,15 @@ def register(subparsers):
     kick.add_argument("--tables", metavar="DIR", default=os.environ.get("AMIGADEBUG_TABLES"), help="A directory of relocation tables, SKick .RTB and MKick .kick files, to take the table from for each ROM given no --table or --ext-table: the one whose checksum is that ROM's, as C:softkick finds one in DEVS:Kickstarts. Defaults to $AMIGADEBUG_TABLES.")
     kick.add_argument("--patch", action="append", default=[], help="A patch set for exactly this image, an SKick .PAT or an MKick .kshd or .kick, applied after relocation and before the checksum is recomputed. Repeatable, and later sets win where they overlap. No kickstart needs one: the patches a kick depends on, 1.2's and 1.3's ExecBase gate among them, are found in the image and applied without a file. A .kshd's patch1 and patch2 are conditional on the HOST kickstart, not the image, so the running one decides.")
     kick.add_argument("--exec", metavar="FILE", help="BoingBag 2's exec 45.20, for a 3.1 IMAGE to run on in place of its own exec 40, every other module still the image's: this machine's build of it alone, or BoingBag 2's DEVS:AmigaOS ROM Update, whose entry holding that build is taken. A machine whose socket ROM tests the A3000/A4000 cold-boot flag takes the A4000 build where AGA's Lisa answers DENISEID, the A3000 build where ECS Denise does, and is refused where neither does; any other machine takes the A600 and A1200 build, which serves 3.1's 40.63, the A500's, A600's and A2000's, and 40.68, the A1200's. An A4000T is given the A4000 build, as BoingBag 2's own update does there. Untested though not refused: another kickstart 40, and an A3000 on a boot ROM without that test, 34.5, 36.16, 36.143 or 36.207, which is given the A600 and A1200 build. Its header's version.revision is set as BoingBag 2's SetPatch sets it, so Version says Kickstart 45.57. It goes in the highest-ranked memory the stub reaches at a reset, as --memtype ranks it, wherever the image goes; its range table names the image where it named the physical ROM and ends there, its alert.hook joins KickTagPtr's list, and at every reset the stub checks it after the image and enters it in the image's stead. The image itself is left as it is, so --save writes the same file with or without it. Without IMAGE it runs the physical ROM's own modules, where the stub checks the ROM's header too and softkick loadmodule adds modules on top. Another build, another machine's, a copy whose CRC-32 is not its build's file's, or an image or physical ROM other than a 512K kickstart 40, is refused before anything on the Amiga changes.")
-    kick.add_argument("--dest", type=lambda text: int(text, 0), help="Where to put it. Defaults to the top of the memory chosen by --memtype, aligned to the image size, with the kick block below it, and under a 68030's MMU its 4K area between the two.")
-    kick.add_argument("--memtype", choices=MEMTYPES, help=f"Force which kind of memory the image goes in. Automatic otherwise, preferring {' > '.join(MEMTYPES)}, and passing over memory on a board the kick stub cannot give its address at the reset, since the image would then be nowhere in the address space when the stub looks for it. Forcing a kind that has only such memory is refused.")
-    kick.add_argument("--frames", type=int, default=ESCAPEFRAMES, help=f"Vblanks the stub holds its escape window open for. Defaults to {ESCAPEFRAMES}.")
-    kick.add_argument("--escape-char", type=lambda t: int(t, 0), default=ESCAPECHAR, help=f"The character that makes the stub stand aside. Defaults to {ESCAPECHAR:#04x}, chosen above 0x80 because 0x7f and 0xed are poked at boot for other reasons.")
-    kick.add_argument("--serper", dest="kickserper", type=int, default=RAWIOSERPER, help=f"SERPER the stub sets before its escape window. Defaults to {RAWIOSERPER}, which is what RawIOInit sets and therefore what the debug link is using.")
-    kick.add_argument("--block", type=lambda t: int(t, 0), help="Put the kick block at this address instead of directly below the image. Chip RAM answers from reset, where autoconfig fast RAM only exists once expansion.library has configured it, so a block there is readable when ColdCapture runs whatever the expansion bus is doing.")
-    kick.add_argument("--stub-debug", action="store_true", help="Make the stub and the resident name every step of themselves on the serial port, since a boot that goes wrong afterwards leaves no other witness. Stub: K entered, R a check attempt failed, S the retries are spent, X stood aside, E handing back to the ROM, H jumping into the image. Resident: M the KickTag hook ran, A re-armed, N stood aside. Not Debug(): there is no task or stack for it that early, and calling it kills the machine.")
-    kick.add_argument("--cool-debug", action="store_true", help="Point CoolCapture at a Debug() in the kick block, so the KICKED kickstart drops into the debugger partway through its own startup: with exec up, the serial initialised, and before the resident walk. That is the window a kicked boot dies in, and ColdCapture is too early for Debug() to survive. Registers are preserved and the return taken properly, so resuming carries the boot on. NOTE it also fires on an ordinary ROM boot if the kick is escaped or refused, until softkick unkick.")
-    kick.add_argument("--retries", type=int, help=f"Check attempts beyond the first, when the image is somewhere that may not answer yet. A failure at ColdCapture usually means the memory is not there rather than that the image is bad. Defaults to {RETRIES} for an image in fast RAM and to 0 for one in chip or slow, which answer immediately.")
-    kick.add_argument("--retry-frames", type=int, default=RETRYFRAMES, help=f"Vblanks between check attempts. Defaults to {RETRYFRAMES}. The escape character and the left button are polled throughout, so retrying never makes the machine harder to reach.")
-    kick.add_argument("--one-shot", action="store_true", help="Boot the image once and then go back to the ROM. By default the kick is PERSISTENT: the resident puts the stub back in ColdCapture on every boot, so the machine keeps coming up on the image until it is unkicked, escaped or powered off. One-shot also clears the Kick triple, which persistence deliberately leaves in place.")
-    kick.add_argument("--noaddmem", action="store_true", help="Do not have the resident re-add the autoconfig memory. A kick then comes up with chip RAM only, as it did before the resident existed, and softkick restoremem is the way back.")
-    kick.add_argument("--nofix", action="store_true", help="Leave out our in-image fixes for ROM faults, which a kick of a kickstart 33 to 40 image otherwise writes (kickfile fix's): for an image burnt by an earlier --save, or to run the ROM's own code.")
-    method = kick.add_mutually_exclusive_group()
-    method.add_argument("--crc32", action="store_true", help="Check the image by CRC-32 at every reset, whatever the CPU. By default a 68000 or 68010 gets Fletcher-64W, about 1s per 512K at 7 MHz against CRC-32's 4s, and anything faster CRC-32.")
-    method.add_argument("--fletcher", action="store_true", help="Check the image by Fletcher-64W at every reset, whatever the CPU.")
     inflash = kick.add_mutually_exclusive_group()
     inflash.add_argument("--save", metavar="FILE", help="Write the image as this kick would place it at --dest, relocated and patched, to FILE and stop, changing nothing on the Amiga: for burning into flash that answers at --dest, then kicking with --inplace. Several patches depend on the host ROM, so save on the host that will run the kick.")
     inflash.add_argument("--inplace", action="store_true", help="The image is already at --dest, burnt there from --save: check on the Amiga that it is exactly the image this kick would place, then build the block and arm without uploading anything. A kick from flash costs no RAM but the block.")
     mmu = kick.add_mutually_exclusive_group()
     mmu.add_argument("--relocate", action="store_true", help="On a 68030 whose MMU translates, relocate the image as on any other CPU, with the MMU write protecting it where it lies, rather than map it over the ROM unrelocated.")
     mmu.add_argument("--no-mmu", dest="nommu", action="store_true", help="Leave the MMU alone: the image relocated and unprotected, as on any other CPU.")
-    kick.add_argument("--reset", action="store_true", help="Reboot through the debugger once armed. Without it the machine is left halted in the debugger, which is where softkick loadmodule has to run before that reset.")
-    kick.set_defaults(run=runkick)
+    kick.set_defaults(run=runkick, rom=None)
+    fast = sub.add_parser("fastrom", parents=[common], help="Kick the socket ROM's own image from RAM, mapped by the MMU over itself, a 1 MB ROM's extended half at $E00000 included, where its code runs several times faster than from the ROM: a 68030 whose MMU translates.")
+    fast.set_defaults(run=runfastrom)
     load = sub.add_parser("loadmodule", help="Put an m68k resident module in the kick block and register it, so it runs on every kicked boot. Run it AFTER softkick kick: arming rewrites the block and drops whatever was loaded.")
     load.add_argument("modules", nargs="+", metavar="module", help="An Amiga executable, or a flat position-independent binary. Either way it must contain a Resident structure -- the $4AFC matchword with rt_MatchTag pointing at itself -- and it is placed in the block's free space and relocated to where it lands. Several are registered in order, and each is checked before any is registered.")
     load.add_argument("--pri", type=int, help="Override rt_Pri, for one module. The KickTag list is merged into ResModules and re-sorted by priority, so this decides when the module runs. expansion.library is 110 on every kickstart we have, and our memory resident sits at 109 just under it.")
@@ -496,6 +500,30 @@ def _refusearos(path, image):
     #Neither of its ROMs carries relocations, and tables for them can only be guessed, build by build.
     if isaros(image):
         raise SystemExit(f"{path} holds AROS's flat ROM, which is not kicked: use aros.rom.gz from the same build (boot/amiga/aros.rom.gz on its boot floppy), which carries its own relocations.")
+def runfastrom(args):
+    #The socket ROM's own image, read with no map in the way, then kicked as an image file is: mapped over itself, so its code runs from RAM.
+    session = opensession(args)
+    try:
+        kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+        base = kicker.socketbase()
+        if kicker.readmem(base, 0x400) != kicker.socket()[32:]:
+            raise Refused("the socket ROM's addresses show another image, as under a kick the MMU maps: unkick and reset first.")
+        print(f"reading the socket ROM, {(0x1000000 - base) // 1024}K at {base:#x}")
+        rom = kicker.readmem(base, 0x1000000 - base)
+        if base == 0xF80000 and kicker.extmodules():
+            print(f"reading its extended half, 512K at {EXTBASE:#x}, where exec found modules")
+            rom = kicker.readmem(EXTBASE, 0x80000) + rom
+    except BaseException:
+        session.close()
+        raise
+    session.close()
+    for (name, value) in (("image", "the socket ROM"), ("table", None), ("ext", None), ("ext_table", None), ("tables", None), ("patch", []), ("exec", None), ("save", None), ("inplace", False), ("relocate", False), ("nommu", False), ("rom", rom)):
+        setattr(args, name, value)
+    return runkick(args)
+def _fastmode(args, mode, why):
+    #fastrom maps or does nothing: refused once the mode says otherwise, before a table or a place is looked for, which would refuse it for the wrong reason.
+    if args.rom is not None and mode != "map":
+        raise Refused(f"fastrom maps the socket ROM's own image over itself, which this kick cannot, as {why}.")
 def _mmumode(args, kicker, image, hunks, aros, base):
     #What the MMU does for this kick, "map", "protect" or "plain", and why it does less than map where it does.
     if args.nommu:
@@ -672,7 +700,7 @@ def runkick(args):
         if not args.exec:
             raise SystemExit("softkick kick needs an IMAGE, or --exec without one to run the physical ROM's own modules on exec 45.20.")
         return runkickrom(args)
-    image = open(args.image, "rb").read()
+    image = args.rom if args.rom is not None else open(args.image, "rb").read()
     if image[:2] == b"\x1f\x8b":
         image = gzip.decompress(image)
     hunks = fromfile(parse, image) if image[:4] == struct.pack(">I", HUNK_HEADER) else None
@@ -740,6 +768,7 @@ def runkick(args):
         zorro3 = kicker.zorro3(targetversion, aros)
         walk = kicker.stubwalk(targetversion, aros)
         (mode, why) = _mmumode(args, kicker, image, hunks, aros, None if hunks else base)
+        _fastmode(args, mode, why)
         below = KICKMMU_SIZE if mode != "plain" else 0
         if args.dest is not None and (stop := kicker.stopped(args.dest - below, below + size, walk)):
             raise Refused(f"--dest {args.dest:#x} {kicker.stoptext(stop, walk)}. The kick would fall back to the ROM at the reset; nothing on the Amiga was changed.")
@@ -756,6 +785,7 @@ def runkick(args):
             (mode, why, below) = ("plain", "the image goes below 16 MB, where a RESET hides chip and unplaces Zorro II boards, so the MMU's tables cannot live there", 0)
             if args.dest is None:
                 (dest, kind, passed) = kicker.choosedest(size, args.memtype, targetversion, aros, args.block, walk)
+        _fastmode(args, mode, why)
         print(f"  MMU: " + {"map": "the image mapped over the ROM, unrelocated", "protect": f"the image relocated, write protected where it lies ({why})", "plain": f"not used, as {why}"}[mode])
         if not hunks and mode != "map":
             table = table or looked(args, image, args.image, "kickstart")

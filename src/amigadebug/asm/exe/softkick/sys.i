@@ -46,6 +46,7 @@ MaxExtMem equ 78
 ChkSum equ 82
 ThisTask equ 276
 AttnFlags equ 296
+ResModules equ 300
 LastAlert equ 514
 KickMemPtr equ 546
 KickTagPtr equ 550
@@ -305,6 +306,8 @@ g_nkeymap rs.w 1
 g_nreset rs.w 1
 g_nreboot rs.w 1
 g_mapped rs.l 1
+g_fastrom rs.w 1
+g_fastext rs.w 1
 g_ngate rs.w 1
 g_novl rs.w 1
 g_nc0 rs.w 1

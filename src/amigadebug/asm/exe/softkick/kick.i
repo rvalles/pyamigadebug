@@ -161,7 +161,13 @@ runkick:
     move.w #-1,g_nkeymap(a5)
     movea.l o_pos(a5),a0
     lea.l k_src(a5),a2
+    tst.w g_fastrom(a5)
+    beq.b .file
+    bsr fastsource
+    bra.b .opened
+.file
     bsr opensource
+.opened
     moveq.l #4,d2
     cmp.l SR_SIZE(a2),d2
     bhi.b .rom
@@ -235,6 +241,7 @@ runkick:
 kickrom:
     movem.l d0-d3/a0-a2,-(sp)
     bsr kickmode
+    bsr fastmode
     lea.l k_src(a5),a2
     move.l SR_SIZE(a2),d0
     cmpi.l #$100000,d0
@@ -267,12 +274,24 @@ kickrom:
     move.l d0,x_src+SR_SIZE(a5)
     bra.b .ext
 .single
+    tst.w g_fastext(a5)
+    bne.b .fastext
     move.l o_ext(a5),d0
     bne.b .extfile
     tst.l o_exttable(a5)
     beq .kick
     lea.l exttablemsg(pc),a0
     bra refuse0
+;FASTROM's extended half, read where it lies as the kickstart is.
+.fastext
+    lea.l x_src(a5),a2
+    clr.l SR_HANDLE(a2)
+    move.l #EXTBASE,SR_MEM(a2)
+    clr.l SR_OFF(a2)
+    move.l #$80000,SR_SIZE(a2)
+    lea.l fastextname(pc),a0
+    move.l a0,SR_PATH(a2)
+    bra.b .ext
 .extfile
     movea.l d0,a0
     lea.l x_src(a5),a2
@@ -362,6 +381,7 @@ kickrom:
     bne.b .settled
     bsr mmuloads
 .settled
+    bsr fastmode
     tst.w k_tableless(a5)
     beq.b .tablesin
     cmpi.w #KMODE_MAP,k_mode(a5)
@@ -1278,6 +1298,72 @@ kickmodule:
     bsr printargs
     movem.l (sp)+,d0-d3/a0-a2
     rts
+;FASTROM, softkick.py's fastrom: KICK of the socket ROM's own image, mapped over itself so its code runs from RAM.
+runfastrom:
+    move.w #1,g_fastrom(a5)
+    lea.l fastromname(pc),a0
+    move.l a0,o_pos(a5)
+    bra runkick
+;a2 = k_src made the socket ROM as it lies, read where a file would be; refused where its addresses show another image, as under a kick the MMU maps.
+fastsource:
+    movem.l d0-d1/a0-a1,-(sp)
+    bsr socketrom
+    lea.l 32(a0),a0
+    move.l #$1000000,d0
+    sub.l 12-32(a0),d0
+    movea.l d0,a1
+    moveq.l #32/4-1,d1
+.same
+    cmpm.l (a0)+,(a1)+
+    bne.b .other
+    dbra d1,.same
+    clr.l SR_HANDLE(a2)
+    move.l d0,SR_MEM(a2)
+    clr.l SR_OFF(a2)
+    move.l #$1000000,d1
+    sub.l d0,d1
+    move.l d1,SR_SIZE(a2)
+    move.l o_pos(a5),SR_PATH(a2)
+    bsr.b fastext
+    movem.l (sp)+,d0-d1/a0-a1
+    rts
+.other
+    lea.l fastrommappedmsg(pc),a0
+    bra refuse0
+;g_fastext set where a 512K socket ROM's exec found modules at $E00000, in a 1 MB ROM's extended half: only then is that address known to answer, and to hold this ROM's half and not a mirror.
+fastext:
+    movem.l d0/a0,-(sp)
+    clr.w g_fastext(a5)
+    cmpi.l #$F80000,SR_MEM(a2)
+    bne.b .done
+    movea.l ResModules(a6),a0
+.next
+    move.l (a0)+,d0
+    beq.b .done
+    bpl.b .tag
+    bclr.l #31,d0
+    movea.l d0,a0
+    bra.b .next
+.tag
+    cmpi.l #EXTBASE,d0
+    blo.b .next
+    cmpi.l #EXTBASE+$80000,d0
+    bhs.b .next
+    move.w #1,g_fastext(a5)
+.done
+    movem.l (sp)+,d0/a0
+    rts
+;FASTROM maps or does nothing: refused once the mode says otherwise, before a table or a place is looked for, which would refuse it for the wrong reason.
+fastmode:
+    tst.w g_fastrom(a5)
+    beq.b .any
+    cmpi.w #KMODE_MAP,k_mode(a5)
+    beq.b .any
+    move.l k_why(a5),g_args(a5)
+    lea.l fastrommodemsg(pc),a0
+    bra refuseargs
+.any
+    rts
 ;d0 = where this kick's kickstart ROM runs: its own address under a map, else where it is relocated to.
 runsat:
     move.l k_base(a5),d0
@@ -1791,6 +1877,15 @@ matchtable:
     rts
 autovectors:
     dc.w $19,$1A,$1B,$1C,$1D,$1E,$1F
+fastromname:
+    dc.b "the socket ROM",0
+fastextname:
+    dc.b "the socket ROM's extended half",0
+fastrommodemsg:
+    dc.b "FASTROM maps the socket ROM's own image over itself, which this kick cannot, as %s.",10,0
+fastrommappedmsg:
+    dc.b "the socket ROM's addresses show another image, as under a kick the MMU maps: UNKICK and reset first.",10,0
+    even
 areamsg:
     dc.b "  MMU area at $%08lx: the routine, then mmu.library's own layout of tables (TC $82A08680), built from the area's map; the stub checks and enters it with the image",10,0
 tablesmsg:
