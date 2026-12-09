@@ -32,7 +32,7 @@ def register(subparsers):
     parser.add_argument("--detach", action="store_true", help="Launch it and leave the machine running, instead of waiting for it at all. For something that never exits on its own: a demo, an intro, anything that takes the machine over. Nothing is read back, its output goes to NIL: unless --output names a file, and its exit stops nothing.")
     parser.add_argument("--stack", type=int, default=8192, help="Stack for the new process. Defaults to 8192.")
     parser.add_argument("--resident", action="store_true", help="Take the path as the NAME of a resident command rather than a file to load, which is what the shell does before it looks at the path. LoadSeg never consults that list, so a ROM command has no file to load.")
-    parser.add_argument("--cli", action="store_true", help="Give it a CLI structure. Our own tools do not need one, but a program written as a shell command blocks without it, taking itself for Workbench-launched.")
+    parser.add_argument("--cli", action="store_true", help="Give it a CLI structure. Our own tools do not need one, but a program written as a shell command blocks without it, taking itself for Workbench-launched. As a shell does, what cli_Module names at its exit is unloaded, so a program that zeroes it to stay resident, as SetPatch does, stays loaded (with --detach, nothing is judged).")
     parser.add_argument("--host", action="store_true", help="Take the path as a file on THIS machine: a hunk executable the debugger relocates and writes into Amiga memory itself, instead of LoadSeg on an Amiga path. For running something that is not on any Amiga disk.")
     parser.add_argument("--args", default="", help="The command line to hand it, as a shell would, e.g. 'x RAM:file.lha'. Most programs read it only when given --cli.")
     parser.set_defaults(run=run)
@@ -83,7 +83,7 @@ def _armexit(session, wakeable):
 def _gone(session, process):
     #Off both of exec's lists. The wake runs in setrbf's Process or a call task, so a program still on its way out is ready or waiting.
     return not any(addr == process for offset in (ExecLibrary.TaskReady, ExecLibrary.TaskWait) for (addr, header) in session.execlib.nodeheaders(session.execlib.base + offset))
-def _readback(args, process, fh, leftovers, pad, outpath):
+def _readback(args, process, fh, leftovers, pad, outpath, module):
     #dos closes the output as the program dies (v37+), and below that nothing may be closed or freed under a program still returning through it; so each wake looks first, and lets go again while the program is there.
     end = time.monotonic() + GONEWAIT
     while True:
@@ -93,13 +93,13 @@ def _readback(args, process, fh, leftovers, pad, outpath):
                 (dosutil, dosbase) = _opendos(session)
                 try:
                     #CreateProc was never told about this handle, so dos closes nothing at the child's death: MEASURED, the file is still exclusively locked here, and the buffer is still unwritten.
-                    if leftovers:
+                    if leftovers and leftovers[1]:
                         dosutil.doslib.Close(fh)
                     data = dosutil.readfile(outpath)
                     if not args.output:
                         dosutil.doslib.DeleteFile(session.snip.getaddrstr(outpath))
                     if leftovers:
-                        dosutil.reap(leftovers)
+                        dosutil.reap(leftovers, module)
                     session.execlib.FreeMem(pad, RUNEXITBLOCK)
                 finally:
                     session.execlib.CloseLibrary(dosbase)
@@ -128,7 +128,7 @@ def run(args):
         if not args.detach:
             pad = _armexit(session, wakeable)
         try:
-            (process, fh, leftovers) = dosutil.launch(args.path, outpath, pad or session.snip.getaddr(RTSPAD), stacksize=args.stack, cli=args.cli, args=args.args, seglist=seglist, hostdata=hostdata)
+            (process, fh, leftovers) = dosutil.launch(args.path, outpath, pad or session.snip.getaddr(RTSPAD), stacksize=args.stack, cli=args.cli, args=args.args, seglist=seglist, hostdata=hostdata, asshell=not args.detach)
         except IOError as error:
             raise SystemExit(str(error)) from None
         session.execlib.CloseLibrary(dosbase)
@@ -150,6 +150,7 @@ def run(args):
     #The port stays open from the hand-back to the greeting: the exit greets once by itself, and what arrives while no port is open is lost.
     link = session.serial
     session.close(resume=True, free=False, keeplink=True)
+    module = None
     try:
         hook = CallProxy(Woken(link, DEBUGGERS[args.debugger]))
         heard = hook.hear(pad + RUNEXIT_RECORD, args.timeout)
@@ -157,6 +158,11 @@ def run(args):
             code = hook.hooked[1]
             print(f"Reached its exit. Return code {code} ({'ok' if not code else 'non-zero'}).")
             if leftovers and args.cli:
+                #A shell unloads what cli_Module names once the command is done, so a program that zeroed it to stay resident is kept.
+                module = hook.peek32((hook.peek32(process + DosLibrary.pr_CLI) << 2) + DosLibrary.cli_Module)
+                if not module:
+                    print("It zeroed cli_Module, as a command that stays resident does, so it is left loaded, as a shell leaves it.")
+            if leftovers and leftovers[1] and args.cli:
                 #Ours to take back before dos tears the process down: the structure lives in the block reap() frees, and zero is what dos expects of a process it never gave a CLI to.
                 hook.poke32(process + DosLibrary.pr_CLI, 0)
             #Lets the program finish in its own context: on v37+ dos closes its output only now.
@@ -169,7 +175,7 @@ def run(args):
         raise SystemExit(f"{args.path} did not reach its exit: a debugger spoke on the line instead, so the Amiga entered one while the program ran, by a crash or a Debug() call. It is halted there; 'info' shows where. Its output is in {outpath}.")
     if not wakeable:
         raise SystemExit(f"{args.path} reached its exit, but setrbf is not resident so there is no way to ask the machine back. It is STILL RUNNING and its output is in {outpath}; read it with 'file get' once you are back in the debugger.")
-    (data, session) = _readback(args, process, fh, leftovers, pad, outpath)
+    (data, session) = _readback(args, process, fh, leftovers, pad, outpath, module)
     print(f"--- {len(data)} bytes from {args.path} ---")
     print(data.decode("latin-1"), end="" if data.endswith(b"\n") else "\n")
     print(left(session), file=sys.stderr)

@@ -119,8 +119,9 @@ class DosUtils(object):
         #LoadSeg, but from a hunk file on THIS machine, so a program need not reach an Amiga disk first.
         return self.executil.loadsegment(data) >> 2
     @norequesters
-    def launch(self, path, outpath, exitcode, stacksize=8192, priority=0, cli=False, args="", seglist=None, hostdata=None):
+    def launch(self, path, outpath, exitcode, stacksize=8192, priority=0, cli=False, args="", seglist=None, hostdata=None, asshell=False):
         #A resident command arrives as a seglist already: it is shared and usually in ROM, so this must neither load it nor let dos unload it afterwards.
+        #asshell: the caller reads cli_Module at the exit and unloads what it names, as a shell does, so a program that zeroes it to stay resident is kept.
         ours = seglist is None
         if not ours and self.doslib.version < 37:
             raise ValueError("running a resident command needs a dos that takes NP_Seglist, which is v37 and up.")
@@ -142,8 +143,9 @@ class DosUtils(object):
         try:
             #37, not 36: NP_Arguments is documented as broken in V36, so a 36.x dos takes the wrapper like 34 does.
             if self.doslib.version >= 37:
-                #NP_FreeSeglist has dos unload the program itself, so this path leaves nothing for reap().
-                return (self._newproc(name, seglist, fh, exitcode, stacksize, priority, cli, line, ours), fh, None)
+                #NP_FreeSeglist has dos unload the program itself, whatever it did to cli_Module, so it is left off where the caller judges that instead.
+                judged = asshell and cli and ours
+                return (self._newproc(name, seglist, fh, exitcode, stacksize, priority, cli, line, ours and not judged), fh, (seglist, 0, 0) if judged else None)
             leftovers = self._oldproc(name, seglist, fh, exitcode, stacksize, priority, cli, line)
         except BaseException:
             self.doslib.Close(fh)
@@ -185,9 +187,10 @@ class DosUtils(object):
         block[argsoff:argsoff + len(linebytes)] = linebytes
         #struct CommandLineInterface in 1.3's own field order: Result2, SetName, CommandDir, ReturnCode, CommandName, FailLevel, Prompt, StandardInput, CurrentInput, CommandFile, Interactive, Background, CurrentOutput, DefaultStack, StandardOutput, Module.
         #Background rather than Interactive, since nothing is going to answer a prompt, and DefaultStack alone is counted in longwords.
+        #Module names the program, as a shell's does while a command runs: a startup that detaches or stays resident takes its segments from there.
         block[clioff:setnameoff] = struct.pack(">16I", 0, (base + setnameoff) >> 2, 0, 0, (base + nameoff) >> 2, 10, (base + promptoff) >> 2,
                                                0, 0, (base + fileoff) >> 2, self.doslib.DOSFALSE, self.doslib.DOSTRUE,
-                                               fh, stacksize // 4, fh, 0)
+                                               fh, stacksize // 4, fh, seglist)
         block[nameoff:nameoff + len(name) + 1] = bytes([len(name)]) + name.encode("ascii")
         #The prompt 1.3's own CLIs start with, so a shell run in this one numbers its prompt as theirs do.
         block[promptoff:promptoff + 5] = b"\x04%N> "
@@ -242,11 +245,14 @@ class DosUtils(object):
             if not port:
                 return (number, table + 4 * number)
         raise IOError(f"All {size} CLI numbers are taken.")
-    def reap(self, leftovers):
+    def reap(self, leftovers, module=None):
         #Only once the child is gone: it returns THROUGH the wrapper, and the seglist is its own code.
+        #module: cli_Module as the program left it, which a shell unloads, zero where it stays resident; without it the seglist goes.
         (seglist, wrapper, wrappersize) = leftovers
-        self.execlib.FreeMem(wrapper, wrappersize)
-        self.doslib.UnLoadSeg(seglist)
+        if wrapper:
+            self.execlib.FreeMem(wrapper, wrappersize)
+        if (unload := seglist if module is None else module):
+            self.doslib.UnLoadSeg(unload)
         return
     def sendpacket(self, replyport, handlerport, action, arg1):
         msg = self.execlib.AllocMem(68, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)
