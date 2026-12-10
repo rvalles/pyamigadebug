@@ -2,6 +2,7 @@ import struct
 import time
 from .doslibrary import DosLibrary
 from .executils import ExecUtils
+from .expansionlibrary import ExpansionLibrary
 from .node import Node
 #Makes a shell build the machine's boot shell, from a bootblock's Debug() entry, before dos.library has run its rt_Init.
 #dos.library's rt_Init calls FindResident("shell") and reads that module's rt_Init as two segment addresses, not as code (37.175's ROM, #128): it MKBADDRs them into the boot process's seglist[4] (BCPL, behind "CLI") and seglist[8] (C, behind "shell" and "BootShell"), and CliInit AddSegments all three with system = -1.
@@ -15,6 +16,56 @@ def dosstarted(amiga, execlib):
             return True
         node = succ
     return False
+class BootList(object):
+    #expansion.library's MountList: the BootNodes dos.library mounts as it starts, the one the strap booted as the boot volume. By peeks and pokes alone, as a bootblock's Debug() is no place to call from.
+    #A device node's Startup is a FileSysStartupMsg only for a filesystem, and a number or a string for other handlers, so it is followed only into RAM exec lists or the ROM.
+    ROM = (0x00f80000, 0x01000000)
+    def __init__(self, debugger, execlib):
+        (self.amiga, self.execlib) = (debugger, execlib)
+        self.base = next((node for (node, header) in execlib.nodeheaders(execlib.base + execlib.LibList) if execlib.nodeheaderwithname(header)[5] == b"expansion.library"), 0)
+        if not self.base:
+            raise ValueError("expansion.library is not in exec's library list")
+        self.head = self.base + ExpansionLibrary.MountList
+        self.readable = [self.ROM] + [(head["lower"], head["upper"]) for head in ExecUtils(debugger=debugger, execlib=execlib).memheaders()]
+        return
+    def _bptr(self, value):
+        addr = (value << 2) & 0xffffffff
+        return addr if value < 1 << 30 and any(lower <= addr < upper for (lower, upper) in self.readable) else 0
+    def _bstr(self, addr):
+        length = self.amiga.peek8(addr)
+        text = self.amiga.readmem(addr + 1, length).rstrip(b"\0") if length else b""
+        return text.decode("latin-1") if text and all(32 < c < 127 for c in text) else None
+    def nodes(self):
+        #In list order: each BootNode's address and priority, its DOS name, and for a filesystem its exec device, unit and environment vector.
+        (amiga, found) = (self.amiga, [])
+        for (node, header) in self.execlib.nodeheaders(self.head):
+            (succ, pred, lntype, pri, configdev) = self.execlib.nodeheader(header)
+            devnode = amiga.peek32(node + ExpansionLibrary.bn_DeviceNode)
+            entry = {"node": node, "pri": pri, "name": self._bstr(amiga.peek32(devnode + DosLibrary.dol_Name) << 2) or f"{devnode:#x}", "device": None, "unit": None, "env": ()}
+            fssm = self._bptr(amiga.peek32(devnode + DosLibrary.dn_Startup))
+            if fssm:
+                (unit, device, environ) = struct.unpack(">3I", amiga.readmem(fssm, 12))
+                (device, environ) = (self._bptr(device), self._bptr(environ))
+                name = self._bstr(device) if device else None
+                longs = amiga.peek32(environ) + 1 if environ else 0
+                if name is not None and 0 < longs <= 64:
+                    (entry["device"], entry["unit"], entry["env"]) = (name, unit, struct.unpack(f">{longs}I", amiga.readmem(environ, longs * 4)))
+            found.append(entry)
+        return found
+    def first(self, node):
+        #The strap knows the node it booted by its address and hands dos that one, wherever the list has it by then (2.04 and 3.2.2 boot the floppy however the list is relinked at its bootblock).
+        #So the two nodes stay where they are and exchange what they hold: type and priority, ConfigDev, flags and device node, the twelve bytes from ln_Type on.
+        (amiga, head) = (self.amiga, self.amiga.peek32(self.head))
+        (mine, heads) = (amiga.readmem(node + Node.ln_Type, 12), amiga.readmem(head + Node.ln_Type, 12))
+        for (at, data) in ((head, mine), (node, heads)):
+            for (offset, value) in zip(range(0, 12, 4), struct.unpack(">3I", data)):
+                amiga.poke32(at + Node.ln_Type + offset, value)
+        return
+    def silentstart(self):
+        #Returns whether the flag was set already. A boot block that leaves it clear gets 1.3's window at once, under which a hard disk's 3.2.2 stalls at its first command, reading the command's arguments from the console (the rig and fs-uae, 47.111).
+        flags = self.amiga.peek8(self.base + ExpansionLibrary.eb_Flags)
+        self.amiga.poke8(self.base + ExpansionLibrary.eb_Flags, flags | ExpansionLibrary.EBF_SILENTSTART)
+        return bool(flags & ExpansionLibrary.EBF_SILENTSTART)
 class BootShell(object):
     #rt_Flags stays zero: InitCode() calls rt_Init for RTF_COLDSTART and the like, and ours is a data array exec would then run as code.
     #The ROM's own shell module's priority: it decides nothing where a slot is replaced rather than added, but keeps the tag honest for whoever reads the list.

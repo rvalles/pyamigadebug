@@ -5,6 +5,12 @@ class ExpansionLibrary(Library):
     LVOAddDosNode = -150
     #Start the handler at once rather than at the first reference, which is what a MountList's Mount = 1 asks for.
     ADNF_STARTPROC = 1
+    #struct ExpansionBase's Flags, and the bit a 2.0+ Install boot block sets there: the initial shell's window waits for its first output.
+    eb_Flags = 34
+    EBF_SILENTSTART = 0x40
+    #Its MountList, the one list its include publishes, and struct BootNode's device node past its Node and flags.
+    MountList = 74
+    bn_DeviceNode = 16
     #struct ConfigDev, past its embedded Node. cd_Rom is an ExpansionRom by value, not a pointer, so its fields are read at these offsets directly.
     cd_Flags = 14
     cd_Rom = 16

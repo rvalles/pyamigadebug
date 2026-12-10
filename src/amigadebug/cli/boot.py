@@ -1,12 +1,13 @@
 import sys
-from ..bootshell import BootCLI, BootShell, dosstarted
+from ..bootshell import BootCLI, BootList, BootShell, dosstarted
+from ..rdb import ENVEC, dostypename, size
 from ._common import left, number, opensession
 #AROS's dos is its own, which neither route was read from.
 AROS = 50
 def register(subparsers):
     parser = subparsers.add_parser("boot", help="Change how the machine boots, from a Debug() entry made before dos.library has started: a bootblock's, or one in place of the strap.")
     sub = parser.add_subparsers(dest="bootcommand", required=True)
-    status = sub.add_parser("status", help="Report the kickstart, whether dos.library has started yet, and on 2.0 and up the module that names the boot shell.")
+    status = sub.add_parser("status", help="Report the kickstart, whether dos.library has started yet, on 2.0 and up the module that names the boot shell, and expansion.library's boot list, whose first node at a bootblock's Debug() is the volume being booted.")
     status.set_defaults(run=runstatus)
     shell = sub.add_parser("shell", help="Make a shell build on the host the boot shell, the one that runs the startup-sequence. On 2.0 and up the machine stays where it is; on 1.2 and 1.3 the boot CLI's seglist can only be swapped as dos creates it, so this resumes the boot and swaps it on the way, and should be the last boot change made.")
     what = shell.add_mutually_exclusive_group(required=True)
@@ -14,13 +15,24 @@ def register(subparsers):
     what.add_argument("--restore", type=number, metavar="ADDR", help="2.0 and up: put back the RomTag a boot shell install replaced, which it printed.")
     shell.add_argument("--timeout", type=float, default=120, metavar="SECONDS", help="1.2 and 1.3: how long the boot may take to reach dos's boot CLI. Defaults to 120.")
     shell.set_defaults(run=runshell)
+    volume = sub.add_parser("volume", help="2.0 and up, from the bootblock the strap is booting: make another volume of expansion.library's boot list the one dos.library boots from, in place of the strap's or the boot menu's choice, by having its node and the list's first exchange what they hold. The initial shell's window is set to wait for its first output, as a 2.0+ boot block sets it. For this boot only: a reset gives the ROM's list back.")
+    volume.add_argument("name", help="The node's DOS device name as boot status lists it, such as DH0; a colon after it is ignored.")
+    volume.set_defaults(run=runvolume)
     return parser
-def _before(session):
+def _before(session, what):
     if session.execlib.version >= AROS:
-        raise SystemExit(f"exec {session.execlib.version} is AROS, whose dos chooses its boot shell another way.")
+        raise SystemExit(f"exec {session.execlib.version} is AROS, whose dos chooses its boot {what} another way.")
     if dosstarted(session.amiga, session.execlib):
-        raise SystemExit("dos.library has started already, so the boot shell is chosen: use a Debug() entry from before it, such as a bootblock's.")
+        raise SystemExit(f"dos.library has started already, so the boot {what} is chosen: use a Debug() entry from before it, such as a bootblock's.")
     return
+def _described(node):
+    env = dict(zip(ENVEC, node["env"]))
+    words = [f"priority {node['pri']}"] + ([f"{node['device']} unit {node['unit']}"] if node["device"] is not None else []) + ([dostypename(env["DosType"])] if "DosType" in env else [])
+    if "HighCyl" in env:
+        #An empty card slot's vector is a placeholder of one block, which reads better as that than as 0.0 MiB.
+        (blocks, bytesper) = ((env["HighCyl"] - env["LowCyl"] + 1) * env["Surfaces"] * env["BlocksPerTrack"], env["SizeBlock"] * 4)
+        words.append(size(blocks, bytesper) if blocks * bytesper >= 1 << 19 else f"{blocks} blocks")
+    return f"{node['name']}: {', '.join(words)}"
 def runstatus(args):
     session = opensession(args, snippets=False)
     try:
@@ -36,6 +48,11 @@ def runstatus(args):
             (bcpl, c) = (amiga.peek32(rom["init"]), amiga.peek32(rom["init"] + 4))
             idstring = rom["idstring"].decode("latin-1").strip() if rom["idstring"] else ""
             print(f"exec's shell module: RomTag {rom['addr']:#x} in slot {rom['slot']:#x}, version {rom['version']}, {idstring!r}; segments {bcpl:#x} (CLI) and {c:#x} (shell).")
+        if execlib.version < AROS:
+            nodes = BootList(debugger=amiga, execlib=execlib).nodes()
+            print("expansion's boot list" + (", the first being the volume a bootblock's strap boots" if nodes and not started and execlib.version >= 36 else "") + (":" if nodes else ": empty."))
+            for node in nodes:
+                print(f"  {_described(node)}")
     finally:
         session.close()
     print(left(session), file=sys.stderr)
@@ -44,7 +61,7 @@ def runshell(args):
     data = None if args.file is None else open(args.file, "rb").read()
     session = opensession(args)
     try:
-        _before(session)
+        _before(session, "shell")
         if session.execlib.version < 36:
             if data is None:
                 raise SystemExit("1.2 and 1.3 keep nothing to restore: the swap is made in the boot CLI itself, and a reset gives back the ROM's.")
@@ -62,6 +79,31 @@ def runshell(args):
         print(left(session), file=sys.stderr)
         return 0
     return _ride(args, prepared)
+def runvolume(args):
+    session = opensession(args, snippets=False)
+    try:
+        _before(session, "volume")
+        if session.execlib.version < 36:
+            raise SystemExit("1.2 and 1.3 boot a floppy without a node of this list, so there is no order to change here.")
+        boot = BootList(debugger=session.amiga, execlib=session.execlib)
+        nodes = boot.nodes()
+        mine = [node for node in nodes if node["name"].upper() == args.name.rstrip(":").upper()]
+        if len(mine) != 1:
+            raise SystemExit(f"{len(mine)} nodes named {args.name.rstrip(':')} in expansion's boot list, which has {', '.join(node['name'] for node in nodes) or 'nothing'}.")
+        if mine[0] is nodes[0]:
+            print(f"{nodes[0]['name']} is at the head of expansion's boot list already.")
+        else:
+            boot.first(mine[0]["node"])
+            (want, got) = ([mine[0]["name"]] + [nodes[0]["name"] if node is mine[0] else node["name"] for node in nodes[1:]], [node["name"] for node in boot.nodes()])
+            if got != want:
+                raise SystemExit(f"The list read back as {', '.join(got)} where {', '.join(want)} was written: reset the machine rather than boot it on.")
+            was = boot.silentstart()
+            print(f"{mine[0]['name']} is now at the head of expansion's boot list and {nodes[0]['name']} where it was: dos.library boots from {mine[0]['name']}. A reset gives the ROM's list back.")
+            print("The initial shell's window waits for its first output, as a 2.0+ boot block asks." if not was else "The initial shell's window was set to wait for its first output already.")
+    finally:
+        session.close()
+    print(left(session), file=sys.stderr)
+    return 0
 def _ride(args, prepared):
     #No calls from here, so no Disable to keep the boot from running.
     session = opensession(args, snippets=False, execlib=False, proxy=False)
