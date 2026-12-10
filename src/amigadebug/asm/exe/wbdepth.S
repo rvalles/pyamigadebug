@@ -1,4 +1,5 @@
 ;wbdepth N sets the Workbench screen's depth in place, freeing the planes it gives up and allocating any it gains, on 1.x, 2.x and 3.x; built with -Dmono it is wbmono, which only goes to one plane, takes no argument and prints nothing.
+;wbdepth with no N changes nothing: it says the depth the screen has and whether it can be set.
 ;Every change leaves the bitmap as the screen's own close would free it: 1.x and 2.x free Depth planes of BytesPerRow*Rows, and 3.x's FreeBitMap the same, or one block from Planes[0] when bm_Pad holds graphics' interleaved mark.
 ;3.x draws through the bitmap AllocBitMap gave it (RastPort.BitMap), and Screen.BitMap is a copy that intuition checks: a copy differing from the live bitmap (39) or from its own snapshot (40 and 47) is taken for an old program's change and the screen is switched onto it, while CloseScreen still frees the original.
 ;So under 39 the copy follows the live bitmap, and under 40 and 47 it is left alone.
@@ -36,6 +37,8 @@ MEMF_CLEAR equ $10000
 start:
     ifnd mono
     movea.l a0,a3
+    ;The line ends where its length says: started with no arguments by CreateNewProc, a program gets no line at all, a0 and d0 both 0
+    lea.l 0(a0,d0.l),a2
     endc
     moveq.l #0,d3
     moveq.l #0,d5
@@ -52,11 +55,18 @@ start:
     moveq.l #1,d7
     ifnd mono
 .blank
+    cmpa.l a2,a3
+    beq.b .noarg
     move.b (a3)+,d0
     cmpi.b #' ',d0
     beq.b .blank
     cmpi.b #10,d0
-    beq.b .parsed
+    bne.b .digit
+    ;Depth 0 stands for no argument, which asks only what the screen has
+.noarg
+    moveq.l #0,d7
+    bra.b .parsed
+.digit
     subi.b #'1',d0
     ;Four planes is what OCS and ECS show in hires; AGA's eight hung fs-uae's A1200
     cmpi.b #4-1,d0
@@ -91,6 +101,10 @@ start:
     beq.b .none
     endc
     ifnd mono
+    sne.b d2
+    tst.w d7
+    beq.w .report
+    tst.b d2
     bne.b .chip
     jsr _LVOPermit(a6)
     moveq.l #10,d3
@@ -332,6 +346,58 @@ start:
     jsr _LVOCloseLibrary(a6)
     move.l d3,d0
     rts
+    ifnd mono
+.report
+    movea.l sc_RastPortBitMap(a2),a1
+    moveq.l #0,d6
+    move.b bm_Depth(a1),d6
+    jsr _LVOPermit(a6)
+    lea.l dosname(pc),a1
+    jsr _LVOOldOpenLibrary(a6)
+    movea.l d0,a6
+    jsr _LVOOutput(a6)
+    move.l d0,d7
+    lea.l msgdepth(pc),a0
+    bsr.b .put
+    ;An RTG screen's depth takes two figures: room for three and their NUL, written from the right
+    subq.l #4,sp
+    lea.l 4(sp),a0
+    clr.b -(a0)
+.figure
+    divu.w #10,d6
+    swap d6
+    addi.b #'0',d6
+    move.b d6,-(a0)
+    clr.w d6
+    swap d6
+    bne.b .figure
+    bsr.b .put
+    addq.l #4,sp
+    lea.l msgcan(pc),a0
+    tst.b d2
+    bne.b .settable
+    lea.l msgcannot(pc),a0
+.settable
+    bsr.b .put
+    movea.l a6,a1
+    movea.l $4.w,a6
+    jsr _LVOCloseLibrary(a6)
+    bra.w .close
+;a0 = a NUL-terminated text for the handle in d7, a6 = dos.library; d2 and d3 are kept
+.put
+    movem.l d2-d3,-(sp)
+    move.l a0,d2
+.putlen
+    tst.b (a0)+
+    bne.b .putlen
+    move.l a0,d3
+    sub.l d2,d3
+    subq.l #1,d3
+    move.l d7,d1
+    jsr _LVOWrite(a6)
+    movem.l (sp)+,d2-d3
+    rts
+    endc
 gfxname:
     dc.b "graphics.library",0
 layersname:
@@ -347,4 +413,10 @@ msgnochip:
     dc.b "wbdepth: not enough chip memory",10,0
 msgnotchip:
     dc.b "wbdepth: Workbench not in chip memory",10,0
+msgdepth:
+    dc.b "wbdepth: Workbench depth ",0
+msgcan:
+    dc.b ", can be set from 1 to 4",10,0
+msgcannot:
+    dc.b ", not in chip memory, cannot be set",10,0
     endc
