@@ -20,6 +20,12 @@ class BootList(object):
     #expansion.library's MountList: the BootNodes dos.library mounts as it starts, the one the strap booted as the boot volume. By peeks and pokes alone, as a bootblock's Debug() is no place to call from.
     #A device node's Startup is a FileSysStartupMsg only for a filesystem, and a number or a string for other handlers, so it is followed only into RAM exec lists or the ROM.
     ROM = (0x00f80000, 0x01000000)
+    #The strap enters a boot block by movem.l d2-d7/a2-a6,-(sp) and jsr 12(a0), in every strap from 37.23 to 47.2, so its registers lie on the stack above its return address: a2 its record of the drive it is booting, a3 that record's IORequest, a5 ExpansionBase, a6 ExecBase.
+    STRAPFRAME = struct.Struct(">12I")
+    STRAPCALL = bytes.fromhex("4ea8000c")
+    STRAPSEARCH = 512
+    STRAPIOREQUEST = 0x1c
+    STRAPBOOTNODE = 8
     def __init__(self, debugger, execlib):
         (self.amiga, self.execlib) = (debugger, execlib)
         self.base = next((node for (node, header) in execlib.nodeheaders(execlib.base + execlib.LibList) if execlib.nodeheaderwithname(header)[5] == b"expansion.library"), 0)
@@ -52,17 +58,32 @@ class BootList(object):
                     (entry["device"], entry["unit"], entry["env"]) = (name, unit, struct.unpack(f">{longs}I", amiga.readmem(environ, longs * 4)))
             found.append(entry)
         return found
-    def first(self, node):
-        #The strap knows the node it booted by its address and hands dos that one, wherever the list has it by then (2.04 and 3.2.2 boot the floppy however the list is relinked at its bootblock).
-        #So the two nodes stay where they are and exchange what they hold: type and priority, ConfigDev, flags and device node, the twelve bytes from ln_Type on.
-        (amiga, head) = (self.amiga, self.amiga.peek32(self.head))
-        (mine, heads) = (amiga.readmem(node + Node.ln_Type, 12), amiga.readmem(head + Node.ln_Type, 12))
-        for (at, data) in ((head, mine), (node, heads)):
-            for (offset, value) in zip(range(0, 12, 4), struct.unpack(">3I", data)):
-                amiga.poke32(at + Node.ln_Type + offset, value)
+    def strapchoice(self):
+        #The strap's record of the drive whose boot block is running and the BootNode it holds, or None where no boot block's frame is on the stack.
+        #As the block returns the strap Removes that node and AddHeads it to the MountList, whose head dos.library boots: so the list's order at the block's Debug() decides nothing, and this longword everything.
+        #The frame is known by what it holds, not by an address: a6, a5, a3 inside a2's record, a return address behind a jsr 12(a0), and in the record a node of the list.
+        (amiga, execlib) = (self.amiga, self.execlib)
+        (sp, task) = (amiga.getreg("sp"), amiga.peek32(execlib.base + execlib.CurTask))
+        #No further than the top of the stack the entry was made on, the task's or the supervisor's.
+        stacks = ([struct.unpack(">2I", amiga.readmem(task + execlib.tc_SPLower, 8))] if task else []) + [(amiga.peek32(execlib.base + execlib.SysStkLower), amiga.peek32(execlib.base + execlib.SysStkUpper))]
+        top = next((upper for (lower, upper) in stacks if lower <= sp < upper), sp)
+        stack = amiga.readmem(sp, min(top - sp, self.STRAPSEARCH)) if top > sp else b""
+        records = set()
+        for at in range(0, len(stack) - self.STRAPFRAME.size + 1, 2):
+            (back, d2, d3, d4, d5, d6, d7, a2, a3, a4, a5, a6) = self.STRAPFRAME.unpack_from(stack, at)
+            if a6 == execlib.base and a5 == self.base and a3 == a2 + self.STRAPIOREQUEST and amiga.readmem(back - 4, 4) == self.STRAPCALL:
+                records.add(a2)
+        if len(records) != 1:
+            return None
+        record = records.pop()
+        node = amiga.peek32(record + self.STRAPBOOTNODE)
+        return (record, node) if node in execlib.nodes(self.head) else None
+    def choose(self, record, node):
+        self.amiga.poke32(record + self.STRAPBOOTNODE, node)
         return
     def silentstart(self):
-        #Returns whether the flag was set already. A boot block that leaves it clear gets 1.3's window at once, under which a hard disk's 3.2.2 stalls at its first command, reading the command's arguments from the console (the rig and fs-uae, 47.111).
+        #Returns whether the flag was set already. With it clear, 3.2's system-startup opens the window by writing a newline to the console, which leaves the shell's input handle in write mode.
+        #dos 47's first buffered read of that handle then drops the argument line RunCommand put there, so the startup-sequence's first ReadArgs command waits for the keyboard (47.96, 47.111; not 46.143 or before).
         flags = self.amiga.peek8(self.base + ExpansionLibrary.eb_Flags)
         self.amiga.poke8(self.base + ExpansionLibrary.eb_Flags, flags | ExpansionLibrary.EBF_SILENTSTART)
         return bool(flags & ExpansionLibrary.EBF_SILENTSTART)

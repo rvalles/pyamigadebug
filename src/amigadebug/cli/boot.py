@@ -7,7 +7,7 @@ AROS = 50
 def register(subparsers):
     parser = subparsers.add_parser("boot", help="Change how the machine boots, from a Debug() entry made before dos.library has started: a bootblock's, or one in place of the strap.")
     sub = parser.add_subparsers(dest="bootcommand", required=True)
-    status = sub.add_parser("status", help="Report the kickstart, whether dos.library has started yet, on 2.0 and up the module that names the boot shell, and expansion.library's boot list, whose first node at a bootblock's Debug() is the volume being booted.")
+    status = sub.add_parser("status", help="Report the kickstart, whether dos.library has started yet, on 2.0 and up the module that names the boot shell, and expansion.library's boot list, with the volume the strap is booting marked at a bootblock's Debug().")
     status.set_defaults(run=runstatus)
     shell = sub.add_parser("shell", help="Make a shell build on the host the boot shell, the one that runs the startup-sequence. On 2.0 and up the machine stays where it is; on 1.2 and 1.3 the boot CLI's seglist can only be swapped as dos creates it, so this resumes the boot and swaps it on the way, and should be the last boot change made.")
     what = shell.add_mutually_exclusive_group(required=True)
@@ -15,7 +15,7 @@ def register(subparsers):
     what.add_argument("--restore", type=number, metavar="ADDR", help="2.0 and up: put back the RomTag a boot shell install replaced, which it printed.")
     shell.add_argument("--timeout", type=float, default=120, metavar="SECONDS", help="1.2 and 1.3: how long the boot may take to reach dos's boot CLI. Defaults to 120.")
     shell.set_defaults(run=runshell)
-    volume = sub.add_parser("volume", help="2.0 and up, from the bootblock the strap is booting: make another volume of expansion.library's boot list the one dos.library boots from, in place of the strap's or the boot menu's choice, by having its node and the list's first exchange what they hold. The initial shell's window is set to wait for its first output, as a 2.0+ boot block sets it. For this boot only: a reset gives the ROM's list back.")
+    volume = sub.add_parser("volume", help="2.0 and up, from the bootblock the strap is booting: make another volume of expansion.library's boot list the one dos.library boots from, in place of the strap's or the boot menu's choice, by pointing the strap's own record of the drive it is booting at that volume's node. The initial shell's window is set to wait for its first output, as a 2.0+ boot block sets it. For this boot only: a reset gives the ROM's choice back.")
     volume.add_argument("name", help="The node's DOS device name as boot status lists it, such as DH0; a colon after it is ignored.")
     volume.set_defaults(run=runvolume)
     return parser
@@ -49,10 +49,14 @@ def runstatus(args):
             idstring = rom["idstring"].decode("latin-1").strip() if rom["idstring"] else ""
             print(f"exec's shell module: RomTag {rom['addr']:#x} in slot {rom['slot']:#x}, version {rom['version']}, {idstring!r}; segments {bcpl:#x} (CLI) and {c:#x} (shell).")
         if execlib.version < AROS:
-            nodes = BootList(debugger=amiga, execlib=execlib).nodes()
-            print("expansion's boot list" + (", the first being the volume a bootblock's strap boots" if nodes and not started and execlib.version >= 36 else "") + (":" if nodes else ": empty."))
+            boot = BootList(debugger=amiga, execlib=execlib)
+            nodes = boot.nodes()
+            choice = boot.strapchoice() if not started and execlib.version >= 36 else None
+            print("expansion's boot list" + (":" if nodes else ": empty."))
             for node in nodes:
-                print(f"  {_described(node)}")
+                print(f"  {_described(node)}" + (", which the strap is booting" if choice is not None and choice[1] == node["node"] else ""))
+            if choice is None and not started and execlib.version >= 36:
+                print("No boot block's call from the strap is on the stack here, so the strap has chosen no volume yet.")
     finally:
         session.close()
     print(left(session), file=sys.stderr)
@@ -90,15 +94,18 @@ def runvolume(args):
         mine = [node for node in nodes if node["name"].upper() == args.name.rstrip(":").upper()]
         if len(mine) != 1:
             raise SystemExit(f"{len(mine)} nodes named {args.name.rstrip(':')} in expansion's boot list, which has {', '.join(node['name'] for node in nodes) or 'nothing'}.")
-        if mine[0] is nodes[0]:
-            print(f"{nodes[0]['name']} is at the head of expansion's boot list already.")
+        choice = boot.strapchoice()
+        if choice is None:
+            raise SystemExit("No boot block's call from the strap is on the stack here, so the strap holds no choice to change: enter the debugger from the boot block of the disk it is booting.")
+        (record, chosen) = choice
+        if chosen == mine[0]["node"]:
+            print(f"The strap is booting {mine[0]['name']} already.")
         else:
-            boot.first(mine[0]["node"])
-            (want, got) = ([mine[0]["name"]] + [nodes[0]["name"] if node is mine[0] else node["name"] for node in nodes[1:]], [node["name"] for node in boot.nodes()])
-            if got != want:
-                raise SystemExit(f"The list read back as {', '.join(got)} where {', '.join(want)} was written: reset the machine rather than boot it on.")
+            boot.choose(record, mine[0]["node"])
+            if session.amiga.peek32(record + boot.STRAPBOOTNODE) != mine[0]["node"]:
+                raise SystemExit(f"The strap's record at {record:#x} did not read back as written: reset the machine rather than boot it on.")
             was = boot.silentstart()
-            print(f"{mine[0]['name']} is now at the head of expansion's boot list and {nodes[0]['name']} where it was: dos.library boots from {mine[0]['name']}. A reset gives the ROM's list back.")
+            print(f"The strap now boots {mine[0]['name']} in place of {next(node['name'] for node in nodes if node['node'] == chosen)}: as the boot block returns it puts that node at the head of expansion's boot list, which dos.library boots. A reset gives the ROM's choice back.")
             print("The initial shell's window waits for its first output, as a 2.0+ boot block asks." if not was else "The initial shell's window was set to wait for its first output already.")
     finally:
         session.close()
