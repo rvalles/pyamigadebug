@@ -17,7 +17,7 @@ def register(subparsers):
     what.add_argument("--restore", type=number, metavar="ADDR", help="2.0 and up: put back the RomTag a boot shell install replaced, which it printed.")
     shell.add_argument("--timeout", type=float, default=120, metavar="SECONDS", help="1.2 and 1.3: how long the boot may take to reach dos's boot CLI. Defaults to 120.")
     shell.set_defaults(run=runshell)
-    volume = sub.add_parser("volume", help="2.0 and up, from the bootblock the strap is booting: make another volume of expansion.library's boot list the one dos.library boots from, in place of the strap's or the boot menu's choice, by pointing the strap's own record of the drive it is booting at that volume's node. For this boot only: a reset gives the ROM's choice back.")
+    volume = sub.add_parser("volume", help="From the bootblock the strap is booting: make another volume of expansion.library's boot list the one dos.library boots from, in place of the strap's or the boot menu's choice. 2.0 and up: by pointing the strap's own record of the drive it is booting at that volume's node. 1.3, whose strap makes the floppy's node only as the boot block returns: by a routine the boot block is made to hand the strap in dos.library's place, which heads the list with the volume's node; a floppy drive the list has no node for (DF1 to DF3) gets one. For this boot only: a reset gives the ROM's choice back.")
     volume.add_argument("name", help="The node's DOS device name as boot status lists it, such as DH0; a colon after it is ignored.")
     volume.set_defaults(run=runvolume)
     silent = sub.add_parser("silent", help="2.0 and up, from the bootblock the strap is booting: have the initial shell's window wait for its first output, the silent start a 2.0+ Install's boot block asks for. Kickstart 3.2 and 3.2.2 need it: without it the startup-sequence's first command reads its arguments from the keyboard. For this boot only.")
@@ -61,6 +61,8 @@ def runstatus(args):
                 print(f"  {_described(node)}" + (", which the strap is booting" if choice is not None and choice[1] == node["node"] else ""))
             if choice is None and not started and execlib.version >= 36:
                 print("No boot block's call from the strap is on the stack here, so the strap has chosen no volume yet.")
+            if not started and execlib.version == 34:
+                print("1.3's strap boots DF0 and makes its node only as the boot block returns, so the floppy is not in this list yet.")
             if not started and execlib.version >= 36:
                 silent = boot.silent()
                 print("The initial shell's window " + ("waits for its first output." if silent else "opens at boot."))
@@ -96,28 +98,57 @@ def runvolume(args):
     session = opensession(args, snippets=False)
     try:
         _before(session, "volume")
-        if session.execlib.version < 36:
-            raise SystemExit("1.2 and 1.3: not from here. 1.3's strap makes the floppy's own node only as its boot block returns, and with another node put ahead of it dos.library mounts DF0 twice (34.5); 1.2 boots floppies alone.")
-        boot = BootList(debugger=session.amiga, execlib=session.execlib)
-        nodes = boot.nodes()
-        mine = [node for node in nodes if node["name"].upper() == args.name.rstrip(":").upper()]
-        if len(mine) != 1:
-            raise SystemExit(f"{len(mine)} nodes named {args.name.rstrip(':')} in expansion's boot list, which has {', '.join(node['name'] for node in nodes) or 'nothing'}.")
-        choice = boot.strapchoice()
-        if choice is None:
-            raise SystemExit("No boot block's call from the strap is on the stack here, so the strap holds no choice to change: enter the debugger from the boot block of the disk it is booting.")
-        (record, chosen) = choice
-        if chosen == mine[0]["node"]:
-            print(f"The strap is booting {mine[0]['name']} already.")
-        else:
-            boot.choose(record, mine[0]["node"])
-            if session.amiga.peek32(record + boot.STRAPBOOTNODE) != mine[0]["node"]:
-                raise SystemExit(f"The strap's record at {record:#x} did not read back as written: reset the machine rather than boot it on.")
-            print(f"The strap now boots {mine[0]['name']} in place of {next(node['name'] for node in nodes if node['node'] == chosen)}: as the boot block returns it puts that node at the head of expansion's boot list, which dos.library boots. A reset gives the ROM's choice back.")
+        version = session.execlib.version
+        if version < 34 or version == 35:
+            raise SystemExit(f"exec {version}: only 1.3's strap and those of 2.0 and up were read for how they choose. 1.2 and before boot from a floppy alone.")
+        if version != 34:
+            boot = BootList(debugger=session.amiga, execlib=session.execlib)
+            nodes = boot.nodes()
+            mine = [node for node in nodes if node["name"].upper() == args.name.rstrip(":").upper()]
+            if len(mine) != 1:
+                raise SystemExit(f"{len(mine)} nodes named {args.name.rstrip(':')} in expansion's boot list, which has {', '.join(node['name'] for node in nodes) or 'nothing'}.")
+            choice = boot.strapchoice()
+            if choice is None:
+                raise SystemExit("No boot block's call from the strap is on the stack here, so the strap holds no choice to change: enter the debugger from the boot block of the disk it is booting.")
+            (record, chosen) = choice
+            if chosen == mine[0]["node"]:
+                print(f"The strap is booting {mine[0]['name']} already.")
+            else:
+                boot.choose(record, mine[0]["node"])
+                if session.amiga.peek32(record + boot.STRAPBOOTNODE) != mine[0]["node"]:
+                    raise SystemExit(f"The strap's record at {record:#x} did not read back as written: reset the machine rather than boot it on.")
+                print(f"The strap now boots {mine[0]['name']} in place of {next(node['name'] for node in nodes if node['node'] == chosen)}: as the boot block returns it puts that node at the head of expansion's boot list, which dos.library boots. A reset gives the ROM's choice back.")
     finally:
         session.close()
+    if version == 34:
+        #1.3's way allocates and calls, so it takes a session with its routines on the Amiga.
+        session = opensession(args, proxy=False)
+        try:
+            _volume13(session, args.name.rstrip(":").upper())
+        finally:
+            session.close()
     print(left(session), file=sys.stderr)
     return 0
+def _volume13(session, name):
+    boot = BootList(debugger=session.amiga, execlib=session.execlib)
+    nodes = boot.nodes()
+    mine = [node["node"] for node in nodes if node["name"].upper() == name]
+    try:
+        if name == "DF0":
+            print("The boot block hands the strap dos.library again: DF0 boots, as 1.3's strap has it." if boot.floppy13() else "1.3's strap is booting DF0 already.")
+            return
+        if not mine and name in ("DF1", "DF2", "DF3"):
+            made = boot.floppynode(session.snip, int(name[2]))
+            if made is None:
+                raise SystemExit(f"No 3.5 inch drive is unit {name[2]}.")
+            mine = [made]
+        if len(mine) != 1:
+            raise SystemExit(f"{len(mine)} nodes named {name} in expansion's boot list, which has {', '.join(node['name'] for node in nodes) or 'nothing'}.")
+        boot.ahead(session.snip, mine[0])
+    except ValueError as error:
+        raise SystemExit(f"Not from here: {error}") from None
+    print(f"dos.library will boot {name}: the boot block now hands the strap a routine of ours in dos.library's place, which takes the strap's own DF0 node off expansion's boot list, puts {name}'s at its head and goes on into dos.library. A reset undoes it.")
+    return
 def runsilent(args):
     session = opensession(args, snippets=False)
     try:

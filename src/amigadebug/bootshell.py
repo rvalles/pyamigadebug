@@ -4,6 +4,7 @@ from .doslibrary import DosLibrary
 from .executils import ExecUtils
 from .expansionlibrary import ExpansionLibrary
 from .node import Node
+from .resources import asmdata
 #Makes a shell build the machine's boot shell, from a bootblock's Debug() entry, before dos.library has run its rt_Init.
 #dos.library's rt_Init calls FindResident("shell") and reads that module's rt_Init as two segment addresses, not as code (37.175's ROM, #128): it MKBADDRs them into the boot process's seglist[4] (BCPL, behind "CLI") and seglist[8] (C, behind "shell" and "BootShell"), and CliInit AddSegments all three with system = -1.
 #So on 2.0 and up the hook is the slot naming "shell" in exec's ResModules table, which is in RAM: one poke, in time while dos.library is not yet a library.
@@ -26,6 +27,17 @@ class BootList(object):
     STRAPSEARCH = 512
     STRAPIOREQUEST = 0x1c
     STRAPBOOTNODE = 8
+    #1.3's strap keeps no such record. It makes the floppy's own node (DF0, trackdisk.device unit 0, by MakeDosNode and AddDosNode at priority 5) only when the boot block has returned, and dos.library boots the list's head, then mounts every floppy drive but the boot volume's itself.
+    #A node merely put ahead of the strap's leaves DF0 mounted twice (34.5), so bootahead.o runs in dos.library's place once the strap is done: the boot block's own load of dos's rt_Init from its RomTag, movea.l d0,a0 and movea.l 22(a0),a0, is replaced by the routine's address.
+    AHEAD = "bootahead.o"
+    DOSLOAD = bytes.fromhex("204020680016")
+    AHEADLOAD = bytes.fromhex("207c")
+    BLOCKSIZE = 1024
+    #What the strap gives MakeDosNode for DF0: 12 longs follow, 512-byte blocks, 2 surfaces, 11 blocks a track, 2 reserved, cylinders 0 to 79, 5 buffers of chip memory.
+    FLOPPYENV = (12, 128, 0, 2, 1, 11, 2, 0, 0, 0, 79, 5, 2)
+    FLOPPYPRI = 5
+    dr_UnitID = 48
+    DRT_AMIGA = 0
     def __init__(self, debugger, execlib):
         (self.amiga, self.execlib) = (debugger, execlib)
         self.base = next((node for (node, header) in execlib.nodeheaders(execlib.base + execlib.LibList) if execlib.nodeheaderwithname(header)[5] == b"expansion.library"), 0)
@@ -81,6 +93,65 @@ class BootList(object):
     def choose(self, record, node):
         self.amiga.poke32(record + self.STRAPBOOTNODE, node)
         return
+    def _block13(self):
+        #1.3's strap holds the boot block's buffer in a4, and a Debug() made from the block left its return address on the stack.
+        (amiga, block) = (self.amiga, self.amiga.getreg("a4"))
+        image = amiga.readmem(block, self.BLOCKSIZE)
+        if image[:3] != b"DOS" or not block <= amiga.peek32(amiga.getreg("sp")) < block + self.BLOCKSIZE:
+            raise ValueError("a4 is not on a DOS boot block that this Debug() entry was made from.")
+        return (block, image)
+    def _planted(self, image):
+        #Where a block already hands the strap our routine: the instruction's place and the routine's address.
+        body = asmdata(self.AHEAD)[:-12]
+        for at in range(0, len(image) - 5, 2):
+            routine = struct.unpack_from(">I", image, at + 2)[0]
+            if image[at:at + 2] == self.AHEADLOAD and any(lower <= routine < upper for (lower, upper) in self.readable) and self.amiga.readmem(routine, len(body)) == body:
+                return (at, routine)
+        return None
+    def ahead(self, snip, node):
+        #1.3: dos.library will boot this node. The routine's memory is never freed: it is run as the strap leaves.
+        (amiga, execlib) = (self.amiga, self.execlib)
+        (block, image) = self._block13()
+        code = bytearray(asmdata(self.AHEAD))
+        planted = self._planted(image)
+        if planted is not None:
+            amiga.poke32(planted[1] + len(code) - 8, node)
+            return planted[1]
+        if image.count(self.DOSLOAD) != 1:
+            raise ValueError("the boot block does not take dos.library's rt_Init from its RomTag the way a DOS boot block does.")
+        (slot, romtag) = ExecUtils(debugger=amiga, execlib=execlib).findresident("dos.library")
+        struct.pack_into(">3I", code, len(code) - 12, self.base, node, amiga.peek32(romtag + execlib.rt_Init))
+        routine = execlib.AllocMem(len(code), execlib.MEMF_PUBLIC)
+        if not routine:
+            raise MemoryError(f"AllocMem() refused {len(code)} bytes for the routine.")
+        snip.verifiedwritemem(routine, bytes(code))
+        snip.verifiedwritemem(block + image.find(self.DOSLOAD), self.AHEADLOAD + struct.pack(">I", routine))
+        return routine
+    def floppy13(self):
+        #1.3: the boot block hands the strap dos.library again, and DF0 boots. Returns whether anything was planted.
+        (block, image) = self._block13()
+        planted = self._planted(image)
+        if planted is not None:
+            for (offset, byte) in enumerate(self.DOSLOAD):
+                self.amiga.poke8(block + planted[0] + offset, byte)
+        return planted is not None
+    def floppynode(self, snip, unit):
+        #1.3: a boot node for a floppy drive the list has none for, made as the strap makes DF0's. Returns the BootNode, or None where disk.resource has no 3.5 inch drive as that unit.
+        (amiga, execlib) = (self.amiga, self.execlib)
+        disk = next(node for (node, header) in execlib.nodeheaders(execlib.base + execlib.ResourceList) if execlib.nodeheaderwithname(header)[5] == b"disk.resource")
+        if amiga.peek32(disk + self.dr_UnitID + 4 * unit) != self.DRT_AMIGA:
+            return None
+        packet = struct.pack(f">4I{len(self.FLOPPYENV)}I", snip.getaddrstr(f"DF{unit}"), snip.getaddrstr("trackdisk.device"), unit, 0, *self.FLOPPYENV)
+        expansion = ExpansionLibrary(debugger=amiga, base=self.base, execlib=execlib)
+        memory = execlib.AllocMem(len(packet), execlib.MEMF_PUBLIC)
+        try:
+            snip.verifiedwritemem(memory, packet)
+            devnode = expansion.MakeDosNode(memory)
+        finally:
+            execlib.FreeMem(memory, len(packet))
+        if not devnode or not expansion.AddDosNode(self.FLOPPYPRI, 0, devnode):
+            raise MemoryError("MakeDosNode() or AddDosNode() failed, which only running out of memory does.")
+        return next(node for (node, header) in execlib.nodeheaders(self.head) if amiga.peek32(node + ExpansionLibrary.bn_DeviceNode) == devnode)
     def silent(self):
         #Whether the initial shell's window waits for its first output. The strap clears the flag before it enters a boot block, so there it is the block's to set, and a 2.0+ Install's does.
         #With it clear, 3.2's system-startup opens the window by writing a newline to the console, which leaves the shell's input handle in write mode.

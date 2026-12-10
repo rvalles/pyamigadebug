@@ -11,7 +11,7 @@ checkstublayout = ../../../helpers/checkstublayout.py
 vpath %.S snippet boot exe
 vpath %.i include
 $(shell mkdir -p $(out))
-blobs = arossad nmiprobe nmiarm coldkick kickresident mmukick kickmark kickgary kickclaim kickguard kickfault coolcapture debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc16_020 crc16_xmodem_020 crc32 crc32c crc32_020 crc32c_020 crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w compare adler32 adler32_020 memrecv memsend memsend_bne callproxy runexit floppyxfer floppystep flashid flashprog flasherase ataio vbrmodule vbr mmuprobe mmutest socketsnap romfixmodule romfixmodule-noaga
+blobs = arossad nmiprobe nmiarm coldkick kickresident mmukick kickmark kickgary kickclaim kickguard kickfault coolcapture bootahead debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc16_020 crc16_xmodem_020 crc32 crc32c crc32_020 crc32c_020 crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w compare adler32 adler32_020 memrecv memsend memsend_bne callproxy runexit floppyxfer floppystep flashid flashprog flasherase ataio vbrmodule vbr mmuprobe mmutest socketsnap romfixmodule romfixmodule-noaga
 commands = debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus wbdepth wbmono checkcpu setvbr unsetvbr checkvbr vbrstatus softkick romfix
 bootblocks = dos debug optdebug debugstrap strapexit warmdos noboot
 #Deliberate crashers, one per vector kickfault is meant to catch. Built by `make faultymodules` and NOT part of artifacts: they are test fixtures, not something the package should ship.
@@ -23,7 +23,7 @@ faultyvectors = 0 2 3 4 5 6 7 10 11 14
 descs = $(patsubst boot/%,$(out)/%,$(wildcard boot/*.desc))
 artifacts = $(addsuffix .o,$(addprefix $(out)/,$(blobs))) $(addprefix $(out)/,$(commands)) $(addsuffix .dd,$(addprefix $(out)/bootblock_,$(bootblocks))) $(descs) $(out)/nativeobjs.list
 #All the -Fbin; they get copied/run at arbitrary addr w/o relocation. The hunk tools are relocated by the loader.
-picsources = $(addprefix snippet/,arossad.S nmiprobe.S nmiarm.S coldkick.S kickresident.S mmukick.S kickmark.S kickgary.S kickclaim.S kickguard.S kickfault.S coolcapture.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc16_020.S crc32_nolut.S crc32.S crc32_020.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S compare.S adler32.S adler32_020.S memrecv.S memsend.S memsend_bne.S callproxy.S runexit.S floppyxfer.S flashid.S flashprog.S flasherase.S ataio.S floppystep.S vbrmodule.S vbr.S mmuprobe.S mmutest.S socketsnap.S romfixmodule.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
+picsources = $(addprefix snippet/,arossad.S nmiprobe.S nmiarm.S coldkick.S kickresident.S mmukick.S kickmark.S kickgary.S kickclaim.S kickguard.S kickfault.S coolcapture.S bootahead.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc16_020.S crc32_nolut.S crc32.S crc32_020.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S compare.S adler32.S adler32_020.S memrecv.S memsend.S memsend_bne.S callproxy.S runexit.S floppyxfer.S flashid.S flashprog.S flasherase.S ataio.S floppystep.S vbrmodule.S vbr.S mmuprobe.S mmutest.S socketsnap.S romfixmodule.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
 .PHONY: all piccheck layoutcheck faultymodules inflatetest clean
 #all leads because the first target is what a bare make builds: with piccheck first, make ran the checks and built nothing.
 all: piccheck $(artifacts)
@@ -191,6 +191,9 @@ $(out)/mmuprobe.o: mmuprobe.S mmuprobe.i stublayout.i
 	$(as) $(asflags) $< -o $@
 $(out)/floppystep.o: floppystep.S floppystep.i
 	@echo "* assembling floppystep (snippet to step a drive's head, for reaching a Gotek's direct access cylinder)..."
+	$(as) $(asflags) $< -o $@
+$(out)/bootahead.o: bootahead.S
+	@echo "* assembling bootahead (run from 1.3's strap in dos.library's place: heads the boot list with another volume's node)..."
 	$(as) $(asflags) $< -o $@
 $(out)/orange.o: orange.S
 	@echo "* assembling orange (set COLOR0 infinite loop)..."
