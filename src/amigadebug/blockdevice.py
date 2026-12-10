@@ -13,6 +13,8 @@ class BlockDevice(object):
         (self.scratch, self.scratchsize) = (kwargs["scratch"], kwargs["scratchsize"])
         #While the drivers are young: PIO and DMA alike can end a transfer in a clean status with the data wrong.
         self.verify = kwargs.get("verify", True)
+        #Reads the same way only when asked: each chunk read again into the scratch and compared by CRC, for a second disk read and two CRC calls a chunk.
+        self.verifyreads = kwargs.get("verifyreads", False)
         #The block size is learnt by identifying the disk, which takes a buffer, so the scratch is held to the smallest block until then.
         self._checkscratch(512)
         if not self.execlib.TypeOfMem(self.scratch) or not self.execlib.TypeOfMem(self.scratch + self.scratchsize - 1):
@@ -45,6 +47,8 @@ class BlockDevice(object):
         while count:
             n = min(count, self.backend.maxblocks)
             self.backend.readblocks(addr, n, block)
+            if self.verifyreads:
+                self._readagain(addr, n, block)
             (addr, count, block) = (addr + n * self.blocksize, count - n, block + n)
         return
     def writeblocks(self, addr, count, block):
@@ -66,6 +70,17 @@ class BlockDevice(object):
             got = self.snippets.amigakeysum(self.scratch, n * self.blocksize)
             if got != sent:
                 raise ReadBackError(f"{n} blocks written at {block} read back different (CRC {got:#010x}, written {sent:#010x})")
+            (addr, count, block) = (addr + n * self.blocksize, count - n, block + n)
+        return
+    def _readagain(self, addr, count, block):
+        while count:
+            n = min(count, self.scratchblocks)
+            #Before the second read, since the first may be in the scratch buffer itself.
+            first = self.snippets.amigakeysum(addr, n * self.blocksize)
+            self.backend.readblocks(self.scratch, n, block)
+            again = self.snippets.amigakeysum(self.scratch, n * self.blocksize)
+            if again != first:
+                raise ReadBackError(f"{n} blocks at {block} read twice differ (CRC {first:#010x}, then {again:#010x})")
             (addr, count, block) = (addr + n * self.blocksize, count - n, block + n)
         return
     def _bytes(self, length, offset):

@@ -8,9 +8,9 @@ BUFFERSIZE = 64 * 512
 #The SCSICmd, its command block and its sense data, for the HD_SCSICMD route.
 CMDBUFFERSIZE = 128
 class Disk(object):
-    def __init__(self, session, device="scsi.device", unit=0, gayle=False, route="device", mode64=None):
+    def __init__(self, session, device="scsi.device", unit=0, gayle=False, route="device", mode64=None, verifyreads=False):
         (self.amiga, self.execlib, self.snip) = (session.amiga, session.execlib, session.snip)
-        (self.device, self.unit, self.gayle, self.route) = (device, unit, gayle, route)
+        (self.device, self.unit, self.gayle, self.route, self.verifyreads) = (device, unit, gayle, route, verifyreads)
         (self.buffers, self.port, self.io, self.opened, self.table) = ([], None, None, False, None)
         try:
             (self.scratch, self.data) = (self._alloc(BUFFERSIZE), self._alloc(BUFFERSIZE))
@@ -23,7 +23,7 @@ class Disk(object):
                     raise IOError(f"{device} unit {unit} did not open: error {err}")
                 self.opened = True
                 backend = SCSIDevice(debugger=self.amiga, execlib=self.execlib, ioreqaddr=self.io, route=route, cmdbuffer=self._alloc(CMDBUFFERSIZE) if route == "scsi" else None, mode64=mode64)
-            self.bd = BlockDevice(backend=backend, snippets=self.snip, execlib=self.execlib, scratch=self.scratch, scratchsize=BUFFERSIZE)
+            self.bd = BlockDevice(backend=backend, snippets=self.snip, execlib=self.execlib, scratch=self.scratch, scratchsize=BUFFERSIZE, verifyreads=verifyreads)
         except BaseException:
             self.close()
             raise
@@ -75,7 +75,7 @@ class Disk(object):
             reach = f"the disk is {end:#x} bytes long" if whole else f"{name} ends {end:#x} bytes into the disk"
             raise IOError(f"{reach}, past 4 GB, and {self.device} has neither TD64 nor NSD to reach that: --route scsi reaches it through HD_SCSICMD")
         try:
-            bd = BlockDevice(backend=inner, snippets=self.snip, execlib=self.execlib, scratch=self.scratch, scratchsize=BUFFERSIZE)
+            bd = BlockDevice(backend=inner, snippets=self.snip, execlib=self.execlib, scratch=self.scratch, scratchsize=BUFFERSIZE, verifyreads=self.verifyreads)
         except BaseException:
             inner.close()
             raise
