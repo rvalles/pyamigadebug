@@ -147,6 +147,9 @@ class AmigaSnippets(object):
     def amigakeysum(self, addr, size):
         amigasum = self.amiga.callargs(addr=self.amigacrc, a0=addr, d0=size, result="d0")
         return amigasum
+    def amigacompare(self, first, second, size):
+        #0 when the two are equal, else the bytes up to and including the first longword that differs; size a multiple of 4.
+        return self.amiga.callargs(addr=self.getaddrasm("compare.o"), a0=first, a1=second, d0=size, result="d0")
     def getaddr(self, data):
         keysum = self.keysum(data)
         key = str(keysum)

@@ -13,7 +13,7 @@ class BlockDevice(object):
         (self.scratch, self.scratchsize) = (kwargs["scratch"], kwargs["scratchsize"])
         #While the drivers are young: PIO and DMA alike can end a transfer in a clean status with the data wrong.
         self.verify = kwargs.get("verify", True)
-        #Reads the same way only when asked: each chunk read again into the scratch and compared by CRC, for a second disk read and two CRC calls a chunk.
+        #Reads the same way only when asked: each chunk read again into the scratch and compared with the first, for a second disk read and a compare a chunk.
         self.verifyreads = kwargs.get("verifyreads", False)
         #The block size is learnt by identifying the disk, which takes a buffer, so the scratch is held to the smallest block until then.
         self._checkscratch(512)
@@ -75,13 +75,17 @@ class BlockDevice(object):
     def _readagain(self, addr, count, block):
         while count:
             n = min(count, self.scratchblocks)
-            #Before the second read, since the first may be in the scratch buffer itself.
-            first = self.snippets.amigakeysum(addr, n * self.blocksize)
+            size = n * self.blocksize
+            #A first read in the scratch buffer is kept by its CRC, as the second goes over it; anywhere else the two are compared directly.
+            first = self.snippets.amigakeysum(addr, size) if addr < self.scratch + self.scratchsize and self.scratch < addr + size else None
             self.backend.readblocks(self.scratch, n, block)
-            again = self.snippets.amigakeysum(self.scratch, n * self.blocksize)
-            if again != first:
-                raise ReadBackError(f"{n} blocks at {block} read twice differ (CRC {first:#010x}, then {again:#010x})")
-            (addr, count, block) = (addr + n * self.blocksize, count - n, block + n)
+            if first is None:
+                differs = self.snippets.amigacompare(addr, self.scratch, size)
+                if differs:
+                    raise ReadBackError(f"{n} blocks at {block} read twice differ, first in the longword at byte {differs - 4}")
+            elif self.snippets.amigakeysum(self.scratch, size) != first:
+                raise ReadBackError(f"{n} blocks at {block} read twice differ (CRC {first:#010x} the first time)")
+            (addr, count, block) = (addr + size, count - n, block + n)
         return
     def _bytes(self, length, offset):
         if offset < 0 or length < 0 or offset + length > self.blocks * self.blocksize:
