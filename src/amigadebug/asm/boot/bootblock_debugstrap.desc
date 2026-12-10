@@ -12,6 +12,8 @@ Hold the left mouse button at boot to skip the debugger entirely and boot normal
 
 Always disables the audio filter (dims the power LED).
 
+On Kickstart 3.2 and 3.2.2 it asks for a silent start before the first Debug(), as a 2.0+ Install's bootblock does: without it those two leave the startup-sequence's first command waiting for a line from the keyboard. boot status shows it at the entry.
+
 The screen background colour reports which path was taken, useful without a serial console:
 * Blue-white: LMB held, debugger never called.
 * Blue-green: the first Debug() entry.

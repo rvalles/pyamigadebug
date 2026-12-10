@@ -2,6 +2,9 @@ _LVOFindResident equ -96
 _LVOOldOpenLibrary equ -408
 _LVOCloseLibrary equ -414
 rt_Init equ 22
+lib_Version equ 20
+eb_Flags equ 34
+EBB_SILENTSTART equ 6
 header:
     dc.b "DOS"
     dc.b 0 ;fs flags
@@ -18,6 +21,11 @@ start:
     tst.l d0
     beq.b .noexpansionlib
     movea.l d0,a1
+;3.2 and 3.2.2 (exec 47) need the silent start a 2.0+ Install's block asks for: without it their first startup-sequence command reads its arguments from the keyboard.
+    cmp.w #47,lib_Version(a6)
+    bne.b .notaffected
+    bset #EBB_SILENTSTART,eb_Flags(a1)
+.notaffected
     jsr _LVOCloseLibrary(a6)
 .noexpansionlib
     lea.l dosname(pc),a1

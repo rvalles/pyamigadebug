@@ -5,6 +5,8 @@ To achieve this, it exits strap through the same trick as the strapexit bootbloc
 
 On newer kickstarts, it boots normally.
 
+On Kickstart 3.2 and 3.2.2 it asks for a silent start, as a 2.0+ Install's bootblock does: without it those two leave the startup-sequence's first command waiting for a line from the keyboard.
+
 This bootblock is mostly a curiosity.
 
 Confirmed 2026-08-18 on both ends of the supported range: kickstart 1.3, where zshell reports

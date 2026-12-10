@@ -6,6 +6,8 @@ If there's serial input or the right mouse button is held, it instead calls exec
 
 Hold left mouse button to always boot normally.
 
+On Kickstart 3.2 and 3.2.2 it asks for a silent start before anything else, as a 2.0+ Install's bootblock does: without it those two leave the startup-sequence's first command waiting for a line from the keyboard.
+
 It installs nothing: setnmi, run from the startup-sequence, or nmi install from the host sets up the NMI entry.
 
 The screen background colour reports what happened, useful without a serial console:

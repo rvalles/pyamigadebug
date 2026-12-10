@@ -14,6 +14,9 @@ _LVOOldOpenLibrary equ -408
 _LVOCloseLibrary equ -414
 _LVODoIO equ -456
 rt_Init equ 22
+lib_Version equ 20
+eb_Flags equ 34
+EBB_SILENTSTART equ 6
 io_Command equ $1c
 io_Length equ $24
 TD_MOTOR equ 9
@@ -36,6 +39,18 @@ start:
     movem.l d2-d7/a2-a6,-(sp) ;strap calls us as a subroutine: these are ours to give back, and 0.7 hangs when d3 is not.
     move.l a1,-(sp) ;ioreq backup, after the movem so the motor stop below can peek it at (sp).
     moveq #0,d4 ;no strap target asked for yet. Saved above, so it survives Debug().
+    lea.l expansionname(pc),a1
+    jsr _LVOOldOpenLibrary(a6)
+    tst.l d0
+    beq.b .noexpansionlib
+    movea.l d0,a1
+;3.2 and 3.2.2 (exec 47) need the silent start a 2.0+ Install's block asks for: without it their first startup-sequence command reads its arguments from the keyboard. Before any Debug(), so the host reads there what the boot will have.
+    cmp.w #47,lib_Version(a6)
+    bne.b .notaffected
+    bset #EBB_SILENTSTART,eb_Flags(a1)
+.notaffected
+    jsr _LVOCloseLibrary(a6)
+.noexpansionlib
 ;VBR is held across each Debug() as vbrhold.i describes, for a module that moved it before the bootblock; the snapshot is allocated, the boot task's stack being the host's calls' too.
     move.l #VBRHOLDSIZE,d0
     moveq #0,d1
@@ -100,13 +115,6 @@ normalboot:
     move.w #$8180,DMACON ;copper and bitplanes back on, so the boot's own display works from here
 .quiet
     jsr _LVOEnable(a6)
-    lea.l expansionname(pc),a1
-    jsr _LVOOldOpenLibrary(a6)
-    tst.l d0
-    beq.b .noexpansionlib
-    movea.l d0,a1
-    jsr _LVOCloseLibrary(a6)
-.noexpansionlib
     tst.l d4
     bne.b .hostjump
     lea.l dosname(pc),a1
