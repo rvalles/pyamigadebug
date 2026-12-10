@@ -81,12 +81,14 @@ class BootList(object):
     def choose(self, record, node):
         self.amiga.poke32(record + self.STRAPBOOTNODE, node)
         return
-    def silentstart(self):
-        #Returns whether the flag was set already. With it clear, 3.2's system-startup opens the window by writing a newline to the console, which leaves the shell's input handle in write mode.
+    def silent(self):
+        #Whether the initial shell's window waits for its first output. The strap clears the flag before it enters a boot block, so there it is the block's to set, and a 2.0+ Install's does.
+        #With it clear, 3.2's system-startup opens the window by writing a newline to the console, which leaves the shell's input handle in write mode.
         #dos 47's first buffered read of that handle then drops the argument line RunCommand put there, so the startup-sequence's first ReadArgs command waits for the keyboard (47.96, 47.111; not 46.143 or before).
-        flags = self.amiga.peek8(self.base + ExpansionLibrary.eb_Flags)
-        self.amiga.poke8(self.base + ExpansionLibrary.eb_Flags, flags | ExpansionLibrary.EBF_SILENTSTART)
-        return bool(flags & ExpansionLibrary.EBF_SILENTSTART)
+        return bool(self.amiga.peek8(self.base + ExpansionLibrary.eb_Flags) & ExpansionLibrary.EBF_SILENTSTART)
+    def silentstart(self):
+        self.amiga.poke8(self.base + ExpansionLibrary.eb_Flags, self.amiga.peek8(self.base + ExpansionLibrary.eb_Flags) | ExpansionLibrary.EBF_SILENTSTART)
+        return
 class BootShell(object):
     #rt_Flags stays zero: InitCode() calls rt_Init for RTF_COLDSTART and the like, and ours is a data array exec would then run as code.
     #The ROM's own shell module's priority: it decides nothing where a slot is replaced rather than added, but keeps the tag honest for whoever reads the list.
