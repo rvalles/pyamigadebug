@@ -349,6 +349,16 @@ installresident:
     beq.b .addmem
     bset.l #KICKRESIDENT_NOADDMEM,d0
 .addmem
+;AROS's MMU and 3.2's mmu.library map RAM by the memory list, so their images get what the kick holds on a board inside its header unasked.
+    tst.w o_inheader(a5)
+    bne.b .inheader
+    tst.w k_aros(a5)
+    bne.b .inheader
+    cmpi.l #47,k_version(a5)
+    bne.b .cut
+.inheader
+    bset.l #KICKRESIDENT_INHEADER,d0
+.cut
     tst.w o_oneshot(a5)
     beq.b .persistent
     bset.l #KICKRESIDENT_ONESHOT,d0

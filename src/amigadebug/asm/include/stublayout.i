@@ -228,7 +228,7 @@ EXEC_MEMLIST equ 322 ;SysBase->MemList, confirmed on the rig: its head walks $20
 ;Priority 109 puts it immediately below expansion.library, which is 110 in BOTH 1.3 and 2.04 and is what would normally have added that memory: the board appears at exactly the point in the sequence it should, with expansion.library already run and unable to be confused by a list it did not build.
 ;The strings live in the block rather than in the artifact, so editing the code cannot move them.
 KICKRESIDENT_MAGIC equ $4B524553 ;KRES
-KICKRESIDENT_STUBSIZE equ 1002
+KICKRESIDENT_STUBSIZE equ 1008
 ;The MMU area a kick on a 68030 puts directly below its image, BASE and SIZE covering both: mmukick.o, then the tables in mmu.library's own layout.
 KICKMMU_SIZE equ $1000
 KICKMMU_STUBSIZE equ 468 ;mmukick.o, which C:softkick carries
@@ -271,6 +271,7 @@ KICKRESIDENT_DEBUG equ 2 ;send the markers below, since at RTF_COLDSTART the wir
 KICKRESIDENT_KEEPSERPER equ 3 ;send them at the rate already set: AROS's DebugInit has run by then, and nothing would set its SAD's rate back
 KICKRESIDENT_FREEMEMFLUSH equ 4 ;a 1.x image on a 68020 or 68030: clear the instruction cache after every FreeMem
 KICKRESIDENT_ACCEPT equ 5 ;the host wrote the RTF_SINGLETASK RomTag into the image, so boards the socket placed are worth taking as they stand
+KICKRESIDENT_INHEADER equ 6 ;a board the resident adds ends its header at the board's top, what the kick holds inside it, for an MMU setup that maps RAM by MemHeader
 ;'M' on entry, so "did the KickTag hook run at all" stops being unanswerable: exec processes KickMemPtr FIRST and runs no KickTag whatever if one AllocAbs fails, so an M proves the memory reservation took.
 ;The letters with the high bit set, deliberately: unlike the stub's, these arrive while the OS is booting and printing, and a plain 'A' or 'M' is indistinguishable from the debugger's own register banner.
 KICKRESIDENT_MARK equ $cd ;'M'|$80

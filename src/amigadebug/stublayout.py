@@ -127,7 +127,7 @@ MEMHEADERSIZE = 32
 EXECMEMLIST = 322
 #kickresident.S, the RTF_COLDSTART module the incoming exec reaches through KickTagPtr. Priority 109 puts it immediately below expansion.library, which is 110 in both 1.3 and 2.04 and is what would normally have added that memory.
 KICKRESIDENTMAGIC = 0x4B524553
-KICKRESIDENTSTUBSIZE = 1002
+KICKRESIDENTSTUBSIZE = 1008
 KICKMMU_SIZE = 0x1000
 KICKMMU_HEADERSIZE = 16
 KICKMMU_OFF_CRP = 16
@@ -160,6 +160,7 @@ KICKRESIDENTDEBUG = 2
 KICKRESIDENTKEEPSERPER = 3
 KICKRESIDENTFREEMEMFLUSH = 4
 KICKRESIDENTACCEPT = 5
+KICKRESIDENTINHEADER = 6
 #'M' on entry, which proves the KickTag hook ran at all -- and with it that KickMemPtr's AllocAbs succeeded, since one failure means no KickTag runs. 'A' re-armed, 'N' stood aside because this boot is not the kicked image.
 #The letters with the high bit set, since unlike the stub's these arrive while the OS is booting and printing, and a plain 'A' or 'M' is indistinguishable from the debugger's own register banner.
 (KICKRESIDENTMARK, KICKRESIDENTARMMARK, KICKRESIDENTASIDEMARK, KICKRESIDENTEARLYMARK) = (0xCD, 0xC1, 0xCE, 0xC5)

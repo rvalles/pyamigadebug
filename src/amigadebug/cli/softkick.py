@@ -29,6 +29,7 @@ def register(subparsers):
     common.add_argument("--retry-frames", type=int, default=RETRYFRAMES, help=f"Vblanks between check attempts. Defaults to {RETRYFRAMES}. The escape character and the left button are polled throughout, so retrying never makes the machine harder to reach.")
     common.add_argument("--one-shot", action="store_true", help="Boot the image once and then go back to the ROM. By default the kick is PERSISTENT: the resident puts the stub back in ColdCapture on every boot, so the machine keeps coming up on the image until it is unkicked, escaped or powered off. One-shot also clears the Kick triple, which persistence deliberately leaves in place.")
     common.add_argument("--noaddmem", action="store_true", help="Do not have the resident re-add the autoconfig memory. A kick then comes up with chip RAM only, as it did before the resident existed, and softkick restoremem is the way back.")
+    common.add_argument("--inheader", action="store_true", help="End the header of a board the kick's resident re-adds at the board's top, with what the kick holds there inside it and out of its free list, as an MMU setup that maps RAM by the memory list needs: taken unasked for a 3.2 image, whose mmu.library does, and for AROS. Otherwise that header ends below what the kick holds, which is then in no header, as a ROM is, and out of the way of an old program that takes the top of a header without allocating.")
     common.add_argument("--nofix", action="store_true", help="Leave out our in-image fixes for ROM faults, which a kick of a kickstart 33 to 40 image otherwise writes (kickfile fix's): for an image burnt by an earlier --save, or to run the ROM's own code.")
     method = common.add_mutually_exclusive_group()
     method.add_argument("--crc32", action="store_true", help="Check the image by CRC-32 at every reset, whatever the CPU. By default a 68000 or 68010 gets Fletcher-64W, about 1s per 512K at 7 MHz against CRC-32's 4s, and anything faster CRC-32.")
@@ -149,7 +150,7 @@ def _report(session, kicker):
             if not covering:
                 print(f"  board {base:#x}..{top:#x} is not in the memory list: the resident adds it on a kicked boot where memory answers at its base, and leaves it out where none does")
             elif covering[0]["lower"] - MEMHEADERSIZE <= info["base"] < covering[0]["upper"]:
-                #A header over the image is not the resident's, which ends at it: the exec built it, or it is the host's before the reset. What matters then is measured, whether anything took the image out.
+                #A header over the image is the exec's own, the host's before the reset, or the resident's where the kick asked for one (--inheader). What matters then is measured, whether anything took the image out.
                 free = kicker.imagefree(info["base"], info["span"])
                 print(f"  board {base:#x}..{top:#x} is in the memory list as {covering[0]['lower']:#x}..{covering[0]['upper']:#x} with the image inside, and " + (f"{free:#x} bytes of the image are FREE memory in it" if free else "the image is out of its free list"))
             elif covering[0]["attributes"] == board["attributes"]:
@@ -655,7 +656,7 @@ def runkickrom(args):
         regions = kicker.kickregions(block, ROMBASE, KICKWINDOW, 40, execrange)
         memlist = kicker.writememlists(block, regions)
         cool = kicker.installcool(block) if args.cool_debug else 0
-        resident = kicker.installresident(block, noaddmem=args.noaddmem, oneshot=args.one_shot, stubdebug=args.stub_debug)
+        resident = kicker.installresident(block, noaddmem=args.noaddmem, oneshot=args.one_shot, stubdebug=args.stub_debug, inheader=args.inheader)
         kicker.upload(bytes(execcode), execat)
         if session.snip.amigakeysum(execat, len(execcode)) != session.snip.keysum(bytes(execcode)):
             raise Refused(f"exec 45.20 at {execat:#x} does not read back as what was sent; nothing has been armed.")
@@ -668,7 +669,7 @@ def runkickrom(args):
         print(f"verified on the Amiga. ColdCapture armed at {stub:#x}, escape {args.escape_char:#04x} for {args.frames} frames at serper {args.kickserper}.")
         print(f"  every reset checks the physical ROM's header by {kicker.checkname(method)}, which must come to {check[0]:#010x} {check[1]:#010x}, and then exec 45.20, which must come to {execcheck[0]:#010x} {execcheck[1]:#010x} before the stub enters it")
         print(f"  {retries} check retries {args.retry_frames} frames apart" + (", since exec 45.20 is in memory that may not have woken up when ColdCapture runs" if retries else ", since what it checks is in memory that answers from reset"))
-        print("  the memory the board lost to autoconfig comes back by itself" if not args.noaddmem else "  --noaddmem: the kick will come up with chip RAM only")
+        print("  --noaddmem: the kick will come up with chip RAM only" if args.noaddmem else "  the memory the board lost to autoconfig comes back by itself, " + ("its header over what the kick holds there (--inheader)" if args.inheader else "its header ending below what the kick holds there"))
         if args.stub_debug:
             print("  --stub-debug: the stub sends 0x4b out of the serial port the moment it is entered")
         if cool:
@@ -972,7 +973,9 @@ def runkick(args):
         memlist = kicker.writememlists(block, regions)
         cool = kicker.installcool(block) if args.cool_debug else 0
         #A 1.x exec turns a 68020's or 68030's instruction cache on and never clears it, so the resident clears it after every FreeMem there.
-        resident = kicker.installresident(block, noaddmem=args.noaddmem, oneshot=args.one_shot, stubdebug=args.stub_debug, keepserper=aros, flushcache=targetversion < 36 and kicker.execlib.cputype() in ("68020", "68030"), accept=accept)
+        #AROS's MMU and 3.2's mmu.library map RAM by the memory list, so their images get what the kick holds on a board inside its header unasked.
+        inheader = "--inheader" if args.inheader else "AROS maps RAM by the memory list" if aros else "3.2's mmu.library maps RAM by the memory list" if targetversion == 47 else None
+        resident = kicker.installresident(block, noaddmem=args.noaddmem, oneshot=args.one_shot, stubdebug=args.stub_debug, keepserper=aros, flushcache=targetversion < 36 and kicker.execlib.cputype() in ("68020", "68030"), accept=accept, inheader=inheader is not None)
         if kicker.coldbootflag():
             gary = kicker.installgary(block)
             print(f"  this socket ROM takes a reset that finds the A3000/A4000 cold-boot flag set as a cold boot, so softkick.gary at {gary:#010x} sets it once this one-shot kick has booted: an A3000's then turns off a 68030's MMU, which a reset out of AROS leaves on" if args.one_shot else f"  this socket ROM drops ExecBase at a reset that finds the A3000/A4000 cold-boot flag set, which an A600 image's Gayle probe sets, so softkick.gary at {gary:#010x} clears it after the last probe")
@@ -1000,7 +1003,7 @@ def runkick(args):
         if args.exec:
             print(f"  and then exec 45.20, which must come to {execcheck[0]:#010x} {execcheck[1]:#010x} before the stub enters it")
         print(f"  {retries} check retries {args.retry_frames} frames apart" + (", since what it checks is in memory that may not have woken up when ColdCapture runs" if retries else ", since what it checks is in memory that answers from reset"))
-        print("  the memory the board lost to autoconfig comes back by itself" if not args.noaddmem else "  --noaddmem: the kick will come up with chip RAM only")
+        print("  --noaddmem: the kick will come up with chip RAM only" if args.noaddmem else "  the memory the board lost to autoconfig comes back by itself, " + (f"its header over what the kick holds there ({inheader})" if inheader else "its header ending below what the kick holds there"))
         if args.stub_debug:
             print("  --stub-debug: the stub sends 0x4b out of the serial port the moment it is entered")
         if cool:

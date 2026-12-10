@@ -184,7 +184,8 @@ addboards:
     move.l COLDKICK_OFF_EXECSIZE(a3),d2
     bsr clip
     sub.l d4,d1
-    cmp.l #MEMHEADER_SIZE,d1
+    moveq #MEMHEADER_SIZE,d0
+    cmp.l d0,d1
     bls.b .next ;nothing left that could even hold the header exec builds at the base
 ;Only memory that answers: a board nothing gave an address has none, and a header laid over nothing ends the next walk of the list in the floating bus. MEASURED under 1.3 behind a TF534's Zorro III RAM, which stops ConfigChain.
 ;The complement goes in beside the pattern so that a bus which only remembers what was last driven cannot hand the pattern back.
@@ -204,7 +205,10 @@ addboards:
     move.l d4,a0
     lea KICKBOARD_NAME(a4),a1
     jsr _LVOAddMemList(a6)
-;AROS's MMU and AmigaOS 3.2's mmu.library map RAM by MemHeader alone, so what the kick holds on a board has to lie inside one: the header just built at the board's base ends at the board's own top again, and what was cut out stays out of its free list as if allocated.
+;AROS's MMU and AmigaOS 3.2's mmu.library map RAM by MemHeader alone, so their kicks ask for what the kick holds on a board to lie inside one: the header just built at the board's base then ends at the board's own top again, and what was cut out stays out of its free list as if allocated.
+;Unasked the header stays cut and what the kick holds is in none, as a ROM is: old programs take the top of a header without allocating.
+    btst #KICKRESIDENT_INHEADER,KICKRESIDENT_OFF_FLAGS+1(a2)
+    beq.b .next
     movea.l d4,a0
     move.l KICKBOARD_SIZE(a4),d1
     add.l d4,d1

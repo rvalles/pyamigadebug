@@ -277,6 +277,7 @@ o_type rs.l 1
 o_typegiven rs.w 1
 o_oneshot rs.w 1
 o_noaddmem rs.w 1
+o_inheader rs.w 1
 o_nofix rs.w 1
 o_crc32 rs.w 1
 o_fletcher rs.w 1

@@ -62,6 +62,10 @@ kickopts:
     dc.b "NOADDMEM",0
     even
     dc.b OPT_SWITCH,0
+    dc.w o_inheader
+    dc.b "INHEADER",0
+    even
+    dc.b OPT_SWITCH,0
     dc.w o_nofix
     dc.b "NOFIX",0
     even
