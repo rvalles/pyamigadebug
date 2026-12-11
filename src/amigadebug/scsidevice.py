@@ -219,7 +219,7 @@ class SCSIDevice(object):
             raise ValueError("64-bit access needs prepare() first, to find TD64 or NSD")
         return self.can64
     def _scsicmd(self, at, cdb, data, length, read):
-        #The SCSICmd at at, its command block 32 bytes in, sense data 64 in. Returns io_Error, the SCSI status, the bytes moved and the sense data in words.
+        #The SCSICmd at at, its command block 32 bytes in, sense data 64 in. Returns io_Error, the SCSI status, the bytes moved and the sense data, None where a command left none.
         self.amiga.writemem(at, struct.pack(">IIIIHHBBIHH", data, length, 0, at + 32, len(cdb), 0, (self.SCSIF_READ if read else 0) | self.SCSIF_AUTOSENSE, 0, at + 64, 32, 0) + bytes(2) + cdb)
         self.amiga.poke32(self.ioreqaddr + self.io_Data, at)
         self.amiga.poke32(self.ioreqaddr + self.io_Length, self.SCSICmd_Size)
@@ -227,18 +227,21 @@ class SCSIDevice(object):
         ioerr = self.execlib.DoIO(self.ioreqaddr)
         result = self.amiga.readmem(at, self.SCSICmd_Size)
         (actual, status, sensed) = (struct.unpack(">I", result[8:12])[0], result[21], struct.unpack(">H", result[28:30])[0])
-        sense = self.amiga.readmem(at + 64, 14) if status and sensed >= 14 else None
-        return (ioerr, status, actual, f"sense key {sense[2] & 15:#x}, ASC {sense[12]:#04x}, ASCQ {sense[13]:#04x}" if sense else "no sense data")
+        return (ioerr, status, actual, self.amiga.readmem(at + 64, 14) if status and sensed >= 14 else None)
     def scsicmd(self, buffer, cdb, length):
         #A reading HD_SCSICMD laid out in buffer, the data 128 bytes in. Returns io_Error, the SCSI status and the data.
         (ioerr, status, actual, sense) = self._scsicmd(buffer, cdb, buffer + 128, length, True)
         return (ioerr, status, self.amiga.readmem(buffer + 128, min(actual, length)) if actual else b"")
     def capacity(self, buffer):
         #READ CAPACITY(10): (block size, blocks), or None.
-        (ioerr, status, data) = self.scsicmd(buffer, bytes([0x25] + [0] * 9), 8)
-        if ioerr or status or len(data) < 8:
+        #A disk answers its first command after a reset or a change of medium with UNIT ATTENTION, sense key 6, once for each thing that happened, and means the command to be asked again.
+        for attempt in range(10):
+            (ioerr, status, actual, sense) = self._scsicmd(buffer, bytes([0x25] + [0] * 9), buffer + 128, 8, True)
+            if status != 2 or sense is None or sense[2] & 15 != 6:
+                break
+        if ioerr or status or actual < 8:
             return None
-        (last, blocksize) = struct.unpack(">II", data)
+        (last, blocksize) = struct.unpack(">II", self.amiga.readmem(buffer + 128, 8))
         #SBC's "too large, ask READ CAPACITY(16)", never a size; 3.9's and 3.2's IDE drivers also send it after fs-uae hands them a stale IDENTIFY.
         return None if last == 0xffffffff else (blocksize, last + 1)
     def sensepages(self, buffer, page):
@@ -296,7 +299,7 @@ class SCSIDevice(object):
         cdb = struct.pack(">BBIBHB", 0x2a if write else 0x28, 0, block, 0, count, 0)
         (ioerr, status, actual, sense) = self._scsicmd(self.cmdbuffer, cdb, addr, count * self.blocksize, not write)
         if ioerr or status or actual != count * self.blocksize:
-            raise IOError(f"{'WRITE' if write else 'READ'}(10) of {count} blocks at {block}: io_Error {ioerr}, SCSI status {status}, {actual} of {count * self.blocksize} bytes, {sense}")
+            raise IOError(f"{'WRITE' if write else 'READ'}(10) of {count} blocks at {block}: io_Error {ioerr}, SCSI status {status}, {actual} of {count * self.blocksize} bytes, " + (f"sense key {sense[2] & 15:#x}, ASC {sense[12]:#04x}, ASCQ {sense[13]:#04x}" if sense else "no sense data"))
         return
     def readblocks(self, addr, count, block):
         if self.route == "scsi":
