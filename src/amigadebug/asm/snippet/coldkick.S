@@ -386,10 +386,8 @@ unconfigured:
     bne.b .entry
     bra.b .done
 .recorded
-;$C0 a Zorro II board asking, $80 a Zorro III one, as configboards reads it.
-    lea $e80000,a0
-    bsr ercfgbyte
-    and.b #$c0,d0
+;The top bit of er_Type, in the byte at the block's start: set for a Zorro II board asking, $C0, and for a Zorro III one, $80, as configboards reads them.
+    tst.b $e80000
     bmi.b .done
 ;Unless every recorded board is where the table puts it and nothing besides, as the resident reads the socket's own ConfigDevs; then they are taken as they stand.
     jsr KICKBLOCK_RESIDENT+KICKRESIDENT_OFF_ACCEPT(a1)
@@ -476,28 +474,41 @@ undo:
     move.l $f80004,a0 ;the start the host ROM's header names; a 256K ROM mirrors here too
     subq.l #2,a0
     jmp (a0)
+;A register of the block at a3, its offset in d0, out in d0's low byte. Only the top nibble of a byte read there is the board's: the register's high one at its offset and its low one a4 further on, 2 in the Zorro II block and $100 in the Zorro III one. d1 and a0 are scratch.
+cfgbyte:
+    lea 0(a3,d0.w),a0
+    moveq #-16,d1
+    and.b (a0),d1
+    move.b 0(a0,a4.l),d0
+    lsr.b #4,d0
+    or.b d1,d0
+    rts
 ;Give any board still sitting in the autoconfig space the address the kick recorded for it, so an image in fast RAM is actually there by the time the checksum runs. The ROM does this itself only when it has to reach an old ExecBase inside the board, which is exactly the boot a persistent kick never gets -- MEASURED, $E80000 reads $E02A002A at ColdCapture on every second boot and $002A002A on every first one.
 ;Refused unless the size the board asks for matches a size the kick recorded, because the recorded table is the only thing that says where a board belongs, and a base written from a guess maps it over something else.
 configboards:
-    movem.l d0-d6/a0-a2,-(sp)
+    movem.l d0-d7/a0-a4,-(sp)
     moveq #0,d4 ;a bit per entry given out this boot, so identical boards take their entries in turn; bit 31: the board asking is Zorro III
+    move.b COLDKICK_OFF_ZORRO3(a1),d7 ;the Zorro III boards still to come that the host has us look for at $FF000000
     lea KICKBLOCK_BOARDS(a1),a2
     cmp.l #KICKBOARD_MAGIC,(a2)
     bne .done
     tst.w KICKBOARD_COUNT(a2)
     beq .done
 .board
+    lea $e80000,a3
+    lea 2.w,a4
+.block
 ;Decoded rather than trusted: $C0 in er_Type's top bits is what says a Zorro II board is answering at all, and anything else is a configured board's floating bus.
-    lea $e80000,a0
-    bsr ercfgbyte
-    move.b d0,d3 ;ercfgbyte uses d1 as scratch, and the size is decoded from this after three more reads
+    moveq #0,d0
+    bsr cfgbyte
+    move.b d0,d3 ;cfgbyte uses d1 as scratch, and the size is decoded from this after three more reads
     bclr #31,d4
     and.b #$c0,d0
     cmp.b #$c0,d0
     beq.b .known
 ;A Zorro III board, $80, only where the host asks: 1.3's ConfigChain stops at one and places nothing behind it, where 2.0 and later place it themselves.
     cmp.b #$80,d0
-    bne .done
+    bne .other
     tst.w COLDKICK_OFF_ZORRO3(a1)
     beq .done
     bset #31,d4
@@ -505,20 +516,23 @@ configboards:
 ;er_Manufacturer and er_Product, which together say WHICH board is asking. Size cannot: two boards of the same size are indistinguishable by it and would be handed each other's address, silently.
 ;Inverted where er_Type is not. The whole rom portion is stored in one's complement except that one field, which configregs.h and ReadExpansionRom's autodoc both state outright.
     moveq #0,d5
-    lea $e80004,a0
-    bsr ercfgbyte
+    moveq #$04,d0
+    bsr cfgbyte
     not.b d0
     move.b d0,d5 ;er_Product
     moveq #0,d6
-    lea $e80010,a0
-    bsr ercfgbyte
+    moveq #$10,d0
+    bsr cfgbyte
     not.b d0
     move.b d0,d6
     lsl.w #8,d6
-    lea $e80014,a0
-    bsr ercfgbyte
+    moveq #$14,d0
+    bsr cfgbyte
     not.b d0
     move.b d0,d6 ;er_Manufacturer, its high byte then its low
+;No board's manufacturer is 0, which is what a block nothing drives comes to where its bus reads as ones.
+    tst.w d6
+    beq .other
 ;The size it is asking for, from er_Type's low three bits. Zero means eight megabytes, which is the one entry in this encoding that is not the obvious one.
     moveq #7,d0
     and.b d3,d0
@@ -557,15 +571,16 @@ configboards:
     tst.l d4
     bpl.b .zorro2
 ;As expansion.library 37 writes it: bits 23-16 as a byte, which the board only holds, then bits 31-16 as the word that places it.
-    move.b d2,$e80048
-    move.w d2,$e80044
+    move.b d2,$48(a3)
+    move.w d2,$44(a3)
+    subq.b #1,d7
     bra.b .placed
 .zorro2
 ;Written twice, which is what lets one sequence serve both nibble-wide and byte-wide boards: the low nibble first to ec_BaseAddress+2 in D15-D12, then the whole byte to ec_BaseAddress in D15-D8, which is the write that latches. Commodore's own libraries/configregs.h states this ordering; reversed it fails silently on a nibble-wide board and looks correct on every other.
     move.b d2,d3
     lsl.b #4,d3
-    move.b d3,$e8004a
-    move.b d2,$e80048
+    move.b d3,$4a(a3)
+    move.b d2,$48(a3)
 .placed
     addq.w #1,COLDKICK_OFF_CONFIGURED(a1)
     move.w #COLDKICK_STEP_CONFIGURED,COLDKICK_TRAIL+COLDKICK_TRAIL_STEP.w
@@ -573,25 +588,21 @@ configboards:
     bsr.b sendmark
 ;A configured board shifts out of the space and the next one appears, so the walk continues until nothing answers or no entry is left to match, every entry being given out once.
     bra .board
+.other
+;Nothing asks in the Zorro II block. An A3000's or A4000's Zorro III boards ask in a block of their own, read only while one the host counted is still to come: an address nothing answers there may be a bus error.
+    move.l a3,d0
+    bmi.b .done
+    tst.b d7
+    ble.b .done
+    lea $ff000000,a3
+    lea $100.w,a4
+    bra .block
 .done
 ;THE RESTORE MUST MATCH THE SAVE. It read d0-d4 against a d0-d6 save, so eight bytes stayed on the stack and the rts took a1, the kick block base, for its return address: the stub jumped back into its own entry and did it for ever. MEASURED 2026-09-18, once markers were added either side of this call: K W K W with no B between. d5 and d6 came in with the board identity matching, and widening the save without the restore is what did it.
-    movem.l (sp)+,d0-d6/a0-a2
+    movem.l (sp)+,d0-d7/a0-a4
     rts
 sizes:
     dc.l $800000,$10000,$20000,$40000,$80000,$100000,$200000,$400000
-;Only one nibble per word is valid, and a byte's two nibbles sit in D15-D12 of consecutive words, so the longword at a field's address holds the high nibble in bits 31-28 and the low one in bits 15-12.
-;a0 = the field's address in $E8xxxx space, answering in d0's low byte. d1 is scratch, and the bits above the byte are left as they fall, since every caller reads it as a byte.
-ercfgbyte:
-    move.l (a0),d0
-    move.l d0,d1
-    rol.l #4,d1
-    and.b #$0f,d1
-    lsl.b #4,d1
-    lsr.l #8,d0
-    lsr.l #4,d0
-    and.b #$0f,d0
-    or.b d1,d0
-    rts
 ;A byte straight out of SERDAT, and deliberately NOT exec's Debug(): at ColdCapture there is no task and no stack Debug() can use, and calling it kills the machine -- measured, a blink and a reset with no debugger at all. This needs nothing but the SERPER already set, and the host sees it however far the boot afterwards gets. d0 = the byte; it returns once the byte has left the shifter, since undo's reset stops Paula mid-byte.
 sendmark:
     tst.w COLDKICK_OFF_DEBUG(a1)

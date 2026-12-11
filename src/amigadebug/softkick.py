@@ -190,7 +190,7 @@ class SoftKick(object):
     def stubwalk(self, targetversion, aros):
         #configboards' walk as it will go at the reset: the boards in the order they ask, how many of them it gives an address, and why it stops at the next.
         #It knows a board by a recorded MemHeader: a Zorro II one by a header at its base, and for a 1.x image a Zorro III one by any memory of its own. Any other board is left for the next exec's expansion.library, which would never see one the stub had placed.
-        #A Zorro III board is taken to ask at $E80000, as a TF534's does. One that asks at $FF000000 ends the real walk, and the ConfigDev list cannot tell the two apart.
+        #The ConfigDev list cannot tell where a Zorro III board asks: at $E80000, as a TF534's does, or at $FF000000, as on an A3000 or A4000, where the stub looks too (zorro3block). One that asks at $FF000000 on any other machine ends the real walk.
         heads = [head for head in self.executil.memheaders() if not earlyram(head["lower"])]
         zorro3 = self.zorro3(targetversion, aros)
         boards = self.configdevs()
@@ -203,6 +203,10 @@ class SoftKick(object):
             if not (kind == self.ERT_NEWBOARD and starts or kind == self.ERT_ZORROIII and (starts or holds)):
                 return (boards, reach, "a board with no memory recorded for the stub to know it by, which is left for expansion.library to place")
         return (boards, len(boards), None)
+    def zorro3block(self, walk):
+        #How many boards the stub looks for at $FF000000, where an A3000's and an A4000's Zorro III boards ask: the ones its walk places, on a socket ROM built for those machines, known by its test of their cold-boot flag. Counted because the stub reads there only while one is still to come: an address nothing answers there may be a bus error.
+        (boards, reach, why) = walk
+        return sum(1 for dev in boards[:reach] if dev["type"] & self.ERT_TYPEMASK == self.ERT_ZORROIII) if self.coldbootflag() else 0
     def stopped(self, dest, size, walk):
         #The Zorro II board under this slot that the walk stops short of, or None. Other memory the stub does not place is not judged here: it holds an image only where it answers unconfigured, as a TF534's Zorro III RAM does.
         (boards, reach, why) = walk
@@ -1011,7 +1015,7 @@ class SoftKick(object):
             raise ValueError(f"coolcapture.o is {len(cool)} bytes, not the {COOLCAPTURESTUBSIZE} the layout records.")
         self.snip.verifiedwritemem(block + KICKBLOCK_COOL, bytes(cool))
         return block + KICKBLOCK_COOL
-    def arm(self, block, dest, size, serper=RAWIOSERPER, frames=ESCAPEFRAMES, escape=ESCAPECHAR, stubdebug=False, retries=RETRIES, retryframes=RETRYFRAMES, memlist=0, cool=0, prepare=False, method=CHECKFLETCHER, check=(0, 0), aros=False, span=0, zorro3=False, execrange=(0, 0), execcheck=(0, 0)):
+    def arm(self, block, dest, size, serper=RAWIOSERPER, frames=ESCAPEFRAMES, escape=ESCAPECHAR, stubdebug=False, retries=RETRIES, retryframes=RETRYFRAMES, memlist=0, cool=0, prepare=False, method=CHECKFLETCHER, check=(0, 0), aros=False, span=0, zorro3=False, zorro3block=0, execrange=(0, 0), execcheck=(0, 0)):
         self.refuseforeign()
         stub = bytearray(asmdata("coldkick.o"))
         if len(stub) != COLDKICKSTUBSIZE:
@@ -1025,7 +1029,7 @@ class SoftKick(object):
         #A prepare boot takes no image and hands the machine straight back to the ROM, so base and size are unread.
         struct.pack_into(">H", stub, COLDKICK_PREPARE, 1 if prepare else 0)
         struct.pack_into(">H", stub, COLDKICK_AROSSUM, 1 if aros else 0)
-        struct.pack_into(">H", stub, COLDKICK_ZORRO3, 1 if zorro3 else 0)
+        struct.pack_into(">BB", stub, COLDKICK_ZORRO3, zorro3block, 1 if zorro3 else 0)
         #The slot the image was reserved in, which for a hunk image runs past the size checked: its BSS is the incoming exec's working memory.
         struct.pack_into(">I", stub, COLDKICK_SPAN, span)
         #kick --exec's exec, which the stub checks after the image, by the image's method, and enters in its stead.

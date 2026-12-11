@@ -224,12 +224,13 @@ unplaced:
     movem.l (sp)+,d1-d3/a1-a2
     tst.l d0
     rts
-;k_reach = how many of snapcds' boards configboards gives an address before its walk ends, as softkick.py's stubwalk counts them. From g_heads, before hidden chip joins it.
+;k_reach = how many of snapcds' boards configboards gives an address before its walk ends, as softkick.py's stubwalk counts them, and k_reach3 = how many of those are Zorro III. From g_heads, before hidden chip joins it.
 ;It knows a Zorro II board by a recorded MemHeader at its base, and for a 1.x image a Zorro III one by any memory of its own; any other board is left for the next exec's expansion.library.
-;A Zorro III board is taken to ask at $E80000, as a TF534's does. One that asks at $FF000000 ends the real walk, and the ConfigDev list cannot tell the two apart.
+;The ConfigDev list cannot tell where a Zorro III board asks: at $E80000, as a TF534's does, or at $FF000000, as on an A3000 or A4000, where the stub looks too. One that asks at $FF000000 on any other machine ends the real walk.
 stubwalk:
     movem.l d0-d6/a0-a2,-(sp)
     clr.w k_reach(a5)
+    clr.w k_reach3(a5)
     lea.l k_cds(a5),a1
     move.w k_ncds(a5),d5
     bra.b .cdin
@@ -275,6 +276,9 @@ stubwalk:
     bra.b .done
 .placed
     addq.w #1,k_reach(a5)
+    cmpi.b #$80,d4
+    bne.b .cdin
+    addq.w #1,k_reach3(a5)
 .cdin
     dbra d5,.cd
 .done
@@ -513,14 +517,20 @@ armstub:
     andi.w #1,d0
     move.w d0,COLDKICK_OFF_AROSSUM(a2)
 ;A 1.x expansion.library stops at a Zorro III board and places nothing behind it, so for such an image the stub places it.
-    moveq.l #0,d0
+    moveq.l #0,d1
     tst.w k_aros(a5)
     bne.b .zorro3
     cmpi.l #36,k_version(a5)
     bhs.b .zorro3
-    moveq.l #1,d0
+    moveq.l #1,d1
+;And looks for the ones its walk places at $FF000000 too, where an A3000's and an A4000's ask, on a socket ROM built for those. Counted because the stub reads there only while one is still to come: an address nothing answers there may be a bus error.
+    bsr coldbootflag
+    beq.b .zorro3
+    move.w k_reach3(a5),d0
+    lsl.w #8,d0
+    or.w d0,d1
 .zorro3
-    move.w d0,COLDKICK_OFF_ZORRO3(a2)
+    move.w d1,COLDKICK_OFF_ZORRO3(a2)
     bsr cpu
     moveq.l #0,d1
     cmpi.w #2,d0

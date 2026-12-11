@@ -949,6 +949,9 @@ def runkick(args):
             print(f"  recorded board memory {head['lower']:#010x}..{head['upper']:#010x} attributes {head['attributes']:#06x} pri {head['pri']}")
         if zorro3:
             print("  the stub places a Zorro III board too: this image's expansion.library knows none, and would leave it and every board behind it without an address")
+        zorro3block = kicker.zorro3block(walk)
+        if zorro3block:
+            print(f"  it looks for {zorro3block} such board(s) at $FF000000 too, where an A3000's or A4000's ask")
         if not args.inplace:
             #Under --map the tables go up as zeros, so that what stands there once the Amiga's builder has run is its own work.
             sent = relocated[:KICKMMU_ROOT] + bytes(KICKMMU_SIZE - KICKMMU_ROOT) + relocated[KICKMMU_SIZE:] if mode != "plain" else relocated
@@ -993,7 +996,7 @@ def runkick(args):
         for (base, span) in regions:
             print(f"  KickMemPtr reserves {base:#010x}..{base + span:#010x}, which the incoming exec AllocAbs's away before any KickTag runs")
         #The vector last, so a fault part way through cannot leave a reset pointing at a half-built stub.
-        stub = kicker.arm(block, dest, checked, args.kickserper, args.frames, args.escape_char, stubdebug=args.stub_debug, retries=retries, retryframes=args.retry_frames, memlist=memlist, cool=cool, method=method, check=check, aros=aros, span=size, zorro3=zorro3, execrange=execrange or (0, 0), execcheck=execcheck)
+        stub = kicker.arm(block, dest, checked, args.kickserper, args.frames, args.escape_char, stubdebug=args.stub_debug, retries=retries, retryframes=args.retry_frames, memlist=memlist, cool=cool, method=method, check=check, aros=aros, span=size, zorro3=zorro3, zorro3block=zorro3block, execrange=execrange or (0, 0), execcheck=execcheck)
         print(f"verified on the Amiga. ColdCapture armed at {stub:#x}, escape {args.escape_char:#04x} for {args.frames} frames at serper {args.kickserper}.")
         #SetPatch 1.x writes $F80000 on every run unless a SetPatch-01 port is up: romfix plants one and stands in for it on a 1.x image, and kickmark plants a marked one where nothing else has.
         if mode != "plain":

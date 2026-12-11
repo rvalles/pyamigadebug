@@ -58,7 +58,7 @@ KICKMASK equ $FFF80000 ;kickstart images are 512K and 512K-aligned, in ROM or so
 ;coldkick.S, the ColdCapture stub that hands a reset over to a kickstart image in RAM. Written verbatim then patched, so like arossad.S its offsets are checked against the artifact rather than a template.
 ;The data leads it, behind one jmp d16(pc), so editing the code cannot move a field the host patches.
 COLDKICK_MAGIC equ $434B4943 ;CKIC
-COLDKICK_STUBSIZE equ 2358 ;KICKBLOCK_BOARDS follows it, so growing it past that means moving the board table
+COLDKICK_STUBSIZE equ 2354 ;KICKBLOCK_BOARDS follows it, so growing it past that means moving the board table
 COLDKICK_OFF_MAGIC equ 4
 COLDKICK_OFF_BASE equ 8 ;where the relocated image was uploaded
 COLDKICK_OFF_SIZE equ 12
@@ -94,7 +94,7 @@ COLDKICK_OFF_TABLES equ 70 ;CRC-32's four sliced tables, at KICKBLOCK_TABLES in 
 COLDKICK_OFF_AROSSUM equ 74 ;non-zero for an AROS image, whose SumKickData sums the triple its own way
 COLDKICK_OFF_SPAN equ 76 ;the image's whole slot, past COLDKICK_OFF_SIZE where a hunk image's BSS goes unchecked: what the resident AllocAbs's
 COLDKICK_OFF_MMU equ 80 ;which MMU the stub turns off before it reads outside chip, or zero for a CPU with none
-COLDKICK_OFF_ZORRO3 equ 82 ;non-zero: the stub places a Zorro III board too, for an image whose expansion.library knows none
+COLDKICK_OFF_ZORRO3 equ 82 ;low byte non-zero: the stub places a Zorro III board too, for an image whose expansion.library knows none; high byte: how many of them it looks for at $FF000000, where an A3000's or A4000's ask
 COLDKICK_OFF_RESETTING equ 84 ;non-zero across the stub's own reset, so the entry after it does not reset again
 COLDKICK_OFF_RESETS equ 86 ;resets the stub has made so that the boards ask at $E80000 again, the socket ROM having configured them before ColdCapture
 COLDKICK_OFF_EXEC equ 88 ;the exec softkick kick --exec placed, which the stub checks after the image and enters in its stead, or zero
