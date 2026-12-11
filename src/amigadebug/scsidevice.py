@@ -265,7 +265,8 @@ class SCSIDevice(object):
             whole = not ioerr and all(found)
             capacity = self.capacity(buffer)
             #The A4000's scsidisk 40.20 answers TD_GETGEOMETRY with its last block's number for the count, one short of READ CAPACITY's.
-            if not whole or capacity and capacity[0] == found[0] and capacity[1] > found[1]:
+            #AROS's ata.device errs the other way before 43.11, the count where READ CAPACITY's last block belongs, and holds its reads to what its TD_GETGEOMETRY says.
+            if not whole or capacity and capacity[0] == found[0] and capacity[1] > found[1] and self.execlib.version < 50:
                 if not capacity:
                     raise IOError(f"neither TD_GETGEOMETRY (io_Error {ioerr}) nor READ CAPACITY gives the disk's size: pass geometry=(blocksize, blocks)")
                 (found, whole) = (capacity, False)
