@@ -23,10 +23,7 @@ def runmount(args):
         (dosutil, dosbase) = _opendos(session)
         try:
             if entry is None:
-                try:
-                    entry = findentry(dosutil.readfile(args.source), name, args.source)
-                except ValueError:
-                    raise SystemExit(f"could not open {args.source} on the Amiga.") from None
+                entry = findentry(dosutil.readfile(args.source), name, args.source)
             dosutil.mount(*entry)
         except (ValueError, IOError) as error:
             raise SystemExit(error) from None

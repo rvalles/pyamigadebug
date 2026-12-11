@@ -187,6 +187,9 @@ class DosLibrary(Library):
     ERROR_NO_MORE_ENTRIES = 232
     #What Open answers IoErr with for a file another handle holds exclusively.
     ERROR_OBJECT_IN_USE = 202
+    #Our own words for the IoErr numbers a file call meets, each written from its meaning.
+    ERRORWORDS = {103: "out of memory", 202: "in use", 203: "exists already", 204: "no such directory", 205: "not found", 210: "bad name", 212: "wrong kind of object", 213: "disk not validated", 214: "disk write protected",
+                  216: "directory not empty", 218: "not mounted", 221: "disk full", 222: "delete protected", 223: "write protected", 224: "read protected", 225: "not a DOS disk", 226: "no disk"}
     #FileInfoBlock, 260 bytes.
     FIB_SIZEOF = 260
     fib_DiskKey = 0

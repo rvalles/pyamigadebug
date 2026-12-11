@@ -50,6 +50,11 @@ class DosUtils(object):
         #xfer's size: a 64 KB chunk took 2.4s to move at serper 6, long enough for dos to stop the floppy between Writes, and through the call proxy a smaller one costs only a 5ms call more.
         self.bufsize = 0x1000
         return
+    def _ioerr(self, what):
+        #IoErr answers for the last dos call, so this is asked before any other is made.
+        code = self.doslib.IoErr()
+        words = self.doslib.ERRORWORDS.get(code)
+        return f"{what}, IoErr {code}{f' ({words})' if words else ''}."
     @norequesters
     def readfile(self, filepath):
         bufaddr = self.execlib.AllocMem(self.bufsize, self.execlib.MEMF_PUBLIC)
@@ -57,14 +62,14 @@ class DosUtils(object):
             filepathaddr = self.snip.getaddrstr(filepath)
             fh = self.doslib.Open(filepathaddr, self.doslib.MODE_OLDFILE)
             if not fh:
-                raise ValueError()
+                raise ValueError(self._ioerr(f"Open() refused {filepath}"))
             data = bytearray()
             try:
                 while True:
                     actualLength = self.doslib.Read(fh, bufaddr, self.bufsize)
                     #Unsigned, so it passes the zero test below and asks verifiedreadmem for 4 GB.
                     if actualLength == self.doslib.IOERROR:
-                        raise IOError(f"Read() failed on {filepath}.")
+                        raise IOError(self._ioerr(f"Read() failed on {filepath}"))
                     if not actualLength:
                         break
                     data += self.snip.verifiedreadmem(bufaddr, actualLength)
@@ -86,7 +91,7 @@ class DosUtils(object):
             filepathaddr = self.snip.getaddrstr(filepath)
             fh = self.doslib.Open(filepathaddr, self.doslib.MODE_NEWFILE)
             if not fh:
-                raise ValueError()
+                raise ValueError(self._ioerr(f"Open() refused {filepath}"))
             try:
                 for offset in range(0, len(data), bufsize or 1):
                     remaining = len(data) - offset
@@ -96,12 +101,12 @@ class DosUtils(object):
                     returnedLength = self.doslib.Write(fh, bufaddr, stepsize)
                     #A short count truncates the upload silently, and the error value is unsigned.
                     if returnedLength != stepsize:
-                        raise IOError(f"Write() to {filepath} took {hex(returnedLength)} of {hex(stepsize)} bytes.")
+                        raise IOError(self._ioerr(f"Write() to {filepath} failed {hex(offset)} bytes in" if returnedLength == self.doslib.IOERROR else f"Write() to {filepath} took {hex(returnedLength)} of {hex(stepsize)} bytes, {hex(offset)} in"))
             finally:
                 closed = self.doslib.Close(fh)
             #Buffered writes flush here, so a full disk reaches us nowhere else. Pre-V36 answers None, which is not DOSFALSE.
             if closed == self.doslib.DOSFALSE:
-                raise IOError(f"Close() failed on {filepath}, so it was not written in full.")
+                raise IOError(self._ioerr(f"Close() failed on {filepath}, so it was not written in full"))
             #Close() empties dos's buffers into the handler, which is not the handler having written them out. A debugger entry stops the machine for good, so this is the last chance.
             self.flush(filepath.split(":", 1)[0] + ":" if ":" in filepath else "SYS:")
         finally:
@@ -111,7 +116,7 @@ class DosUtils(object):
     @norequesters
     def deletefile(self, filepath):
         if not self.doslib.DeleteFile(self.snip.getaddrstr(filepath)):
-            raise IOError(f"DeleteFile() refused {filepath}, IoErr {self.doslib.IoErr()}.")
+            raise IOError(self._ioerr(f"DeleteFile() refused {filepath}"))
         #The freed blocks and the directory update sit in the handler's buffers, and a halted machine never writes them out by itself.
         self.flush(filepath.split(":", 1)[0] + ":" if ":" in filepath else "SYS:")
         return

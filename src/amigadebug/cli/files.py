@@ -69,8 +69,8 @@ def runget(args):
                 print(f"Downloading {source} -> {dest}", file=sys.stderr)
                 try:
                     data = dosutil.readfile(source)
-                except ValueError:
-                    print(f"Cannot open {source}, IoErr {dosutil.doslib.IoErr()}: skipped.", file=sys.stderr)
+                except (ValueError, IOError) as error:
+                    print(f"{str(error)[:-1]}: skipped.", file=sys.stderr)
                     missed.append(source)
                     continue
                 #As each arrives, so a batch cut short keeps what it already fetched.
@@ -108,7 +108,10 @@ def runput(args):
         try:
             for (source, dest, data) in payloads:
                 print(f"Uploading {source} ({len(data)} bytes) -> {dest}", file=sys.stderr)
-                dosutil.writefile(dest, data)
+                try:
+                    dosutil.writefile(dest, data)
+                except (ValueError, IOError) as error:
+                    raise SystemExit(error) from None
         finally:
             session.execlib.CloseLibrary(dosbase)
     finally:
