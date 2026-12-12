@@ -12,8 +12,8 @@ from .files import _opendos
 BUTTONS = {"left": (0x68, 0x4000), "right": (0x69, 0x2000), "middle": (0x6A, 0x1000)}
 #The event, then room for the IEPointerPixel a NEWPOINTERPOS one points at.
 (IE_SIZEOF, IEPP_SIZEOF) = (22, 8)
-IND_WRITEEVENT = 11
-(io_Command, io_Flags, io_Length, io_Data) = (0x1C, 0x1E, 0x24, 0x28)
+(IND_WRITEEVENT, IND_ADDEVENT, LVOPeekQualifier) = (11, 24, -42)
+(io_Device, io_Command, io_Flags, io_Length, io_Data) = (0x14, 0x1C, 0x1E, 0x24, 0x28)
 (ib_FirstScreen, ib_MouseY, ib_MouseX, ib_Seconds) = (60, 68, 70, 72)
 (sc_MouseY, sc_MouseX, sc_Title, sc_Modes) = (16, 18, 22, 76)
 (LACE, HIRES) = (0x4, 0x8000)
@@ -79,6 +79,7 @@ class InputStream(object):
             if err := self.execlib.OpenDevice(session.snip.getaddrstr("input.device"), 0, ioreq, 0):
                 raise SystemExit(f"OpenDevice input.device failed: {err:#x}")
             self.opened = True
+            self.device = self.amiga.peek32(ioreq + io_Device)
             if not (buf := self.execlib.AllocMem(IE_SIZEOF + IEPP_SIZEOF, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)):
                 raise SystemExit(f"AllocMem({IE_SIZEOF + IEPP_SIZEOF}) failed.")
             self.buf = buf
@@ -90,7 +91,7 @@ class InputStream(object):
         return self
     def __exit__(self, *exc):
         self.close()
-    def write(self, eventclass, code, qualifier, x=0, y=0, subclass=0, pixel=None, settle=None):
+    def write(self, eventclass, code, qualifier, x=0, y=0, subclass=0, pixel=None, settle=None, command=IND_WRITEEVENT):
         #input.device stamps each event itself from 36 on; before, Intuition takes the sender's stamp, so ours run on from its latest, 20 ms apart, and a double-click's are close together.
         (seconds, micros) = struct.unpack(">II", self.amiga.readmem(self.intuition + ib_Seconds, 8))
         self.stamp = max(self.stamp, seconds * 1000000 + micros) + 20000
@@ -101,9 +102,9 @@ class InputStream(object):
         self.amiga.poke8(self.ioreq + io_Flags, 0)
         self.amiga.poke32(self.ioreq + io_Data, self.buf)
         self.amiga.poke32(self.ioreq + io_Length, IE_SIZEOF)
-        self.amiga.poke16(self.ioreq + io_Command, IND_WRITEEVENT)
+        self.amiga.poke16(self.ioreq + io_Command, command)
         if ioerr := self.execlib.DoIO(self.ioreq):
-            raise SystemExit(f"IND_WRITEEVENT failed with io_Error {ioerr}.")
+            raise SystemExit(f"{'IND_ADDEVENT' if command == IND_ADDEVENT else 'IND_WRITEEVENT'} failed with io_Error {ioerr}.")
         ticks = self.settle if settle is None else settle
         if self.dosutil and ticks:
             self.dosutil.doslib.Delay(ticks)
@@ -126,8 +127,9 @@ class Pointer(object):
     #The pointer in the front screen's pixels, which Intuition keeps in every screen's MouseX and MouseY.
     def __init__(self, stream):
         (self.stream, self.amiga) = (stream, stream.amiga)
-        self.version = self.amiga.peek16(stream.intuition + 20)
-        self.held = 0
+        (self.version, self.inputversion) = (self.amiga.peek16(stream.intuition + 20), self.amiga.peek16(stream.device + 20))
+        #A button an earlier press left held is in input.device's own state where IND_ADDEVENT put it there, from 47.
+        self.held = self.amiga.libcall(base=stream.device, lvo=LVOPeekQualifier, result="d0") & sum(bit for (_, bit) in BUTTONS.values()) if self.inputversion >= 36 else 0
     def screen(self):
         if not (screen := self.amiga.peek32(self.stream.intuition + ib_FirstScreen)):
             raise SystemExit("Intuition has no screen open.")
@@ -152,7 +154,8 @@ class Pointer(object):
     def button(self, name, down, settle=None):
         (code, bit) = BUTTONS[name]
         self.held = self.held | bit if down else self.held & ~bit
-        self.stream.write(IECLASS_RAWMOUSE, code if down else code | IECODE_UP_PREFIX, self.held | IEQUALIFIER_RELATIVEMOUSE, settle=settle)
+        #From 47 IND_ADDEVENT keeps input.device's own state in step, which 3.2's Workbench reads before it drags an icon; IND_WRITEEVENT leaves it as the hardware has it.
+        self.stream.write(IECLASS_RAWMOUSE, code if down else code | IECODE_UP_PREFIX, self.held | IEQUALIFIER_RELATIVEMOUSE, settle=settle, command=IND_ADDEVENT if self.inputversion >= 47 else IND_WRITEEVENT)
 def _name(char):
     (code, qualifier) = RAWKEY[char]
     return f"{code:02x}" + ("+shift" if qualifier & IEQUALIFIER_LSHIFT else "+ctrl" if qualifier & IEQUALIFIER_CONTROL else "")
@@ -212,7 +215,7 @@ def runpress(args):
 def runrelease(args):
     def steps(pointer):
         #The button is held, which is what the move's qualifier should say, as it would during a real drag.
-        pointer.held = BUTTONS[args.button][1]
+        pointer.held |= BUTTONS[args.button][1]
         if args.at:
             pointer.move(*args.at)
         pointer.button(args.button, False)
