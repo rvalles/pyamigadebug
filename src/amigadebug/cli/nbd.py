@@ -1,6 +1,6 @@
 from ._common import opensession
 from ..debugger import DebuggerCallError
-from ..diskopen import Disk
+from ..hdunit import Disk
 from ..nbdserver import NBDServer
 from ..rdb import size
 def register(subparsers):
