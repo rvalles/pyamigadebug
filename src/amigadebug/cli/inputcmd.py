@@ -28,50 +28,61 @@ def register(subparsers):
     keys.add_argument("--settle", type=int, default=25, metavar="TICKS", help="Ticks of Delay() after each keystroke, at 50 per second, to let the machine act on it. The Amiga only runs while a call of ours is in flight, so without this the keys go unread. 0 skips it, and dos.library with it. Defaults to 25.")
     keys.set_defaults(run=runkeys)
     return parser
-def _chain(buf, events):
-    #ie_NextEvent is an absolute pointer, so a chain can only be built once the buffer it will live in is known.
-    return b"".join(struct.pack(">IBBHHhhII", 0 if index == len(events) - 1 else buf + IE_SIZEOF * (index + 1), eventclass, 0, code, qualifier, x, y, 0, 0)
-                    for (index, (eventclass, code, qualifier, x, y)) in enumerate(events))
-def _sendevents(session, groups, dosutil, settle):
-    #Each group is one DoIO, as (message, events); MEASURED, one DoIO delivers exactly ONE keypress however long its chain is, so a caller that wants several sends several groups.
-    execlib = session.execlib
-    size = IE_SIZEOF * max(len(events) for (_, events) in groups)
-    #Pre-v36 these are hand-built out of AllocMem and AllocSignal, so both can fail, and a request built on a port that is not there is poked through address zero.
-    if not (msgport := execlib.createmsgport()):
-        raise SystemExit("createmsgport() failed.")
-    try:
-        if not (ioreq := execlib.createiorequest(msgport)):
-            raise SystemExit("createiorequest() failed.")
+class InputStream(object):
+    #input.device opened once for a verb's events. Each goes in its own IND_WRITEEVENT, which takes the first event of a chain and no other, whatever 1.3's autodoc said.
+    def __init__(self, session, settle):
+        (self.session, self.execlib, self.amiga, self.settle) = (session, session.execlib, session.amiga, settle)
+        (self.msgport, self.ioreq, self.opened, self.buf, self.dosbase, self.dosutil) = (None, None, False, None, None, None)
         try:
-            if err := execlib.OpenDevice(session.snip.getaddrstr("input.device"), 0, ioreq, 0):
+            #Only the settle needs dos.library, and with it a Process to call it from.
+            if settle:
+                (self.dosutil, self.dosbase) = _opendos(session)
+            #Pre-v36 these are hand-built out of AllocMem and AllocSignal, so both can fail, and a request built on a port that is not there is poked through address zero.
+            if not (msgport := self.execlib.createmsgport()):
+                raise SystemExit("createmsgport() failed.")
+            self.msgport = msgport
+            if not (ioreq := self.execlib.createiorequest(msgport)):
+                raise SystemExit("createiorequest() failed.")
+            self.ioreq = ioreq
+            if err := self.execlib.OpenDevice(session.snip.getaddrstr("input.device"), 0, ioreq, 0):
                 raise SystemExit(f"OpenDevice input.device failed: {err:#x}")
-            try:
-                if not (buf := execlib.AllocMem(size, execlib.MEMF_PUBLIC | execlib.MEMF_CLEAR)):
-                    raise SystemExit(f"AllocMem({size}) failed.")
-                try:
-                    for (message, events) in groups:
-                        session.snip.verifiedwritemem(buf, _chain(buf, events))
-                        #Cleared by hand: a stale IOF_QUICK is what made trackdisk answer without doing the work, twice.
-                        session.amiga.poke8(ioreq + io_Flags, 0)
-                        session.amiga.poke32(ioreq + io_Data, buf)
-                        session.amiga.poke32(ioreq + io_Length, IE_SIZEOF * len(events))
-                        session.amiga.poke16(ioreq + io_Command, IND_WRITEEVENT)
-                        if ioerr := execlib.DoIO(ioreq):
-                            raise SystemExit(f"IND_WRITEEVENT failed with io_Error {ioerr}.")
-                        if dosutil:
-                            dosutil.doslib.Delay(settle)
-                        print(message)
-                finally:
-                    #input.device destroys the events as it takes them, so the buffer is only ours again once DoIO has returned.
-                    execlib.FreeMem(buf, size)
-            finally:
-                #Deleting a request the device still holds corrupts its device list.
-                execlib.CloseDevice(ioreq)
-        finally:
-            execlib.deleteiorequest(ioreq)
-    finally:
-        execlib.deletemsgport(msgport)
-    return
+            self.opened = True
+            if not (buf := self.execlib.AllocMem(IE_SIZEOF, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)):
+                raise SystemExit(f"AllocMem({IE_SIZEOF}) failed.")
+            self.buf = buf
+        except BaseException:
+            self.close()
+            raise
+    def __enter__(self):
+        return self
+    def __exit__(self, *exc):
+        self.close()
+    def write(self, eventclass, code, qualifier, settle=None):
+        self.session.snip.verifiedwritemem(self.buf, struct.pack(">IBBHHhhII", 0, eventclass, 0, code, qualifier, 0, 0, 0, 0))
+        #Cleared by hand: a stale IOF_QUICK is what made trackdisk answer without doing the work, twice.
+        self.amiga.poke8(self.ioreq + io_Flags, 0)
+        self.amiga.poke32(self.ioreq + io_Data, self.buf)
+        self.amiga.poke32(self.ioreq + io_Length, IE_SIZEOF)
+        self.amiga.poke16(self.ioreq + io_Command, IND_WRITEEVENT)
+        if ioerr := self.execlib.DoIO(self.ioreq):
+            raise SystemExit(f"IND_WRITEEVENT failed with io_Error {ioerr}.")
+        ticks = self.settle if settle is None else settle
+        if self.dosutil and ticks:
+            self.dosutil.doslib.Delay(ticks)
+    def close(self):
+        #input.device destroys an event as it takes it, so the buffer is only ours again once DoIO has returned.
+        if self.buf:
+            self.execlib.FreeMem(self.buf, IE_SIZEOF)
+        #Deleting a request the device still holds corrupts its device list.
+        if self.opened:
+            self.execlib.CloseDevice(self.ioreq)
+        if self.ioreq:
+            self.execlib.deleteiorequest(self.ioreq)
+        if self.msgport:
+            self.execlib.deletemsgport(self.msgport)
+        if self.dosbase:
+            self.execlib.CloseLibrary(self.dosbase)
+        (self.buf, self.opened, self.ioreq, self.msgport, self.dosbase) = (None, False, None, None, None)
 def _name(char):
     (code, qualifier) = RAWKEY[char]
     return f"{code:02x}" + ("+shift" if qualifier & IEQUALIFIER_LSHIFT else "+ctrl" if qualifier & IEQUALIFIER_CONTROL else "")
@@ -82,18 +93,15 @@ def runkeys(args):
     if not text:
         raise SystemExit("nothing to type.")
     print(f"{text!r} -> " + " ".join(_name(char) for char in text))
-    #Down then up: a key that never comes up is one input.device starts auto-repeating.
-    groups = [(f"typed {char!r}", [(IECLASS_RAWKEY, RAWKEY[char][0], RAWKEY[char][1], 0, 0),
-                                   (IECLASS_RAWKEY, RAWKEY[char][0] | IECODE_UP_PREFIX, RAWKEY[char][1], 0, 0)])
-              for char in text]
     session = opensession(args)
-    #Only the settle needs dos.library, and with it a Process to call it from.
-    (dosutil, dosbase) = _opendos(session) if args.settle else (None, None)
     try:
-        _sendevents(session, groups, dosutil, args.settle)
+        with InputStream(session, args.settle) as stream:
+            for char in text:
+                (code, qualifier) = RAWKEY[char]
+                stream.write(IECLASS_RAWKEY, code, qualifier, settle=0)
+                stream.write(IECLASS_RAWKEY, code | IECODE_UP_PREFIX, qualifier)
+                print(f"typed {char!r}")
     finally:
-        if dosbase:
-            session.execlib.CloseLibrary(dosbase)
         session.close()
     print(f"Typed {len(text)} keystroke{'' if len(text) == 1 else 's'}.")
     print(left(session), file=sys.stderr)
