@@ -1,10 +1,10 @@
-#Intuition's front screen read out of memory, its bitmap's planes and the palette its ColorMap holds, since the colour registers cannot be read back.
+#An Intuition screen read out of memory, its bitmap's planes and the palette its ColorMap holds, since the colour registers cannot be read back.
 import struct
 import zlib
+from .intuition import Intuition
 #As the NDK lays them out, the same from 1.3 to 3.2.
-ib_FirstScreen = 60
-(sc_Width, sc_Height, sc_Title, sc_ViewPort) = (12, 14, 22, 44)
-(vp_ColorMap, vp_Modes, vp_RasInfo) = (4, 32, 36)
+sc_ViewPort = 44
+(vp_ColorMap, vp_RasInfo) = (4, 36)
 (LACE, SUPERHIRES, EXTRA_HALFBRITE, DUALPF, HAM, HIRES) = (0x4, 0x20, 0x80, 0x400, 0x800, 0x8000)
 #A ColorMap of type 2, graphics 39's on, keeps each gun's low four bits apart, which only AA shows; graphics 39 on sets AA_MLISA whenever Denise is a Lisa, AA on or not.
 (COLORMAP_TYPE_V39, gb_ChipRevBits0, GFXF_AA_LISA, GFXF_AA_MLISA) = (2, 236, 8, 16)
@@ -47,25 +47,19 @@ class Screenshot(object):
         header = struct.pack(">IIBBBBB", self.width, self.height, 8, 2 if palette is None else 3, 0, 0, 0)
         image = zlib.compress(b"".join(b"\0" + row for row in rows), 9)
         return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + (b"" if palette is None else chunk(b"PLTE", bytes(gun for rgb in palette for gun in rgb))) + chunk(b"IDAT", image) + chunk(b"IEND", b"")
-def frontscreen(session):
-    (amiga, execlib, snip) = (session.amiga, session.execlib, session.snip)
-    bases = [execlib.OldOpenLibrary(snip.getaddrstr(name)) for name in ("intuition.library", "graphics.library")]
+def grab(session, name=None):
+    intuition = Intuition(session)
+    graphics = session.execlib.OldOpenLibrary(session.snip.getaddrstr("graphics.library"))
     try:
-        return _read(amiga, snip, *bases)
+        return _read(session.amiga, session.snip, intuition.find(name), graphics)
     finally:
-        for base in bases:
-            execlib.CloseLibrary(base)
-def _read(amiga, snip, intuition, graphics):
-    screen = amiga.peek32(intuition + ib_FirstScreen)
-    if not screen:
-        raise LookupError("Intuition has no screen open.")
-    head = amiga.readmem(screen, sc_ViewPort + vp_RasInfo + 4)
-    (width, height) = struct.unpack_from(">hh", head, sc_Width)
-    (title, colormap, rasinfo) = (struct.unpack_from(">I", head, at)[0] for at in (sc_Title, sc_ViewPort + vp_ColorMap, sc_ViewPort + vp_RasInfo))
-    modes = struct.unpack_from(">H", head, sc_ViewPort + vp_Modes)[0]
-    title = amiga.readstr(title).decode("latin-1") if title else ""
-    if modes & DUALPF:
-        raise ValueError(f"The front screen, \"{title}\", is a dual-playfield one, which this does not convert.")
+        session.execlib.CloseLibrary(graphics)
+        intuition.close()
+def _read(amiga, snip, screen, graphics):
+    if screen.modes & DUALPF:
+        raise ValueError(f"Screen {screen.number}, \"{screen.title}\", is a dual-playfield one, which this does not convert.")
+    viewport = amiga.readmem(screen.address + sc_ViewPort, vp_RasInfo + 4)
+    (colormap, rasinfo) = (struct.unpack_from(">I", viewport, at)[0] for at in (vp_ColorMap, vp_RasInfo))
     #The RasInfo's bitmap is the one shown, which a double-buffered screen swaps while it draws into the other.
     (bitmap, rx, ry) = struct.unpack(">4xIhh", amiga.readmem(rasinfo, 12))
     bm = amiga.readmem(bitmap, 40)
@@ -78,7 +72,7 @@ def _read(amiga, snip, intuition, graphics):
         palette = [tuple((h >> shift & 15) << 4 | l >> shift & 15 for shift in (8, 4, 0)) for (h, l) in zip(high, struct.unpack(f">{count}H", amiga.readmem(low, 2 * count)))]
     else:
         palette = [tuple((h >> shift & 15) * 17 for shift in (8, 4, 0)) for h in high]
-    return Screenshot(title, width, height, depth, modes, palette, bool(chiprevs & (GFXF_AA_LISA | GFXF_AA_MLISA)), _pixels(snip, planes, stride, rx, ry, width, height))
+    return Screenshot(screen.title, screen.width, screen.height, depth, screen.modes, palette, bool(chiprevs & (GFXF_AA_LISA | GFXF_AA_MLISA)), _pixels(snip, planes, stride, rx, ry, screen.width, screen.height))
 def _pixels(snip, planes, stride, rx, ry, width, height):
     #Row y of a plane is BytesPerRow times y past its pointer, an interleaved bitmap's planes a row apart inside that, so the rows shown are read as spans, overlapping ones merged.
     rowbytes = (rx + width + 7) >> 3
