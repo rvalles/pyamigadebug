@@ -9,6 +9,8 @@ END = 0xffffffff
 IDENTS = (b"RDSK", b"PART", b"FSHD", b"LSEG", b"BADB")
 #255 blocks. Past 256, Commodore's IDE scsi.device carries on from the address the drive reports, and a drive that leaves it at the command's start has the wrong blocks read or written with no error.
 GAYLEMAXTRANSFER = 0x1fe00
+#The least a new table keeps for itself: one of each 68k hard disk filesystem on Aminet in December 2026 takes 1.5 MB of it.
+RESERVE = 2 << 20
 ENVEC = ("TableSize", "SizeBlock", "SecOrg", "Surfaces", "SectorPerBlock", "BlocksPerTrack", "Reserved", "PreAlloc", "Interleave", "LowCyl", "HighCyl", "NumBuffers", "BufMemType", "MaxTransfer", "Mask", "BootPri", "DosType", "Baud", "Control", "BootBlocks")
 RDSKFLAGS = ("last", "lastlun", "lasttid", "noreselect", "diskid", "ctrlrid", "synch")
 def signed(value):
@@ -242,8 +244,8 @@ class RDB(object):
         elif part.first + part.count > self.blocks and warnings is not None:
             warnings.append(f"partition {part.name}: ends at block {part.first + part.count - 1}, past the {self.blocks} blocks the driver gives, which may be only what it reaches (Commodore's IDE scsi.device gives the CHS size)")
         return
-    def create(self, heads=None, sectors=None, reserved=2, flags=2, replace=False):
-        #A table with nothing in it, for a disk that has none: cylinders of heads x sectors blocks over the whole disk, the first reserved of them the table's own. Without heads and sectors the drive's own are taken, as HDToolBox writes them, the cylinders counted from the disk's size and not the drive's CHS; refused where the drive has given none. flags' default says only that the unit has no further LUN. replace takes the place of a table that is there, whose other blocks stay where they lie.
+    def create(self, heads=None, sectors=None, reserved=None, flags=2, replace=False):
+        #A table with nothing in it, for a disk that has none: cylinders of heads x sectors blocks over the whole disk, the first reserved of them the table's own, its filesystems' blocks included; not given, the fewest that hold RESERVE bytes, and never fewer than the 2 HDToolBox and Prod_Prep keep. Without heads and sectors the drive's own are taken, as HDToolBox writes them, the cylinders counted from the disk's size and not the drive's CHS; refused where the drive has given none. flags' default says only that the unit has no further LUN. replace takes the place of a table that is there, whose other blocks stay where they lie.
         if self.rdsk and not replace:
             raise ValueError(f"the disk has an RDSK at block {self.rdsk.block}: replace=True puts a new table in its place")
         if heads is None or sectors is None:
@@ -251,6 +253,8 @@ class RDB(object):
                 raise ValueError("the drive has given no geometry of its own: heads and sectors must be given")
             (heads, sectors) = self.chs[1:]
         cylinder = heads * sectors
+        if reserved is None:
+            reserved = max(2, -(-RESERVE // (max(cylinder, 1) * self.blocksize)))
         if cylinder <= 0 or reserved < 1 or self.blocks // cylinder <= reserved:
             raise ValueError(f"{self.blocks} blocks do not hold {reserved} reserved cylinders of {heads} x {sectors} blocks and one more")
         block = self.rdsk.block if self.rdsk else 0
