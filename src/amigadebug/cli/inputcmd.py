@@ -1,6 +1,7 @@
 import sys
 import codecs
 import struct
+from ..intuition import HIRES, LACE, Intuition
 from ._common import left, opensession
 from .files import _opendos
 #Feeds input.device the events keyboard.device and gameport.device would have fed it, which is where the real ones enter too, so everything below runs for real: the input handler chain, intuition, console.device and the console handler, which then satisfies its own pending ACTION_READ and replies its own packet with its own bookkeeping.
@@ -14,9 +15,7 @@ BUTTONS = {"left": (0x68, 0x4000), "right": (0x69, 0x2000), "middle": (0x6A, 0x1
 (IE_SIZEOF, IEPP_SIZEOF) = (22, 8)
 (IND_WRITEEVENT, IND_ADDEVENT, LVOPeekQualifier) = (11, 24, -42)
 (io_Device, io_Command, io_Flags, io_Length, io_Data) = (0x14, 0x1C, 0x1E, 0x24, 0x28)
-(ib_FirstScreen, ib_MouseY, ib_MouseX, ib_Seconds) = (60, 68, 70, 72)
-(sc_MouseY, sc_MouseX, sc_Title, sc_Modes) = (16, 18, 22, 76)
-(LACE, HIRES) = (0x4, 0x8000)
+(ib_MouseY, ib_Seconds) = (68, 72)
 #The US layout, which is what a boot with no keymap loaded uses.
 ROWS = ((0x00, "`1234567890-=\\", "~!@#$%^&*()_+|"), (0x10, "qwertyuiop[]", "QWERTYUIOP{}"),
         (0x20, "asdfghjkl;'", 'ASDFGHJKL:"'), (0x31, "zxcvbnm,./", "ZXCVBNM<>?"))
@@ -35,9 +34,9 @@ def register(subparsers):
     keys = sub.add_parser("keys", help="Type on the Amiga's keyboard. Reaches a program blocked on console input, which a break cannot when the program clears the break signals itself.")
     keys.add_argument("text", help=r"What to type. Python escapes are honoured, so '\n' is Return, '\t' Tab, '\b' Backspace and '\x03' Ctrl-C. Keys are the US layout, which is what a boot with no keymap loaded uses.")
     keys.set_defaults(run=runkeys)
-    pointer = sub.add_parser("pointer", help="Say where the mouse pointer is, in the pixels of the front screen, which are a screenshot's.")
+    pointer = sub.add_parser("pointer", help="Say where the mouse pointer is, in the pixels of the screen it is on, which are a screenshot's, or of --screen.")
     pointer.set_defaults(run=runpointer)
-    move = sub.add_parser("move", help="Put the mouse pointer on a pixel of the front screen, in a screenshot's coordinates.")
+    move = sub.add_parser("move", help="Put the mouse pointer on a pixel of the front screen, or of --screen, in a screenshot's coordinates.")
     move.add_argument("x", type=int)
     move.add_argument("y", type=int)
     move.set_defaults(run=runmove)
@@ -51,11 +50,13 @@ def register(subparsers):
         verb.set_defaults(run=run)
     click.set_defaults(run=runclick)
     for verb in (click, press, release):
-        verb.add_argument("--at", type=int, nargs=2, metavar=("X", "Y"), help="Put the pointer on this pixel of the front screen first.")
+        verb.add_argument("--at", type=int, nargs=2, metavar=("X", "Y"), help="Put the pointer on this pixel first.")
     drag = sub.add_parser("drag", help="Press a button on the first point, move through the others with it held, and let go on the last: a window by its bar, or a menu, its title and then its item, with the right button.")
-    drag.add_argument("points", type=int, nargs="+", metavar="X Y", help="Pixels of the front screen, two numbers each, at least two points.")
+    drag.add_argument("points", type=int, nargs="+", metavar="X Y", help="Pixels, two numbers each, at least two points.")
     drag.add_argument("--button", choices=sorted(BUTTONS), default="left", help="Defaults to left.")
     drag.set_defaults(run=rundrag)
+    for verb in (pointer, move, click, press, release, drag):
+        verb.add_argument("--screen", help="Count pixels on this screen instead of the front one, which reaches a screen behind where it shows, as one dragged down shows those behind it: its number in screen list, 0 being the front one, or a piece of its title.")
     for verb in (keys, move, click, press, release, drag):
         verb.add_argument("--settle", type=int, default=25, metavar="TICKS", help="Ticks of Delay() after each step, at 50 per second, to let the machine act on it. The Amiga only runs while a call of ours is in flight, so without this what was sent goes unread. 0 skips it, and dos.library with it. Defaults to 25.")
     return parser
@@ -68,7 +69,7 @@ class InputStream(object):
             #Only the settle needs dos.library, and with it a Process to call it from.
             if settle:
                 (self.dosutil, self.dosbase) = _opendos(session)
-            self.intuition = self.execlib.OldOpenLibrary(session.snip.getaddrstr("intuition.library"))
+            self.intuition = Intuition(session)
             #Pre-v36 these are hand-built out of AllocMem and AllocSignal, so both can fail, and a request built on a port that is not there is poked through address zero.
             if not (msgport := self.execlib.createmsgport()):
                 raise SystemExit("createmsgport() failed.")
@@ -93,7 +94,7 @@ class InputStream(object):
         self.close()
     def write(self, eventclass, code, qualifier, x=0, y=0, subclass=0, pixel=None, settle=None, command=IND_WRITEEVENT):
         #input.device stamps each event itself from 36 on; before, Intuition takes the sender's stamp, so ours run on from its latest, 20 ms apart, and a double-click's are close together.
-        (seconds, micros) = struct.unpack(">II", self.amiga.readmem(self.intuition + ib_Seconds, 8))
+        (seconds, micros) = struct.unpack(">II", self.amiga.readmem(self.intuition.base + ib_Seconds, 8))
         self.stamp = max(self.stamp, seconds * 1000000 + micros) + 20000
         position = struct.pack(">I", self.buf + IE_SIZEOF) if pixel else struct.pack(">hh", x, y)
         event = struct.pack(">IBBHH", 0, eventclass, subclass, code, qualifier) + position + struct.pack(">II", *divmod(self.stamp, 1000000))
@@ -119,38 +120,35 @@ class InputStream(object):
             self.execlib.deleteiorequest(self.ioreq)
         if self.msgport:
             self.execlib.deletemsgport(self.msgport)
-        for base in (self.intuition, self.dosbase):
-            if base:
-                self.execlib.CloseLibrary(base)
+        if self.intuition:
+            self.intuition.close()
+        if self.dosbase:
+            self.execlib.CloseLibrary(self.dosbase)
         (self.buf, self.opened, self.ioreq, self.msgport, self.intuition, self.dosbase) = (None, False, None, None, None, None)
 class Pointer(object):
-    #The pointer in the front screen's pixels, which Intuition keeps in every screen's MouseX and MouseY.
-    def __init__(self, stream):
-        (self.stream, self.amiga) = (stream, stream.amiga)
-        (self.version, self.inputversion) = (self.amiga.peek16(stream.intuition + 20), self.amiga.peek16(stream.device + 20))
+    #The pointer in a screen's pixels, which Intuition keeps in every screen's MouseX and MouseY: the front screen's, or the one named.
+    def __init__(self, stream, screen=None):
+        (self.stream, self.amiga, self.intuition, self.name) = (stream, stream.amiga, stream.intuition, screen)
+        self.inputversion = self.amiga.peek16(stream.device + 20)
         #A button an earlier press left held is in input.device's own state where IND_ADDEVENT put it there, from 47.
         self.held = self.amiga.libcall(base=stream.device, lvo=LVOPeekQualifier, result="d0") & sum(bit for (_, bit) in BUTTONS.values()) if self.inputversion >= 36 else 0
+        #1.3 recomputes the screens' MouseX and MouseY at a pointer event and not when a screen moves, and places the pointer from them: a motionless event first, but only with a screen open, as at a boot block's park, with none, that event took the machine down.
+        if self.intuition.version < 36 and self.intuition.screens():
+            stream.write(IECLASS_RAWMOUSE, IECODE_NOBUTTON, IEQUALIFIER_RELATIVEMOUSE, settle=0)
     def screen(self):
-        if not (screen := self.amiga.peek32(self.stream.intuition + ib_FirstScreen)):
-            raise SystemExit("Intuition has no screen open.")
-        return screen
-    def where(self):
-        screen = self.screen()
-        (y, x) = struct.unpack(">hh", self.amiga.readmem(screen + sc_MouseY, 4))
-        title = self.amiga.peek32(screen + sc_Title)
-        return (x, y, self.amiga.readstr(title).decode("latin-1") if title else "")
+        return self.intuition.find(self.name)
+    def where(self, screen=None):
+        screen = screen or self.screen()
+        return (screen.mousex, screen.mousey, screen.title)
     def move(self, x, y, settle=None):
-        if self.version >= 36:
-            self.stream.write(IECLASS_NEWPOINTERPOS, IECODE_NOBUTTON, self.held, subclass=IESUBCLASS_PIXEL, pixel=(self.screen(), x, y), settle=settle)
+        screen = self.screen()
+        if self.intuition.version >= 36:
+            self.stream.write(IECLASS_NEWPOINTERPOS, IECODE_NOBUTTON, self.held, subclass=IESUBCLASS_PIXEL, pixel=(screen.address, x, y), settle=settle)
         else:
-            (ix, iy) = self._view(x, y)
+            #1.3 places the pointer in IntuitionBase's units, hires pixels across and interlaced lines down from Intuition's View; the screen's own MouseX and MouseY say where its origin lies in them.
+            (iy, ix) = struct.unpack(">hh", self.amiga.readmem(self.intuition.base + ib_MouseY, 4))
+            (ix, iy) = (ix + (x - screen.mousex) * (1 if screen.modes & HIRES else 2), iy + (y - screen.mousey) * (1 if screen.modes & LACE else 2))
             self.stream.write(IECLASS_POINTERPOS, IECODE_NOBUTTON, self.held, ix, iy, settle=settle)
-    def _view(self, x, y):
-        #1.3 places the pointer in IntuitionBase's units, hires pixels across and interlaced lines down from Intuition's View; the screen's own MouseX and MouseY say where its origin lies in them.
-        modes = self.amiga.peek16(self.screen() + sc_Modes)
-        (iy, ix) = struct.unpack(">hh", self.amiga.readmem(self.stream.intuition + ib_MouseY, 4))
-        (sx, sy, _) = self.where()
-        return (ix + (x - sx) * (1 if modes & HIRES else 2), iy + (y - sy) * (1 if modes & LACE else 2))
     def button(self, name, down, settle=None):
         (code, bit) = BUTTONS[name]
         self.held = self.held | bit if down else self.held & ~bit
@@ -180,14 +178,16 @@ def runkeys(args):
     print(left(session), file=sys.stderr)
     return 0
 def _mouse(args, steps):
-    #Opens what the mouse verbs share, runs their steps on the Pointer, and says where the pointer ended up, read back rather than assumed.
+    #Opens what the mouse verbs share, runs their steps on the Pointer, and says where the pointer ended up, read back rather than assumed: on the screen named, or else on the front one, or for pointer the one it is over.
     session = opensession(args)
     try:
         with InputStream(session, getattr(args, "settle", 0)) as stream:
-            pointer = Pointer(stream)
+            pointer = Pointer(stream, args.screen)
             for line in steps(pointer) or ():
                 print(line)
-            (x, y, title) = pointer.where()
+            (x, y, title) = pointer.where(stream.intuition.under() if args.screen is None and args.run is runpointer else None)
+    except LookupError as error:
+        raise SystemExit(str(error)) from None
     finally:
         session.close()
     print(f"pointer at {x},{y} on \"{title}\"")
