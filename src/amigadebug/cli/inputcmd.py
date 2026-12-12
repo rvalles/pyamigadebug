@@ -132,7 +132,7 @@ class Pointer(object):
         self.inputversion = self.amiga.peek16(stream.device + 20)
         #A button an earlier press left held is in input.device's own state where IND_ADDEVENT put it there, from 47.
         self.held = self.amiga.libcall(base=stream.device, lvo=LVOPeekQualifier, result="d0") & sum(bit for (_, bit) in BUTTONS.values()) if self.inputversion >= 36 else 0
-        #1.3 recomputes the screens' MouseX and MouseY at a pointer event and not when a screen moves, and places the pointer from them: a motionless event first, but only with a screen open, as at a boot block's park, with none, that event took the machine down.
+        #1.3 recomputes the screens' MouseX and MouseY at a pointer event and not when a screen moves, and places the pointer from them: a motionless event first, but only with a screen to place it on, as at a boot block's park, which has none, 1.3's input.device answers no event at all.
         if self.intuition.version < 36 and self.intuition.screens():
             stream.write(IECLASS_RAWMOUSE, IECODE_NOBUTTON, IEQUALIFIER_RELATIVEMOUSE, settle=0)
     def screen(self):
