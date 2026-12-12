@@ -341,6 +341,8 @@ class DosUtils(object):
         #inhibit() by the handler's own port: while a lock keeps an inhibited filesystem's volume in DOS's list, a volume of the device's name answers for that name and the packet never reaches the handler. Returns Res1 and Res2.
         if flag != self.doslib.DOSFALSE:
             self.settle(None, port)
+            #A filesystem with writes still in its buffers refuses an Inhibit (3.2.2's FFS with "in use", 1.3's with 31) until they are out, so it is told to write them now; 1.3's answers a flush FALSE and does it all the same.
+            self.flush(None, port)
         msgport = self.execlib.createmsgport()
         if not msgport:
             return (self.doslib.DOSFALSE, 0)
