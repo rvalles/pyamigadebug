@@ -259,7 +259,8 @@ class DosUtils(object):
         if (unload := seglist if module is None else module):
             self.doslib.UnLoadSeg(unload)
         return
-    def sendpacket(self, replyport, handlerport, action, arg1):
+    def sendpacket(self, replyport, handlerport, action, arg1, res2=False):
+        #res2: (Res1, Res2) instead of Res1 alone.
         msg = self.execlib.AllocMem(68, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)
         pkt = msg+20
         self.amiga.poke32(msg+self.execlib.ln_Name, pkt)
@@ -270,16 +271,16 @@ class DosUtils(object):
         self.execlib.PutMsg(handlerport, msg)
         self.execlib.WaitPort(replyport)
         self.execlib.GetMsg(replyport)
-        res1 = self.amiga.peek32(pkt+self.doslib.dp_Res1)
+        (res1, error) = (self.amiga.peek32(pkt+self.doslib.dp_Res1), self.amiga.peek32(pkt+self.doslib.dp_Res2))
         self.execlib.FreeMem(msg, 68)
-        return res1
-    def flush(self, filesystem):
+        return (res1, error) if res2 else res1
+    def flush(self, filesystem, port=None):
         #There is no dos.library veneer for this in any version, so the packet is the only route, and it is the same one on v33 as on v40 and AROS.
         #The reply is the handler saying it has finished: settlement cannot be observed from outside, since the motor is latched inside the drive and the CIA only reports the last commanded level.
         if not self.execlib.is_process():
             print("flush skipped, as ThisTask is not a Process.", file=sys.stderr)
             return self.doslib.DOSFALSE
-        handlerport = self.doslib.DeviceProc(self.snip.getaddrstr(filesystem))
+        handlerport = port or self.doslib.DeviceProc(self.snip.getaddrstr(filesystem))
         if not handlerport:
             print(f"DeviceProc failed for {filesystem}, so nothing was flushed.", file=sys.stderr)
             return self.doslib.DOSFALSE
@@ -316,10 +317,10 @@ class DosUtils(object):
             self.settle(filesystem)
             self.flush(filesystem)
         return success
-    def settle(self, filesystem):
+    def settle(self, filesystem, port=None):
         #An Inhibit lifted is not a disk taken back: 1.3's handler reads the disk only after answering, saying BUSY meanwhile, and at a park the machine runs only inside a call that waits (MEASURED in fs-uae: an Open straight after failed with "not a DOS disk").
         #So the handler is asked between Delay()s until it stops saying BUSY; from 2.04 on the first answer ends it.
-        handlerport = self.doslib.DeviceProc(self.snip.getaddrstr(filesystem))
+        handlerport = port or self.doslib.DeviceProc(self.snip.getaddrstr(filesystem))
         if not handlerport:
             return
         msgport = self.execlib.createmsgport()
@@ -336,6 +337,21 @@ class DosUtils(object):
                 self.execlib.FreeMem(info, self.doslib.id_sizeof)
             self.execlib.deletemsgport(msgport)
         return
+    def inhibitport(self, port, flag):
+        #inhibit() by the handler's own port: while a lock keeps an inhibited filesystem's volume in DOS's list, a volume of the device's name answers for that name and the packet never reaches the handler. Returns Res1 and Res2.
+        if flag != self.doslib.DOSFALSE:
+            self.settle(None, port)
+        msgport = self.execlib.createmsgport()
+        if not msgport:
+            return (self.doslib.DOSFALSE, 0)
+        try:
+            (success, error) = self.sendpacket(msgport, port, self.doslib.ACTION_INHIBIT, flag, res2=True)
+        finally:
+            self.execlib.deletemsgport(msgport)
+        if flag == self.doslib.DOSFALSE and success:
+            self.settle(None, port)
+            self.flush(None, port)
+        return (success, error)
     def bstr(self, bptr):
         #A BCPL string: a length byte at bptr<<2, then that many characters, and no terminator.
         if not bptr:

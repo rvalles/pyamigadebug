@@ -425,7 +425,7 @@ class Mounted(object):
     #DOS's devices on one disk while dos.library runs, for whatever moves blocks under them: found by their startup messages, and inhibited meanwhile.
     def __init__(self, disk, dosdevice):
         #disk is the disk's BlockDevice; dosdevice (exec device name, unit) as DOS's mounts of it name it, which is what tells them from another disk's.
-        (self.disk, self.dosdevice, self.dosutil, self.inhibited) = (disk, dosdevice, None, [])
+        (self.disk, self.dosdevice, self.dosutil, self.inhibited, self.ports) = (disk, dosdevice, None, [], {})
         return
     def _opendos(self, what):
         (snip, execlib) = (self.disk.snippets, self.disk.execlib)
@@ -461,19 +461,33 @@ class Mounted(object):
     def _inhibit(self, names, what):
         if names and not self.disk.execlib.is_process():
             raise DebuggerCallError(f"DOS has {', '.join(names)} mounted on {what}, and only a Process can inhibit a filesystem: refused, as moving blocks under a running one is not safe")
+        doslib = self.dosutil.doslib
         for name in names:
-            if not self.dosutil.inhibit(f"{name}:", self.dosutil.doslib.DOSTRUE):
-                #A device whose handler will not start has no filesystem to stop, as a partition under a DosType nothing serves: its node has no port even after the try. Said aloud all the same.
-                if not any(entry["task"] for entry in self.dosutil.devicelist()[0] if entry["type"] == self.dosutil.doslib.DLT_DEVICE and entry["name"] == name):
-                    print(f"NOTE: DOS's {name}:, mounted on {what}, has no filesystem running and none would start for it, so there is nothing to inhibit.", file=sys.stderr)
-                    continue
-                raise IOError(f"DOS's {name}:, mounted on {what}, would not be inhibited")
+            #By the device's own handler port, never its name: see DosUtils.inhibitport().
+            if not (port := self._port(name)):
+                #A device whose handler will not start has no filesystem to stop, as a partition under a DosType nothing serves. Said aloud all the same.
+                print(f"NOTE: DOS's {name}:, mounted on {what}, has no filesystem running and none would start for it, so there is nothing to inhibit.", file=sys.stderr)
+                continue
+            (answer, error) = self.dosutil.inhibitport(port, doslib.DOSTRUE)
+            if not answer:
+                raise IOError(f"DOS's {name}:, mounted on {what}, would not be inhibited: error {error}" + (f" ({doslib.ERRORWORDS[error]})" if error in doslib.ERRORWORDS else ""))
             self.inhibited.append(name)
+            self.ports[name] = port
         return
+    def _port(self, name):
+        #The handler's port from DOS's entry for the device; a handler not running yet is started by DeviceProc, as an Inhibit by name would start it.
+        found = lambda: next((entry["task"] for entry in self.dosutil.devicelist()[0] if entry["type"] == self.dosutil.doslib.DLT_DEVICE and entry["name"] == name), 0)
+        if not found():
+            self.dosutil.doslib.DeviceProc(self.disk.snippets.getaddrstr(f"{name}:"))
+        return found()
     def _release(self):
-        #Lifts the Inhibits, each filesystem reading its disk again; wanted whatever became of the rest.
+        #Lifts the Inhibits by the ports they went to, each filesystem reading its disk again; wanted whatever became of the rest.
         while self.inhibited:
-            self.dosutil.inhibit(f"{self.inhibited.pop()}:", self.dosutil.doslib.DOSFALSE)
+            name = self.inhibited.pop()
+            (answer, error) = self.dosutil.inhibitport(self.ports.pop(name), self.dosutil.doslib.DOSFALSE)
+            if not answer:
+                words = self.dosutil.doslib.ERRORWORDS.get(error)
+                print(f"WARNING: DOS's {name}: did not take back its Inhibit (error {error}{f', {words}' if words else ''}): its filesystem stays stopped.", file=sys.stderr)
         if self.dosutil:
             self.disk.execlib.CloseLibrary(self.dosutil.doslib.base)
             self.dosutil = None
