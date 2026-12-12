@@ -218,7 +218,7 @@ def runread(args):
             finally:
                 _closefloppy(session, ioaddr, msgport)
         else:
-            xfer = FloppyXferUtils(session.snip, args.unit)
+            xfer = openxfer(session, args.unit)
             try:
                 diskdump = xfer.readfloppy()
             finally:
@@ -230,6 +230,12 @@ def runread(args):
     print(f"Wrote {len(diskdump)} bytes to {args.destination}.")
     print(left(session), file=sys.stderr)
     return 0
+def openxfer(session, unit, **kwargs):
+    #The transfer's refusals, a unit trackdisk will not open or a filesystem that will not be inhibited, as messages rather than tracebacks.
+    try:
+        return FloppyXferUtils(session.snip, unit, **kwargs)
+    except OSError as error:
+        raise SystemExit(str(error)) from None
 def runwrite(args):
     with open(args.source, "rb") as fh:
         diskdump = fh.read()
@@ -245,7 +251,7 @@ def runwrite(args):
             finally:
                 _closefloppy(session, ioaddr, msgport)
         else:
-            xfer = FloppyXferUtils(session.snip, args.unit)
+            xfer = openxfer(session, args.unit)
             try:
                 xfer.writefloppy(diskdump, args.verify)
             finally:
@@ -262,7 +268,7 @@ def runpcwrite(args):
         raise SystemExit(f"{args.source} is {len(image)} bytes, not a 720K PC disk image ({IBMIMAGEBYTES}).")
     session = opensession(args)
     try:
-        xfer = FloppyXferUtils(session.snip, args.unit, buffersize=IBMCAPTUREBYTES, raw=True)
+        xfer = openxfer(session, args.unit, buffersize=IBMCAPTUREBYTES, raw=True)
         try:
             bad = xfer.writepc(image, args.verify)
         finally:
@@ -278,7 +284,7 @@ def runpcwrite(args):
 def runpcread(args):
     session = opensession(args)
     try:
-        xfer = FloppyXferUtils(session.snip, args.unit, buffersize=IBMCAPTUREBYTES, raw=True)
+        xfer = openxfer(session, args.unit, buffersize=IBMCAPTUREBYTES, raw=True)
         try:
             (image, missing) = xfer.readpc()
         finally:

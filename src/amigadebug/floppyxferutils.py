@@ -37,7 +37,11 @@ class FloppyXferUtils(object):
             #Settled before the Inhibit too: a handler still reading a disk something else gave back would keep the old disk's books.
             if self.dosbase:
                 self.fxio.settle(self.dosbase, self.dosname, self.trackbuffer)
-            self.inhibited = self._inhibit(self.doslib.DOSTRUE) if self.dosbase else False
+                #A filesystem refuses an Inhibit while writes wait in its buffers, so it is told to write them first; 1.3's answers a flush FALSE and does it all the same.
+                self.fxio.dospacket(self.dosbase, self.dosname, self.doslib.ACTION_FLUSH, 0)
+                if not self._inhibit(self.doslib.DOSTRUE):
+                    raise OSError(f"DF{unit}:'s filesystem would not be inhibited, so it may still be using the disk: nothing was read or written")
+                self.inhibited = True
         except BaseException:
             self._unwind()
             raise
@@ -77,10 +81,7 @@ class FloppyXferUtils(object):
     def _inhibit(self, flag):
         #Raw track writes bypass DOS, which otherwise keeps stale cached blocks and asks to validate a disk it never saw change.
         #Through the snippet rather than as host library calls: MEASURED at 40s per inhibit on 1.3, where the pre-v36 arm hand-builds the packet over twenty-one calls on the 9600 command channel.
-        if not self.fxio.dospacket(self.dosbase, self.dosname, self.doslib.ACTION_INHIBIT, flag):
-            print(f"DOSInhibit of DF{self.unit}: failed.", file=sys.stderr)
-            return False
-        return True
+        return bool(self.fxio.dospacket(self.dosbase, self.dosname, self.doslib.ACTION_INHIBIT, flag))
     def _bufferflags(self):
         #Only trackdisk's own decoded reads land here, so chip is needed only where every buffer must be -- unless the raw commands DMA it, which is chip on every exec.
         if self.raw:
