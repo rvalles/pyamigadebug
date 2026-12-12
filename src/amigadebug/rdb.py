@@ -423,12 +423,12 @@ class BlockReader(object):
         return self.data[(block - self.first) * size:(block - self.first + 1) * size]
 class Mounted(object):
     #DOS's devices on one disk while dos.library runs, for whatever moves blocks under them: found by their startup messages, and inhibited meanwhile.
-    def __init__(self, disk, dosdevice):
-        #disk is the disk's BlockDevice; dosdevice (exec device name, unit) as DOS's mounts of it name it, which is what tells them from another disk's.
-        (self.disk, self.dosdevice, self.dosutil, self.inhibited, self.ports) = (disk, dosdevice, None, [], {})
+    def __init__(self, snippets, execlib, dosdevice):
+        #dosdevice: (exec device name, unit) as DOS's mounts of the disk name it, which is what tells them from another disk's.
+        (self.snippets, self.execlib, self.dosdevice, self.dosutil, self.inhibited, self.ports) = (snippets, execlib, dosdevice, None, [], {})
         return
     def _opendos(self, what):
-        (snip, execlib) = (self.disk.snippets, self.disk.execlib)
+        (snip, execlib) = (self.snippets, self.execlib)
         #Not open before the strap has started DOS, as at a bootblock's Debug(): nothing is mounted then.
         dosbase = execlib.OldOpenLibrary(snip.getaddrstr("dos.library"))
         if not dosbase:
@@ -457,9 +457,9 @@ class Mounted(object):
                 found.append((entry["name"], unit, env[9] * cylinder, (env[10] + 1) * cylinder))
         return found
     def _bptr(self, value):
-        return value << 2 if 0 < value < 1 << 30 and self.disk.execlib.TypeOfMem(value << 2) else 0
+        return value << 2 if 0 < value < 1 << 30 and self.execlib.TypeOfMem(value << 2) else 0
     def _inhibit(self, names, what):
-        if names and not self.disk.execlib.is_process():
+        if names and not self.execlib.is_process():
             raise DebuggerCallError(f"DOS has {', '.join(names)} mounted on {what}, and only a Process can inhibit a filesystem: refused, as moving blocks under a running one is not safe")
         doslib = self.dosutil.doslib
         for name in names:
@@ -478,7 +478,7 @@ class Mounted(object):
         #The handler's port from DOS's entry for the device; a handler not running yet is started by DeviceProc, as an Inhibit by name would start it.
         found = lambda: next((entry["task"] for entry in self.dosutil.devicelist()[0] if entry["type"] == self.dosutil.doslib.DLT_DEVICE and entry["name"] == name), 0)
         if not found():
-            self.dosutil.doslib.DeviceProc(self.disk.snippets.getaddrstr(f"{name}:"))
+            self.dosutil.doslib.DeviceProc(self.snippets.getaddrstr(f"{name}:"))
         return found()
     def _release(self):
         #Lifts the Inhibits by the ports they went to, each filesystem reading its disk again; wanted whatever became of the rest.
@@ -489,16 +489,26 @@ class Mounted(object):
                 words = self.dosutil.doslib.ERRORWORDS.get(error)
                 print(f"WARNING: DOS's {name}: did not take back its Inhibit (error {error}{f', {words}' if words else ''}): its filesystem stays stopped.", file=sys.stderr)
         if self.dosutil:
-            self.disk.execlib.CloseLibrary(self.dosutil.doslib.base)
+            self.execlib.CloseLibrary(self.dosutil.doslib.base)
             self.dosutil = None
         return
+class Port(Mounted):
+    #Every one of DOS's devices on an exec device, either unit, inhibited from hold() to close(): before our own driver's first command on a port the OS's shares, which may have stopped mid-request.
+    def hold(self):
+        if self._opendos("the port"):
+            self._inhibit([name for (name, unit, low, high) in self._mounts()], "the port")
+        return
+    def close(self):
+        self._release()
+        return
 class PartitionDevice(Mounted):
-    #One partition as a BlockDevice backend over its disk's own: block n is the disk's first + n, as the filesystem on it numbers them, in requests the PART and the driver both allow. While dos.library runs, every DOS device mounted on those blocks is inhibited from prepare() to close().
+    #One partition as a BlockDevice backend over its disk's own: block n is the disk's first + n, as the filesystem on it numbers them, in requests the PART and the driver both allow. While dos.library runs, every DOS device mounted on those blocks is inhibited from prepare() to close(); not with held, which says a Port holds them already.
     def __init__(self, **kwargs):
         for key in ("disk", "partition"):
             if not key in kwargs:
                 raise ValueError(f"PartitionDevice needs {key}")
-        Mounted.__init__(self, kwargs["disk"], kwargs.get("dosdevice"))
+        (self.disk, self.held) = (kwargs["disk"], kwargs.get("held", False))
+        Mounted.__init__(self, self.disk.snippets, self.disk.execlib, kwargs.get("dosdevice"))
         self.partition = kwargs["partition"]
         (part, inner) = (self.partition, self.disk.backend)
         if part.count is None or part.first + part.count > self.disk.blocks:
@@ -524,7 +534,7 @@ class PartitionDevice(Mounted):
         return
     def prepare(self, buffer):
         what = f"partition {self.partition.name}"
-        if self._opendos("the partition"):
+        if not self.held and self._opendos("the partition"):
             (start, end) = (self.first * self.blocksize, (self.first + self.blocks) * self.blocksize)
             self._inhibit([name for (name, unit, low, high) in self._mounts() if unit == self.dosdevice[1] and low < end and start < high], what)
         return
@@ -538,16 +548,17 @@ class PartitionDevice(Mounted):
     def flush(self):
         return self.disk.backend.flush()
 class DiskDevice(Mounted):
-    #The whole disk as a backend over its own BlockDevice: while dos.library runs, every DOS device mounted on its unit is inhibited from prepare() to close().
+    #The whole disk as a backend over its own BlockDevice: while dos.library runs, every DOS device mounted on its unit is inhibited from prepare() to close(); not with held, which says a Port holds them already.
     def __init__(self, **kwargs):
         if not "disk" in kwargs:
             raise ValueError("DiskDevice needs disk")
-        Mounted.__init__(self, kwargs["disk"], kwargs.get("dosdevice"))
+        (self.disk, self.held) = (kwargs["disk"], kwargs.get("held", False))
+        Mounted.__init__(self, self.disk.snippets, self.disk.execlib, kwargs.get("dosdevice"))
         inner = self.disk.backend
         (self.blocks, self.blocksize, self.gayle, self.chs, self.fullsize, self.maxblocks, self.mask) = (self.disk.blocks, self.disk.blocksize, inner.gayle, inner.chs, inner.fullsize, inner.maxblocks, inner.mask)
         return
     def prepare(self, buffer):
-        if self._opendos("the disk"):
+        if not self.held and self._opendos("the disk"):
             self._inhibit([name for (name, unit, low, high) in self._mounts() if unit == self.dosdevice[1]], "the disk")
         return
     def close(self):
@@ -561,7 +572,7 @@ class DiskDevice(Mounted):
         return self.disk.backend.flush()
 def _put(reader, plan, extents, dosdevice):
     #Writes plan's (block, bytes) in order through reader's disk, each read back. While dos.library runs, DOS's devices on the disk are inhibited for it, and one whose blocks are not among extents, the partitions the disk is about to have, is a refusal: its filesystem would go on writing where the table no longer puts it.
-    (bd, dos) = (reader.bd, Mounted(reader.bd, dosdevice))
+    (bd, dos) = (reader.bd, Mounted(reader.bd.snippets, reader.bd.execlib, dosdevice))
     try:
         if dos._opendos("the disk"):
             #Our own driver beside a running one shares the port with it, the other unit's requests included.

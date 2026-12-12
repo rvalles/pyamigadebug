@@ -1,7 +1,7 @@
 #A disk on the Amiga opened for the host: the OS's driver by its own commands or HD_SCSICMD, or Gayle's port by ours; its RDB; a partition or the whole disk exported, DOS kept off it.
 from .blockdevice import BlockDevice
 from .gayleide import GayleIDE
-from .rdb import RDB, BlockReader, DiskDevice, PartitionDevice, size
+from .rdb import RDB, BlockReader, DiskDevice, PartitionDevice, Port, size
 from .scsidevice import SCSIDevice
 #Each buffer: the scratch BlockDevice needs, and the one data passes through to and from the host.
 BUFFERSIZE = 64 * 512
@@ -11,10 +11,13 @@ class Disk(object):
     def __init__(self, session, device="scsi.device", unit=0, gayle=False, route="device", mode64=None, verifyreads=False):
         (self.amiga, self.execlib, self.snip) = (session.amiga, session.execlib, session.snip)
         (self.device, self.unit, self.gayle, self.route, self.verifyreads) = (device, unit, gayle, route, verifyreads)
-        (self.buffers, self.port, self.io, self.opened, self.table) = ([], None, None, False, None)
+        (self.buffers, self.port, self.io, self.opened, self.table, self.hold) = ([], None, None, False, None, None)
         try:
             (self.scratch, self.data) = (self._alloc(BUFFERSIZE), self._alloc(BUFFERSIZE))
             if gayle:
+                #Our own driver shares Gayle's port with the OS's: DOS's devices through that one, on either unit, are inhibited before our first command and until close().
+                self.hold = Port(self.snip, self.execlib, (device, unit))
+                self.hold.hold()
                 backend = GayleIDE(debugger=self.amiga, snippets=self.snip).device(unit)
             else:
                 self.port = self.execlib.createmsgport()
@@ -43,7 +46,7 @@ class Disk(object):
         (bd, backend) = (self.bd, self.bd.backend)
         extent = f"{bd.blocks} blocks of {bd.blocksize} bytes ({size(bd.blocks, bd.blocksize)})"
         if self.gayle:
-            return f"Gayle's IDE port, unit {self.unit}: {backend.model}, {extent}, through our own driver"
+            return f"Gayle's IDE port, unit {self.unit}: {backend.model}, {extent}, through our own driver" + (f", DOS's {', '.join(name + ':' for name in self.hold.inhibited)} inhibited meanwhile" if self.hold.inhibited else "")
         library = self.amiga.peek32(self.io + 0x14)
         version = f"{self.amiga.peek16(library + 20)}.{self.amiga.peek16(library + 22)}"
         if self.route == "scsi":
@@ -60,14 +63,14 @@ class Disk(object):
         #DOS's mounts of this disk are found by the exec device and unit they name: the OS driver's, also where ours drives Gayle's port; at a park there are none.
         dosdevice = (self.device, self.unit)
         if whole:
-            (name, inner) = ("disk", DiskDevice(disk=self.bd, dosdevice=dosdevice))
+            (name, inner) = ("disk", DiskDevice(disk=self.bd, dosdevice=dosdevice, held=self.gayle))
             first = 0
         else:
             table = self.rdb()
             found = [p for p in table.partitions if p.name.lower() == partition.lower()]
             if not found:
                 raise IOError(f"the RDB has no partition {partition}: it has {', '.join(p.name for p in table.partitions) or 'none'}" + ("" if table.rdsk else f" ({'; '.join(table.problems)})"))
-            inner = PartitionDevice(disk=self.bd, partition=found[0], dosdevice=dosdevice)
+            inner = PartitionDevice(disk=self.bd, partition=found[0], dosdevice=dosdevice, held=self.gayle)
             (name, first) = (found[0].name, inner.first)
         end = (first + inner.blocks) * self.bd.blocksize
         #The driver's own commands carry a 32-bit byte offset: past 4 GB only TD64 or NSD reach, and SCSIDevice would refuse there only once asked.
@@ -93,6 +96,9 @@ class Disk(object):
         while self.buffers:
             (addr, length) = self.buffers.pop()
             self.execlib.FreeMem(addr, length)
+        if self.hold:
+            self.hold.close()
+            self.hold = None
         return
 class Export(object):
     #One partition or the whole disk for the host: any byte range read or written through the data buffer a chunk at a time, DOS kept off it until close().

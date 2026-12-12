@@ -1,4 +1,5 @@
 from ._common import opensession
+from ..debugger import DebuggerCallError
 from ..diskopen import Disk
 from ..nbdserver import NBDServer
 from ..rdb import size
@@ -12,9 +13,8 @@ def register(subparsers):
         sub.add_argument("--unit", type=int, default=0, help="Its unit. Defaults to 0.")
         sub.add_argument("--route", choices=("device", "scsi"), default="device", help="device: the driver's own CMD_READ and CMD_WRITE, with TD64 or NSD past 4 GB where it has either; scsi: READ(10) and WRITE(10) through HD_SCSICMD, which reach past 4 GB without them. Defaults to device.")
         sub.add_argument("--mode64", choices=("td64", "nsd", "none"), help="With the device route on a disk past 4 GB: the 64-bit commands to use, instead of asking the driver; none keeps to the first 4 GB.")
-        sub.add_argument("--gayle", action="store_true", help="Drive Gayle's IDE port (an A600's, an A1200's, a TF534's) with our own code instead of --device. Refused while dos.library runs with --device in exec's device list, unless --force.")
+        sub.add_argument("--gayle", action="store_true", help="Drive Gayle's IDE port (an A600's, an A1200's, a TF534's) with our own code instead of --device. While dos.library runs, DOS's devices through --device, on either unit, are inhibited first and stay so until the command ends.")
         sub.add_argument("--verify-reads", action="store_true", help="Read every chunk a second time and compare the two on the Amiga, which catches a transfer that ends clean with the data wrong; it costs a second disk read and a compare a chunk. Writes are always read back.")
-        sub.add_argument("--force", action="store_true", help="With --gayle, drive the port even while dos.library runs with --device in exec's device list, which may be using it; a serve keeps DOS's mounts through --device's --unit inhibited while it serves.")
         if name == "serve":
             which = sub.add_mutually_exclusive_group(required=True)
             which.add_argument("--partition", metavar="NAME", help="The partition to serve, by its name in the RDB, e.g. DH1.")
@@ -25,13 +25,6 @@ def register(subparsers):
         sub.set_defaults(run=run)
     return parser
 def opendisk(session, args):
-    #Our own driver on Gayle's port beside the OS's: once dos.library runs, the OS's may be in the middle of a command there.
-    if args.gayle and not args.force:
-        (execlib, snip) = (session.execlib, session.snip)
-        if dosbase := execlib.OldOpenLibrary(snip.getaddrstr("dos.library")):
-            execlib.CloseLibrary(dosbase)
-            if any(execlib.nodeheaderwithname(header)[5] == args.device.encode("latin-1") for (node, header) in execlib.nodeheaders(execlib.base + execlib.DeviceList)):
-                raise SystemExit(f"--gayle refused: dos.library is running and {args.device} is in exec's device list, so it may be using Gayle's port. Leave out --gayle to go through {args.device}, use --gayle at a park before dos.library starts, or give --force, and a serve keeps DOS's mounts through {args.device} unit {args.unit} inhibited while it serves.")
     return Disk(session, device=args.device, unit=args.unit, gayle=args.gayle, route=args.route, mode64=args.mode64, verifyreads=args.verify_reads)
 def runlist(args):
     session = opensession(args)
@@ -40,7 +33,7 @@ def runlist(args):
             print(disk.describe())
             for line in disk.rdb().lines():
                 print(line)
-    except (IOError, ValueError) as error:
+    except (IOError, ValueError, DebuggerCallError) as error:
         raise SystemExit(str(error)) from None
     finally:
         session.close()
@@ -59,7 +52,7 @@ def runserve(args):
                 print("stopped")
             finally:
                 export.close()
-    except (IOError, ValueError) as error:
+    except (IOError, ValueError, DebuggerCallError) as error:
         raise SystemExit(str(error)) from None
     finally:
         session.close()
