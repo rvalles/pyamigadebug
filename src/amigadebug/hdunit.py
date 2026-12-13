@@ -2,7 +2,7 @@
 import hashlib, json, os, struct, sys, time
 from .blockdevice import BlockDevice
 from .bootshell import BootList
-from .debugger import DebuggerCallError
+from .debugger import DebuggerCallError, DebuggerLinkError
 from .doslibrary import DosLibrary
 from .dosutils import DosUtils
 from .gayleide import GayleIDE
@@ -298,8 +298,7 @@ def restore(reader, backup, dosdevice=None):
     return _put(reader, plan, {(part.first * size, (part.first + part.count) * size) for part in old.partitions if part.count}, dosdevice)
 def sidecar(path, about):
     #The JSON beside a backup or an image: about, with the image's SHA-256; never over an existing one.
-    with open(path, "rb") as image:
-        digest = hashlib.sha256(image.read()).hexdigest()
+    digest = sha256(path)
     with open(path + ".json", "x") as out:
         json.dump(dict(about, sha256=digest), out, indent=1, sort_keys=True)
     return path + ".json"
@@ -484,7 +483,8 @@ class Disk(object):
         if self.table is None:
             self.table = RDB(BlockReader(self.bd, self.snip, self.data, BUFFERSIZE // self.bd.blocksize), self.bd.blocks, self.bd.blocksize)
         return self.table
-    def export(self, partition=None, whole=False):
+    def export(self, partition=None, whole=False, end=None):
+        #end: the byte inside the export an operation stops at, for the reach check, which is the whole export's without it.
         #DOS's mounts of this disk are found by the exec device and unit they name: the OS driver's, also where ours drives Gayle's port; at a park there are none.
         dosdevice = (self.device, self.unit)
         if whole:
@@ -498,13 +498,34 @@ class Disk(object):
             inner = PartitionDevice(disk=self.bd, partition=found[0], dosdevice=dosdevice, held=self.gayle)
             (name, first) = (found[0].name, inner.first)
         #Refused here, before the first transfer, rather than half way through by SCSIDevice.
-        self.checkreach((first + inner.blocks) * self.bd.blocksize, "the disk" if whole else name)
+        self.checkreach(first * self.bd.blocksize + (inner.blocks * self.bd.blocksize if end is None else end), "the disk" if whole else name if end is None else f"the range of {name}")
         try:
             bd = BlockDevice(backend=inner, snippets=self.snip, execlib=self.execlib, scratch=self.scratch, scratchsize=BUFFERSIZE, verifyreads=self.verifyreads)
         except BaseException:
             inner.close()
             raise
         return Export(inner, bd, name, self.snip, self.data, BUFFERSIZE)
+    def span(self, partition=None, whole=False):
+        #(name, first block on the disk, blocks) of what export() would give, from the table, nothing opened or inhibited.
+        if whole:
+            return ("disk", 0, self.bd.blocks)
+        found = [p for p in self.rdb().partitions if p.name.lower() == partition.lower() and p.count]
+        if not found:
+            raise IOError(f"the RDB has no partition {partition}: it has {', '.join(p.name for p in self.rdb().partitions) or 'none'}")
+        return (found[0].name, found[0].first, found[0].count)
+    def lift(self, names):
+        #Inhibits a dropped link left on DOS's devices of these names, one lift each, by their handlers' ports.
+        lifted = []
+        if names:
+            mounted = Mounted(self.snip, self.execlib, (self.device, self.unit))
+            try:
+                if mounted._opendos("the disk"):
+                    for name in names:
+                        if (port := mounted._port(name)) and mounted.dosutil.inhibitport(port, mounted.dosutil.doslib.DOSFALSE)[0]:
+                            lifted.append(name)
+            finally:
+                mounted._release()
+        return lifted
     def close(self):
         if self.opened:
             self.execlib.CloseDevice(self.io)
@@ -522,6 +543,165 @@ class Disk(object):
             self.hold.close()
             self.hold = None
         return
+STATUSES = "?*/-+"
+class BlockMap(object):
+    #An image's blocks as GNU ddrescue's mapfile keeps them: runs of (first, count, status), status ? not tried, * failed and not split, / failed and not retried, - bad, + done.
+    def __init__(self, count, runs=None):
+        self.runs = [list(run) for run in runs] if runs else [[0, count, "?"]]
+        self.count = count
+    def set(self, first, count, status):
+        out = []
+        for (start, length, was) in self.runs:
+            end = start + length
+            if end <= first or start >= first + count:
+                out.append([start, length, was])
+                continue
+            if start < first:
+                out.append([start, first - start, was])
+            if end > first + count:
+                out.append([first + count, end - first - count, was])
+        out.append([first, count, status])
+        out.sort()
+        merged = []
+        for run in out:
+            if merged and merged[-1][2] == run[2] and merged[-1][0] + merged[-1][1] == run[0]:
+                merged[-1][1] += run[1]
+            else:
+                merged.append(run)
+        self.runs = merged
+    def of(self, status):
+        return [(start, length) for (start, length, was) in self.runs if was == status]
+    def counts(self):
+        return {status: sum(length for (start, length) in self.of(status)) for status in STATUSES}
+def sha256(path):
+    #A file's SHA-256 a megabyte at a time: an image may be a disk's worth.
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while (data := f.read(1 << 20)):
+            digest.update(data)
+    return digest.hexdigest()
+def released(statefile):
+    #After the export's close() has lifted its Inhibits: the state no longer says they are held. A dropped link never gets here, so the next run finds them named and lifts them.
+    with open(statefile) as f:
+        state = json.load(f)
+    state["inhibited"] = []
+    _checkpoint(statefile, state)
+def _checkpoint(path, state):
+    #Written beside, synced, then renamed over: a crash or a power cut leaves the old sidecar or the new one, never half of one.
+    with open(path + ".tmp", "w") as out:
+        json.dump(state, out, indent=1, sort_keys=True)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(path + ".tmp", path)
+def readimage(disk, export, path, first, count, about, retries=0, checkpoint=30, progress=None):
+    #After GNU ddrescue: chunks copied, a failed one marked and passed, failed chunks split block by block, failed blocks retried; path.json holds the map at every checkpoint, so the same call again goes on from it.
+    (size, sidecar) = (export.bd.blocksize, path + ".json")
+    state = dict(about, export=export.name, first=first, count=count, blocksize=size)
+    if os.path.exists(sidecar):
+        with open(sidecar) as f:
+            was = json.load(f)
+        mine = {key: state[key] for key in ("export", "first", "count", "blocksize", "identity")}
+        if {key: was.get(key) for key in mine} != json.loads(json.dumps(mine)) or not os.path.exists(path):
+            raise ValueError(f"{sidecar} is of another read, or its image is gone: another DESTINATION is the way")
+        blocks = BlockMap(count, was["map"])
+        if (left := disk.lift(was.get("inhibited", []))):
+            print(f"NOTE: lifted the Inhibits a dropped link left on {', '.join(name + ':' for name in left)}.", file=sys.stderr)
+    else:
+        blocks = BlockMap(count)
+        with open(path, "xb") as image:
+            image.truncate(count * size)
+    state["inhibited"] = list(export.inhibited)
+    last = [time.time()]
+    def save(force=False):
+        if force or time.time() - last[0] >= checkpoint:
+            #The image on the disk before the map that counts its blocks done; fsync is the file's, whichever handle asks.
+            with open(path, "rb") as image:
+                os.fsync(image.fileno())
+            state.update(map=blocks.runs, counts=blocks.counts())
+            _checkpoint(sidecar, state)
+            last[0] = time.time()
+            if progress:
+                progress(blocks)
+    def attempt(image, start, length):
+        try:
+            data = export.read((first + start) * size, length * size)
+        except DebuggerLinkError:
+            raise
+        except IOError:
+            return False
+        if any(data):
+            image.seek(start * size)
+            image.write(data)
+            #Out of the buffer before the map counts it done: a host killed outright loses what the buffer holds.
+            image.flush()
+        return True
+    try:
+        with open(path, "r+b") as image:
+            chunk = BUFFERSIZE // size
+            for (start, length) in blocks.of("?"):
+                for at in range(start, start + length, chunk):
+                    n = min(chunk, start + length - at)
+                    blocks.set(at, n, "+" if attempt(image, at, n) else "*")
+                    save()
+            save(True)
+            for (start, length) in blocks.of("*"):
+                for at in range(start, start + length):
+                    blocks.set(at, 1, "+" if attempt(image, at, 1) else "/")
+                    save()
+            save(True)
+            for (start, length) in blocks.of("/"):
+                for at in range(start, start + length):
+                    blocks.set(at, 1, "+" if any(attempt(image, at, 1) for _ in range(retries)) else "-")
+                    save()
+        if not blocks.of("?") + blocks.of("*") + blocks.of("/"):
+            state["sha256"] = sha256(path)
+    finally:
+        save(True)
+    return blocks
+def writeimage(disk, export, source, first, about, retries=0, checkpoint=30, progress=None):
+    #Each chunk read back; one that will not write or read back after retries stops it there, as writing past a bad block would scatter the data. source.write.json holds how far it got, so the same call again goes on from there.
+    (size, statefile) = (export.bd.blocksize, source + ".write.json")
+    count = os.path.getsize(source) // size
+    state = dict(about, export=export.name, first=first, count=count, blocksize=size, source=os.path.basename(source), sha256=sha256(source))
+    done = 0
+    if os.path.exists(statefile):
+        with open(statefile) as f:
+            was = json.load(f)
+        mine = {key: state[key] for key in ("export", "first", "count", "blocksize", "identity", "sha256")}
+        if {key: was.get(key) for key in mine} != json.loads(json.dumps(mine)):
+            raise ValueError(f"{statefile} is of another write, or {source} changed since: move it aside to start afresh")
+        done = was.get("done", 0)
+        if (left := disk.lift(was.get("inhibited", []))):
+            print(f"NOTE: lifted the Inhibits a dropped link left on {', '.join(name + ':' for name in left)}.", file=sys.stderr)
+    state["inhibited"] = list(export.inhibited)
+    last = time.time()
+    try:
+        with open(source, "rb") as f:
+            chunk = BUFFERSIZE // size
+            for at in range(done, count, chunk):
+                n = min(chunk, count - at)
+                f.seek(at * size)
+                data = f.read(n * size)
+                for attempt in range(retries + 1):
+                    try:
+                        export.write((first + at) * size, data)
+                        break
+                    except DebuggerLinkError:
+                        raise
+                    except IOError as error:
+                        if attempt == retries:
+                            raise IOError(f"blocks {first + at} to {first + at + n - 1} of {export.name} would not write or read back ({error}): stopped there, {at} of {count} blocks written") from None
+                done = at + n
+                if time.time() - last >= checkpoint:
+                    state["done"] = done
+                    _checkpoint(statefile, state)
+                    last = time.time()
+                    if progress:
+                        progress(done, count)
+    finally:
+        state["done"] = done
+        _checkpoint(statefile, state)
+    return done
 class Export(object):
     #One partition or the whole disk for the host: any byte range read or written through the data buffer a chunk at a time, DOS kept off it until close().
     def __init__(self, inner, bd, name, snippets, buffer, buffersize):

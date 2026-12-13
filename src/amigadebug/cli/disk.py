@@ -1,9 +1,9 @@
-import re, sys
+import os, re, sys, time
 from ._common import left, opensession
-from ..debugger import DebuggerCallError
-from ..hdunit import NAMED, Disk, disks, stalenodes
+from ..debugger import DebuggerCallError, DebuggerLinkError
+from ..hdunit import NAMED, Disk, disks, readimage, released, stalenodes, writeimage
 from ..nbdserver import NBDServer
-from ..rdb import ENVEC, GAYLEMAXTRANSFER, dostypename, parsedostype, size
+from ..rdb import ENVEC, GAYLEMAXTRANSFER, LOCATIONLIMIT, dostypename, parsedostype, size
 #A partition's place is resize's to change, never a vector value's.
 PLACING = ("SizeBlock", "Surfaces", "BlocksPerTrack", "LowCyl", "HighCyl")
 def diskoptions(sub):
@@ -68,7 +68,24 @@ def register(subparsers):
     sub.add_argument("--yes", action="store_true", help="Write it. Without it, the backup's table and the blocks that would change are shown and nothing is written.")
     sub.add_argument("--force", action="store_true", help="Restore it whatever the checks found, each said aloud.")
     sub.set_defaults(run=runrestore)
+    sub = blockoptions(diskoptions(commands.add_parser("read", help="Read a partition, the whole disk or a block range of either into a file, resumable after GNU ddrescue: DESTINATION.json keeps a map of what has been read and what would not, so the same command again goes on from it. A chunk that fails is passed and split block by block later, a block that still fails retried with --retries, then left zeros and listed. DOS's mounts on the disk stay inhibited meanwhile.")))
+    sub.add_argument("destination", metavar="DESTINATION", help="The image file; its sidecar is DESTINATION.json.")
+    sub.add_argument("--count", type=int, help="Blocks to read. Defaults to the rest of the partition or disk from --first.")
+    sub.set_defaults(run=runread)
+    sub = blockoptions(diskoptions(commands.add_parser("write", help="Write a file onto a partition, the whole disk or from a block of either, every chunk read back, previewed unless --yes; resumable, SOURCE.write.json keeping how far it got. A chunk that will not write or read back after --retries stops it there. DOS's mounts on the disk stay inhibited meanwhile.")))
+    sub.add_argument("source", metavar="SOURCE", help="The image file, whole blocks of it.")
+    sub.add_argument("--yes", action="store_true", help="Write it. Without it, where it would go is shown and nothing is written.")
+    sub.add_argument("--force", action="store_true", help="With --whole, write over the RDB's own blocks all the same; restore is the way to put a table back.")
+    sub.set_defaults(run=runwrite)
     return parser
+def blockoptions(sub):
+    which = sub.add_mutually_exclusive_group(required=True)
+    which.add_argument("--partition", metavar="NAME", help="The partition, by its name in the RDB.")
+    which.add_argument("--whole", action="store_true", help="The whole disk, RDB and all.")
+    sub.add_argument("--first", type=int, default=0, help="The block to start at, counted within the partition, or the disk with --whole. Defaults to 0.")
+    sub.add_argument("--retries", type=int, default=0, help="Times to try a block again that would not move. Defaults to 0, as GNU ddrescue's.")
+    sub.add_argument("--checkpoint", type=int, default=30, metavar="SECONDS", help="How often the state is written beside the file. Defaults to 30.")
+    return sub
 def editoptions(sub):
     sub.add_argument("--yes", action="store_true", help="Write it. Without it the change is only previewed: the table as it would stand, and the blocks that would be written.")
     sub.add_argument("--force", action="store_true", help="Write a table with problems in it all the same, each said aloud. It never writes over a partition DOS has mounted.")
@@ -366,6 +383,90 @@ def runrestore(args):
         session.close()
     print(left(session), file=sys.stderr)
     return status
+def runread(args):
+    session = opensession(args)
+    status = 0
+    sidecar = args.destination + ".json"
+    try:
+        with opendisk(session, args) as disk:
+            print(disk.describe())
+            (name, start, total) = disk.span(args.partition, args.whole)
+            count = total - args.first if args.count is None else args.count
+            if args.first < 0 or count <= 0 or args.first + count > total:
+                raise ValueError(f"blocks {args.first} to {args.first + count - 1} are not within {name}'s {total}")
+            export = disk.export(partition=args.partition, whole=args.whole, end=(args.first + count) * disk.bd.blocksize)
+            began = time.time()
+            def progress(blocks):
+                counts = blocks.counts()
+                print(f"read: {counts['+']} of {count} blocks done, {counts['*'] + counts['/']} to try again, {counts['-']} bad, {time.time() - began:.0f}s", file=sys.stderr)
+            try:
+                print(f"reading {name}'s blocks {args.first} to {args.first + count - 1} ({size(count, disk.bd.blocksize)}) into {args.destination}" + (f"; DOS's {', '.join(n + ':' for n in export.inhibited)} inhibited until it ends" if export.inhibited else ""))
+                blocks = readimage(disk, export, args.destination, args.first, count, disk.about(" ".join(sys.argv)), retries=args.retries, checkpoint=args.checkpoint, progress=progress)
+            finally:
+                export.close()
+                if os.path.exists(sidecar):
+                    released(sidecar)
+            counts = blocks.counts()
+            print(f"read: {counts['+']} of {count} blocks" + (f", {counts['-']} bad, left zeros in the image: " + ", ".join(f"{first + args.first}" + (f" to {first + args.first + length - 1}" if length > 1 else "") for (first, length) in blocks.of("-")) if counts["-"] else ""))
+            status = 1 if counts["-"] else 0
+    except KeyboardInterrupt:
+        print(f"interrupted: {sidecar} holds where it stopped, and the same command goes on from there")
+        status = 130
+    except DebuggerLinkError:
+        print(f"the link died mid-read: {sidecar} holds where it stopped and names the Inhibits it held; the same command goes on and lifts them, with --rejoin in place of --wake where a woken session held the Amiga", file=sys.stderr)
+        raise
+    except (IOError, ValueError, DebuggerCallError) as error:
+        raise SystemExit(str(error)) from None
+    finally:
+        session.close()
+    print(left(session), file=sys.stderr)
+    return status
+def runwrite(args):
+    session = opensession(args)
+    statefile = args.source + ".write.json"
+    try:
+        with opendisk(session, args) as disk:
+            print(disk.describe())
+            (name, start, total) = disk.span(args.partition, args.whole)
+            bs = disk.bd.blocksize
+            length = os.path.getsize(args.source)
+            if length % bs or not length:
+                raise ValueError(f"{args.source} is {length} bytes, not whole blocks of {bs}")
+            count = length // bs
+            if args.first < 0 or args.first + count > total:
+                raise ValueError(f"{count} blocks from {args.first} run past {name}'s {total}")
+            table = disk.rdb()
+            ours = table.rdsk.rdbblockshi if table.rdsk else LOCATIONLIMIT - 1
+            if args.whole and args.first <= ours and not args.force:
+                raise ValueError(f"blocks {args.first} to {args.first + count - 1} would go over the RDB's own, 0 to {ours}: restore is the way to put a table back, --force writes them all the same")
+            if not args.yes:
+                mounted = [part["name"] + ":" for part in disk.nodes() if part["dos"]]
+                print(f"would write {count} blocks ({size(count, bs)}) of {args.source} onto {name}'s blocks {args.first} to {args.first + count - 1}, every chunk read back" + (f"; DOS's {', '.join(mounted)} inhibited meanwhile" if mounted else ""))
+                if os.path.exists(statefile):
+                    print(f"{statefile} is there: if it is of this write, it goes on after what it says was written")
+                print("nothing written: --yes writes it")
+                return 0
+            export = disk.export(partition=args.partition, whole=args.whole, end=(args.first + count) * bs)
+            began = time.time()
+            try:
+                done = writeimage(disk, export, args.source, args.first, disk.about(" ".join(sys.argv)), retries=args.retries, checkpoint=args.checkpoint, progress=lambda done, count: print(f"written: {done} of {count} blocks, {time.time() - began:.0f}s", file=sys.stderr))
+            finally:
+                export.close()
+                if os.path.exists(statefile):
+                    released(statefile)
+            print(f"written: {done} blocks onto {name} from block {args.first}, every chunk read back")
+    except KeyboardInterrupt:
+        print(f"interrupted: {statefile} holds how far it got, and the same command goes on from there")
+        return 130
+    except DebuggerLinkError:
+        print(f"the link died mid-write: {statefile} holds how far it got and names the Inhibits it held; the same command goes on and lifts them, with --rejoin in place of --wake where a woken session held the Amiga", file=sys.stderr)
+        raise
+    except (IOError, ValueError, DebuggerCallError) as error:
+        raise SystemExit(str(error)) from None
+    finally:
+        session.close()
+    print(left(session), file=sys.stderr)
+    return 0
 def runserve(args):
     session = opensession(args)
     try:
