@@ -1,12 +1,12 @@
 #A hard disk on the running Amiga for the host: the OS's driver by its own commands or HD_SCSICMD, or Gayle's port by ours; its RDB read and written; a partition or the whole disk exported, DOS kept off it.
-import struct, sys
+import hashlib, json, os, struct, sys, time
 from .blockdevice import BlockDevice
 from .bootshell import BootList
 from .debugger import DebuggerCallError
 from .doslibrary import DosLibrary
 from .dosutils import DosUtils
 from .gayleide import GayleIDE
-from .rdb import RDB, dostypename, size
+from .rdb import LOCATIONLIMIT, RDB, dostypename, size
 from .scsidevice import SCSIDevice
 #Each buffer: the scratch BlockDevice needs, and the one data passes through to and from the host.
 BUFFERSIZE = 64 * 512
@@ -265,7 +265,8 @@ def _put(reader, plan, extents, dosdevice):
     return [block for (block, data) in plan]
 def commit(table, backup, dosdevice=None, force=False):
     #An edited table onto the disk it was read from through a BlockReader. Refused with a problem in it, unless force has it written all the same. Before any write the disk's blocks from 0 to the last one either table uses go to the host file backup, which restore() puts back. Returns the blocks written.
-    (problems, warnings) = table.check()
+    #What reading the table found counts as much as check()'s problems: a broken chain's blocks look free to _free().
+    problems = table.faults + table.check()[0]
     if problems and not force:
         raise ValueError("a table with these in it is not written without force: " + "; ".join(problems))
     for problem in problems:
@@ -284,13 +285,24 @@ def commit(table, backup, dosdevice=None, force=False):
     if left:
         raise IOError(f"written, and blocks {left} do not read back as the table has them")
     return written
-def restore(reader, backup, dosdevice=None):
-    #A commit's backup back onto the disk: each block the disk holds otherwise, the highest first so the RDSK comes last. Returns them.
-    (size, image) = (reader.bd.blocksize, open(backup, "rb").read())
-    reader.forget()
+def restoreplan(reader, image):
+    #A backup image's table, and its blocks the disk holds otherwise, the highest first so the RDSK comes last.
+    size = reader.bd.blocksize
     old = RDB(lambda n: image[n * size:(n + 1) * size].ljust(size, b"\0"), reader.bd.blocks, size)
-    plan = [(n, image[n * size:(n + 1) * size]) for n in reversed(range(len(image) // size)) if reader(n) != image[n * size:(n + 1) * size]]
+    return (old, [(n, image[n * size:(n + 1) * size]) for n in reversed(range(len(image) // size)) if reader(n) != image[n * size:(n + 1) * size]])
+def restore(reader, backup, dosdevice=None):
+    #A commit's backup back onto the disk: each block the disk holds otherwise. Returns them.
+    reader.forget()
+    (old, plan) = restoreplan(reader, open(backup, "rb").read())
+    size = reader.bd.blocksize
     return _put(reader, plan, {(part.first * size, (part.first + part.count) * size) for part in old.partitions if part.count}, dosdevice)
+def sidecar(path, about):
+    #The JSON beside a backup or an image: about, with the image's SHA-256; never over an existing one.
+    with open(path, "rb") as image:
+        digest = hashlib.sha256(image.read()).hexdigest()
+    with open(path + ".json", "x") as out:
+        json.dump(dict(about, sha256=digest), out, indent=1, sort_keys=True)
+    return path + ".json"
 class Disk(object):
     def __init__(self, session, device="scsi.device", unit=0, gayle=False, route="device", mode64=None, verifyreads=False, probe=True):
         (self.amiga, self.execlib, self.snip) = (session.amiga, session.execlib, session.snip)
@@ -392,6 +404,82 @@ class Disk(object):
         for part in found:
             part["held"] = part["name"] in held
         return found
+    def about(self, command=None):
+        #What a sidecar says of this disk, for restore to tell it from another.
+        inquiry = None if self.gayle else self.bd.backend.inquiry(self.data)
+        return {"describe": self.describe(), "device": self.device, "unit": self.unit, "gayle": self.gayle, "route": self.route, "blocks": self.bd.blocks, "blocksize": self.bd.blocksize, "identity": self.identity({"inquiry": inquiry}), "exec": self.execlib.version, "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "command": command}
+    def backupname(self):
+        return f"rdb-{'gayle' if self.gayle else self.device}-{self.unit}-{time.strftime('%Y%m%d-%H%M%S')}.img"
+    def backup(self, path=None, top=None, command=None):
+        #The RDB's blocks, 0 to the highest the table uses or top, into path or a name of its own, with the sidecar; never over an existing file. Returns the path.
+        table = self.rdb()
+        if top is None:
+            top = max(list(table.inuse) + [table.rdsk.highrdskblock]) if table.rdsk else LOCATIONLIMIT - 1
+        path = path or self.backupname()
+        reader = table.read
+        reader.forget()
+        data = b"".join(reader(n) for n in range(top + 1))
+        with open(path, "xb") as saved:
+            saved.write(data)
+        sidecar(path, dict(self.about(command), first=0, last=top))
+        return path
+    def commit(self, table, force=False, backup=None, command=None):
+        #commit() with this disk's DOS device, its backup at backup or a name of its own that no file has yet, the sidecar written beside it whatever the write's outcome. Returns (backup, blocks written).
+        path = backup or self.backupname()
+        if os.path.exists(path) or os.path.exists(path + ".json"):
+            raise IOError(f"{path} exists, and a backup never goes over another: --backup names another")
+        try:
+            written = commit(table, path, (self.device, self.unit), force)
+        finally:
+            if os.path.exists(path):
+                sidecar(path, dict(self.about(command), first=0, last=os.path.getsize(path) // self.bd.blocksize - 1))
+        return (path, written)
+    def restoreplan(self, path):
+        #What restoring a backup would do: (the image's table, the blocks to write, what refuses it unless forced).
+        image = open(path, "rb").read()
+        refusals = []
+        try:
+            with open(path + ".json") as f:
+                found = json.load(f)
+        except FileNotFoundError:
+            found = None
+            refusals.append("it has no sidecar, so nothing says which disk it is of")
+        if found:
+            if hashlib.sha256(image).hexdigest() != found.get("sha256"):
+                refusals.append("its SHA-256 is not the one its sidecar holds: the file is damaged or another")
+            if found.get("blocksize") != self.bd.blocksize:
+                refusals.append(f"its blocks are of {found.get('blocksize')} bytes, this disk's of {self.bd.blocksize}")
+            if found.get("gayle") == self.gayle:
+                here = json.loads(json.dumps(self.about()["identity"]))
+                if found.get("identity") != here:
+                    refusals.append(f"its disk was {found.get('identity')}, this one is {here}")
+                elif found.get("route") == self.route and found.get("blocks") != self.bd.blocks:
+                    refusals.append(f"its disk had {found.get('blocks')} blocks, this one {self.bd.blocks}")
+        reader = self.rdb().read
+        reader.forget()
+        (old, plan) = restoreplan(reader, image)
+        problems = old.faults + old.check()[0]
+        if problems:
+            refusals.append("the table in it has problems: " + "; ".join(problems))
+        return (old, plan, refusals)
+    def restore(self, path, force=False, command=None):
+        #A backup written back, after the checks restoreplan() makes, refused unless force, and after a backup of what the disk holds now. Returns (that backup, blocks written).
+        (old, plan, refusals) = self.restoreplan(path)
+        if refusals and not force:
+            raise ValueError("not restored: " + "; ".join(refusals) + "; --force restores it all the same")
+        for refusal in refusals:
+            print(f"WARNING: forced, restored all the same: {refusal}.", file=sys.stderr)
+        table = self.rdb()
+        top = max(os.path.getsize(path) // self.bd.blocksize - 1, max(list(table.inuse) + [table.rdsk.highrdskblock]) if table.rdsk else LOCATIONLIMIT - 1)
+        saved = self.backup(top=top, command=command)
+        return (saved, restore(table.read, path, (self.device, self.unit)))
+    def rebootnote(self, table):
+        #After a table write: AmigaOS reads the table only at its boot, so whatever it holds now that the table no longer says, a line each.
+        dosbase = self.execlib.OldOpenLibrary(self.snip.getaddrstr("dos.library"))
+        if dosbase:
+            self.execlib.CloseLibrary(dosbase)
+        note = "AmigaOS reads the table only at boot: reboot (amigadebug reboot); " + ("DOS keeps the old partitions until then" if dosbase else "booting on from this park mounts the OLD layout")
+        return [note] + [f"  {line}" for line in stalenodes(self.nodes(), table, self.bd.blocksize)]
     def rdb(self):
         if self.table is None:
             self.table = RDB(BlockReader(self.bd, self.snip, self.data, BUFFERSIZE // self.bd.blocksize), self.bd.blocks, self.bd.blocksize)

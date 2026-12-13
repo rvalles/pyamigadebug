@@ -18,6 +18,25 @@ def size(blocks, blocksize):
     return f"{blocks * blocksize / (1 << 30):.2f} GiB" if blocks * blocksize >= 1 << 30 else f"{blocks * blocksize / (1 << 20):.1f} MiB"
 def dostypename(value):
     return "".join(chr(b) if 32 <= b < 127 else f"\\{b}" for b in value.to_bytes(4, "big"))
+def parsedostype(text):
+    #A DosType as people write it: 0x444F5303, DOS\3, DOS3 (three letters and a version digit, as DOS3, PFS3 and SFS0 are meant), or four characters as they stand, such as CD01.
+    (head, slash, tail) = text.partition("\\")
+    if text.lower().startswith("0x"):
+        value = int(text, 16)
+    elif slash and len(head) == 3 and tail.isdigit() and int(tail) < 256:
+        value = int.from_bytes(head.encode("latin-1"), "big") << 8 | int(tail)
+    elif len(text) == 4 and text[:3].isalpha() and text[3].isdigit():
+        value = int.from_bytes(text[:3].encode("latin-1"), "big") << 8 | int(text[3])
+    elif len(text) == 4 and not slash:
+        value = int.from_bytes(text.encode("latin-1"), "big")
+    else:
+        raise ValueError(f"{text!r} is no DosType: give 0x444F5303, DOS\\3, DOS3 or four characters")
+    if not 0 <= value < 1 << 32:
+        raise ValueError(f"{text!r} does not fit a DosType's four bytes")
+    return value
+def flagbit(bit):
+    #A PART flag as a property that reads and sets its bit.
+    return property(lambda self: bool(self.flags & bit), lambda self, on: setattr(self, "flags", self.flags | bit if on else self.flags & ~bit & 0xffffffff))
 def checked(data):
     #Whether the SummedLongs longs the block names sum to zero.
     longs = struct.unpack_from(">I", data, 4)[0]
@@ -87,8 +106,19 @@ class Partition(Block):
         return
     #drivename is a BSTR in 32 bytes, and what follows the name inside it stays as found until the name is set.
     name = property(_name, _rename)
-    bootable = property(lambda self: bool(self.flags & 1))
-    nomount = property(lambda self: bool(self.flags & 2))
+    bootable = flagbit(1)
+    nomount = flagbit(2)
+    def setenv(self, name, value):
+        #A vector value set; one past TableSize grows the vector to it, taking the longs already lying behind it, which are its storage.
+        at = ENVEC.index(name)
+        if name not in self.env:
+            grow = at + 1 - len(self.env)
+            if grow > len(self.ereserved):
+                raise ValueError(f"PART at block {self.block}: {name} lies past the 32 longs a vector has")
+            self.env.update(zip(ENVEC[len(self.env):at + 1], self.ereserved[:grow]))
+            (self.ereserved, self.env["TableSize"]) = (self.ereserved[grow:], at)
+        self.env[name] = value & 0xffffffff
+        return
 class FileSystem(Block):
     IDENT = b"FSHD"
     #filesysname is 47.1's hardblocks.h; reserved longs before it.
@@ -159,6 +189,7 @@ class RDB(object):
             found = n if found is None else found
         if found is None:
             self.problems.append(f"no RDSK in blocks 0 to {min(LOCATIONLIMIT, blocks) - 1}")
+            self.faults = list(self.problems)
             return
         self.rdsk = self.inuse[found] = RigidDisk(found, readblock(found))
         for part in self._chain(self.rdsk.partitionlist, Partition):
@@ -169,6 +200,8 @@ class RDB(object):
         self.badblockblocks = list(self._chain(self.rdsk.badblocklist, BadBlocks))
         if self.rdsk.driveinit != END:
             self.driveinit = list(self._chain(self.rdsk.driveinit, LoadSeg, "drive init LSEG"))
+        #What reading found stays apart from check()'s, which an edit changes: a write is refused for either.
+        self.faults = list(self.problems)
         (found, self.warnings) = self.check()
         self.problems += found
         return
@@ -257,7 +290,7 @@ class RDB(object):
         block = self.rdsk.block if self.rdsk else 0
         if not self.rdsk and not replace and any(self.read(0)):
             raise ValueError("block 0 holds something that is no RDSK: replace=True writes over it")
-        (self.partitions, self.filesystems, self.badblockblocks, self.driveinit, self.problems, self.warnings) = ([], [], [], None, [], [])
+        (self.partitions, self.filesystems, self.badblockblocks, self.driveinit, self.problems, self.warnings, self.faults) = ([], [], [], None, [], [], [])
         r = self.rdsk = RigidDisk.new(block, self.blocksize, 7)
         self.inuse = {block: r}
         (r.blockbytes, r.flags, r.badblocklist, r.partitionlist, r.filesyslist, r.driveinit, r.reserved1) = (self.blocksize, flags, END, END, END, END, (END,) * 6)
@@ -374,6 +407,24 @@ class RDB(object):
                 out.append((at, min(low - 1, last)))
             at = max(at, high + 1)
         return [(low, high) for (low, high) in out if low <= high]
+    def allot(self, size=None, cylinders=None):
+        #Where a new partition goes, as (first block, count), in whole cylinders of the RDSK: cylinders (low, high) exactly; else the first free stretch that holds size bytes, rounded down to whole cylinders; else the largest free stretch.
+        cylblocks = self.rdsk.cylblocks
+        if cylinders:
+            return (cylinders[0] * cylblocks, (cylinders[1] - cylinders[0] + 1) * cylblocks)
+        gaps = self.free()
+        if not gaps:
+            raise ValueError("no cylinder is free")
+        if size is None:
+            (low, high) = max(gaps, key=lambda gap: gap[1] - gap[0])
+            return (low * cylblocks, (high - low + 1) * cylblocks)
+        count = size // (cylblocks * self.blocksize)
+        if count < 1:
+            raise ValueError(f"{size} bytes are less than one cylinder of {cylblocks * self.blocksize}")
+        for (low, high) in gaps:
+            if high - low + 1 >= count:
+                return (low * cylblocks, count * cylblocks)
+        raise ValueError(f"no free stretch holds {count} cylinders; the free ones: " + ", ".join(f"{low} to {high}" for (low, high) in gaps))
     def changes(self):
         #(block, bytes) for each block in use that the device does not hold as it now packs, in the order to write them: every block after the ones it points at, the RDSK last, so the disk never holds a list that leads to a block not yet written.
         order = [self.rdsk]
@@ -410,5 +461,7 @@ class RDB(object):
             out.append(f"drive init code: {len(self.driveinit)} LSEG blocks, {sum(len(seg.loaddata) for seg in self.driveinit)} bytes")
         if self.badblocks:
             out.append(f"bad blocks remapped: {len(self.badblocks)}: " + ", ".join(f"{bad} to {good}" for (bad, good) in self.badblocks))
-        out += [f"WARNING: {warning}" for warning in self.warnings] + [f"PROBLEM: {problem}" for problem in self.problems]
+        #As the table stands now, edits included: what reading found, then check()'s word on it.
+        (problems, warnings) = self.check()
+        out += [f"WARNING: {warning}" for warning in warnings] + [f"PROBLEM: {problem}" for problem in self.faults + problems]
         return out

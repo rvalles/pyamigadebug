@@ -1,9 +1,11 @@
-import sys
+import re, sys
 from ._common import left, opensession
 from ..debugger import DebuggerCallError
 from ..hdunit import NAMED, Disk, disks, stalenodes
 from ..nbdserver import NBDServer
-from ..rdb import dostypename, size
+from ..rdb import ENVEC, GAYLEMAXTRANSFER, dostypename, parsedostype, size
+#A partition's place is resize's to change, never a vector value's.
+PLACING = ("SizeBlock", "Surfaces", "BlocksPerTrack", "LowCyl", "HighCyl")
 def diskoptions(sub):
     sub.add_argument("--device", default="scsi.device", help="The exec device the disk is on, or with --gayle the one DOS's mounts of it go through. Defaults to scsi.device.")
     sub.add_argument("--unit", type=int, default=0, help="Its unit. Defaults to 0.")
@@ -27,7 +29,59 @@ def register(subparsers):
     sub.add_argument("--bind", default="127.0.0.1", help="The address to listen on. Defaults to 127.0.0.1, this machine alone.")
     sub.add_argument("--port", type=int, default=10809, help="The TCP port. Defaults to 10809, NBD's own.")
     sub.set_defaults(run=runserve)
+    sub = editoptions(diskoptions(commands.add_parser("create", help="Make a new RDB, with no partition in it, on a disk without one, or with --replace over the one it has.")))
+    sub.add_argument("--heads", type=int, help="Heads of its cylinders. With --sectors, defaults to the drive's own, as IDENTIFY or MODE SENSE give them.")
+    sub.add_argument("--sectors", type=int, help="Sectors a track.")
+    sub.add_argument("--reserved", type=int, metavar="CYLINDERS", help="Cylinders kept for the table and its handlers. Defaults to the fewest whole ones that reach 2 MiB.")
+    sub.add_argument("--replace", action="store_true", help="Make it over the RDB the disk has: its partitions and handlers go from the table, their blocks staying as they lie.")
+    sub.set_defaults(run=runcreate)
+    sub = partoptions(editoptions(diskoptions(commands.add_parser("add", help="Add a partition, in the first free stretch that holds SIZE, or the largest without it, or exactly at --cylinders. Nothing inside it is written: formatting is disk format's."))))
+    sub.add_argument("name", metavar="NAME", help="Its name, as DOS will mount it, e.g. DH1.")
+    sub.add_argument("size", metavar="SIZE", nargs="?", help="Bytes, with K, M, G or T in 1024s, rounded down to whole cylinders.")
+    sub.add_argument("--cylinders", metavar="LO-HI", help="Its first and last cylinder, of the RDSK's, instead of SIZE.")
+    sub.add_argument("--dostype", default="DOS\\3", help="Its DosType: DOS\\3, DOS3, 0x444F5303, or four characters. Defaults to DOS\\3, the fast filesystem with international names.")
+    sub.add_argument("--bootable", action="store_true", help="Let it boot.")
+    sub.add_argument("--no-mount", action="store_true", help="Set NOMOUNT: no boot node is made for it at boot.")
+    sub.set_defaults(run=runadd)
+    sub = editoptions(diskoptions(commands.add_parser("resize", help="Change a partition's place in the table, keeping its start with SIZE or exactly with --cylinders. Only the table changes: what is inside it is not moved, resized or cleared.")))
+    sub.add_argument("name", metavar="NAME", help="The partition, by its name in the RDB.")
+    sub.add_argument("size", metavar="SIZE", nargs="?", help="Its new size, in bytes with K, M, G or T in 1024s, rounded down to whole cylinders of its own.")
+    sub.add_argument("--cylinders", metavar="LO-HI", help="Its new first and last cylinder, of its own, instead of SIZE.")
+    sub.set_defaults(run=runresize)
+    sub = editoptions(diskoptions(commands.add_parser("remove", help="Take a partition out of the table. Its PART block and its own blocks stay as they lie; nothing inside it is cleared.")))
+    sub.add_argument("name", metavar="NAME", help="The partition, by its name in the RDB.")
+    sub.set_defaults(run=runremove)
+    sub = partoptions(editoptions(diskoptions(commands.add_parser("set", help="Change a partition's name, DosType, flags or vector values; its place is resize's."))))
+    sub.add_argument("name", metavar="NAME", help="The partition, by its name in the RDB.")
+    sub.add_argument("--name", dest="newname", metavar="NEW", help="Rename it.")
+    sub.add_argument("--dostype", help="Its DosType: DOS\\3, DOS3, 0x444F5303, or four characters.")
+    sub.add_argument("--bootable", dest="bootable", action="store_true", default=None, help="Let it boot.")
+    sub.add_argument("--no-bootable", dest="bootable", action="store_false", help="Stop it booting.")
+    sub.add_argument("--mount", dest="mount", action="store_true", default=None, help="Clear NOMOUNT, so a boot node is made for it at boot.")
+    sub.add_argument("--no-mount", dest="mount", action="store_false", help="Set NOMOUNT.")
+    sub.set_defaults(run=runset)
+    sub = diskoptions(commands.add_parser("backup", help="Save the RDB's blocks, 0 to the highest the table uses, into a file with a sidecar beside it naming the disk and the file's SHA-256, as every table write does before it writes."))
+    sub.add_argument("destination", metavar="DESTINATION", nargs="?", help="The file. Defaults to rdb-DEVICE-UNIT-TIME.img in the current directory; an existing file is never overwritten.")
+    sub.set_defaults(run=runbackup)
+    sub = diskoptions(commands.add_parser("restore", help="Write a backup back: the blocks the disk holds differently, previewed unless --yes, after a backup of what it holds now. Refused unless --force when the sidecar is missing, its SHA-256 or its disk is not this one's, or the table in it has problems."))
+    sub.add_argument("source", metavar="SOURCE", help="The backup, with its sidecar beside it.")
+    sub.add_argument("--yes", action="store_true", help="Write it. Without it, the backup's table and the blocks that would change are shown and nothing is written.")
+    sub.add_argument("--force", action="store_true", help="Restore it whatever the checks found, each said aloud.")
+    sub.set_defaults(run=runrestore)
     return parser
+def editoptions(sub):
+    sub.add_argument("--yes", action="store_true", help="Write it. Without it the change is only previewed: the table as it would stand, and the blocks that would be written.")
+    sub.add_argument("--force", action="store_true", help="Write a table with problems in it all the same, each said aloud. It never writes over a partition DOS has mounted.")
+    sub.add_argument("--backup", metavar="DESTINATION", help="Where the RDB's blocks go before the write. Defaults to rdb-DEVICE-UNIT-TIME.img in the current directory, with its sidecar beside it; an existing file is never overwritten.")
+    return sub
+def partoptions(sub):
+    sub.add_argument("--bootpri", type=int, help="Its boot priority.")
+    sub.add_argument("--buffers", type=int, help="Its NumBuffers.")
+    sub.add_argument("--maxtransfer", type=lambda text: int(text, 0), help=f"Its MaxTransfer, the most bytes its filesystem asks for at once. New partitions take {GAYLEMAXTRANSFER:#x}, which Gayle's IDE needs.")
+    sub.add_argument("--mask", type=lambda text: int(text, 0), help="Its Mask, the memory its buffers may lie in. New partitions take the table's first partition's, else 0x7FFFFFFE.")
+    sub.add_argument("--bufmemtype", type=lambda text: int(text, 0), help="Its BufMemType. New partitions take the table's first partition's, else 1.")
+    sub.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="Any other environment vector value by its NDK name, e.g. Interleave=0; repeatable. Its place is resize's.")
+    return sub
 def opendisk(session, args):
     return Disk(session, device=args.device, unit=args.unit, gayle=args.gayle, route=args.route, mode64=args.mode64, verifyreads=args.verify_reads, probe=not getattr(args, "no_probe", False))
 def describepart(part, blocksize):
@@ -130,6 +184,188 @@ def runshow(args):
         session.close()
     print(left(session), file=sys.stderr)
     return 0
+def parsesize(text):
+    found = re.fullmatch(r"(\d+(?:\.\d+)?)([KMGT]?)i?B?", text.strip(), re.I)
+    if not found:
+        raise ValueError(f"{text!r} is no size: give bytes, or a number with K, M, G or T")
+    return int(float(found.group(1)) * (1 << 10 * " KMGT".index(found.group(2).upper() or " ")))
+def parsecylinders(text):
+    found = re.fullmatch(r"(\d+)-(\d+)", text.strip())
+    if not found or int(found.group(1)) > int(found.group(2)):
+        raise ValueError(f"{text!r} is no LO-HI cylinder range")
+    return (int(found.group(1)), int(found.group(2)))
+def envvalues(args):
+    #The vector values the options give, by their NDK names.
+    values = {key: value for (key, value) in (("BootPri", args.bootpri), ("NumBuffers", args.buffers), ("MaxTransfer", args.maxtransfer), ("Mask", args.mask), ("BufMemType", args.bufmemtype)) if value is not None}
+    for pair in args.env:
+        (key, _, value) = pair.partition("=")
+        if key not in ENVEC or key in ("TableSize",) + PLACING:
+            raise ValueError(f"--env {pair}: {key!r} is not a vector value set this way" + ("; a partition's place is resize's" if key in PLACING else ""))
+        values[key] = int(value, 0)
+    return values
+def findpart(table, name):
+    found = [part for part in table.partitions if part.name.lower() == name.lower()]
+    if not found:
+        raise ValueError(f"the RDB has no partition {name}: it has {', '.join(part.name for part in table.partitions) or 'none'}")
+    return found[0]
+def fixes(problems):
+    #What would put a refusal right, where there is a way the tool itself has.
+    out = []
+    for problem in problems:
+        if (found := re.match(r"partition (\S+): MaxTransfer", problem)):
+            out.append(f"fix it with: amigadebug disk set {found.group(1)} --maxtransfer {GAYLEMAXTRANSFER:#x} --yes")
+    return out
+def runedit(args, edit):
+    #One edit of the table: made on the model and shown with the blocks it would write; written with --yes after a backup, refused for a problem unless --force; then what AmigaOS still holds of the old table.
+    session = opensession(args)
+    status = 0
+    try:
+        with opendisk(session, args) as disk:
+            print(disk.describe())
+            table = disk.rdb()
+            for line in edit(disk, table):
+                print(line)
+            plan = table.planned()
+            print("blocks to write:" + ("" if plan else " none, the disk holds the table as it would stand"))
+            for line in plan:
+                print(f"  {line}")
+            print("the table as it would stand:")
+            for line in table.lines():
+                print(f"  {line}")
+            problems = table.faults + table.check()[0]
+            if not args.yes:
+                print("nothing written: --yes writes it" + (", and its problems refuse it unless --force" if problems else ""))
+                for line in fixes(problems):
+                    print(line)
+                status = 1 if problems and not args.force else 0
+            elif plan:
+                if problems and not args.force:
+                    raise ValueError("not written, as the table would have problems: " + "; ".join(problems) + "".join(f"; {line}" for line in fixes(problems)) + "; --force writes it all the same")
+                (backup, written) = disk.commit(table, force=args.force, backup=args.backup, command=" ".join(sys.argv))
+                print(f"backup: {backup}, and its sidecar {backup}.json")
+                print(f"written: blocks {', '.join(str(block) for block in written)}")
+                for line in disk.rebootnote(table):
+                    print(line)
+    except (IOError, ValueError, DebuggerCallError) as error:
+        raise SystemExit(str(error)) from None
+    finally:
+        session.close()
+    print(left(session), file=sys.stderr)
+    return status
+def runcreate(args):
+    def edit(disk, table):
+        r = table.create(heads=args.heads, sectors=args.sectors, reserved=args.reserved, replace=args.replace)
+        lines = [f"a new RDB: {r.cylinders} cylinders of {r.heads} x {r.sectors} blocks, cylinders 0 to {r.locylinder - 1} kept for the table, {r.locylinder} to {r.hicylinder} for partitions"]
+        if not disk.bd.backend.fullsize:
+            lines.append("WARNING: the disk's size here is only what the driver reaches (Commodore's IDE scsi.device gives the CHS size), so the table may stop short of the disk's end: --gayle reads the drive's own size, LBA48 over LBA28 over CHS")
+        return lines
+    return runedit(args, edit)
+def runadd(args):
+    def edit(disk, table):
+        if not table.rdsk:
+            raise ValueError("the disk has no RDB: disk create makes one")
+        if args.size and args.cylinders:
+            raise ValueError("SIZE or --cylinders, not both")
+        (first, count) = table.allot(parsesize(args.size) if args.size else None, parsecylinders(args.cylinders) if args.cylinders else None)
+        dostype = parsedostype(args.dostype)
+        source = table.partitions[0] if table.partitions else None
+        env = {key: source.env[key] for key in ("Mask", "BufMemType") if source and key in source.env}
+        env.update(envvalues(args))
+        part = table.addpartition(args.name, first, count, dostype, bootable=args.bootable, **env)
+        part.nomount = args.no_mount
+        cylinder = table.rdsk.cylblocks
+        lines = [f"partition {part.name}: cylinders {first // cylinder} to {(first + count) // cylinder - 1}, blocks {first} to {first + count - 1} ({size(count, table.blocksize)}), {dostypename(dostype)}" + (f", Mask and BufMemType as {source.name}'s" if source else "")]
+        if disk.execlib.version < 36:
+            if dostype != 0x444f5300 and not any(fs.dostype == dostype for fs in table.filesystems):
+                lines.append(f"WARNING: no handler in the table serves {dostypename(dostype)}, and Kickstart {disk.execlib.version} has none but the old filesystem's of its own")
+            lines.append(f"NOTE: run disk format {part.name} before rebooting: FFS 34.85 aborts on a partition whose first long is 0, and leaves its port freed in exec's list")
+        return lines
+    return runedit(args, edit)
+def runresize(args):
+    def edit(disk, table):
+        part = findpart(table, args.name)
+        if bool(args.size) == bool(args.cylinders):
+            raise ValueError("SIZE or --cylinders, one of them")
+        env = part.env
+        cylinder = env["Surfaces"] * env["BlocksPerTrack"] * env["SizeBlock"] * 4 // table.blocksize
+        was = (part.first, part.count)
+        if args.cylinders:
+            (low, high) = parsecylinders(args.cylinders)
+            (first, count) = (low * cylinder, (high - low + 1) * cylinder)
+        else:
+            (first, count) = (part.first, parsesize(args.size) // (cylinder * table.blocksize) * cylinder)
+        table.movepartition(part, first, count)
+        return [f"partition {part.name}: from blocks {was[0]} to {was[0] + was[1] - 1} ({size(was[1], table.blocksize)}) to blocks {first} to {first + count - 1} ({size(count, table.blocksize)})", "NOTE: only the table changes: what is inside the partition is not moved, resized or cleared"]
+    return runedit(args, edit)
+def runremove(args):
+    def edit(disk, table):
+        part = findpart(table, args.name)
+        table.removepartition(part)
+        return [f"partition {part.name} out of the table, blocks {part.first} to {part.first + part.count - 1}", "NOTE: only the table changes: its PART block and its own blocks stay as they lie, nothing inside it cleared"]
+    return runedit(args, edit)
+def runset(args):
+    def edit(disk, table):
+        part = findpart(table, args.name)
+        said = []
+        if args.newname:
+            if any(other.name.lower() == args.newname.lower() for other in table.partitions if other is not part) or ":" in args.newname or "/" in args.newname:
+                raise ValueError(f"the name {args.newname!r} is taken, or holds a : or a /")
+            (said, part.name) = (said + [f"renamed {part.name} to {args.newname}"], args.newname)
+        if args.dostype:
+            part.setenv("DosType", parsedostype(args.dostype))
+            said.append(f"DosType {dostypename(part.env['DosType'])}")
+        if args.bootable is not None:
+            (part.bootable, said) = (args.bootable, said + ["bootable" if args.bootable else "not bootable"])
+        if args.mount is not None:
+            (part.nomount, said) = (not args.mount, said + ["mounted at boot" if args.mount else "NOMOUNT"])
+        for (key, value) in envvalues(args).items():
+            part.setenv(key, value)
+            said.append(f"{key} {value:#x}" if key in ("MaxTransfer", "Mask") else f"{key} {value}")
+        if not said:
+            raise ValueError("nothing to set: give --name, --dostype, a flag or a vector value")
+        return [f"partition {part.name}: {', '.join(said)}"]
+    return runedit(args, edit)
+def runbackup(args):
+    session = opensession(args)
+    try:
+        with opendisk(session, args) as disk:
+            print(disk.describe())
+            path = disk.backup(args.destination, command=" ".join(sys.argv))
+            print(f"backup: {path}, and its sidecar {path}.json")
+    except (IOError, ValueError, DebuggerCallError) as error:
+        raise SystemExit(str(error)) from None
+    finally:
+        session.close()
+    print(left(session), file=sys.stderr)
+    return 0
+def runrestore(args):
+    session = opensession(args)
+    status = 0
+    try:
+        with opendisk(session, args) as disk:
+            print(disk.describe())
+            (old, plan, refusals) = disk.restoreplan(args.source)
+            print(f"the table in {args.source}:")
+            for line in old.lines():
+                print(f"  {line}")
+            print(f"blocks the disk holds otherwise: {', '.join(str(block) for (block, data) in plan) or 'none'}")
+            for refusal in refusals:
+                print(f"REFUSES IT: {refusal}")
+            if not args.yes:
+                print("nothing written: --yes writes it" + (", and what refuses it unless --force" if refusals else ""))
+                status = 1 if refusals and not args.force else 0
+            elif plan:
+                (saved, written) = disk.restore(args.source, force=args.force, command=" ".join(sys.argv))
+                print(f"backup of what the disk held: {saved}, and its sidecar {saved}.json")
+                print(f"written: blocks {', '.join(str(block) for block in written)}")
+                for line in disk.rebootnote(old):
+                    print(line)
+    except (IOError, ValueError, DebuggerCallError) as error:
+        raise SystemExit(str(error)) from None
+    finally:
+        session.close()
+    print(left(session), file=sys.stderr)
+    return status
 def runserve(args):
     session = opensession(args)
     try:
