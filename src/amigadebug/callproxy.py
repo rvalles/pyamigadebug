@@ -236,7 +236,7 @@ class CallProxy(object):
         if code is None:
             self._debugger._settimeout(self.resting)
             if first is None:
-                raise DebuggerLinkError(f"callproxy: nothing answered the magic byte {MAGIC:#x} in {timeout}s; setrbf is not resident, or the machine is not running.")
+                raise DebuggerLinkError(f"callproxy: nothing answered the magic byte {MAGIC:#x} in {timeout}s; setrbf is not resident, the machine is not running, or a host died mid-call and left it in the call proxy, which --rejoin takes over.")
             return False
         if not self._greeted(code, payload):
             self.handover(attach=False)
