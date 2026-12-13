@@ -77,6 +77,13 @@ def register(subparsers):
     sub.add_argument("--yes", action="store_true", help="Write it. Without it, where it would go is shown and nothing is written.")
     sub.add_argument("--force", action="store_true", help="With --whole, write over the RDB's own blocks all the same; restore is the way to put a table back.")
     sub.set_defaults(run=runwrite)
+    sub = diskoptions(commands.add_parser("format", help="Make an empty volume on a partition, previewed unless --yes. From 2.0 on its own handler does it, through dos.library's Format(), so it needs DOS's device for it, which a partition new in the table has only after a reboot; on 1.3 the NDOS placeholder FFS 34.85 needs to start is written into its first block, and 1.3's own Format then makes the volume."))
+    sub.add_argument("name", metavar="NAME", help="The partition, by its name in the RDB.")
+    sub.add_argument("volume", metavar="VOLUME", nargs="?", help="The new volume's name, needed from 2.0 on.")
+    sub.add_argument("--dostype", help="The DosType to format it as. Defaults to the partition's.")
+    sub.add_argument("--yes", action="store_true", help="Format it. Without it, what would be formatted is shown and nothing is written.")
+    sub.add_argument("--force", action="store_true", help="Format a partition that ends past 4 GB even where its driver or its FFS is not known to reach there, which is refused otherwise: a handler that cannot writes past 4 GB at 4 GB lower, over whatever lies there.")
+    sub.set_defaults(run=runformat)
     handlers = commands.add_parser("handler", help="The filesystem handlers in the RDB, which a ROM loads at boot for the partitions of their DosTypes.").add_subparsers(dest="handlercommand", required=True)
     diskoptions(handlers.add_parser("list", help="List the RDB's handlers: DosType, version, name, size, and the FSHD values a ROM starts them with.")).set_defaults(run=runhandlerlist)
     sub = editoptions(diskoptions(handlers.add_parser("add", help="Add a handler to the RDB from a hunk file such as L:FastFileSystem, previewed unless --yes.")))
@@ -545,6 +552,33 @@ def runhandlerget(args):
             with open(args.destination, "xb") as out:
                 out.write(code)
             print(f"handler {describehandler(fs)}: saved as {args.destination}")
+    except (IOError, ValueError, DebuggerCallError) as error:
+        raise SystemExit(str(error)) from None
+    finally:
+        session.close()
+    print(left(session), file=sys.stderr)
+    return 0
+def runformat(args):
+    session = opensession(args)
+    try:
+        with opendisk(session, args) as disk:
+            print(disk.describe())
+            part = findpart(disk.rdb(), args.name)
+            dostype = parsedostype(args.dostype) if args.dostype else None
+            (way, node, problem) = disk.formatplan(part, args.volume)
+            if way == "ndos":
+                print(f"would write NDOS into {part.name}'s first block, block {part.first} of the disk: everything the partition held becomes unreadable to DOS, and 1.3's own Format then makes the volume")
+            else:
+                print(f"would have {node['name']}:'s handler format it as {dostypename(dostype if dostype is not None else part.env.get('DosType', node['dostype']))}, volume {args.volume}" + (f", over the volume {node['volume']} there now" if node["volume"] else "") + ": everything on it is lost")
+            if problem:
+                print(f"{'WARNING: forced' if args.force else 'REFUSED unless --force'}: {problem}")
+            elif way == "handler" and node["dostype"] & -8 != 0x444f5300 and (part.first + part.count) * disk.bd.blocksize > 1 << 32:
+                print(f"NOTE: {part.name} ends past 4 GB, where its handler for {dostypename(node['dostype'])} must reach by TD64, NSD or HD_SCSICMD itself: nothing here tells whether it does")
+            if not args.yes:
+                print("nothing written: --yes formats it")
+                return 1 if problem and not args.force else 0
+            for line in disk.format(part, args.volume, dostype, args.force):
+                print(line)
     except (IOError, ValueError, DebuggerCallError) as error:
         raise SystemExit(str(error)) from None
     finally:

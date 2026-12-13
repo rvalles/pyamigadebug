@@ -61,6 +61,14 @@ def disks(machine):
     for disk in found.values():
         disk["partitions"].sort(key=lambda part: part["first"])
     return found
+def filesystems(amiga, execlib, snip):
+    #FileSystem.resource's (DosType, version) pairs; the ROM's own entries end after their PatchFlags.
+    res = execlib.OpenResource(snip.getaddrstr("FileSystem.resource"))
+    (found, node) = ([], amiga.peek32(res + 18) if res else 0)
+    while node and amiga.peek32(node):
+        found.append(struct.unpack(">II", amiga.readmem(node + 14, 8)))
+        node = amiga.peek32(node)
+    return found
 def stalenodes(nodes, table, blocksize):
     #What AmigaOS holds that the table does not say, a line a partition: a node whose blocks or DosType differ from its PART's, a node with no PART of its name, and a PART with no node, which the next boot makes unless it is NOMOUNT.
     (out, parts) = ([], {part.name.lower(): part for part in table.partitions if part.count})
@@ -505,6 +513,66 @@ class Disk(object):
             inner.close()
             raise
         return Export(inner, bd, name, self.snip, self.data, BUFFERSIZE)
+    def formatplan(self, part, volume=None):
+        #How a partition would be formatted, as (way, its DOS device or None, what refuses it unless forced or None): "handler", by dos.library 37's Format(), its own handler writing the volume; "ndos" under 1.3, the placeholder FFS 34.85 needs to start, 1.3's own Format then making the volume. Refused outright where neither can be.
+        node = next((p for p in self.nodes() if p["dos"] and p["name"].lower() == part.name.lower()), None)
+        if self.execlib.version < 36:
+            return ("ndos", node, self.past4gb(part, node))
+        dosbase = self.execlib.OldOpenLibrary(self.snip.getaddrstr("dos.library"))
+        if not dosbase:
+            raise ValueError(f"no handler runs at a park, and from 2.0 on a partition is formatted by its own: boot on, then format {part.name} through DOS")
+        version = self.amiga.peek16(dosbase + 20)
+        self.execlib.CloseLibrary(dosbase)
+        if version < 37:
+            raise ValueError(f"dos.library {version}'s Format() takes the volume name as it stands where a BSTR is wanted: 37 is the first that formats")
+        if not node:
+            raise ValueError(f"DOS has no device for {part.name}: a partition new in the table reaches DOS only after a reboot")
+        if not volume:
+            raise ValueError(f"from 2.0 on, a volume name is needed to format {part.name}")
+        return ("handler", node, self.past4gb(part, node))
+    def past4gb(self, part, node):
+        #A handler or driver without 64-bit offsets writes past 4 GB at 4 GB lower: in fs-uae 3.1's FFS put a root into another partition so, and DOS then showed the volume as sound.
+        end = (part.first + part.count) * self.bd.blocksize
+        if end <= 1 << 32:
+            return None
+        backend = self.bd.backend
+        if self.execlib.version < 36:
+            why = "1.3's FFS writes by 32-bit offsets"
+        elif self.gayle:
+            why = f"with --gayle {self.device} is not asked whether it has TD64 or NSD"
+        elif not (backend.can64 if backend.can64 is not None else backend.detect64(self.data)):
+            why = f"{self.device} has neither TD64 nor NSD"
+        elif node["dostype"] & -8 == 0x444f5300 and (ffs := max((version for (dostype, version) in filesystems(self.amiga, self.execlib, self.snip) if dostype == node["dostype"]), default=0)) < 45 << 16:
+            why = f"its FFS, {ffs >> 16}.{ffs & 0xffff}, writes by 32-bit offsets, 45 (3.9's) being the first known to reach past 4 GB" if ffs else f"no FileSystem.resource entry tells which FFS serves {dostypename(node['dostype'])}"
+        else:
+            return None
+        return f"{part.name} ends {end:#x} bytes into the disk, past 4 GB, and {why}: what it writes past 4 GB would land 4 GB lower, over whatever lies there"
+    def format(self, part, volume=None, dostype=None, force=False):
+        #formatplan()'s way: the NDOS placeholder written into the partition's first block, or its DOS device inhibited by its handler's port, Format() asked of it, and the Inhibit lifted. Returns what was done, a line each.
+        (way, node, problem) = self.formatplan(part, volume)
+        if problem and not force:
+            raise ValueError(f"{problem}: --force formats it all the same")
+        if problem:
+            print(f"WARNING: forced, formatted all the same: {problem}.", file=sys.stderr)
+        if way == "ndos":
+            export = self.export(partition=part.name, end=self.bd.blocksize)
+            try:
+                export.write(0, b"NDOS" + bytes(self.bd.blocksize - 4))
+            finally:
+                export.close()
+            return [f"{part.name}: NDOS written into its first block, so FFS 34.85 starts on it; 1.3's own Format makes the volume"]
+        dostype = dostype if dostype is not None else part.env.get("DosType", node["dostype"])
+        mounted = Mounted(self.snip, self.execlib, (self.device, self.unit))
+        try:
+            mounted._opendos(part.name)
+            mounted._inhibit([node["name"]], part.name)
+            doslib = mounted.dosutil.doslib
+            if not doslib.Format(self.snip.getaddrstr(f"{node['name']}:"), self.snip.getaddrstr(volume), dostype):
+                error = doslib.IoErr()
+                raise IOError(f"{node['name']}:'s handler would not format it: error {error}" + (f" ({doslib.ERRORWORDS[error]})" if error in doslib.ERRORWORDS else ""))
+        finally:
+            mounted._release()
+        return [f"{node['name']}: formatted by its own handler as {dostypename(dostype)}, volume {volume}"]
     def span(self, partition=None, whole=False):
         #(name, first block on the disk, blocks) of what export() would give, from the table, nothing opened or inhibited.
         if whole:

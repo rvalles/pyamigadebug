@@ -44,6 +44,7 @@ class ExecLibrary(Library):
     LVOWaitPort = -384
     LVOFindPort = -390
     LVOOldOpenLibrary = -408
+    LVOOpenResource = -498
     LVOCloseLibrary = -414
     LVOOpenDevice = -444
     LVOCloseDevice = -450
@@ -275,6 +276,8 @@ class ExecLibrary(Library):
     def CloseLibrary(self, base):
         self.libcall(lvo=self.LVOCloseLibrary, a1=base)
         return
+    def OpenResource(self, name):
+        return self.libcall(lvo=self.LVOOpenResource, a1=name, result="d0")
     def CreateMsgPort(self):
         msgport = self.libcall(lvo=self.LVOCreateMsgPort, result="d0")
         return msgport

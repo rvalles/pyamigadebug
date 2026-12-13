@@ -29,6 +29,7 @@ class DosLibrary(Library):
     LVOAssignPath = -624
     LVOAssignAdd = -630
     LVORemAssignList = -636
+    LVOFormat = -714
     LVOInhibit = -726
     #A leading * is a comment in an FD and not an entry; counting two of them as entries shifts every later LVO by 12.
     LVOSetVar = -900
@@ -334,3 +335,6 @@ class DosLibrary(Library):
     def Inhibit(self, filesystem, flag):
         success = self.libcall(lvo=self.LVOInhibit, d1=filesystem, d2=flag, result="d0")
         return success
+    def Format(self, filesystem, volumename, dostype):
+        #V36's took the volume name as it stands where a BSTR was wanted, so 37 is the first that formats (its autodoc).
+        return self.libcall(lvo=self.LVOFormat, d1=filesystem, d2=volumename, d3=dostype, result="d0")
