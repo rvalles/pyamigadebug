@@ -59,7 +59,7 @@ class BootList(object):
         for (node, header) in self.execlib.nodeheaders(self.head):
             (succ, pred, lntype, pri, configdev) = self.execlib.nodeheader(header)
             devnode = amiga.peek32(node + ExpansionLibrary.bn_DeviceNode)
-            entry = {"node": node, "pri": pri, "name": self._bstr(amiga.peek32(devnode + DosLibrary.dol_Name) << 2) or f"{devnode:#x}", "device": None, "unit": None, "env": ()}
+            entry = {"node": node, "devnode": devnode, "pri": pri, "name": self._bstr(amiga.peek32(devnode + DosLibrary.dol_Name) << 2) or f"{devnode:#x}", "device": None, "unit": None, "env": ()}
             fssm = self._bptr(amiga.peek32(devnode + DosLibrary.dn_Startup))
             if fssm:
                 (unit, device, environ) = struct.unpack(">3I", amiga.readmem(fssm, 12))

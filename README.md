@@ -39,8 +39,9 @@ A command line tool covers the basic operations:
     python -m amigadebug assign add WORK: DH0:work
     python -m amigadebug assign remove WORK:
     python -m amigadebug mount RAD:
-    python -m amigadebug nbd list
-    python -m amigadebug nbd serve --partition DH0
+    python -m amigadebug disk list
+    python -m amigadebug disk show
+    python -m amigadebug disk serve --partition DH0
     python -m amigadebug dshell send "echo >RAM:x hello"
     python -m amigadebug gdbserver
 

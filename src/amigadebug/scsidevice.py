@@ -111,6 +111,8 @@ class SCSIDevice(object):
         if mode64 not in (None, "td64", "nsd", "none"):
             raise ValueError(f"mode64 {mode64!r} is none of None, 'td64', 'nsd', 'none'")
         self.can64 = False if mode64 == "none" else mode64
+        #False asks the driver for the disk's size alone, for one that might not survive more: no MODE SENSE, NSD query or TD64 test, and READ CAPACITY only where TD_GETGEOMETRY gives no size.
+        self.probe = kwargs.get("probe", True)
         #(blocksize, blocks) skips TD_GETGEOMETRY, for a driver older than it.
         self.geometry = kwargs.get("geometry")
         #"scsi": every block by HD_SCSICMD's READ(10)/WRITE(10), past the driver's own reach (scsidisk 36.42's CMD_READ stops at 1 GiB); cmdbuffer is the caller's 128 bytes for the SCSICmd, command block and sense data.
@@ -244,6 +246,12 @@ class SCSIDevice(object):
         (last, blocksize) = struct.unpack(">II", self.amiga.readmem(buffer + 128, 8))
         #SBC's "too large, ask READ CAPACITY(16)", never a size; 3.9's and 3.2's IDE drivers also send it after fs-uae hands them a stale IDENTIFY. A block length of 0 is no size either.
         return None if last == 0xffffffff or not blocksize else (blocksize, last + 1)
+    def inquiry(self, buffer):
+        #INQUIRY's vendor, product and revision, or None where HD_SCSICMD or the command is refused.
+        (ioerr, status, data) = self.scsicmd(buffer, bytes([0x12, 0, 0, 0, 36, 0]), 36)
+        if ioerr or status or len(data) < 36:
+            return None
+        return tuple(data[at:end].decode("latin-1").strip() for (at, end) in ((8, 16), (16, 32), (32, 36)))
     def sensepages(self, buffer, page):
         (ioerr, status, data) = self.scsicmd(buffer, bytes([0x1a, 0, page, 0, 252, 0]), 252)
         return None if ioerr or status or len(data) < 4 else modesensepages(data)
@@ -263,7 +271,7 @@ class SCSIDevice(object):
             ioerr = self.execlib.DoIO(self.ioreqaddr)
             found = struct.unpack(">II", self.amiga.readmem(buffer, 8))
             whole = not ioerr and all(found)
-            capacity = self.capacity(buffer)
+            capacity = self.capacity(buffer) if self.probe or not whole else None
             #The A4000's scsidisk 40.20 answers TD_GETGEOMETRY with its last block's number for the count, one short of READ CAPACITY's.
             #AROS's ata.device before 43.11 errs the other way, its count where READ CAPACITY's last block belongs: exactly one block more than its TD_GETGEOMETRY's, which is right.
             if not whole or capacity and capacity[0] == found[0] and capacity[1] > found[1] and (self.execlib.version < 50 or capacity[1] != found[1] + 1):
@@ -272,7 +280,7 @@ class SCSIDevice(object):
                 (found, whole) = (capacity, False)
             (self.blocksize, self.blocks) = found
         #Every IDE driver measured (Commodore's 37.x to 40.x, Hyperion's 45.x and 47.x) answers MODE SENSE for all pages with a page $3F of length 0, a number only requests use; a SCSI disk lists its own pages.
-        pages = self.sensepages(buffer, 0x3f)
+        pages = self.sensepages(buffer, 0x3f) if self.probe else None
         if pages is not None and list(pages) == [0x3f] and pages[0x3f] == bytes([0x3f, 0]):
             self.interface = "ide"
             (page3, page4) = (self.sensepages(buffer, 3) or {}, self.sensepages(buffer, 4) or {})
@@ -282,10 +290,10 @@ class SCSIDevice(object):
             self.interface = "scsi"
         if self.gayle is None and self.interface:
             self.gayle = self.interface == "ide"
-        #fullsize: whether blocks is the disk's own end. A SCSI disk's READ CAPACITY is; an IDE driver's size is not, capped as it may be at the CHS product (Commodore's) or at 2^28-1 (3.9's 43.35).
-        self.fullsize = bool(self.geometry) or self.interface == "scsi" or whole and self.interface != "ide"
+        #fullsize: whether blocks is the disk's own end. A SCSI disk's READ CAPACITY is; an IDE driver's size is not, capped as it may be at the CHS product (Commodore's) or at 2^28-1 (3.9's 43.35). Without probes nothing tells.
+        self.fullsize = bool(self.geometry) or self.interface == "scsi" or whole and self.interface != "ide" and self.probe
         #64-bit commands only for a disk that needs them, so a driver older than them never sees one.
-        if self.route == "device" and self.can64 is None and self.blocks * self.blocksize > 1 << 32:
+        if self.route == "device" and self.can64 is None and self.probe and self.blocks * self.blocksize > 1 << 32:
             self.can64 = self.detect64(buffer)
         return
     def _done(self, ioerr, length, what):

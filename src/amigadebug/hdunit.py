@@ -1,16 +1,83 @@
 #A hard disk on the running Amiga for the host: the OS's driver by its own commands or HD_SCSICMD, or Gayle's port by ours; its RDB read and written; a partition or the whole disk exported, DOS kept off it.
 import struct, sys
 from .blockdevice import BlockDevice
+from .bootshell import BootList
 from .debugger import DebuggerCallError
 from .doslibrary import DosLibrary
 from .dosutils import DosUtils
 from .gayleide import GayleIDE
-from .rdb import RDB, size
+from .rdb import RDB, dostypename, size
 from .scsidevice import SCSIDevice
 #Each buffer: the scratch BlockDevice needs, and the one data passes through to and from the host.
 BUFFERSIZE = 64 * 512
 #The SCSICmd, its command block and its sense data, for the HD_SCSICMD route.
 CMDBUFFERSIZE = 128
+#The 64-bit and SCSI commands NSD's query may list, by name; show counts the rest.
+NAMED = {24: "TD_READ64", 25: "TD_WRITE64", 28: "HD_SCSICMD", 0xc000: "NSCMD_TD_READ64", 0xc001: "NSCMD_TD_WRITE64"}
+def _startup(amiga, execlib, dosutil, devnode):
+    #A DeviceNode's exec device, unit and environment vector from its startup message, or None for a handler whose Startup is a number or a string instead.
+    bptr = lambda value: value << 2 if 0 < value < 1 << 30 and execlib.TypeOfMem(value << 2) else 0
+    fssm = bptr(amiga.peek32(devnode + dosutil.doslib.dn_Startup))
+    if not fssm:
+        return None
+    (unit, device, environ) = struct.unpack(">3I", amiga.readmem(fssm, 12))
+    if not bptr(device) or not bptr(environ):
+        return None
+    longs = amiga.peek32(environ << 2) + 1
+    if not 11 <= longs <= 64:
+        return None
+    return (dosutil.bstr(device).rstrip("\0"), unit, struct.unpack(f">{longs}I", amiga.readmem(environ << 2, longs * 4)))
+def _bounds(env):
+    #A vector's partition as (first byte, end byte, DosType or None).
+    cylinder = env[3] * env[5] * env[1] * 4
+    return (env[9] * cylinder, (env[10] + 1) * cylinder, env[16] if env[0] >= 16 else None)
+def disks(machine):
+    #Every partition AmigaOS knows, from memory alone, so no command reaches a drive: expansion's boot nodes, there at a park too, and with dos.library running DOS's devices and their volumes. machine is anything with amiga, execlib and snip, a session or a Disk.
+    (amiga, execlib, snip) = (machine.amiga, machine.execlib, machine.snip)
+    versions = {execlib.nodeheaderwithname(header)[5].decode("latin-1"): f"{amiga.peek16(node + 20)}.{amiga.peek16(node + 22)}" for (node, header) in execlib.nodeheaders(execlib.base + execlib.DeviceList)}
+    (found, bydevnode) = ({}, {})
+    def put(device, unit, name, env, devnode):
+        (first, end, dostype) = _bounds(env)
+        part = {"name": name, "first": first, "end": end, "dostype": dostype, "bootpri": env[15] if env[0] >= 15 else None, "boot": False, "dos": False, "port": 0, "volume": None, "inhibited": False}
+        found.setdefault((device, unit), {"version": versions.get(device), "partitions": []})["partitions"].append(part)
+        bydevnode[devnode] = part
+        return part
+    for entry in BootList(amiga, execlib).nodes():
+        if entry["device"] is not None and len(entry["env"]) >= 11:
+            put(entry["device"], entry["unit"], entry["name"], entry["env"], entry["devnode"])["boot"] = True
+    dosbase = execlib.OldOpenLibrary(snip.getaddrstr("dos.library"))
+    if dosbase:
+        try:
+            dosutil = DosUtils(debugger=amiga, execlib=execlib, doslib=DosLibrary(debugger=amiga, base=dosbase, execlib=execlib), snippets=snip)
+            entries = dosutil.devicelist()[0]
+            volumes = {entry["task"]: entry["name"] for entry in entries if entry["type"] == dosutil.doslib.DLT_VOLUME and entry["task"]}
+            for entry in entries:
+                if entry["type"] != dosutil.doslib.DLT_DEVICE or not (startup := _startup(amiga, execlib, dosutil, entry["node"])):
+                    continue
+                part = bydevnode.get(entry["node"]) or put(startup[0], startup[1], entry["name"], startup[2], entry["node"])
+                (part["dos"], part["port"], part["volume"]) = (True, entry["task"], volumes.get(entry["task"]))
+        finally:
+            execlib.CloseLibrary(dosbase)
+    for disk in found.values():
+        disk["partitions"].sort(key=lambda part: part["first"])
+    return found
+def stalenodes(nodes, table, blocksize):
+    #What AmigaOS holds that the table does not say, a line a partition: a node whose blocks or DosType differ from its PART's, a node with no PART of its name, and a PART with no node, which the next boot makes unless it is NOMOUNT.
+    (out, parts) = ([], {part.name.lower(): part for part in table.partitions if part.count})
+    for node in nodes:
+        part = parts.get(node["name"].lower())
+        if part is None:
+            out.append(f"{node['name']}: AmigaOS has it, the table has no partition of that name")
+            continue
+        (first, end) = (part.first * blocksize, (part.first + part.count) * blocksize)
+        dostype = part.env.get("DosType")
+        if (node["first"], node["end"]) != (first, end):
+            out.append(f"{node['name']}: AmigaOS has bytes {node['first']:#x} to {node['end']:#x}, the table {first:#x} to {end:#x}")
+        elif node["dostype"] is not None and dostype is not None and node["dostype"] != dostype:
+            out.append(f"{node['name']}: AmigaOS has DosType {dostypename(node['dostype'])}, the table {dostypename(dostype)}")
+    names = {node["name"].lower() for node in nodes}
+    out += [f"{part.name}: in the table, AmigaOS has no node for it yet" for part in parts.values() if part.name.lower() not in names and not part.nomount]
+    return out
 class BlockReader(object):
     #A readblock for RDB through a BlockDevice: run blocks at a time into the caller's Amiga buffer, fetched to the host, the last run kept. Runs start at multiples of run, so a list walked backwards stays in one.
     def __init__(self, bd, snippets, buffer, run):
@@ -225,9 +292,9 @@ def restore(reader, backup, dosdevice=None):
     plan = [(n, image[n * size:(n + 1) * size]) for n in reversed(range(len(image) // size)) if reader(n) != image[n * size:(n + 1) * size]]
     return _put(reader, plan, {(part.first * size, (part.first + part.count) * size) for part in old.partitions if part.count}, dosdevice)
 class Disk(object):
-    def __init__(self, session, device="scsi.device", unit=0, gayle=False, route="device", mode64=None, verifyreads=False):
+    def __init__(self, session, device="scsi.device", unit=0, gayle=False, route="device", mode64=None, verifyreads=False, probe=True):
         (self.amiga, self.execlib, self.snip) = (session.amiga, session.execlib, session.snip)
-        (self.device, self.unit, self.gayle, self.route, self.verifyreads) = (device, unit, gayle, route, verifyreads)
+        (self.device, self.unit, self.gayle, self.route, self.mode64, self.verifyreads) = (device, unit, gayle, route, mode64, verifyreads)
         (self.buffers, self.port, self.io, self.opened, self.table, self.hold) = ([], None, None, False, None, None)
         try:
             (self.scratch, self.data) = (self._alloc(BUFFERSIZE), self._alloc(BUFFERSIZE))
@@ -242,7 +309,7 @@ class Disk(object):
                 if err := self.execlib.OpenDevice(self.snip.getaddrstr(device), unit, self.io, 0):
                     raise IOError(f"{device} unit {unit} did not open: error {err}")
                 self.opened = True
-                backend = SCSIDevice(debugger=self.amiga, execlib=self.execlib, ioreqaddr=self.io, route=route, cmdbuffer=self._alloc(CMDBUFFERSIZE) if route == "scsi" else None, mode64=mode64)
+                backend = SCSIDevice(debugger=self.amiga, execlib=self.execlib, ioreqaddr=self.io, route=route, cmdbuffer=self._alloc(CMDBUFFERSIZE) if route == "scsi" else None, mode64=mode64, probe=probe)
             self.bd = BlockDevice(backend=backend, snippets=self.snip, execlib=self.execlib, scratch=self.scratch, scratchsize=BUFFERSIZE, verifyreads=verifyreads)
         except BaseException:
             self.close()
@@ -269,9 +336,62 @@ class Disk(object):
         if self.route == "scsi":
             how = "HD_SCSICMD's READ(10) and WRITE(10)"
         else:
-            how = {"td64": "its own commands, TD64 past 4 GB", "nsd": "its own commands, NSD past 4 GB", False: "its own commands, with neither TD64 nor NSD, so within the first 4 GB", None: "its own commands, the disk being within 4 GB"}[backend.can64]
+            how = {"td64": "its own commands, TD64 past 4 GB", "nsd": "its own commands, NSD past 4 GB", False: "its own commands, with neither TD64 nor NSD, so within the first 4 GB", None: "its own commands, the disk being within 4 GB" if bd.blocks * bd.blocksize <= 1 << 32 else "its own commands, neither TD64 nor NSD asked about"}[backend.can64]
         reach = "" if backend.fullsize else ", as far as the driver says it reaches"
         return f"{self.device} {version} unit {self.unit}: {extent}{reach}, through {how}"
+    def commands(self):
+        #What the disk answers, whatever the route: on Gayle our own code's addressing, from IDENTIFY; through a driver, NSD's query, which is made to be asked, TD64 where NSD does not say and --mode64 did not, and HD_SCSICMD by INQUIRY and READ CAPACITY.
+        backend = self.bd.backend
+        if self.gayle:
+            return {"chs": True, "lba28": backend.lba, "lba48": backend.lba48}
+        nsd = backend.nsdcommands(self.data)
+        td64 = backend.TD_READ64 in nsd if nsd is not None else backend.has_td64() if self.mode64 is None else None
+        return {"nsd": nsd, "td64": td64, "inquiry": backend.inquiry(self.data), "capacity": backend.capacity(self.data)}
+    def reach(self, commands=None):
+        #The byte each way stops at, within the disk: Gayle by IDENTIFY's addressing, the device route at 4 GiB without TD64 or NSD, the scsi route at READ(10)'s 32-bit block numbers. commands stands in where prepare() did not ask about 64-bit commands.
+        (bd, backend) = (self.bd, self.bd.backend)
+        disk = bd.blocks * bd.blocksize
+        if self.gayle:
+            return {"gayle": disk}
+        can64 = backend.can64 or bool(commands and (commands["td64"] or commands["nsd"] and backend.NSCMD_TD_READ64 in commands["nsd"]))
+        return {"device": disk if can64 else min(disk, 1 << 32), "scsi": min(disk, (1 << 32) * bd.blocksize)}
+    def checkreach(self, end, what):
+        #Before anything moves: end, a byte offset into the disk, within what the way chosen reaches, else refused, naming the way that would reach it.
+        reach = self.reach()
+        way = "gayle" if self.gayle else self.route
+        if end <= reach[way]:
+            return
+        if way == "device" and end > 1 << 32 and not self.bd.backend.can64:
+            raise IOError(f"{what} ends {end:#x} bytes into the disk, past 4 GB, and {self.device} has neither TD64 nor NSD to reach that: --route scsi reaches it through HD_SCSICMD")
+        others = [f"--route {other}" for other in ("device", "scsi") if other != way and end <= reach.get(other, 0)]
+        raise IOError(f"{what} ends {end:#x} bytes into the disk, past the {reach[way]:#x} {'our Gayle code' if self.gayle else f'the {way} route'} reaches" + (f": {' or '.join(others)} reaches it" if others else ""))
+    def identity(self, commands=None):
+        #What the disk says of itself, with no command sent: IDENTIFY's words on Gayle, what prepare() found through a driver, and INQUIRY's answer from commands where given.
+        backend = self.bd.backend
+        if self.gayle:
+            return {"model": backend.model, "serial": backend.serial, "firmware": backend.firmware, "chs": backend.geometry, "lba28": backend.lba28blocks if backend.lba else None, "lba48": backend.lba48blocks if backend.lba48 else None}
+        return {"interface": backend.interface, "chs": backend.chs, "inquiry": commands and commands["inquiry"]}
+    def nodes(self):
+        #This disk's partitions as AmigaOS holds them, from disks(), each DOS device whose handler answers ACTION_DISK_INFO with BUSY marked inhibited: an Inhibit a dropped link left behind looks so. Those this command's own hold inhibited are left unasked.
+        found = disks(self).get((self.device, self.unit), {"partitions": []})["partitions"]
+        held = set(self.hold.inhibited) if self.hold else set()
+        asked = [part for part in found if part["port"] and part["name"] not in held]
+        if asked:
+            dosbase = self.execlib.OldOpenLibrary(self.snip.getaddrstr("dos.library"))
+            dosutil = DosUtils(debugger=self.amiga, execlib=self.execlib, doslib=DosLibrary(debugger=self.amiga, base=dosbase, execlib=self.execlib), snippets=self.snip)
+            (reply, info) = (self.execlib.createmsgport(), self.execlib.AllocMem(dosutil.doslib.id_sizeof, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR))
+            try:
+                for part in asked:
+                    self.amiga.poke32(info + dosutil.doslib.id_DiskType, 0)
+                    dosutil.sendpacket(reply, part["port"], dosutil.doslib.ACTION_DISK_INFO, info >> 2)
+                    part["inhibited"] = self.amiga.peek32(info + dosutil.doslib.id_DiskType) == dosutil.doslib.ID_BUSY
+            finally:
+                self.execlib.FreeMem(info, dosutil.doslib.id_sizeof)
+                self.execlib.deletemsgport(reply)
+                self.execlib.CloseLibrary(dosbase)
+        for part in found:
+            part["held"] = part["name"] in held
+        return found
     def rdb(self):
         if self.table is None:
             self.table = RDB(BlockReader(self.bd, self.snip, self.data, BUFFERSIZE // self.bd.blocksize), self.bd.blocks, self.bd.blocksize)
@@ -289,11 +409,8 @@ class Disk(object):
                 raise IOError(f"the RDB has no partition {partition}: it has {', '.join(p.name for p in table.partitions) or 'none'}" + ("" if table.rdsk else f" ({'; '.join(table.problems)})"))
             inner = PartitionDevice(disk=self.bd, partition=found[0], dosdevice=dosdevice, held=self.gayle)
             (name, first) = (found[0].name, inner.first)
-        end = (first + inner.blocks) * self.bd.blocksize
-        #The driver's own commands carry a 32-bit byte offset: past 4 GB only TD64 or NSD reach, and SCSIDevice would refuse there only once asked.
-        if not self.gayle and self.route == "device" and end > 1 << 32 and not self.bd.backend.can64:
-            reach = f"the disk is {end:#x} bytes long" if whole else f"{name} ends {end:#x} bytes into the disk"
-            raise IOError(f"{reach}, past 4 GB, and {self.device} has neither TD64 nor NSD to reach that: --route scsi reaches it through HD_SCSICMD")
+        #Refused here, before the first transfer, rather than half way through by SCSIDevice.
+        self.checkreach((first + inner.blocks) * self.bd.blocksize, "the disk" if whole else name)
         try:
             bd = BlockDevice(backend=inner, snippets=self.snip, execlib=self.execlib, scratch=self.scratch, scratchsize=BUFFERSIZE, verifyreads=self.verifyreads)
         except BaseException:

@@ -165,7 +165,7 @@ class RDB(object):
             self.partitions.append(part)
         for fs in self._chain(self.rdsk.filesyslist, FileSystem):
             self.filesystems.append(fs)
-            fs.segments = list(self._chain(fs.seglist, LoadSeg, f"filesystem {dostypename(fs.dostype)}'s LSEG"))
+            fs.segments = list(self._chain(fs.seglist, LoadSeg, f"handler {dostypename(fs.dostype)}'s LSEG"))
         self.badblockblocks = list(self._chain(self.rdsk.badblocklist, BadBlocks))
         if self.rdsk.driveinit != END:
             self.driveinit = list(self._chain(self.rdsk.driveinit, LoadSeg, "drive init LSEG"))
@@ -363,6 +363,17 @@ class RDB(object):
         for block in [fs] + [seg for seg in fs.segments if id(seg) not in kept]:
             del self.inuse[block.block]
         return
+    def free(self):
+        #(first, last) cylinder pairs, in the RDSK's cylinders, that no partition touches within those it lets partitions have; past a disk's own end there are none, past what a driver only reaches there may be.
+        r = self.rdsk
+        last = r.hicylinder if not self.fullsize else min(r.hicylinder, self.blocks // r.cylblocks - 1)
+        taken = sorted((part.first // r.cylblocks, (part.first + part.count - 1) // r.cylblocks) for part in self.partitions if part.count)
+        (out, at) = ([], r.locylinder)
+        for (low, high) in taken + [(last + 1, last + 1)]:
+            if low > at:
+                out.append((at, min(low - 1, last)))
+            at = max(at, high + 1)
+        return [(low, high) for (low, high) in out if low <= high]
     def changes(self):
         #(block, bytes) for each block in use that the device does not hold as it now packs, in the order to write them: every block after the ones it points at, the RDSK last, so the disk never holds a list that leads to a block not yet written.
         order = [self.rdsk]
@@ -394,7 +405,7 @@ class RDB(object):
             more = ", ".join(f"{name} {env[name]:#x}" if name in ("MaxTransfer", "Mask") else f"{name} {signed(env[name]) if name == 'BootPri' else env[name]}" for name in ("NumBuffers", "BufMemType", "MaxTransfer", "Mask", "BootPri", "Reserved", "PreAlloc", "SectorPerBlock", "BootBlocks") if name in env)
             out.append(f"partition {p.name} (PART at block {p.block}): {dostypename(env['DosType']) if 'DosType' in env else 'no DosType'}, {where}, cylinders {env.get('LowCyl')} to {env.get('HighCyl')} of {env.get('Surfaces')} x {env.get('BlocksPerTrack')} x {env.get('SizeBlock', 0) * 4} bytes{', bootable' if p.bootable else ''}{', not mounted' if p.nomount else ''}; {more}; DevFlags {p.devflags:#x}")
         for fs in self.filesystems:
-            out.append(f"filesystem {dostypename(fs.dostype)} {fs.version >> 16}.{fs.version & 0xffff} (FSHD at block {fs.block})" + (f" {text(fs.filesysname)!r}" if text(fs.filesysname) else "") + f": {fs.segblocks} LSEG blocks, {fs.segbytes} bytes; StackSize {fs.stacksize}, Priority {signed(fs.priority)}, GlobalVec {signed(fs.globalvec)}, PatchFlags {fs.patchflags:#x}")
+            out.append(f"handler {dostypename(fs.dostype)} {fs.version >> 16}.{fs.version & 0xffff} (FSHD at block {fs.block})" + (f" {text(fs.filesysname)!r}" if text(fs.filesysname) else "") + f": {fs.segblocks} LSEG blocks, {fs.segbytes} bytes; StackSize {fs.stacksize}, Priority {signed(fs.priority)}, GlobalVec {signed(fs.globalvec)}, PatchFlags {fs.patchflags:#x}")
         if self.driveinit:
             out.append(f"drive init code: {len(self.driveinit)} LSEG blocks, {sum(len(seg.loaddata) for seg in self.driveinit)} bytes")
         if self.badblocks:
