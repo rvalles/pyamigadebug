@@ -285,7 +285,7 @@ def _put(reader, plan, extents, dosdevice):
         dos._release()
         reader.forget()
     return [block for (block, data) in plan]
-def commit(table, backup, dosdevice=None, force=False):
+def commit(table, backup, dosdevice=None, force=False, about=None):
     #An edited table onto the disk it was read from through a BlockReader. Refused with a problem in it, unless force has it written all the same. Before any write the disk's blocks from 0 to the last one either table uses go to the host file backup, which restore() puts back. Returns the blocks written.
     #What reading the table found counts as much as check()'s problems: a broken chain's blocks look free to _free().
     problems = table.faults + table.check()[0]
@@ -302,6 +302,13 @@ def commit(table, backup, dosdevice=None, force=False):
     top = max(list(before.inuse) + list(table.inuse) + [table.rdsk.highrdskblock])
     with open(backup, "wb") as saved:
         saved.write(b"".join(reader(n) for n in range(top + 1)))
+        saved.flush()
+        os.fsync(saved.fileno())
+    #The way back on the disk, its sidecar too where about is given, before the first block of the new table goes out.
+    if about is not None:
+        sidecar(backup, dict(about, first=0, last=top))
+    else:
+        syncdir(backup)
     written = _put(reader, plan, {(part.first * size, (part.first + part.count) * size) for part in table.partitions if part.count}, dosdevice)
     left = [block for (block, data) in table.changes()]
     if left:
@@ -319,11 +326,22 @@ def restore(reader, backup, dosdevice=None):
     size = reader.bd.blocksize
     return _put(reader, plan, {(part.first * size, (part.first + part.count) * size) for part in old.partitions if part.count}, dosdevice)
 def sidecar(path, about):
-    #The JSON beside a backup or an image: about, with the image's SHA-256; never over an existing one.
+    #The JSON beside a backup or an image: about, with the image's SHA-256; never over an existing one. On the disk with its directory before it returns, as the restore point for a write that follows.
     digest = sha256(path)
     with open(path + ".json", "x") as out:
         json.dump(dict(about, sha256=digest), out, indent=1, sort_keys=True)
+        out.flush()
+        os.fsync(out.fileno())
+    syncdir(path)
     return path + ".json"
+def syncdir(path):
+    #The directory a file was made in, so its name survives a power cut too; Windows opens no directory for that.
+    if sys.platform != "win32":
+        fd = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
 class Disk(object):
     def __init__(self, session, device="scsi.device", unit=0, gayle=False, route="device", mode64=None, verifyreads=False, probe=True):
         (self.amiga, self.execlib, self.snip) = (session.amiga, session.execlib, session.snip)
@@ -444,19 +462,16 @@ class Disk(object):
         data = b"".join(reader(n) for n in range(top + 1))
         with open(path, "xb") as saved:
             saved.write(data)
+            saved.flush()
+            os.fsync(saved.fileno())
         sidecar(path, dict(self.about(command), first=0, last=top))
         return path
     def commit(self, table, force=False, backup=None, command=None):
-        #commit() with this disk's DOS device, its backup at backup or a name of its own that no file has yet, the sidecar written beside it whatever the write's outcome. Returns (backup, blocks written).
+        #commit() with this disk's DOS device, its backup at backup or a name of its own that no file has yet, with the sidecar. Returns (backup, blocks written).
         path = backup or self.backupname()
         if os.path.exists(path) or os.path.exists(path + ".json"):
             raise IOError(f"{path} exists, and a backup never goes over another: --backup names another")
-        try:
-            written = commit(table, path, (self.device, self.unit), force)
-        finally:
-            if os.path.exists(path):
-                sidecar(path, dict(self.about(command), first=0, last=os.path.getsize(path) // self.bd.blocksize - 1))
-        return (path, written)
+        return (path, commit(table, path, (self.device, self.unit), force, self.about(command)))
     def restoreplan(self, path):
         #What restoring a backup would do: (the image's table, the blocks to write, what refuses it unless forced).
         image = open(path, "rb").read()
