@@ -3,7 +3,7 @@ from ._common import left, opensession
 from ..debugger import DebuggerCallError, DebuggerLinkError
 from ..hdunit import NAMED, Disk, disks, readimage, released, stalenodes, writeimage
 from ..nbdserver import NBDServer
-from ..rdb import ENVEC, GAYLEMAXTRANSFER, LOCATIONLIMIT, dostypename, parsedostype, size
+from ..rdb import ENVEC, GAYLEMAXTRANSFER, LOCATIONLIMIT, dostypename, handlerversion, parsedostype, signed, size
 #A partition's place is resize's to change, never a vector value's.
 PLACING = ("SizeBlock", "Surfaces", "BlocksPerTrack", "LowCyl", "HighCyl")
 def diskoptions(sub):
@@ -77,6 +77,22 @@ def register(subparsers):
     sub.add_argument("--yes", action="store_true", help="Write it. Without it, where it would go is shown and nothing is written.")
     sub.add_argument("--force", action="store_true", help="With --whole, write over the RDB's own blocks all the same; restore is the way to put a table back.")
     sub.set_defaults(run=runwrite)
+    handlers = commands.add_parser("handler", help="The filesystem handlers in the RDB, which a ROM loads at boot for the partitions of their DosTypes.").add_subparsers(dest="handlercommand", required=True)
+    diskoptions(handlers.add_parser("list", help="List the RDB's handlers: DosType, version, name, size, and the FSHD values a ROM starts them with.")).set_defaults(run=runhandlerlist)
+    sub = editoptions(diskoptions(handlers.add_parser("add", help="Add a handler to the RDB from a hunk file such as L:FastFileSystem, previewed unless --yes.")))
+    sub.add_argument("source", metavar="SOURCE", help="The handler's hunk file.")
+    sub.add_argument("--dostype", required=True, help="The DosType it serves: DOS\\3, DOS3, 0x444F5303, or four characters.")
+    sub.add_argument("--version", metavar="V.R", help="Its version. Defaults to its $VER: string's.")
+    sub.set_defaults(run=runhandleradd)
+    sub = editoptions(diskoptions(handlers.add_parser("remove", help="Take a handler out of the RDB, previewed unless --yes; its blocks stay as they lie.")))
+    sub.add_argument("dostype", metavar="DOSTYPE", help="The DosType it serves.")
+    sub.add_argument("--version", metavar="V.R", help="Which, where more than one serves the DosType.")
+    sub.set_defaults(run=runhandlerremove)
+    sub = diskoptions(handlers.add_parser("get", help="Save a handler from the RDB into a hunk file on the host."))
+    sub.add_argument("dostype", metavar="DOSTYPE", help="The DosType it serves.")
+    sub.add_argument("destination", metavar="DESTINATION", help="The file; an existing one is never overwritten.")
+    sub.add_argument("--version", metavar="V.R", help="Which, where more than one serves the DosType.")
+    sub.set_defaults(run=runhandlerget)
     return parser
 def blockoptions(sub):
     which = sub.add_mutually_exclusive_group(required=True)
@@ -461,6 +477,74 @@ def runwrite(args):
     except DebuggerLinkError:
         print(f"the link died mid-write: {statefile} holds how far it got and names the Inhibits it held; the same command goes on and lifts them, with --rejoin in place of --wake where a woken session held the Amiga", file=sys.stderr)
         raise
+    except (IOError, ValueError, DebuggerCallError) as error:
+        raise SystemExit(str(error)) from None
+    finally:
+        session.close()
+    print(left(session), file=sys.stderr)
+    return 0
+def parseversion(text):
+    found = re.fullmatch(r"(\d+)\.(\d+)", text.strip())
+    if not found:
+        raise ValueError(f"{text!r} is no version: give it as 47.4")
+    return int(found.group(1)) << 16 | int(found.group(2))
+def findhandler(table, text, version):
+    dostype = parsedostype(text)
+    found = [fs for fs in table.filesystems if fs.dostype == dostype and (version is None or fs.version == parseversion(version))]
+    if len(found) != 1:
+        raise ValueError(f"{'no' if not found else len(found)} handlers in the RDB serve {dostypename(dostype)}" + (f" as {version}" if version else "") + ("; --version picks one" if found else "") + ": it has " + (", ".join(f"{dostypename(fs.dostype)} {fs.version >> 16}.{fs.version & 0xffff}" for fs in table.filesystems) or "none"))
+    return found[0]
+def describehandler(fs):
+    name = fs.filesysname.rstrip(b"\0").decode("latin-1")
+    return f"{dostypename(fs.dostype)} {fs.version >> 16}.{fs.version & 0xffff}" + (f" {name!r}" if name else "") + f": {fs.segbytes} bytes in {fs.segblocks} LSEG blocks, FSHD at block {fs.block}; PatchFlags {fs.patchflags:#x}, StackSize {fs.stacksize}, Priority {signed(fs.priority)}, GlobalVec {signed(fs.globalvec)}"
+def runhandlerlist(args):
+    session = opensession(args)
+    try:
+        with opendisk(session, args) as disk:
+            print(disk.describe())
+            table = disk.rdb()
+            if not table.rdsk:
+                raise ValueError(f"the disk has no RDB: {'; '.join(table.faults)}")
+            for fs in table.filesystems:
+                print(describehandler(fs))
+            if not table.filesystems:
+                print("no handler in the RDB")
+    except (IOError, ValueError, DebuggerCallError) as error:
+        raise SystemExit(str(error)) from None
+    finally:
+        session.close()
+    print(left(session), file=sys.stderr)
+    return 0
+def runhandleradd(args):
+    def edit(disk, table):
+        if not table.rdsk:
+            raise ValueError("the disk has no RDB: disk create makes one")
+        data = open(args.source, "rb").read()
+        (version, name) = handlerversion(data)
+        if args.version:
+            version = parseversion(args.version)
+        if version is None:
+            raise ValueError(f"{args.source} has no $VER: string to take its version from: --version gives it")
+        fs = table.addfilesystem(parsedostype(args.dostype), version, data, filesysname=name)
+        return [f"handler {describehandler(fs)}, from {args.source}"]
+    return runedit(args, edit)
+def runhandlerremove(args):
+    def edit(disk, table):
+        fs = findhandler(table, args.dostype, args.version)
+        table.removefilesystem(fs)
+        users = [part.name for part in table.partitions if part.env.get("DosType") == fs.dostype]
+        return [f"handler {dostypename(fs.dostype)} {fs.version >> 16}.{fs.version & 0xffff} out of the RDB, FSHD at block {fs.block}; its blocks stay as they lie"] + ([f"WARNING: {', '.join(users)} of DosType {dostypename(fs.dostype)} would be left to a handler from elsewhere, the ROM's or a mount's"] if users else [])
+    return runedit(args, edit)
+def runhandlerget(args):
+    session = opensession(args)
+    try:
+        with opendisk(session, args) as disk:
+            print(disk.describe())
+            fs = findhandler(disk.rdb(), args.dostype, args.version)
+            code = fs.code()
+            with open(args.destination, "xb") as out:
+                out.write(code)
+            print(f"handler {describehandler(fs)}: saved as {args.destination}")
     except (IOError, ValueError, DebuggerCallError) as error:
         raise SystemExit(str(error)) from None
     finally:

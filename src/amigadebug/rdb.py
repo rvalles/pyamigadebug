@@ -1,4 +1,4 @@
-import struct
+import re, struct
 from .hunkfile import parse as hunks
 #The Rigid Disk Block and the blocks it links, after devices/hardblocks.h: every fault found lands in problems and the parse goes on. A block keeps its bytes as read and gives every field of its structure as an attribute, so pack() changes what was changed and nothing else.
 LOCATIONLIMIT = 16
@@ -34,6 +34,10 @@ def parsedostype(text):
     if not 0 <= value < 1 << 32:
         raise ValueError(f"{text!r} does not fit a DosType's four bytes")
     return value
+def handlerversion(data):
+    #A handler's (version, name) from its $VER: string, the version's major in the high word; (None, b"") without one.
+    found = re.search(rb"\$VER: ([^ \0]+) (\d+)\.(\d+)", data)
+    return (int(found.group(2)) << 16 | int(found.group(3)), found.group(1)[:84]) if found else (None, b"")
 def flagbit(bit):
     #A PART flag as a property that reads and sets its bit.
     return property(lambda self: bool(self.flags & bit), lambda self, on: setattr(self, "flags", self.flags | bit if on else self.flags & ~bit & 0xffffffff))
@@ -128,6 +132,9 @@ class FileSystem(Block):
         self.segments = []
         return
     segblocks = property(lambda self: len(self.segments))
+    def code(self):
+        #The handler's hunk file, as its LSEGs hold it.
+        return b"".join(seg.loaddata for seg in self.segments)
     segbytes = property(lambda self: sum(len(seg.loaddata) for seg in self.segments))
 class LoadSeg(Block):
     IDENT = b"LSEG"
@@ -365,9 +372,9 @@ class RDB(object):
     def addfilesystem(self, dostype, version, data, filesysname=b"", patchflags=0x190, stacksize=2048, priority=0, globalvec=0xffffffff):
         #An FSHD at the list's end with the hunk file data in LSEGs behind it; version is the major in the high word. The other values are what 3.2's Prod_Prep gives a filesystem.
         if any(fs.dostype == dostype for fs in self.filesystems):
-            raise ValueError(f"the table has a filesystem for {dostypename(dostype)}: remove it first")
+            raise ValueError(f"the table has a handler for {dostypename(dostype)}: remove it first")
         if len(data) % 4 or len(filesysname) > 84:
-            raise ValueError(f"a filesystem is whole longs, and its name 84 bytes at most: {len(data)} and {len(filesysname)} bytes")
+            raise ValueError(f"a handler is whole longs, and its name 84 bytes at most: {len(data)} and {len(filesysname)} bytes")
         hunks(data)
         room = self.blocksize - 20
         blocks = self._free(1 + -(-len(data) // room))
