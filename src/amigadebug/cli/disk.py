@@ -208,8 +208,8 @@ def runshow(args):
             nodes = disk.nodes()
             for line in table.lines():
                 print(line)
-            for line in disk.dangers(table, nodes) if table.rdsk else []:
-                print(line)
+            for (key, line) in disk.dangers(table, nodes) if table.rdsk else []:
+                print(f"DANGER: partition {line}")
             if table.rdsk:
                 gaps = table.free()
                 cylinder = table.rdsk.cylblocks
@@ -264,16 +264,20 @@ def runedit(args, edit):
         with opendisk(session, args) as disk:
             print(disk.describe())
             table = disk.rdb()
+            nodes = disk.nodes()
+            before = {key for (key, line) in disk.dangers(table, nodes)}
             for line in edit(disk, table):
                 print(line)
             plan = table.planned()
             print("blocks to write:" + ("" if plan else " none, the disk holds the table as it would stand"))
             for line in plan:
                 print(f"  {line}")
+            dangers = disk.dangers(table, nodes)
             print("the table as it would stand:")
-            for line in table.lines() + disk.dangers(table):
+            for line in table.lines() + [f"DANGER{'' if key in before else ', made by this edit'}: partition {line}" for (key, line) in dangers]:
                 print(f"  {line}")
-            problems = table.faults + table.check()[0]
+            made = [f"a DANGER this edit makes: partition {line}" for (key, line) in dangers if key not in before]
+            problems = table.faults + table.check()[0] + made
             if not args.yes:
                 print("nothing written: --yes writes it" + (", and its problems refuse it unless --force" if problems else ""))
                 for line in fixes(problems):
@@ -282,6 +286,8 @@ def runedit(args, edit):
             elif plan:
                 if problems and not args.force:
                     raise ValueError("not written, as the table would have problems: " + "; ".join(problems) + "".join(f"; {line}" for line in fixes(problems)) + "; --force writes it all the same")
+                for problem in made:
+                    print(f"WARNING: forced, the table is written with this in it: {problem}.", file=sys.stderr)
                 (backup, written) = disk.commit(table, force=args.force, backup=args.backup, command=" ".join(sys.argv))
                 print(f"backup: {backup}, and its sidecar {backup}.json")
                 print(f"written: blocks {', '.join(str(block) for block in written)}")
@@ -385,17 +391,25 @@ def runrestore(args):
     try:
         with opendisk(session, args) as disk:
             print(disk.describe())
+            nodes = disk.nodes()
+            before = {key for (key, line) in disk.dangers(disk.rdb(), nodes)}
             (old, plan, refusals) = disk.restoreplan(args.source)
+            dangers = disk.dangers(old, nodes)
+            made = [f"a DANGER this restore makes: partition {line}" for (key, line) in dangers if key not in before]
             print(f"the table in {args.source}:")
-            for line in old.lines():
+            for line in old.lines() + [f"DANGER{'' if key in before else ', made by this restore'}: partition {line}" for (key, line) in dangers]:
                 print(f"  {line}")
             print(f"blocks the disk holds otherwise: {', '.join(str(block) for (block, data) in plan) or 'none'}")
-            for refusal in refusals:
+            for refusal in refusals + made:
                 print(f"REFUSES IT: {refusal}")
             if not args.yes:
-                print("nothing written: --yes writes it" + (", and what refuses it unless --force" if refusals else ""))
-                status = 1 if refusals and not args.force else 0
+                print("nothing written: --yes writes it" + (", and what refuses it unless --force" if refusals or made else ""))
+                status = 1 if (refusals or made) and not args.force else 0
             elif plan:
+                if made and not args.force:
+                    raise ValueError("not restored: " + "; ".join(made) + "; --force restores it all the same")
+                for problem in made:
+                    print(f"WARNING: forced, restored all the same: {problem}.", file=sys.stderr)
                 (saved, written) = disk.restore(args.source, force=args.force, command=" ".join(sys.argv))
                 print(f"backup of what the disk held: {saved}, and its sidecar {saved}.json")
                 print(f"written: blocks {', '.join(str(block) for block in written)}")

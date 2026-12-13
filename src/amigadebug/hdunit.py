@@ -620,12 +620,12 @@ class Disk(object):
         where = [f"{size(part.count, bs)}, over 2 GB" if part.count * bs > 1 << 31 else "", f"ends {end:#x} bytes into the disk, past 4 GB" if end > 1 << 32 else ""]
         return f"{part.name}: {' and '.join(word for word in where if word)}; " + "; ".join(why for (known, why) in found) + (": past 4 GB what it writes would land 4 GB lower, over whatever lies there" if end > 1 << 32 else "")
     def dangers(self, table, nodes=None):
-        #The known risks alone: a driver or handler left unasked is format's to refuse, not something to shout about.
+        #The known risks alone, (key, line) a partition: a driver or handler left unasked is format's to refuse, not something to shout about. The key is its place, DosType and reasons, not its name, so an edit tells the dangers it makes from those already there.
         mounted = {node["name"].lower(): node for node in (self.nodes() if nodes is None else nodes) if node["dos"]}
         out = []
         for part in [p for p in table.partitions if p.count]:
             if (known := [(k, why) for (k, why) in self.risks(part, mounted.get(part.name.lower()), table) if k]):
-                out.append(f"DANGER: partition {self.riskline(part, known)}")
+                out.append(((part.first, part.count, part.env.get("DosType"), tuple(why for (k, why) in known)), self.riskline(part, known)))
         return out
     def format(self, part, volume=None, dostype=None, force=False):
         #formatplan()'s way: the NDOS placeholder written into the partition's first block, or its DOS device inhibited by its handler's port, Format() asked of it, and the Inhibit lifted. Returns what was done, a line each.
