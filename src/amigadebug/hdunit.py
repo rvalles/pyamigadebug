@@ -602,7 +602,7 @@ class Disk(object):
             found.append(rom)
         return max(found, key=lambda entry: entry[0]) if found else (None, "")
     def risks(self, part, node, table=None):
-        #What makes a partition unsafe for its handler, (known, why) pairs, known False where the driver or the handler went unasked. Past 4 GB a handler or driver without 64-bit offsets writes at 4 GB lower: in fs-uae 3.1's FFS put a root into another partition so, and DOS then showed the volume as sound. Commodore's FFS, before 43, is not made for partitions over 2 GB either.
+        #What makes a partition unsafe for its handler, (known, why, kind), known False where the driver or the handler went unasked. Past 4 GB a handler or driver without 64-bit offsets writes at 4 GB lower: in fs-uae 3.1's FFS put a root into another partition so, and DOS then showed the volume as sound. Commodore's FFS, before 43, is not made for partitions over 2 GB either.
         bs = self.bd.blocksize
         (big, far) = (part.count * bs > 1 << 31, (part.first + part.count) * bs > 1 << 32)
         dostype = node["dostype"] if node else part.env.get("DosType")
@@ -610,37 +610,37 @@ class Disk(object):
         if not far and not (big and ffs):
             return []
         if self.execlib.version < 36:
-            return [(True, "1.3's handlers keep to 32-bit offsets, and its FFS to 2 GB")]
+            return [(True, "1.3's handlers keep to 32-bit offsets, and its FFS to 2 GB", "1.3")]
         (found, backend) = ([], self.bd.backend)
         if far:
             if self.gayle:
-                found.append((False, f"with --gayle {self.device} is not asked whether it has TD64 or NSD"))
+                found.append((False, f"with --gayle {self.device} is not asked whether it has TD64 or NSD", "gayle"))
             elif backend.can64 is None and not self.probe:
-                found.append((False, f"--no-probe leaves {self.device} unasked whether it has TD64 or NSD"))
+                found.append((False, f"--no-probe leaves {self.device} unasked whether it has TD64 or NSD", "noprobe"))
             elif not (backend.can64 if backend.can64 is not None else backend.detect64(self.data)):
-                found.append((True, f"{self.device} has neither TD64 nor NSD"))
+                found.append((True, f"{self.device} has neither TD64 nor NSD", "driver"))
         if ffs:
             (version, how) = self.servedby(part, node, table)
             if version is None:
                 if far:
-                    found.append((False, f"nothing tells which FFS serves {dostypename(dostype)}" + (f": {how}" if how else "")))
+                    found.append((False, f"nothing tells which FFS serves {dostypename(dostype)}" + (f": {how}" if how else ""), "unknownffs"))
             elif version < 43 << 16:
-                found.append((True, f"its FFS is Commodore's {version >> 16}.{version & 0xffff}, {how}, not made for partitions over 2 GB or past 4 GB"))
+                found.append((True, f"its FFS is Commodore's {version >> 16}.{version & 0xffff}, {how}, not made for partitions over 2 GB or past 4 GB", "cbm"))
             elif version < 45 << 16 and far:
-                found.append((True, f"its FFS, {version >> 16}.{version & 0xffff}, {how}, is not known to reach past 4 GB, 45 (3.9's) being the first that does here"))
+                found.append((True, f"its FFS, {version >> 16}.{version & 0xffff}, {how}, is not known to reach past 4 GB, 45 (3.9's) being the first that does here", "ffs43"))
         return found
     def riskline(self, part, found):
         bs = self.bd.blocksize
         end = (part.first + part.count) * bs
         where = [f"{size(part.count, bs)}, over 2 GB" if part.count * bs > 1 << 31 else "", f"ends {end:#x} bytes into the disk, past 4 GB" if end > 1 << 32 else ""]
-        return f"{part.name}: {' and '.join(word for word in where if word)}; " + "; ".join(why for (known, why) in found) + (": past 4 GB what it writes would land 4 GB lower, over whatever lies there" if end > 1 << 32 else "")
+        return f"{part.name}: {' and '.join(word for word in where if word)}; " + "; ".join(why for (known, why, kind) in found) + (": past 4 GB what it writes would land 4 GB lower, over whatever lies there" if end > 1 << 32 else "")
     def dangers(self, table, nodes=None):
-        #The known risks alone, (key, line) a partition: a driver or handler left unasked is format's to refuse, not something to shout about. The key is its place, DosType and reasons, not its name, so an edit tells the dangers it makes from those already there.
+        #The known risks alone, (key, line) a partition: a driver or handler left unasked is format's to refuse, not something to shout about. The key is its place, DosType and the kinds of its risks, not its name nor how its FFS was found, which a rename changes for a mounted one, so an edit tells the dangers it makes from those already there.
         mounted = {node["name"].lower(): node for node in (self.nodes() if nodes is None else nodes) if node["dos"]}
         out = []
         for part in [p for p in table.partitions if p.count]:
-            if (known := [(k, why) for (k, why) in self.risks(part, mounted.get(part.name.lower()), table) if k]):
-                out.append(((part.first, part.count, part.env.get("DosType"), tuple(why for (k, why) in known)), self.riskline(part, known)))
+            if (known := [finding for finding in self.risks(part, mounted.get(part.name.lower()), table) if finding[0]]):
+                out.append(((part.first, part.count, part.env.get("DosType"), tuple(sorted(kind for (k, why, kind) in known))), self.riskline(part, known)))
         return out
     def format(self, part, volume=None, dostype=None, force=False):
         #formatplan()'s way: the NDOS placeholder written into the partition's first block, or its DOS device inhibited by its handler's port, Format() asked of it, and the Inhibit lifted. Returns what was done, a line each.
