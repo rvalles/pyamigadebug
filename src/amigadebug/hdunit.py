@@ -1,12 +1,13 @@
 #A hard disk on the running Amiga for the host: the OS's driver by its own commands or HD_SCSICMD, or Gayle's port by ours; its RDB read and written; a partition or the whole disk exported, DOS kept off it.
-import hashlib, json, os, struct, sys, time
+import hashlib, json, os, re, struct, sys, time
 from .blockdevice import BlockDevice
 from .bootshell import BootList
 from .debugger import DebuggerCallError, DebuggerLinkError
 from .doslibrary import DosLibrary
 from .dosutils import DosUtils
 from .gayleide import GayleIDE
-from .rdb import LOCATIONLIMIT, RDB, dostypename, size
+from .executils import ExecUtils
+from .rdb import LOCATIONLIMIT, RDB, dostypename, handlerversion, size
 from .scsidevice import SCSIDevice
 #Each buffer: the scratch BlockDevice needs, and the one data passes through to and from the host.
 BUFFERSIZE = 64 * 512
@@ -38,7 +39,7 @@ def disks(machine):
     (found, bydevnode) = ({}, {})
     def put(device, unit, name, env, devnode):
         (first, end, dostype) = _bounds(env)
-        part = {"name": name, "first": first, "end": end, "dostype": dostype, "bootpri": env[15] if env[0] >= 15 else None, "boot": False, "dos": False, "port": 0, "volume": None, "inhibited": False}
+        part = {"name": name, "first": first, "end": end, "dostype": dostype, "bootpri": env[15] if env[0] >= 15 else None, "boot": False, "dos": False, "port": 0, "volume": None, "inhibited": False, "devnode": devnode}
         found.setdefault((device, unit), {"version": versions.get(device), "partitions": []})["partitions"].append(part)
         bydevnode[devnode] = part
         return part
@@ -61,14 +62,27 @@ def disks(machine):
     for disk in found.values():
         disk["partitions"].sort(key=lambda part: part["first"])
     return found
-def filesystems(amiga, execlib, snip):
-    #FileSystem.resource's (DosType, version) pairs; the ROM's own entries end after their PatchFlags.
+def fsentries(amiga, execlib, snip):
+    #FileSystem.resource's entries as (DosType, version, seglist or 0); the ROM's own end after their PatchFlags, so a SegList is read only where PatchFlags has its bit.
     res = execlib.OpenResource(snip.getaddrstr("FileSystem.resource"))
     (found, node) = ([], amiga.peek32(res + 18) if res else 0)
     while node and amiga.peek32(node):
-        found.append(struct.unpack(">II", amiga.readmem(node + 14, 8)))
+        (dostype, version, flags) = struct.unpack(">III", amiga.readmem(node + 14, 12))
+        found.append((dostype, version, amiga.peek32(node + 54) if flags & 0x80 else 0))
         node = amiga.peek32(node)
     return found
+def segversion(amiga, seglist):
+    #A loaded handler's (version, name) from the $VER: string in its code, or (None, b"") where it has none.
+    seg = seglist << 2
+    for _ in range(64):
+        length = amiga.peek32(seg - 4) if seg else 0
+        if not 8 < length < 1 << 20:
+            break
+        (version, name) = handlerversion(amiga.readmem(seg + 4, length - 8))
+        if version is not None:
+            return (version, name)
+        seg = amiga.peek32(seg) << 2
+    return (None, b"")
 def stalenodes(nodes, table, blocksize):
     #What AmigaOS holds that the table does not say, a line a partition: a node whose blocks or DosType differ from its PART's, a node with no PART of its name, and a PART with no node, which the next boot makes unless it is NOMOUNT.
     (out, parts) = ([], {part.name.lower(): part for part in table.partitions if part.count})
@@ -314,7 +328,7 @@ class Disk(object):
     def __init__(self, session, device="scsi.device", unit=0, gayle=False, route="device", mode64=None, verifyreads=False, probe=True):
         (self.amiga, self.execlib, self.snip) = (session.amiga, session.execlib, session.snip)
         (self.device, self.unit, self.gayle, self.route, self.mode64, self.verifyreads, self.probe) = (device, unit, gayle, route, mode64, verifyreads, probe)
-        (self.buffers, self.port, self.io, self.opened, self.table, self.hold) = ([], None, None, False, None, None)
+        (self.buffers, self.port, self.io, self.opened, self.table, self.hold, self.handlers) = ([], None, None, False, None, None, {})
         try:
             (self.scratch, self.data) = (self._alloc(BUFFERSIZE), self._alloc(BUFFERSIZE))
             if gayle:
@@ -521,7 +535,7 @@ class Disk(object):
         #How a partition would be formatted, as (way, its DOS device or None, what refuses it unless forced or None): "handler", by dos.library 37's Format(), its own handler writing the volume; "ndos" under 1.3, the placeholder FFS 34.85 needs to start, 1.3's own Format then making the volume. Refused outright where neither can be.
         node = next((p for p in self.nodes() if p["dos"] and p["name"].lower() == part.name.lower()), None)
         if self.execlib.version < 36:
-            return ("ndos", node, self.past4gb(part, node))
+            return ("ndos", node, self.formatrisk(part, node))
         dosbase = self.execlib.OldOpenLibrary(self.snip.getaddrstr("dos.library"))
         if not dosbase:
             raise ValueError(f"no handler runs at a park, and from 2.0 on a partition is formatted by its own: boot on, then format {part.name} through DOS")
@@ -533,26 +547,86 @@ class Disk(object):
             raise ValueError(f"DOS has no device for {part.name}: a partition new in the table reaches DOS only after a reboot")
         if not volume:
             raise ValueError(f"from 2.0 on, a volume name is needed to format {part.name}")
-        return ("handler", node, self.past4gb(part, node))
-    def past4gb(self, part, node):
-        #A handler or driver without 64-bit offsets writes past 4 GB at 4 GB lower: in fs-uae 3.1's FFS put a root into another partition so, and DOS then showed the volume as sound.
-        end = (part.first + part.count) * self.bd.blocksize
-        if end <= 1 << 32:
-            return None
-        backend = self.bd.backend
+        return ("handler", node, self.formatrisk(part, node))
+    def formatrisk(self, part, node):
+        found = self.risks(part, node)
+        return self.riskline(part, found) if found else None
+    def fsentries(self):
+        if "resource" not in self.handlers:
+            self.handlers["resource"] = fsentries(self.amiga, self.execlib, self.snip)
+        return self.handlers["resource"]
+    def romfs(self):
+        #The ROM's filesystem, (version, how): what serves a DOS device naming no code of its own, by its resident's ID string, as "fs 40.1 (15.2.93)".
+        if "rom" not in self.handlers:
+            versions = [int(found.group(1)) << 16 | int(found.group(2)) if (found := re.search(rb"(\d+)\.(\d+)", r["idstring"] or b"")) else r["version"] << 16 for r in ExecUtils(debugger=self.amiga, execlib=self.execlib, snippets=self.snip).residents() if r["name"] == b"filesystem"]
+            self.handlers["rom"] = (max(versions, default=None), "the ROM's")
+        return self.handlers["rom"]
+    def handler(self, node):
+        #The handler a DOS device runs, (version, how): FileSystem.resource's entry for its own seglist, else the $VER: in that seglist's code, else the ROM's filesystem; a MountList's FileSystem shows only by its seglist. None for one named but not loaded yet.
+        seglist = self.amiga.peek32(node["devnode"] + DosLibrary.dn_SegList)
+        if seglist:
+            versions = [version for (dostype, version, segs) in self.fsentries() if segs == seglist]
+            if versions:
+                return (max(versions), "FileSystem.resource's for its seglist")
+            if seglist not in self.handlers:
+                self.handlers[seglist] = segversion(self.amiga, seglist)
+            (version, name) = self.handlers[seglist]
+            if version is not None:
+                return (version, f"{name.decode('latin-1')} in its own seglist")
+        elif self.amiga.peek32(node["devnode"] + DosLibrary.dol_Handler):
+            return (None, "its handler named but not loaded yet")
+        return self.romfs()
+    def servedby(self, part, node, table=None):
+        #(version, how) of the FFS serving a partition: its DOS device's own where it has one, else what a boot gives it, the newest of FileSystem.resource's for its DosType, the RDB's own and the ROM's filesystem.
+        if node:
+            return self.handler(node)
+        dostype = part.env.get("DosType")
+        found = [(version, "FileSystem.resource's") for (kind, version, segs) in self.fsentries() if kind == dostype]
+        found += [(fs.version, "the RDB's") for fs in (table.filesystems if table else []) if fs.dostype == dostype]
+        if (rom := self.romfs())[0] is not None:
+            found.append(rom)
+        return max(found, key=lambda entry: entry[0]) if found else (None, "")
+    def risks(self, part, node, table=None):
+        #What makes a partition unsafe for its handler, (known, why) pairs, known False where the driver or the handler went unasked. Past 4 GB a handler or driver without 64-bit offsets writes at 4 GB lower: in fs-uae 3.1's FFS put a root into another partition so, and DOS then showed the volume as sound. Commodore's FFS, before 43, is not made for partitions over 2 GB either.
+        bs = self.bd.blocksize
+        (big, far) = (part.count * bs > 1 << 31, (part.first + part.count) * bs > 1 << 32)
+        dostype = node["dostype"] if node else part.env.get("DosType")
+        ffs = dostype is not None and dostype & -8 == 0x444f5300
+        if not far and not (big and ffs):
+            return []
         if self.execlib.version < 36:
-            why = "1.3's FFS writes by 32-bit offsets"
-        elif self.gayle:
-            why = f"with --gayle {self.device} is not asked whether it has TD64 or NSD"
-        elif backend.can64 is None and not self.probe:
-            why = f"--no-probe leaves {self.device} unasked whether it has TD64 or NSD"
-        elif not (backend.can64 if backend.can64 is not None else backend.detect64(self.data)):
-            why = f"{self.device} has neither TD64 nor NSD"
-        elif node["dostype"] & -8 == 0x444f5300 and (ffs := max((version for (dostype, version) in filesystems(self.amiga, self.execlib, self.snip) if dostype == node["dostype"]), default=0)) < 45 << 16:
-            why = f"its FFS, {ffs >> 16}.{ffs & 0xffff}, writes by 32-bit offsets, 45 (3.9's) being the first known to reach past 4 GB" if ffs else f"no FileSystem.resource entry tells which FFS serves {dostypename(node['dostype'])}"
-        else:
-            return None
-        return f"{part.name} ends {end:#x} bytes into the disk, past 4 GB, and {why}: what it writes past 4 GB would land 4 GB lower, over whatever lies there"
+            return [(True, "1.3's handlers keep to 32-bit offsets, and its FFS to 2 GB")]
+        (found, backend) = ([], self.bd.backend)
+        if far:
+            if self.gayle:
+                found.append((False, f"with --gayle {self.device} is not asked whether it has TD64 or NSD"))
+            elif backend.can64 is None and not self.probe:
+                found.append((False, f"--no-probe leaves {self.device} unasked whether it has TD64 or NSD"))
+            elif not (backend.can64 if backend.can64 is not None else backend.detect64(self.data)):
+                found.append((True, f"{self.device} has neither TD64 nor NSD"))
+        if ffs:
+            (version, how) = self.servedby(part, node, table)
+            if version is None:
+                if far:
+                    found.append((False, f"nothing tells which FFS serves {dostypename(dostype)}" + (f": {how}" if how else "")))
+            elif version < 43 << 16:
+                found.append((True, f"its FFS is Commodore's {version >> 16}.{version & 0xffff}, {how}, not made for partitions over 2 GB or past 4 GB"))
+            elif version < 45 << 16 and far:
+                found.append((True, f"its FFS, {version >> 16}.{version & 0xffff}, {how}, is not known to reach past 4 GB, 45 (3.9's) being the first that does here"))
+        return found
+    def riskline(self, part, found):
+        bs = self.bd.blocksize
+        end = (part.first + part.count) * bs
+        where = [f"{size(part.count, bs)}, over 2 GB" if part.count * bs > 1 << 31 else "", f"ends {end:#x} bytes into the disk, past 4 GB" if end > 1 << 32 else ""]
+        return f"{part.name}: {' and '.join(word for word in where if word)}; " + "; ".join(why for (known, why) in found) + (": past 4 GB what it writes would land 4 GB lower, over whatever lies there" if end > 1 << 32 else "")
+    def dangers(self, table, nodes=None):
+        #The known risks alone: a driver or handler left unasked is format's to refuse, not something to shout about.
+        mounted = {node["name"].lower(): node for node in (self.nodes() if nodes is None else nodes) if node["dos"]}
+        out = []
+        for part in [p for p in table.partitions if p.count]:
+            if (known := [(k, why) for (k, why) in self.risks(part, mounted.get(part.name.lower()), table) if k]):
+                out.append(f"DANGER: partition {self.riskline(part, known)}")
+        return out
     def format(self, part, volume=None, dostype=None, force=False):
         #formatplan()'s way: the NDOS placeholder written into the partition's first block, or its DOS device inhibited by its handler's port, Format() asked of it, and the Inhibit lifted. Returns what was done, a line each.
         (way, node, problem) = self.formatplan(part, volume)

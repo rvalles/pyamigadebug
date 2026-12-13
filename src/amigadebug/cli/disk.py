@@ -81,7 +81,7 @@ def register(subparsers):
     sub.add_argument("volume", metavar="VOLUME", nargs="?", help="The new volume's name, needed from 2.0 on.")
     sub.add_argument("--dostype", help="The DosType to format it as. Defaults to the partition's.")
     sub.add_argument("--yes", action="store_true", help="Format it. Without it, what would be formatted is shown and nothing is written.")
-    sub.add_argument("--force", action="store_true", help="Format a partition that ends past 4 GB even where its driver or its FFS is not known to reach there, which is refused otherwise: a handler that cannot writes past 4 GB at 4 GB lower, over whatever lies there.")
+    sub.add_argument("--force", action="store_true", help="Format a partition even where its handler or driver is not known safe for its size or place, which is refused otherwise: Commodore's FFS over 2 GB or past 4 GB, and past 4 GB an FFS before 45 or a driver with neither TD64 nor NSD, whose writes there land 4 GB lower.")
     sub.set_defaults(run=runformat)
     handlers = commands.add_parser("handler", help="The filesystem handlers in the RDB, which a ROM loads at boot for the partitions of their DosTypes.").add_subparsers(dest="handlercommand", required=True)
     diskoptions(handlers.add_parser("list", help="List the RDB's handlers: DosType, version, name, size, and the FSHD values a ROM starts them with.")).set_defaults(run=runhandlerlist)
@@ -205,13 +205,15 @@ def runshow(args):
                 for line in commandlines(disk, commands) + reachlines(disk, commands) + identitylines(disk, commands):
                     print(line)
             table = disk.rdb()
+            nodes = disk.nodes()
             for line in table.lines():
+                print(line)
+            for line in disk.dangers(table, nodes) if table.rdsk else []:
                 print(line)
             if table.rdsk:
                 gaps = table.free()
                 cylinder = table.rdsk.cylblocks
                 print("free: " + (", ".join(f"cylinders {low} to {high} ({size((high - low + 1) * cylinder, table.blocksize)})" for (low, high) in gaps) if gaps else "none"))
-            nodes = disk.nodes()
             print("AmigaOS:" + ("" if nodes else f" no boot node or DOS device names {args.device} unit {args.unit}"))
             for part in nodes:
                 print("  " + describepart(part, disk.bd.blocksize))
@@ -269,7 +271,7 @@ def runedit(args, edit):
             for line in plan:
                 print(f"  {line}")
             print("the table as it would stand:")
-            for line in table.lines():
+            for line in table.lines() + disk.dangers(table):
                 print(f"  {line}")
             problems = table.faults + table.check()[0]
             if not args.yes:
