@@ -13,14 +13,13 @@ def diskoptions(sub):
     sub.add_argument("--mode64", choices=("td64", "nsd", "none"), help="With the device route on a disk past 4 GB: the 64-bit commands to use, instead of asking the driver; none keeps to the first 4 GB.")
     sub.add_argument("--gayle", action="store_true", help="Drive Gayle's IDE port (an A600's, an A1200's, a TF534's) with our own code instead of --device. While dos.library runs, DOS's devices through --device, on either unit, are inhibited first and stay so until the command ends, the boot volume among them.")
     sub.add_argument("--verify-reads", action="store_true", help="Read every chunk a second time and compare the two on the Amiga, which catches a transfer that ends clean with the data wrong; it costs a second disk read and a compare a chunk. Writes are always read back.")
+    sub.add_argument("--no-probe", action="store_true", help="Ask the driver for the disk's size alone, for one that might not survive more: no NSD query, TD64 test, MODE SENSE or INQUIRY, and READ CAPACITY only where TD_GETGEOMETRY gives no size, as on Commodore's scsi.device. What they would tell goes unknown: show leaves out the commands, reach and identity; past 4 GB the device route needs --mode64 to name the 64-bit commands; a MaxTransfer too large for Gayle only warns; create needs --heads and --sectors; restore cannot tell the backup's disk from another. The device route only.")
     return sub
 def register(subparsers):
     parser = subparsers.add_parser("disk", help="Hard disks on the Amiga: the ones AmigaOS knows, one disk with its partition table, a partition or the whole disk served over NBD.")
     commands = parser.add_subparsers(dest="diskcommand", required=True)
     commands.add_parser("list", help="List the partitions AmigaOS knows of, by exec device and unit, from memory alone: expansion's boot nodes, and DOS's devices and volumes where dos.library runs. No command reaches a drive, so a disk no partition of which is known does not appear.").set_defaults(run=runlist)
-    sub = diskoptions(commands.add_parser("show", help="Show one disk: its driver and the commands it answers (TD64, NSD, HD_SCSICMD), how far each way reaches, what the disk says of itself, its RDB with its partitions and handlers, the free space, and AmigaOS's view of it, with partitions whose boot node or DOS device the table no longer matches marked STALE."))
-    sub.add_argument("--no-probe", action="store_true", help="Ask the driver for the disk's size alone, for one that might not survive more: no NSD query, TD64 test, MODE SENSE or INQUIRY, and READ CAPACITY only where TD_GETGEOMETRY gives no size, as on Commodore's scsi.device. The commands, the reach and the disk's identity go unreported. The device route only.")
-    sub.set_defaults(run=runshow)
+    diskoptions(commands.add_parser("show", help="Show one disk: its driver and the commands it answers (TD64, NSD, HD_SCSICMD), how far each way reaches, what the disk says of itself, its RDB with its partitions and handlers, the free space, and AmigaOS's view of it, with partitions whose boot node or DOS device the table no longer matches marked STALE.")).set_defaults(run=runshow)
     sub = diskoptions(commands.add_parser("serve", help="Serve one partition, or the whole disk, over NBD until Ctrl-C, read-only unless --write; DOS's mounts on it stay inhibited meanwhile."))
     which = sub.add_mutually_exclusive_group(required=True)
     which.add_argument("--partition", metavar="NAME", help="The partition to serve, by its name in the RDB, e.g. DH1.")
@@ -123,7 +122,9 @@ def partoptions(sub):
     sub.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="Any other environment vector value by its NDK name, e.g. Interleave=0; repeatable. Its place is resize's.")
     return sub
 def opendisk(session, args):
-    return Disk(session, device=args.device, unit=args.unit, gayle=args.gayle, route=args.route, mode64=args.mode64, verifyreads=args.verify_reads, probe=not getattr(args, "no_probe", False))
+    if args.no_probe and args.route == "scsi":
+        raise ValueError("--no-probe keeps HD_SCSICMD from the driver, and the scsi route reads by it")
+    return Disk(session, device=args.device, unit=args.unit, gayle=args.gayle, route=args.route, mode64=args.mode64, verifyreads=args.verify_reads, probe=not args.no_probe)
 def describepart(part, blocksize):
     words = [dostypename(part["dostype"]) if part["dostype"] is not None else "no DosType", size((part["end"] - part["first"]) // blocksize, blocksize), f"bytes {part['first']:#x} to {part['end']:#x}"]
     if part["boot"]:
@@ -193,8 +194,6 @@ def identitylines(disk, commands):
         words.append(f"INQUIRY {found['inquiry'][0]!r} {found['inquiry'][1]!r} revision {found['inquiry'][2]!r}")
     return [f"identity: {', '.join(words)}"]
 def runshow(args):
-    if args.no_probe and args.route == "scsi":
-        raise SystemExit("--no-probe keeps HD_SCSICMD from the driver, and the scsi route reads by it")
     session = opensession(args)
     try:
         with opendisk(session, args) as disk:

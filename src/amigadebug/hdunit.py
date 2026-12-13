@@ -313,7 +313,7 @@ def sidecar(path, about):
 class Disk(object):
     def __init__(self, session, device="scsi.device", unit=0, gayle=False, route="device", mode64=None, verifyreads=False, probe=True):
         (self.amiga, self.execlib, self.snip) = (session.amiga, session.execlib, session.snip)
-        (self.device, self.unit, self.gayle, self.route, self.mode64, self.verifyreads) = (device, unit, gayle, route, mode64, verifyreads)
+        (self.device, self.unit, self.gayle, self.route, self.mode64, self.verifyreads, self.probe) = (device, unit, gayle, route, mode64, verifyreads, probe)
         (self.buffers, self.port, self.io, self.opened, self.table, self.hold) = ([], None, None, False, None, None)
         try:
             (self.scratch, self.data) = (self._alloc(BUFFERSIZE), self._alloc(BUFFERSIZE))
@@ -380,6 +380,8 @@ class Disk(object):
         way = "gayle" if self.gayle else self.route
         if end <= reach[way]:
             return
+        if way == "device" and end > 1 << 32 and self.bd.backend.can64 is None and not self.probe:
+            raise IOError(f"{what} ends {end:#x} bytes into the disk, past 4 GB, and --no-probe leaves {self.device} unasked whether it has TD64 or NSD: --mode64 names the one it has")
         if way == "device" and end > 1 << 32 and not self.bd.backend.can64:
             raise IOError(f"{what} ends {end:#x} bytes into the disk, past 4 GB, and {self.device} has neither TD64 nor NSD to reach that: --route scsi reaches it through HD_SCSICMD")
         others = [f"--route {other}" for other in ("device", "scsi") if other != way and end <= reach.get(other, 0)]
@@ -413,8 +415,8 @@ class Disk(object):
         return found
     def about(self, command=None):
         #What a sidecar says of this disk, for restore to tell it from another.
-        inquiry = None if self.gayle else self.bd.backend.inquiry(self.data)
-        return {"describe": self.describe(), "device": self.device, "unit": self.unit, "gayle": self.gayle, "route": self.route, "blocks": self.bd.blocks, "blocksize": self.bd.blocksize, "identity": self.identity({"inquiry": inquiry}), "exec": self.execlib.version, "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "command": command}
+        inquiry = None if self.gayle or not self.probe else self.bd.backend.inquiry(self.data)
+        return {"describe": self.describe(), "device": self.device, "unit": self.unit, "gayle": self.gayle, "route": self.route, "probe": self.probe, "blocks": self.bd.blocks, "blocksize": self.bd.blocksize, "identity": self.identity({"inquiry": inquiry}), "exec": self.execlib.version, "time": time.strftime("%Y-%m-%dT%H:%M:%S"), "command": command}
     def backupname(self):
         return f"rdb-{'gayle' if self.gayle else self.device}-{self.unit}-{time.strftime('%Y%m%d-%H%M%S')}.img"
     def backup(self, path=None, top=None, command=None):
@@ -458,7 +460,9 @@ class Disk(object):
                 refusals.append(f"its blocks are of {found.get('blocksize')} bytes, this disk's of {self.bd.blocksize}")
             if found.get("gayle") == self.gayle:
                 here = json.loads(json.dumps(self.about()["identity"]))
-                if found.get("identity") != here:
+                if not self.gayle and not (self.probe and found.get("probe", True)):
+                    refusals.append("a driver's disk goes unasked for its identity under --no-probe, so nothing tells this one from the backup's")
+                elif found.get("identity") != here:
                     refusals.append(f"its disk was {found.get('identity')}, this one is {here}")
                 elif found.get("route") == self.route and found.get("blocks") != self.bd.blocks:
                     refusals.append(f"its disk had {found.get('blocks')} blocks, this one {self.bd.blocks}")
@@ -540,6 +544,8 @@ class Disk(object):
             why = "1.3's FFS writes by 32-bit offsets"
         elif self.gayle:
             why = f"with --gayle {self.device} is not asked whether it has TD64 or NSD"
+        elif backend.can64 is None and not self.probe:
+            why = f"--no-probe leaves {self.device} unasked whether it has TD64 or NSD"
         elif not (backend.can64 if backend.can64 is not None else backend.detect64(self.data)):
             why = f"{self.device} has neither TD64 nor NSD"
         elif node["dostype"] & -8 == 0x444f5300 and (ffs := max((version for (dostype, version) in filesystems(self.amiga, self.execlib, self.snip) if dostype == node["dostype"]), default=0)) < 45 << 16:
