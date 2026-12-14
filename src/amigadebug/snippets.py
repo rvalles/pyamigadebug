@@ -2,6 +2,7 @@ import sys
 import struct
 import time
 from .debugger import DebuggerLinkError
+from . import blockpack
 from .crc import Crc
 from .resources import asmdata
 #A public port is exec's own registry of things meant to outlive whoever made them, and its list dies with a reboot, which is exactly when snippet addresses stop being valid.
@@ -48,6 +49,8 @@ class AmigaSnippets(object):
         self.reusing = False
         #The CRC routine its checks run, which the session picks by CPU.
         self.crcname = kwargs.get("crcname", "crc32.o")
+        #Whether packedreadmem has blockpack.o try ByteRun1, which the session decides by CPU.
+        self.packruns = kwargs.get("packruns", False)
         self.crc = Crc(model="CRC-32/ISO-HDLC", reciprocal=True)
         self.verifyupload = False
         self.verifyuse = False
@@ -441,6 +444,47 @@ class AmigaSnippets(object):
                 problem = str(e)
             print(f"verifiedwritemem {hex(addr)}+{hex(len(data))}: {problem} (attempt {attempt + 1} of {self.retries})", file=sys.stderr)
         raise BufferError(f"CRC doesn't match after transfer, {self.retries} attempts writing {hex(len(data))} at {hex(addr)}.")
+    def packedreadmem(self, addr, size, stream):
+        #verifiedreadmem with the data packed by blockpack.o into stream, room for packedsize(size); the CRC is the whole data's, taken before packing, so it vouches for the packing too.
+        if not size or size % blockpack.UNIT:
+            return self.verifiedreadmem(addr, size)
+        units = size // blockpack.UNIT
+        for attempt in range(self.retries):
+            try:
+                length = self.amiga.callargs(addr=self.getaddrasm("blockpack.o"), a0=addr, d0=units, a1=stream, d2=int(self.packruns), a2=self.amigacrc, result="d0")
+                if not length:
+                    #Nothing packed shorter than the units, which are read where they lie against the CRC blockpack.o took of them.
+                    (crc, data) = (self.amiga.getreg("d1"), self.amiga.readmem(addr, size))
+                elif length <= blockpack.packedsize(size):
+                    (crc, data) = blockpack.unpack(self.amiga.readmem(stream, length), units)
+                else:
+                    raise ValueError(f"blockpack.o answered a length of {length}")
+                if crc == self.keysum(data):
+                    return data
+                problem = "CRC mismatch"
+            except DebuggerLinkError as e:
+                problem = str(e)
+            except ValueError as e:
+                problem = f"a stream blockpack.o cannot have made: {e}"
+            print(f"packedreadmem {hex(addr)}+{hex(size)}: {problem} (attempt {attempt + 1} of {self.retries})", file=sys.stderr)
+        raise BufferError(f"CRC doesn't match after transfer, {self.retries} attempts reading {hex(size)} packed at {hex(addr)}.")
+    def packedwritemem(self, addr, data, stream):
+        #verifiedwritemem with the data packed here and unpacked on the Amiga from stream, room for packedsize(len(data)); the CRC is of the units as unpacked.
+        if not data or len(data) % blockpack.UNIT:
+            return self.verifiedwritemem(addr, data)
+        (units, crc) = (len(data) // blockpack.UNIT, self.keysum(data))
+        if (packed := blockpack.pack(data, crc)) is None:
+            return self.verifiedwritemem(addr, data)
+        for attempt in range(self.retries):
+            try:
+                self.amiga.writemem(stream, packed)
+                if self.amiga.callargs(addr=self.getaddrasm("blockunpack.o"), a0=stream, d1=len(packed), a1=addr, d0=units, a2=self.amigacrc, result="d0") == crc:
+                    return
+                problem = "CRC mismatch"
+            except DebuggerLinkError as e:
+                problem = str(e)
+            print(f"packedwritemem {hex(addr)}+{hex(len(data))}: {problem} (attempt {attempt + 1} of {self.retries})", file=sys.stderr)
+        raise BufferError(f"CRC doesn't match after transfer, {self.retries} attempts writing {hex(len(data))} packed at {hex(addr)}.")
     def freeall(self):
         self.amiga.execdebug = self.amiga.peek32(0x4) - 114
         #Unbind before freeing, or the FreeMem calls themselves route through memsend and memrecv while those are being released.

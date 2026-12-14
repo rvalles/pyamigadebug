@@ -1,6 +1,7 @@
 #A hard disk on the running Amiga for the host: the OS's driver by its own commands or HD_SCSICMD, or Gayle's port by ours; its RDB read and written; a partition or the whole disk exported, DOS kept off it.
 import hashlib, json, os, re, struct, sys, time
 from .blockdevice import BlockDevice
+from .blockpack import packedsize
 from .bootshell import BootList
 from .debugger import DebuggerCallError, DebuggerLinkError
 from .doslibrary import DosLibrary
@@ -101,9 +102,9 @@ def stalenodes(nodes, table, blocksize):
     out += [f"{part.name}: in the table, AmigaOS has no node for it yet" for part in parts.values() if part.name.lower() not in names and not part.nomount]
     return out
 class BlockReader(object):
-    #A readblock for RDB through a BlockDevice: run blocks at a time into the caller's Amiga buffer, fetched to the host, the last run kept. Runs start at multiples of run, so a list walked backwards stays in one.
-    def __init__(self, bd, snippets, buffer, run):
-        (self.bd, self.snippets, self.buffer, self.run, self.gayle, self.chs, self.fullsize) = (bd, snippets, buffer, run, bd.backend.gayle, bd.backend.chs, bd.backend.fullsize)
+    #A readblock for RDB through a BlockDevice: run blocks at a time into the caller's Amiga buffer, fetched to the host packed in stream (room for packedsize() of a run), the last run kept. Runs start at multiples of run, so a list walked backwards stays in one.
+    def __init__(self, bd, snippets, buffer, run, stream):
+        (self.bd, self.snippets, self.buffer, self.run, self.stream, self.gayle, self.chs, self.fullsize) = (bd, snippets, buffer, run, stream, bd.backend.gayle, bd.backend.chs, bd.backend.fullsize)
         self.forget()
         return
     def forget(self):
@@ -115,7 +116,7 @@ class BlockReader(object):
             first = block - block % self.run
             count = min(self.run, self.bd.blocks - first)
             self.bd.read(self.buffer, count * size, first * size)
-            (self.first, self.data) = (first, self.snippets.verifiedreadmem(self.buffer, count * size))
+            (self.first, self.data) = (first, self.snippets.packedreadmem(self.buffer, count * size, self.stream))
         return self.data[(block - self.first) * size:(block - self.first + 1) * size]
 class Mounted(object):
     #DOS's devices on one disk while dos.library runs, for whatever moves blocks under them: found by their startup messages, and inhibited meanwhile.
@@ -348,7 +349,8 @@ class Disk(object):
         (self.device, self.unit, self.gayle, self.route, self.mode64, self.verifyreads, self.probe) = (device, unit, gayle, route, mode64, verifyreads, probe)
         (self.buffers, self.port, self.io, self.opened, self.table, self.hold, self.handlers) = ([], None, None, False, None, None, {})
         try:
-            (self.scratch, self.data) = (self._alloc(BUFFERSIZE), self._alloc(BUFFERSIZE))
+            #The scratch is also where a chunk is packed for the line, between BlockDevice's own uses of it.
+            (self.scratch, self.data) = (self._alloc(packedsize(BUFFERSIZE)), self._alloc(BUFFERSIZE))
             if gayle:
                 #Our own driver shares Gayle's port with the OS's: DOS's devices through that one, on either unit, are inhibited before our first command and until close().
                 self.hold = Port(self.snip, self.execlib, (device, unit))
@@ -522,7 +524,7 @@ class Disk(object):
         return [note] + [f"  {line}" for line in stalenodes(self.nodes(), table, self.bd.blocksize)]
     def rdb(self):
         if self.table is None:
-            self.table = RDB(BlockReader(self.bd, self.snip, self.data, BUFFERSIZE // self.bd.blocksize), self.bd.blocks, self.bd.blocksize)
+            self.table = RDB(BlockReader(self.bd, self.snip, self.data, BUFFERSIZE // self.bd.blocksize, self.scratch), self.bd.blocks, self.bd.blocksize)
         return self.table
     def export(self, partition=None, whole=False, end=None):
         #end: the byte inside the export an operation stops at, for the reach check, which is the whole export's without it.
@@ -545,7 +547,7 @@ class Disk(object):
         except BaseException:
             inner.close()
             raise
-        return Export(inner, bd, name, self.snip, self.data, BUFFERSIZE)
+        return Export(inner, bd, name, self.snip, self.data, BUFFERSIZE, self.scratch)
     def formatplan(self, part, volume=None):
         #How a partition would be formatted, as (way, its DOS device or None, what refuses it unless forced or None): "handler", by dos.library 37's Format(), its own handler writing the volume; "ndos" under 1.3, the placeholder FFS 34.85 needs to start, 1.3's own Format then making the volume. Refused outright where neither can be.
         node = next((p for p in self.nodes() if p["dos"] and p["name"].lower() == part.name.lower()), None)
@@ -866,9 +868,9 @@ def writeimage(disk, export, source, first, about, retries=0, checkpoint=30, pro
         _checkpoint(statefile, state)
     return done
 class Export(object):
-    #One partition or the whole disk for the host: any byte range read or written through the data buffer a chunk at a time, DOS kept off it until close().
-    def __init__(self, inner, bd, name, snippets, buffer, buffersize):
-        (self.inner, self.bd, self.name, self.snip, self.buffer, self.buffersize) = (inner, bd, name, snippets, buffer, buffersize)
+    #One partition or the whole disk for the host: any byte range read or written through the data buffer a chunk at a time, packed in stream (room for packedsize(buffersize)), DOS kept off it until close().
+    def __init__(self, inner, bd, name, snippets, buffer, buffersize, stream):
+        (self.inner, self.bd, self.name, self.snip, self.buffer, self.buffersize, self.stream) = (inner, bd, name, snippets, buffer, buffersize, stream)
         self.size = bd.blocks * bd.blocksize
         self.inhibited = list(inner.inhibited)
         return
@@ -877,13 +879,13 @@ class Export(object):
         while length:
             n = min(length, self.buffersize)
             self.bd.read(self.buffer, n, offset)
-            out += self.snip.verifiedreadmem(self.buffer, n)
+            out += self.snip.packedreadmem(self.buffer, n, self.stream)
             (offset, length) = (offset + n, length - n)
         return bytes(out)
     def write(self, offset, data):
         for at in range(0, len(data), self.buffersize):
             chunk = data[at:at + self.buffersize]
-            self.snip.verifiedwritemem(self.buffer, chunk)
+            self.snip.packedwritemem(self.buffer, chunk, self.stream)
             self.bd.write(self.buffer, len(chunk), offset + at)
         return
     def flush(self):
