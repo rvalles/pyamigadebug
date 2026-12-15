@@ -517,7 +517,7 @@ class FloppyXferIO(object):
         self._acked(self.FX_CLEARCHANGE, "clearchange")
         return
     def setflags(self, flags):
-        #io_Flags for the raw operations only; the others write a literal zero. IOTDB_WORDSYNC is what a raw read wants.
+        #io_Flags for the raw operations only; the others write a literal zero.
         self._setlong(self.FX_SETFLAGS, flags)
         return
     def rawread(self):

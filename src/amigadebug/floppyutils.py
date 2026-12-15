@@ -1,14 +1,12 @@
 import sys
 import struct
 from .crc import Crc
-from .trackdiskdevice import TrackdiskDevice
 SYNCBITS = 32
 SYNCPATTERN = 0x44894489
 SECTORSTRIDEBITS = 8704 #sync-to-sync stride, 1088 bytes
 SECTORRAWBYTES = 1080 #payload following the sync mark, up to the next sector's preamble
 SECTORSPERTRACK = 11
 SECTORSIGNATURE = 0xFF
-WRAPDRIFTSEARCHBITS = 32 #see decodewrappedsector
 RAWTRACKBYTES = 0x3200 #one revolution per the ADF FAQ
 #The IBM System 34 format the same drive reads, and what FlashFloppy's direct access track is built as. 512-byte sectors, an ID field naming each one and a data field following it, both CRC-16/IBM-3740 with the sync run and mark included in the cover.
 IBMSECTORSIZE = 512
@@ -98,15 +96,9 @@ def decodesectoratsync(buffer, syncbitoffset):
     shift = totalbits-datastart-nbits
     raw = ((bufint>>shift)&((1<<nbits)-1)).to_bytes(SECTORRAWBYTES, "big")
     return _decodesectorfields(raw)
-def _driftsearchorder(maxdriftbits):
-    #0, +1, -1, +2, -2, ... -- try no drift first, then expand outward since smaller drift is more physically plausible.
-    yield 0
-    for d in range(1, maxdriftbits+1):
-        yield d
-        yield -d
-def decodewrappedsector(buffer, syncbitoffset, wrapbits, maxdriftbits=WRAPDRIFTSEARCHBITS):
+def decodewrappedsector(buffer, syncbitoffset, wrapbits):
     #A raw read runs slightly past one revolution, so whichever sector was mid-transmission when capture started gets its head re-captured at the buffer's tail (real sync, not enough bits left for the full payload) while its tail was already captured as the leading fragment (bits before the first sync); the two overlap, so stitching them reconstructs the sector.
-    #The two fragments are ~1 revolution apart in time and real rotation isn't perfectly bit-periodic (motor jitter), so a fixed splice point can be off by a few bits -- search a small window of splice offsets and accept the first one that validates (resolving a decode-time ambiguity, not a data-quality judgment, so this doesn't conflict with decodesectoratsync's no-accept/reject contract); falls back to the undrifted, unvalidated guess if nothing in the window validates.
+    #The head is placed by the sector's own sync and the tail by the next sector's, a preamble behind the payload's end: one splice, whatever the revolution's length. A search passes wrong ones, as an XOR of longs is blind to a tail one long off wherever the long lost held no data.
     totalbits = len(buffer)*8
     datastart = syncbitoffset+SYNCBITS
     nbits = SECTORRAWBYTES*8
@@ -114,25 +106,17 @@ def decodewrappedsector(buffer, syncbitoffset, wrapbits, maxdriftbits=WRAPDRIFTS
     if trailinglen <= 0 or trailinglen >= nbits:
         return None #not actually truncated, or the sync mark itself doesn't fit
     needmore = nbits-trailinglen
+    end = wrapbits-(SECTORSTRIDEBITS-SYNCBITS-nbits)
+    if needmore > end:
+        return None #leading fragment too short to complete the stitch
     bufint = int.from_bytes(buffer, "big")
-    trailingval = bufint & ((1<<trailinglen)-1)
-    fallbackraw = None
-    for drift in _driftsearchorder(maxdriftbits):
-        start = wrapbits-needmore-drift
-        end = wrapbits-drift
-        if start < 0 or end > wrapbits:
-            continue
-        leadingval = (bufint>>(totalbits-end)) & ((1<<needmore)-1)
-        raw = ((trailingval<<needmore)|leadingval).to_bytes(SECTORRAWBYTES, "big")
-        if fallbackraw is None:
-            fallbackraw = raw #first candidate tried (drift=0 if it fits at all)
-        headerchunks = [raw[0x00:0x04], raw[0x04:0x08], raw[0x08:0x18], raw[0x18:0x28], raw[0x28:0x2c], raw[0x2c:0x30]]
-        datachunks = [raw[0x30:0x34], raw[0x34:0x38], raw[0x38:0x238], raw[0x238:0x438]]
-        if _mfmchecksum(headerchunks) == 0 and _mfmchecksum(datachunks) == 0:
-            return _decodesectorfields(raw)
-    if fallbackraw is None:
-        return None #leading fragment too short to complete the stitch at any drift
-    return _decodesectorfields(fallbackraw)
+    leadingval = (bufint>>(totalbits-end)) & ((1<<needmore)-1)
+    sector = _decodesectorfields((((bufint & ((1<<trailinglen)-1))<<needmore)|leadingval).to_bytes(SECTORRAWBYTES, "big"))
+    #The tail lies before the first sector found, so it is this sector's only where that one is next on the track: before the track's first sector lies the gap.
+    follower = decodesectoratsync(buffer, wrapbits)
+    if follower is None or follower["sectorsremaining"] != sector["sectorsremaining"]-1:
+        return None
+    return sector
 def validateheader(sector):
     #Recomputes the header checksum from sector['raw']; doesn't look at sector['data'].
     raw = sector["raw"]
@@ -543,15 +527,16 @@ class FloppyUtils(object):
                 if debug:
                     print(f"track {track}, attempt {attempt}:", file=sys.stderr)
                 try:
-                    #Off the class, not the instance: the snippet path has no host-side device object to ask.
-                    buffer = self.readrawtrack(floppy, track, TrackdiskDevice.IOTDB_WORDSYNC, size=size, bufaddr=bufaddr, fxio=fxio)
+                    #Without word sync, which leaves the sector behind the gap a single sync word wherever the gap is not whole words: a sector is found by the pair.
+                    buffer = self.readrawtrack(floppy, track, 0, size=size, bufaddr=bufaddr, fxio=fxio)
                 except IOError as error:
                     #The attempt is spent either way, so a drive that answers nothing still terminates.
                     anomalies.append(f"attempt {attempt}: {error}")
                     if debug:
                         print(f"  {error}", file=sys.stderr)
                     continue
-                results, good, pending, anomalies = parsetrackbuffer(buffer, track, results, good, pending, anomalies, debug=debug)
+                #Less its last word: Paula does not always store a read's last word (Hardware Reference Manual, DSKLEN: "the last word in a disk-read DMA operation may not come in").
+                results, good, pending, anomalies = parsetrackbuffer(buffer[:-2], track, results, good, pending, anomalies, debug=debug)
                 if len(good) >= SECTORSPERTRACK:
                     return results, good, attempt, anomalies
             return results, good, maxattempts, anomalies
