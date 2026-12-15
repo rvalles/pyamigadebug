@@ -82,7 +82,8 @@ def _pixels(snip, planes, stride, rx, ry, width, height):
             spans[-1][1] = max(spans[-1][1], end)
         else:
             spans.append([start, end])
-    blocks = [(start, snip.verifiedreadmem(start, end - start)) for (start, end) in spans]
+    #Packed where that pays, which a screen's planes do as little else does.
+    blocks = [(start, snip.packedreadmem(start, end - start)) for (start, end) in spans]
     def row(addr):
         (start, data) = next((start, data) for (start, data) in blocks if start <= addr < start + len(data))
         return data[addr - start:addr - start + rowbytes]
