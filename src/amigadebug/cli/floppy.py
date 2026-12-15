@@ -12,7 +12,7 @@ def register(subparsers):
     read = sub.add_parser("read", help="Read the floppy in the drive and save it as an ADF.")
     read.add_argument("destination", help="Local path to write the ADF to.")
     read.add_argument("--unit", type=int, default=0, help="trackdisk.device unit number. Defaults to 0.")
-    read.add_argument("--nofloppyxfer", action="store_true", help="Read through trackdisk.device one track at a time instead of the resident floppyxfer command loop. Slower, but it is a genuinely different path on the Amiga side.")
+    read.add_argument("--nofloppyxfer", action="store_true", help="Read through trackdisk.device five tracks at a time, by library calls, instead of the resident floppyxfer command loop: a genuinely different path on the Amiga side.")
     read.set_defaults(run=runread)
     write = sub.add_parser("write", help="Write an ADF to the floppy in the drive.")
     write.add_argument("source", help="Local ADF to write.")

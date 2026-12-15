@@ -379,24 +379,30 @@ class FloppyUtils(object):
         cksum = (~cksum) & mask
         return cksum
     def readfloppy(self, floppy):
-        #read whole floppy
-        size = 512 * 1760
+        #In pieces of five tracks, the most that go in one chunk of the crunched read: the whole disk at once wants 880 KB in one block.
+        tracksize = 512 * SECTORSPERTRACK
+        size = tracksize * 5
         if self.execlib.version >= 36:
             bufaddr = self.execlib.AllocMem(size, self.execlib.MEMF_PUBLIC)
         else:
             bufaddr = self.execlib.AllocMem(size, self.execlib.MEMF_CHIP|self.execlib.MEMF_PUBLIC)
+        diskdump = bytearray()
         try:
             #The CRC below only proves host and Amiga agree about whatever is in the buffer.
             if ioerr := floppy.clear():
                 raise IOError(f"CMD_CLEAR before reading the disk failed with io_Error {ioerr}.")
             #A failed read must not leave the drive spinning: nothing else stops it.
             try:
-                if ioerr := floppy.read(bufaddr, size, 0):
-                    raise IOError(f"CMD_READ of the whole disk failed with io_Error {ioerr}.")
+                for track in range(0, 160, 5):
+                    print(f'Reading Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True, file=sys.stderr)
+                    if ioerr := floppy.read(bufaddr, size, track * tracksize):
+                        raise IOError(f"CMD_READ of tracks {track} to {track + 4} failed with io_Error {ioerr}.")
+                    diskdump += self.snip.packedreadmem(bufaddr, size)
+                print("Done    ", file=sys.stderr)
             finally:
                 #A motor that will not stop does not make the bytes already read any less real.
                 floppy.motoroff()
-            return self.snip.packedreadmem(bufaddr, size)
+            return bytes(diskdump)
         finally:
             self.execlib.FreeMem(bufaddr, size)
     def writefloppy(self, floppy, blockdump, verify=2):
