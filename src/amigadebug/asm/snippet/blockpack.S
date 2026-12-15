@@ -1,10 +1,18 @@
 ;A chunk of 512-byte units packed for the serial line, behind the CRC of the whole chunk by the session's own routine. blockpack.py mirrors it.
 ;a0 the units, d0 how many (1 to 65535), a1 room for 4 + the count rounded up to a longword + 512 a unit, d2 bit 0 set to try ByteRun1, a2 the CRC routine (a0 data, d0 bytes; d0 the CRC; d1/a0/a1 its own).
-;Returns d0 the stream's length: the CRC, a class byte a unit (0 raw, 1 fill, 2 same, 3 rle) padded with zeros to a longword, then each payload padded with zeros to a longword. d0 0 when the stream would be no shorter than the units, d1 then the CRC: the units go as they lie.
+;a3 a cruncher or 0 (lz4pack.S's registers: a0 data, d0 bytes, a1 room, d1 the most it may take, a2 its slots, d2 its step; d0 the block's length or 0), a4 its slots, d3 its step.
+;Returns d0 the stream's length: the CRC, a class byte a unit (0 raw, 1 fill, 2 same, 3 rle, 4 lz4) padded with zeros to a longword, then each payload padded with zeros to a longword. d0 0 when the stream would be no shorter than the units, d1 then the CRC: the units go as they lie.
 ;Payloads: raw the unit's bytes, fill the longword it repeats, same nothing (the unit before it again), rle ByteRun1 to the unit's end, kept only at 508 bytes or fewer.
+;lz4: the units from this one to the chunk's end as the cruncher's one block, unpadded and the stream's last bytes; the classes after it are 0 and stand for nothing.
 UNIT = 512
+P_CRUNCH = 0
+P_SLOTS = 4
+P_STEP = 8
 blockpack:
     movem.l d2-d7/a2-a6,-(sp)
+    move.w d3,-(sp)
+    move.l a4,-(sp)
+    move.l a3,-(sp)
     movea.l a0,a3
     movea.l a1,a4
     move.l d0,d6
@@ -76,6 +84,46 @@ blockpack:
     bra.b .packedunit
 .mixed
     bclr.l #1,d5
+    ;A cruncher is tried once a chunk, at its first unit that neither repeats nor fills: no raw unit waits then. At most 64 units, its 32768 bytes
+    move.l P_CRUNCH(sp),d0
+    beq.b .plain
+    clr.l P_CRUNCH(sp)
+    cmpi.w #63,d6
+    bhi.b .plain
+    movem.l d2/a2/a5,-(sp)
+    movea.l d0,a5
+    moveq.l #0,d0
+    move.w d6,d0
+    addq.l #1,d0
+    moveq.l #9,d1
+    lsl.l d1,d0
+    ;Its room: what leaves the stream shorter than the units
+    move.l a3,d1
+    sub.l a2,d1
+    add.l d0,d1
+    sub.l a6,d1
+    add.l a4,d1
+    subq.l #1,d1
+    movea.l a3,a0
+    movea.l a6,a1
+    movea.l 12+P_SLOTS(sp),a2
+    move.w 12+P_STEP(sp),d2
+    jsr (a5)
+    movem.l (sp)+,d2/a2/a5
+    tst.l d0
+    beq.b .plain
+    adda.l d0,a6
+    moveq.l #4,d0
+    move.b d0,(a5)+
+    bra.b .cleared
+.clear
+    clr.b (a5)+
+.cleared
+    dbra d6,.clear
+    move.l a6,d0
+    sub.l a4,d0
+    bra.w .out
+.plain
     btst.l #0,d5
     beq.b .raw
     ;Counted first and written only when it wins, so a unit with no runs costs the scan and not the copy as well
@@ -121,6 +169,7 @@ blockpack:
     moveq.l #0,d0
     move.l (a4),d1
 .out
+    lea.l 10(sp),sp
     movem.l (sp)+,d2-d7/a2-a6
     rts
 ;The raw units from d2 up to a3 copied out at a6.

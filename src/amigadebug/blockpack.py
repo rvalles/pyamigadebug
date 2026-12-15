@@ -1,10 +1,66 @@
 #Mirrors asm/snippet/blockpack.S and blockunpack.S. A chunk of 512-byte units crosses the line as the chunk's CRC, a class byte a unit padded with zeros to a longword, then each unit's payload padded with zeros to a longword.
 import re, struct
+from . import lz4block
 UNIT = 512
 #raw: the unit's bytes; fill: the longword it repeats; same: nothing, the unit before it again; rle: ByteRun1 to the unit's end.
-(RAW, FILL, SAME, RLE) = range(4)
+#lz4: the units from this one to the chunk's end as one LZ4 block, unpadded and the stream's last bytes, which only blockpack.S makes; the classes after it stand for nothing.
+(RAW, FILL, SAME, RLE, LZ4) = range(5)
 #A run of 3 or more, the shortest that ByteRun1 makes shorter.
 RUNS = re.compile(rb"(.)\1{2,}", re.S)
+#Four or more alike, the shortest run the escape form makes shorter.
+LONGRUNS = re.compile(rb"(.)\1{3,}", re.S)
+class Chooser(object):
+    #Which of several ways to move a chunk takes the least time, by what each has cost so far: its work (the Amiga's call and any packing here, in seconds a byte of the chunk), the share of the chunk it left to cross the line, and the pace its own bytes crossed at.
+    #Running means, an eighth of each new measure. A way never worked goes first; after that the cheapest, and every AGAINth chunk the next cheapest, so that a first measure taken on odd data does not stand for good.
+    #lean is for a choice made before the chunk is seen, as a read's is: it names the way to start from and to stay on until another is seen to be cheaper. A chunk sent unpacked that would have packed loses far more than one packed in vain, and a short read has no chunks to spend on trying ways out.
+    #So with a lean no way is tried just for being new: of the ways never worked only the next in turn is weighed, as costing its bytes on the line and nothing else, and it gets a chunk once that would win. The next cheapest gets its AGAINth chunk only where it is within NEAR of the cheapest.
+    #None is weighed before some pace is known, or its bytes on the line would cost nothing: a first stream too short to time is the lean way winning by far.
+    (AGAIN, NEAR) = (32, 1.25)
+    def __init__(self, ways, lean=None):
+        (self.ways, self.lean, self.work, self.share, self.scale, self.pace, self.count) = (tuple(ways), lean, {}, {}, {}, {}, 0)
+        return
+    def _cost(self, way, crossing=None, size=None, extra=None):
+        #A way that has not crossed yet is taken to cross as fast as the fastest has, and one never worked to take no work.
+        pace = self.pace[way] if way in self.pace else min(self.pace.values(), default=0.0)
+        return self.work.get(way, 0.0) + (crossing[way] / size if crossing else self.share[way]) * pace + ((extra or {}).get(way, 0.0) / size if size else 0.0)
+    def pick(self, crossing=None, size=None, extra=None):
+        #crossing: where the caller knows them, the bytes each way would leave of this chunk of size bytes, in place of the shares measured so far. extra: seconds a way would take this chunk besides.
+        fresh = [way for way in self.ways if way not in self.work]
+        if fresh and (self.lean is None or self.lean in fresh):
+            return self.lean or fresh[0]
+        self.count += 1
+        ways = [way for way in self.ways if way not in fresh[1 if self.pace else 0:]]
+        costs = {way: self._cost(way, crossing, size, extra) for way in ways}
+        #The lean way first among equals.
+        ranked = sorted(ways, key=lambda way: (costs[way], way != self.lean))
+        again = len(ranked) > 1 and not self.count % self.AGAIN and (self.lean is None or costs[ranked[1]] <= self.NEAR * costs[ranked[0]])
+        return ranked[1] if again else ranked[0]
+    def near(self, way, slack=1.1):
+        #Whether a way, by the means so far, costs within slack of the cheapest; True while any is unmeasured.
+        if any(each not in self.work or each not in self.share for each in self.ways):
+            return True
+        costs = {each: self._cost(each) for each in self.ways}
+        return costs[way] <= slack * min(costs.values())
+    def crossed(self, way, size, seconds):
+        #size bytes took seconds on the line this way; a short transfer is mostly its framing and says little.
+        if size >= 1024:
+            self.pace[way] = self._mean(self.pace.get(way), seconds / size)
+        return
+    def worked(self, way, size, seconds):
+        self.work[way] = self._mean(self.work.get(way), seconds / size)
+        return
+    def left(self, way, size, crossing):
+        self.share[way] = self._mean(self.share.get(way), crossing / size)
+        return
+    def gauged(self, way, size, crossing, probe):
+        #As left(), for a way whose crossing is only known where it moved the chunk: None elsewhere, and guessed then from probe, some measure of the chunk that the way's own crossings have kept a proportion to.
+        if crossing is not None:
+            self.scale[way] = self._mean(self.scale.get(way), crossing / probe)
+        self.left(way, size, min(size, self.scale[way] * probe) if crossing is None else crossing)
+        return
+    @staticmethod
+    def _mean(old, new):
+        return new if old is None else old + (new - old) / 8
 class Unescaper(object):
     #The escape form memsend.S and callproxy.S send memory in: a byte as itself, all but the escape; the escape, a count n of 1 to 255 and a byte for that byte n + 3 times; the escape and 0 for the escape itself.
     #Fed the stream a piece at a time as it arrives, it takes of each piece only what size bytes of memory need and answers how much that was: what lies behind is not the stream's. left is 0 once out holds them all.
@@ -37,6 +93,16 @@ class Unescaper(object):
         #A code begun at the memory's very end still has bytes to come.
         self.left = self.size - len(self.out) or self.state
         return at
+def escaped(data, escape):
+    #How long data is in the escape form: every escape that no run takes with it costs a byte more, and four or more alike go as three bytes for each 258 of them, what is left under four as it lies.
+    length = len(data) + data.count(escape)
+    for run in LONGRUNS.finditer(data):
+        n = run.end() - run.start()
+        (whole, rest) = divmod(n, 258)
+        length += 3 * whole + (rest if rest < 4 else 3) - n
+        if run.group(1)[0] == escape:
+            length -= n - (rest if rest < 4 else 0)
+    return length
 def pad(n):
     return (n + 3) & ~3
 def packedsize(size):
@@ -100,6 +166,12 @@ def unpack(stream, units):
         elif kind == RLE:
             (unit, at) = unrun(stream, at)
             at = pad(at)
+        elif kind == LZ4:
+            if any(stream[5 + k:4 + pad(units)]):
+                raise ValueError(f"a class past unit {k}, whose LZ4 block runs to the chunk's end")
+            #ValueError is lz4block's own for a block that is not these units'.
+            out += lz4block.unpack(stream[at:], (units - k) * UNIT)
+            return (struct.unpack_from(">I", stream)[0], bytes(out))
         else:
             raise ValueError(f"unit {k} has class {kind}")
         if len(unit) != UNIT or at > len(stream):

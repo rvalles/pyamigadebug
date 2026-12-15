@@ -90,7 +90,7 @@ class Session(object):
         self.amiga = None
         self.execlib = None
         self.snip = None
-        (self.crcname, self.packruns) = (CRCSNIPPETS[0], False)
+        (self.crcname, self.packstep, self.cpu020) = (CRCSNIPPETS[0], 2, False)
         #What getaddrstr() allocated when there is no snippet transport to key it against, so close() can give it back.
         self.strings = []
         #The loop is entered before the snippets are built, so self.snip cannot stand in for it.
@@ -132,8 +132,9 @@ class Session(object):
                 #Asked of the CPU rather than assumed, since #39 and #40 were both this assumption made statically: an accelerated machine has RAM well above 24 bits and its frames are honest.
                 self.amiga.maxpc = 0xFFFFFF if cpu in ("68000", "68010") else None
                 self.crcname = crcsnippet(cpu)
-                #ByteRun1 costs a read more CPU time than it saves line time on a 68000 (13% more over a disk's files) and on a 7 MHz 68020, less on a 33 MHz 68030.
-                self.packruns = cpu in ("68030", "68040", "68060")
+                #lz4pack.o looks at every place by longwords on odd addresses, which these two cannot read: for them the even places only.
+                self.packstep = 2 if cpu in ("68000", "68010") else 1
+                self.cpu020 = cpu not in ("68000", "68010")
                 #The woken proxy runs in setrbf's own Process and Disables itself; a debugger's attach starts here instead.
                 if not woken:
                     self._startcalltask()
@@ -367,7 +368,8 @@ class Session(object):
             dirport=found,
             launch=self.amiga.start if self.proxy and not self.paranoid else None,
             crcname=self.crcname,
-            packruns=self.packruns,
+            packstep=self.packstep,
+            cpu020=self.cpu020,
             place=self.amiga.places(crcname=self.crcname) if self.proxy else ())
         return
     def getaddrstr(self, text):

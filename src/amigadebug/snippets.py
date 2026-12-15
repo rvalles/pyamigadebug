@@ -1,6 +1,8 @@
+import collections
 import sys
 import struct
 import time
+import zlib
 from .debugger import DebuggerLinkError
 from . import blockpack
 from .callproxy import crctable
@@ -33,6 +35,8 @@ class AmigaSnippets(object):
     GIVENUP = 6.5
     #Having given up, each takes for its end character one that comes by itself, with QUIET flips of silence behind it, 0.1s on PAL, and drops a longer run; so that one is sent this long after the last thing sent or heard.
     QUIETWAIT = 1.0
+    #The most one packed read or write moves: blockpack.o's and lz4pack.o's chunk, and hdunit's.
+    CHUNK = 32768
     def __init__(self, **kwargs):
         if not "allocmem" in kwargs or not "debugger" in kwargs:
             raise ValueError()
@@ -50,10 +54,12 @@ class AmigaSnippets(object):
         self.reusing = False
         #The CRC routine its checks run, which the session picks by CPU.
         self.crcname = kwargs.get("crcname", "crc32.o")
-        #Whether packedreadmem has blockpack.o try ByteRun1, which the session decides by CPU.
-        self.packruns = kwargs.get("packruns", False)
-        #The read memsend.o's own CRC vouched for last, for verifiedreadmem.
-        self.vouched = None
+        #lz4pack.o's step, which the session picks by CPU, and whether that CPU is a 68020 or later, which some snippets have a build of their own for.
+        (self.packstep, self.cpu020) = (kwargs.get("packstep", 2), kwargs.get("cpu020", False))
+        #How a packed read goes, by what each way has cost this session: the first way is tried first. It leans to LZ4, since it must choose before it has seen the chunk.
+        self.readways = blockpack.Chooser(("lz4", "plain", "esc"), lean="lz4")
+        #How often each byte has come in this session's packed reads, for the escape form's escape; and the read memsend.o's own CRC vouched for last, for verifiedreadmem.
+        (self.seen, self.vouched) = ([0] * 256, None)
         self.crc = Crc(model="CRC-32/ISO-HDLC", reciprocal=True)
         self.verifyupload = False
         self.verifyuse = False
@@ -490,22 +496,57 @@ class AmigaSnippets(object):
                 problem = str(e)
             print(f"verifiedwritemem {hex(addr)}+{hex(len(data))}: {problem} (attempt {attempt + 1} of {self.retries})", file=sys.stderr)
         raise BufferError(f"CRC doesn't match after transfer, {self.retries} attempts writing {hex(len(data))} at {hex(addr)}.")
-    def packedreadmem(self, addr, size, stream):
+    def packedreadmem(self, addr, size, stream=None):
         #verifiedreadmem with the data packed by blockpack.o into stream, room for packedsize(size); the CRC is the whole data's, taken before packing, so it vouches for the packing too.
+        #With no stream any stretch of memory is read, a chunk at a time through a buffer the session keeps: the byte before an even address and what is left under a unit at the end by verifiedreadmem, as all of it is where there is no memory for the buffer.
+        #Three ways, the cheapest so far chosen: fill and same alone ("plain"); lz4pack.o's block as well, from the first unit that neither fills nor repeats ("lz4"); or the plain way's stream sent in the escape form ("esc"), which costs the Amiga nothing where its CPU is faster than the line and too much where it is not.
+        #ByteRun1, which blockpack.o also knows, is asked for by no way here: wherever it would pay, an LZ4 block pays more.
+        if stream is None:
+            head = addr & 1 if size else 0
+            body = (size - head) // blockpack.UNIT * blockpack.UNIT
+            try:
+                stream = self.getbuffer("blockstream", blockpack.packedsize(self.CHUNK)) if body else 0
+            except BufferError:
+                return self.verifiedreadmem(addr, size)
+            data = self.verifiedreadmem(addr, head) if head else b""
+            for at in range(0, body, self.CHUNK):
+                data += self.packedreadmem(addr + head + at, min(self.CHUNK, body - at), stream)
+            return data + (self.verifiedreadmem(addr + head + body, size - head - body) if size - head - body else b"")
         if not size or size % blockpack.UNIT:
             return self.verifiedreadmem(addr, size)
         units = size // blockpack.UNIT
         for attempt in range(self.retries):
+            way = self.readways.pick()
+            #The escape form's escape: the byte this session's packed reads have brought least, so that few lone ones pay its extra byte.
+            escape = self.seen.index(min(self.seen)) if way == "esc" else None
             try:
-                length = self.amiga.callargs(addr=self.getaddrasm("blockpack.o"), a0=addr, d0=units, a1=stream, d2=int(self.packruns), a2=self.amigacrc, result="d0")
-                if not length:
-                    #Nothing packed shorter than the units, which are read where they lie against the CRC blockpack.o took of them.
-                    (crc, data) = (self.amiga.getreg("d1"), self.amiga.readmem(addr, size))
-                elif length <= blockpack.packedsize(size):
-                    (crc, data) = blockpack.unpack(self.amiga.readmem(stream, length), units)
-                else:
+                #Placed before the call is timed: the first use uploads the cruncher and allocates its slots.
+                (packer, cruncher, slots) = (self.getaddrasm("blockpack.o"), self._build("lz4pack") if way == "lz4" else 0, self.getbuffer("lz4pack", 16384) if way == "lz4" else 0)
+                began = time.monotonic()
+                length = self.amiga.callargs(addr=packer, a0=addr, d0=units, a1=stream, d2=0, a2=self.amigacrc, a3=cruncher, a4=slots, d3=self.packstep, result="d0")
+                work = time.monotonic() - began
+                if length > blockpack.packedsize(size):
                     raise ValueError(f"blockpack.o answered a length of {length}")
+                #Nothing packed shorter than the units: they are read where they lie, against the CRC blockpack.o took of them.
+                crc = None if length else self.amiga.getreg("d1")
+                began = time.monotonic()
+                crossed = self.amiga.readmem(stream, length, escape) if length else self.amiga.readmem(addr, size, escape)
+                self.readways.crossed(way, len(crossed) if escape is None else blockpack.escaped(crossed, escape), time.monotonic() - began)
+                (crc, data) = blockpack.unpack(crossed, units) if length else (crc, crossed)
                 if crc == self.keysum(data):
+                    plain = blockpack.pack(data, crc, rle=False)
+                    #Units that all fill or repeat cost every way the same and tell them apart in nothing.
+                    if plain is None or blockpack.RAW in plain[4:4 + units]:
+                        #The plain way and the escape form make the same call.
+                        for each in (("plain", "esc") if way != "lz4" else ("lz4",)):
+                            self.readways.worked(each, size, work)
+                        #What the plain way leaves of a chunk is known from the chunk itself, whichever way it came, and so is what the escape form leaves of that.
+                        self.readways.left("plain", size, len(plain or data))
+                        for (byte, count) in collections.Counter(plain or data).items():
+                            self.seen[byte] += count
+                        self.readways.left("esc", size, blockpack.escaped(plain or data, self.seen.index(min(self.seen))))
+                        #What lz4pack.o leaves is known where it was the way, and guessed elsewhere from what zlib's fastest level makes of the chunk: the lz4 way is then seen to pay again as soon as the data packs again.
+                        self.readways.gauged("lz4", size, len(crossed) if way == "lz4" else None, len(zlib.compress(data, 1)))
                     return data
                 problem = "CRC mismatch"
             except DebuggerLinkError as e:
@@ -514,6 +555,10 @@ class AmigaSnippets(object):
                 problem = f"a stream blockpack.o cannot have made: {e}"
             print(f"packedreadmem {hex(addr)}+{hex(size)}: {problem} (attempt {attempt + 1} of {self.retries})", file=sys.stderr)
         raise BufferError(f"CRC doesn't match after transfer, {self.retries} attempts reading {hex(size)} packed at {hex(addr)}.")
+    #The snippets with a 68020's build beside their 68000's, NAME_020.o.
+    BUILDS020 = frozenset(("lz4pack",))
+    def _build(self, name):
+        return self.getaddrasm(f"{name}_020.o" if self.cpu020 and name in self.BUILDS020 else f"{name}.o")
     def packedwritemem(self, addr, data, stream):
         #verifiedwritemem with the data packed here and unpacked on the Amiga from stream, room for packedsize(len(data)); the CRC is of the units as unpacked.
         if not data or len(data) % blockpack.UNIT:
