@@ -410,7 +410,8 @@ class FloppyUtils(object):
             bufaddr = self.execlib.AllocMem(tracksize, self.execlib.MEMF_PUBLIC)
         else:
             bufaddr = self.execlib.AllocMem(tracksize, self.execlib.MEMF_CHIP|self.execlib.MEMF_PUBLIC)
-        sendmem = self.snip.packedwritemem if verify % 2 else self.snip.writemem
+        #The debugger's writemem, not the snippets' own, whose call takes a session off the call proxy for the rest of it.
+        sendmem = self.snip.packedwritemem if verify % 2 else self.amiga.writemem
         try:
             for track in range(0, 160):
                 trackstart = track*tracksize
