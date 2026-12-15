@@ -64,13 +64,17 @@ class BlockDevice(object):
     def _readback(self, addr, count, block):
         while count:
             n = min(count, self.scratchblocks)
-            #Before the read-back, since the source may be the scratch buffer itself.
-            sent = self.snippets.amigakeysum(addr, n * self.blocksize)
+            size = n * self.blocksize
+            #What was written from the scratch buffer is kept by its CRC, as the read-back goes over it; anywhere else the two are compared directly.
+            sent = self.snippets.amigakeysum(addr, size) if addr < self.scratch + self.scratchsize and self.scratch < addr + size else None
             self.backend.readblocks(self.scratch, n, block)
-            got = self.snippets.amigakeysum(self.scratch, n * self.blocksize)
-            if got != sent:
+            if sent is None:
+                differs = self.snippets.amigacompare(addr, self.scratch, size)
+                if differs:
+                    raise ReadBackError(f"{n} blocks written at {block} read back different, first in the longword at byte {differs - 4}")
+            elif (got := self.snippets.amigakeysum(self.scratch, size)) != sent:
                 raise ReadBackError(f"{n} blocks written at {block} read back different (CRC {got:#010x}, written {sent:#010x})")
-            (addr, count, block) = (addr + n * self.blocksize, count - n, block + n)
+            (addr, count, block) = (addr + size, count - n, block + n)
         return
     def _readagain(self, addr, count, block):
         while count:
