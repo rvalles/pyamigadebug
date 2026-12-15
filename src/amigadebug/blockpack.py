@@ -13,7 +13,7 @@ class Chooser(object):
     #Which of several ways to move a chunk takes the least time, by what each has cost so far: its work (the Amiga's call and any packing here, in seconds a byte of the chunk), the share of the chunk it left to cross the line, and the pace its own bytes crossed at.
     #Running means, an eighth of each new measure. A way never worked goes first; after that the cheapest, and every AGAINth chunk the next cheapest, so that a first measure taken on odd data does not stand for good.
     #lean is for a choice made before the chunk is seen, as a read's is: it names the way to start from and to stay on until another is seen to be cheaper. A chunk sent unpacked that would have packed loses far more than one packed in vain, and a short read has no chunks to spend on trying ways out.
-    #So with a lean no way is tried just for being new: of the ways never worked only the next in turn is weighed, as costing its bytes on the line and nothing else, and it gets a chunk once that would win. The next cheapest gets its AGAINth chunk only where it is within NEAR of the cheapest.
+    #So with a lean no way is tried just for being new: each way never worked is weighed in turn, as costing its bytes on the line and nothing else, and the first that would win gets a chunk. The next cheapest gets its AGAINth chunk only where it is within NEAR of the cheapest.
     #None is weighed before some pace is known, or its bytes on the line would cost nothing: a first stream too short to time is the lean way winning by far.
     (AGAIN, NEAR) = (32, 1.25)
     def __init__(self, ways, lean=None):
@@ -29,10 +29,11 @@ class Chooser(object):
         if fresh and (self.lean is None or self.lean in fresh):
             return self.lean or fresh[0]
         self.count += 1
-        ways = [way for way in self.ways if way not in fresh[1 if self.pace else 0:]]
-        costs = {way: self._cost(way, crossing, size, extra) for way in ways}
+        costs = {way: self._cost(way, crossing, size, extra) for way in self.ways if self.pace or way not in fresh}
+        best = min(costs[way] for way in costs if way not in fresh)
+        new = next((way for way in fresh if way in costs and costs[way] < best), None)
         #The lean way first among equals.
-        ranked = sorted(ways, key=lambda way: (costs[way], way != self.lean))
+        ranked = sorted((way for way in costs if way not in fresh or way == new), key=lambda way: (costs[way], way != self.lean))
         again = len(ranked) > 1 and not self.count % self.AGAIN and (self.lean is None or costs[ranked[1]] <= self.NEAR * costs[ranked[0]])
         return ranked[1] if again else ranked[0]
     def near(self, way, slack=1.1):
@@ -48,6 +49,10 @@ class Chooser(object):
         return
     def worked(self, way, size, seconds):
         self.work[way] = self._mean(self.work.get(way), seconds / size)
+        return
+    def lagged(self, way, size, crossing, seconds):
+        #As worked(), for a way that is one transfer and no call, whose crossing bytes are taken to cross as fast as the fastest way's: what it took beyond that is its work, a sender slower than the line.
+        self.worked(way, size, max(0.0, seconds - crossing * min(self.pace.values(), default=0.0)))
         return
     def left(self, way, size, crossing):
         self.share[way] = self._mean(self.share.get(way), crossing / size)
