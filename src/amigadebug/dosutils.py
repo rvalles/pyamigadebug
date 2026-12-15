@@ -97,7 +97,7 @@ class DosUtils(object):
                     remaining = len(data) - offset
                     stepsize = min(remaining, bufsize)
                     print(f"transferring offset {hex(offset)} remaining {hex(remaining)}", file=sys.stderr)
-                    self.snip.verifiedwritemem(bufaddr, data[offset:offset + stepsize])
+                    self.snip.packedwritemem(bufaddr, data[offset:offset + stepsize])
                     returnedLength = self.doslib.Write(fh, bufaddr, stepsize)
                     #A short count truncates the upload silently, and the error value is unsigned.
                     if returnedLength != stepsize:

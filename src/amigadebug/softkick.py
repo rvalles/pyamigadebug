@@ -478,7 +478,7 @@ class SoftKick(object):
         self.amiga.poke32(base + 4, ~self.MEMPATTERN & 0xFFFFFFFF)
         return self.amiga.peek32(base) == self.MEMPATTERN
     def upload(self, image, dest):
-        self.snip.verifiedwritemem(dest, image)
+        self.snip.packedwritemem(dest, image)
         return dest
     def stubinfo(self, addr):
         #The stub records where it put the image, so nothing downstream has to recompute a destination. That matters because choosedest reads the memory list, and a kick is exactly what breaks it.

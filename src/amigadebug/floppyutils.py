@@ -407,7 +407,7 @@ class FloppyUtils(object):
             bufaddr = self.execlib.AllocMem(tracksize, self.execlib.MEMF_PUBLIC)
         else:
             bufaddr = self.execlib.AllocMem(tracksize, self.execlib.MEMF_CHIP|self.execlib.MEMF_PUBLIC)
-        sendmem = self.snip.verifiedwritemem if verify % 2 else self.snip.writemem
+        sendmem = self.snip.packedwritemem if verify % 2 else self.snip.writemem
         try:
             for track in range(0, 160):
                 trackstart = track*tracksize

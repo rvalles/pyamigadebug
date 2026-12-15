@@ -322,7 +322,7 @@ class DosFrame(wx.Frame):
             stepsize = min(remaining, self.bufsize)
             print(f"transferring {hex(stepsize)} at offset {hex(offset)} remaining {hex(remaining)}")
             wx.CallAfter(self.UpdateStatus, "Xfer+CRC")
-            self.snip.verifiedwritemem(self.bufaddr, data[offset:offset + stepsize])
+            self.snip.packedwritemem(self.bufaddr, data[offset:offset + stepsize])
             if self.abort.is_set():
                 success = self.doslib.Close(dosfh)
                 wx.CallAfter(self.UpdateStatus, "UserStop.")

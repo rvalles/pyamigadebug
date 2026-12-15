@@ -23,7 +23,7 @@ class ExecUtils(object):
         if not block:
             raise MemoryError(f"AllocMem() refused {size} bytes for the segment.")
         (flat, addresses) = hunkfile.flatten(hunks, block + 8)
-        self.snip.verifiedwritemem(block, struct.pack(">II", size, 0) + flat)
+        self.snip.packedwritemem(block, struct.pack(">II", size, 0) + flat)
         self.execlib.ClearCacheU()
         return block + 4
     def resarray(self, table):
