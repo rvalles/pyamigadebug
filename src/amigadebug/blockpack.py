@@ -15,14 +15,15 @@ class Chooser(object):
     #lean is for a choice made before the chunk is seen, as a read's is: it names the way to start from and to stay on until another is seen to be cheaper. A chunk sent unpacked that would have packed loses far more than one packed in vain, and a short read has no chunks to spend on trying ways out.
     #So with a lean no way is tried just for being new: each way never worked is weighed in turn, as costing its bytes on the line and nothing else, and the first that would win gets a chunk. The next cheapest gets its AGAINth chunk only where it is within NEAR of the cheapest.
     #None is weighed before some pace is known, or its bytes on the line would cost nothing: a first stream too short to time is the lean way winning by far.
+    #prior: seconds of work a byte to weigh a way at until it has worked, in place of none. A CPU slower than the line makes every packing way look worth a chunk it then loses.
     (AGAIN, NEAR) = (32, 1.25)
-    def __init__(self, ways, lean=None):
-        (self.ways, self.lean, self.work, self.share, self.scale, self.pace, self.count) = (tuple(ways), lean, {}, {}, {}, {}, 0)
+    def __init__(self, ways, lean=None, prior=None):
+        (self.ways, self.lean, self.prior, self.work, self.share, self.scale, self.pace, self.count) = (tuple(ways), lean, prior or {}, {}, {}, {}, {}, 0)
         return
     def _cost(self, way, crossing=None, size=None, extra=None):
-        #A way that has not crossed yet is taken to cross as fast as the fastest has, and one never worked to take no work.
+        #A way that has not crossed yet is taken to cross as fast as the fastest has, and one never worked to take its prior's work, or none.
         pace = self.pace[way] if way in self.pace else min(self.pace.values(), default=0.0)
-        return self.work.get(way, 0.0) + (crossing[way] / size if crossing else self.share[way]) * pace + ((extra or {}).get(way, 0.0) / size if size else 0.0)
+        return self.work.get(way, self.prior.get(way, 0.0)) + (crossing[way] / size if crossing else self.share[way]) * pace + ((extra or {}).get(way, 0.0) / size if size else 0.0)
     def pick(self, crossing=None, size=None, extra=None):
         #crossing: where the caller knows them, the bytes each way would leave of this chunk of size bytes, in place of the shares measured so far. extra: seconds a way would take this chunk besides.
         fresh = [way for way in self.ways if way not in self.work]
@@ -58,10 +59,10 @@ class Chooser(object):
         self.share[way] = self._mean(self.share.get(way), crossing / size)
         return
     def gauged(self, way, size, crossing, probe):
-        #As left(), for a way whose crossing is only known where it moved the chunk: None elsewhere, and guessed then from probe, some measure of the chunk that the way's own crossings have kept a proportion to.
+        #As left(), for a way whose crossing is only known where it moved the chunk: None elsewhere, and guessed then from probe, some measure of the chunk that the way's own crossings have kept a proportion to, and are taken to equal until one has been seen.
         if crossing is not None:
             self.scale[way] = self._mean(self.scale.get(way), crossing / probe)
-        self.left(way, size, min(size, self.scale[way] * probe) if crossing is None else crossing)
+        self.left(way, size, min(size, self.scale.get(way, 1.0) * probe) if crossing is None else crossing)
         return
     @staticmethod
     def _mean(old, new):

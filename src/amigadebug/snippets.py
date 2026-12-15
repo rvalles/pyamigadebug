@@ -40,6 +40,8 @@ class AmigaSnippets(object):
     QUIETWAIT = 1.0
     #The most one packed read or write moves: blockpack.o's and lz4pack.o's chunk, and hdunit's.
     CHUNK = 32768
+    #What a 7 MHz 68000 takes a byte, in seconds: lz4pack.o's block, blockpack.o's pass alone, and the call proxy's sender of the escape form.
+    (SLOWLZ4, SLOWPASS, SLOWSENDER) = (19e-6, 8e-6, 29e-6)
     def __init__(self, **kwargs):
         if not "allocmem" in kwargs or not "debugger" in kwargs:
             raise ValueError()
@@ -60,9 +62,6 @@ class AmigaSnippets(object):
         #lz4pack.o's step, which the session picks by CPU, and whether that CPU is a 68020 or later, which some snippets have a build of their own for.
         (self.packstep, self.cpu020) = (kwargs.get("packstep", 2), kwargs.get("cpu020", False))
         #How a packed read and a packed write go, by what each way has cost this session: the first of each is tried first. A read leans to LZ4, since it must choose before it has seen the chunk; a write has every way's stream in hand.
-        #A read has a chooser for the chunks that follow one whose units all filled or repeated and another for the rest: empty stretches come in runs, and cost each way something else altogether. The line is one, so both know its paces.
-        self.readways = {empty: blockpack.Chooser(("lz4", "raw", "rawesc", "plain", "esc"), lean="lz4") for empty in (False, True)}
-        self.readways[True].pace = self.readways[False].pace
         self.writeways = blockpack.Chooser(("lz4", "deflate", "plain") + (("zx0",) if zx0.LIBRARY else ()))
         #How often each byte has come in this session's packed reads, for the escape form's escape; and whether the last of them was such a chunk.
         (self.seen, self.empty) = ([0] * 256, False)
@@ -91,6 +90,13 @@ class AmigaSnippets(object):
             self.readmembaudrate = kwargs["readmembaudrate"]
         else:
             self.readmembaudrate = self.baudrate
+        #A read has a chooser for the chunks that follow one whose units all filled or repeated and another for the rest: empty stretches come in runs, and cost each way something else altogether. The line is one, so both know its paces.
+        #A 68000 or 68010 can be slower than the line, and every command is a session with no chunk to spend finding out: there a way never worked is weighed at what such a CPU takes, the escape form at what its sender falls behind the line by. The read where it lies goes first where the cruncher's work alone is over half the line's pace, except after an empty chunk, which packs to nothing.
+        line = 10 / self.readmembaudrate
+        lag = max(0.0, self.SLOWSENDER - line)
+        prior = None if self.cpu020 else {"lz4": self.SLOWLZ4, "plain": self.SLOWPASS, "esc": self.SLOWPASS + lag, "rawesc": lag}
+        self.readways = {empty: blockpack.Chooser(("lz4", "raw", "rawesc", "plain", "esc"), lean="raw" if prior and not empty and self.SLOWLZ4 > line / 2 else "lz4", prior=prior) for empty in (False, True)}
+        self.readways[True].pace = self.readways[False].pace
         if "writememserper" in kwargs:
             self.writememserper = kwargs["writememserper"]
         else:
