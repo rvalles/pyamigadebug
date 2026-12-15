@@ -1,8 +1,12 @@
 import sys
 import struct
 import time
+import zlib
+from . import blockpack
+from .callproxy import crctable
 from .debugger import DebuggerLinkError
 from .doslibrary import DosLibrary
+from .resources import asmdata
 class FloppyXferIO(object):
     FX_NOP = 0x00
     FX_EXIT = 0xff
@@ -63,6 +67,10 @@ class FloppyXferIO(object):
     FXOPEN = {1: "no memory for the reply port", 2: "no signal bit free", 3: "no memory for the io request"}
     FXOPEN_DEVERR = 0x10000
     UNKNOWNCOMMAND = 0x21
+    #fxsend.o's second entry, which packs.
+    FXSEND_PACKED = 4
+    #fxrecv.o's entries by the way each unpacks, in the order of its slots.
+    FXRECV = {"lz4": 0, "deflate": 4}
     def __init__(self, snip):
         self.snip = snip
         self.floppyxfer = self.snip.getaddrasm("floppyxfer.o")
@@ -72,6 +80,12 @@ class FloppyXferIO(object):
         self.amiga = self.snip.amiga
         self.length = 0
         self.lastcrc = None
+        #Placed while the debugger still has the wire. usr is the caller's routine and current what floppyxfer has: recvbuffer() puts an entry of fxsend.o there, sendbuffer() one of fxrecv.o, and callusr() the caller's back.
+        #Only where the call proxy runs: through it the two and what they call are placed in under a second, by a debugger's own calls in minutes, so without it every buffer goes as it did before them.
+        (self.fxsend, self.fxrecv, self.readways, self.writeways) = (None, None, None, None)
+        if getattr(self.amiga, "live", False):
+            (self.fxsend, self.fxrecv) = (self._fxsend(), self._fxrecv())
+        (self.usr, self.current, self.switch, self.empty) = (None, None, 0.0, False)
         ser = self.serial
         serper = self.snip.serper | (self.amiga.serper << 16)
         self.resting = ser.timeout
@@ -174,9 +188,12 @@ class FloppyXferIO(object):
             self._send(bytes([byte]))
         return
     def _setlong(self, command, value):
+        began = time.monotonic()
         self._begin(command, "host")
         self.sendlong(value)
         self.sync()
+        #What five exchanges take, which is what pointing floppyxfer at another routine costs.
+        self.switch = time.monotonic() - began
         return
     def setbuffer(self, bufaddr):
         self._setlong(self.FX_SETBUFFER, bufaddr)
@@ -189,12 +206,43 @@ class FloppyXferIO(object):
         self._setlong(self.FX_SETIOREQ, ioreq)
         return
     def setusr(self, usr):
-        self._setlong(self.FX_SETUSR, usr)
+        self.usr = usr
+        self._usr(usr)
         return
+    def _usr(self, usr):
+        if self.current != usr:
+            #Unknown until the prompt: a set cut short may or may not have taken.
+            self.current = None
+            self._setlong(self.FX_SETUSR, usr)
+            self.current = usr
+        return
+    def _fxsend(self):
+        #fxsend.o with its slots filled: blockpack.o, the cruncher, its slots and step, room for a chunk's stream and the chunk's size, the CRC routine and the first of its tables.
+        #With no memory for the packer the first six are 0, which makes both entries send every buffer as it lies; there is then nothing to choose.
+        snip = self.snip
+        try:
+            pack = (snip.getaddrasm("blockpack.o"), snip._build("lz4pack"), snip.getbuffer("lz4pack", 16384), snip.packstep, snip.getbuffer("blockstream", blockpack.packedsize(snip.CHUNK)), snip.CHUNK)
+        except BufferError:
+            pack = None
+        self.readways = snip.readchoosers(("lz4", "raw"), snip.baudrate) if pack else None
+        return snip.getaddr(asmdata("fxsend.o")[:-32] + struct.pack(">8I", *(pack or (0,) * 6), snip.amigacrc, snip.amigacrc + crctable(snip.crcname)))
+    def _fxrecv(self):
+        #fxrecv.o with its slots filled: for each entry the unpacker no stream can lead astray and the memory for its a3; room for a stream and how much; the CRC routine and the first of its tables.
+        #None with no memory for them: every buffer then goes as it lies.
+        #The ways start from "raw", which gives the line's pace: a stream is tried once its bytes alone would cross sooner than the buffer's.
+        snip = self.snip
+        self.writeways = blockpack.Chooser(tuple(self.FXRECV) + ("raw",), lean="raw")
+        try:
+            unpackers = [snip._unpacker(way, False) for way in self.FXRECV]
+            room = snip.getbuffer("blockstream", blockpack.packedsize(snip.CHUNK))
+            return snip.getaddr(asmdata("fxrecv.o")[:-32] + struct.pack(">8I", *(each for pair in unpackers for each in pair), room, blockpack.packedsize(snip.CHUNK), snip.amigacrc, snip.amigacrc + crctable(snip.crcname)))
+        except BufferError:
+            return None
     def settrack(self, track):
         self._setlong(self.FX_SETTRACK, track)
         return
     def callusr(self):
+        self._usr(self.usr)
         self._begin(self.FX_CALLUSR)
         result = struct.unpack(">I", self._result(4, "callusr result"))[0]
         self.sync()
@@ -202,33 +250,144 @@ class FloppyXferIO(object):
     def sendbuffer(self, buf, verify=False):
         #The caller's choice here: writing a floppy and verifying it by reading it back afterwards deliberately skips this and saves the time.
         #The snippet waits GAP for each byte of the track and says T where one does not come; nothing is fed in a lost byte's place. _begin starts each attempt from the prompt.
+        #Whole units that are all of the buffer, a chunk at most, go the cheapest so far of as they lie ("raw") and the streams made of them here, chosen as packedwritemem chooses, with what pointing floppyxfer at another routine costs counted against a way. Units that all fill or repeat go as an LZ4 block, which nothing here unpacks faster.
+        #A stream goes by its entry of fxrecv.o as floppyxfer's usr(): S; the stream's length in a word and that word complemented; S; the stream; A and the CRC its unpacker took of the buffer; the prompt. T for the second S or for the A, with a long of nothing, is the stream not taken. That CRC is checked whether or not the caller asked.
+        size = len(buf)
+        weighed = self.fxrecv is not None and size == self.length and 0 < size <= self.snip.CHUNK and not size % blockpack.UNIT
+        crc = self.snip.keysum(buf) if verify or weighed else None
+        (ways, streams, chosen) = (self.writeways, {}, False)
+        if weighed:
+            plain = blockpack.pack(buf, crc, rle=False)
+            chosen = plain is None or blockpack.RAW in plain[4:4 + size // blockpack.UNIT]
+            streams = {each: self.snip._packed(each, buf) for each in (self.FXRECV if chosen else ("lz4",))}
+            #A stream has its two words to save before it saves anything.
+            streams = {each: packed for (each, packed) in streams.items() if packed is not None and len(packed) + 4 < size}
+            sizes = {each: len(streams[each]) + 4 if each in streams else size for each in ways.ways}
         for attempt in range(self.snip.retries):
             try:
-                self._begin(self.FX_RECVBUFFER, "host")
-                if not self._heard(b"S", self.quiet):
-                    raise DebuggerLinkError("floppyxfer: no S for the track, which was not sent")
-                self._send(buf)
-                end = self._heard(b"?T", self.snip.GIVENUP)
-                if end == b"?":
-                    self.pending = None
-                    if not verify:
-                        return
-                    self.lastcrc = self.callusr()
-                    if self.lastcrc == self.snip.keysum(buf):
-                        return
-                    problem = "CRC mismatch"
-                elif end == b"T":
-                    #It has given the track up and wants only the lone character now.
-                    self.pending = "work"
-                    problem = "floppyxfer waited for a byte of the track past its limit"
+                way = "lz4" if weighed and not chosen else "raw"
+                if chosen:
+                    extra = {each: self.switch for each in streams if self.current != self.fxrecv + self.FXRECV[each]}
+                    if verify and self.current != self.usr:
+                        extra["raw"] = self.switch
+                    way = ways.pick(sizes, size, extra)
+                    #A way that made no stream of this buffer is the buffer as it lies.
+                    way = way if way in streams else "raw"
+                if way == "raw":
+                    self._begin(self.FX_RECVBUFFER, "host")
+                    if not self._heard(b"S", self.quiet):
+                        raise DebuggerLinkError("floppyxfer: no S for the track, which was not sent")
+                    began = time.monotonic()
+                    self._send(buf)
+                    (end, heard) = self.snip._answer(b"?T", self.sent, self.snip.GIVENUP)
+                    if end == b"?":
+                        self.pending = None
+                        if verify:
+                            #Before the CRC is timed: extra has counted what this takes.
+                            self._usr(self.usr)
+                            work = time.monotonic()
+                            self.lastcrc = self.callusr()
+                        if not verify or self.lastcrc == crc:
+                            if chosen:
+                                ways.crossed(way, size, heard - began)
+                                ways.worked(way, size, time.monotonic() - work if verify else 0.0)
+                            return
+                        problem = "CRC mismatch"
+                    elif end == b"T":
+                        #It has given the track up and wants only the lone character now.
+                        self.pending = "work"
+                        problem = "floppyxfer waited for a byte of the track past its limit"
+                    else:
+                        problem = "floppyxfer answered neither its prompt nor a T after the track"
                 else:
-                    problem = "floppyxfer answered neither its prompt nor a T after the track"
+                    packed = streams[way]
+                    self._usr(self.fxrecv + self.FXRECV[way])
+                    self._begin(self.FX_CALLUSR, "host")
+                    if not self._heard(b"S", self.quiet):
+                        raise DebuggerLinkError("floppyxfer: no S for the stream's length, which was not sent")
+                    began = time.monotonic()
+                    self._send(struct.pack(">HH", len(packed), len(packed) ^ 0xFFFF))
+                    end = self._heard(b"ST", self.snip.GIVENUP)
+                    if end == b"S":
+                        self._send(packed)
+                        (end, heard) = self.snip._answer(b"AT", self.sent, self.snip.GIVENUP)
+                    if end is None:
+                        raise DebuggerLinkError("floppyxfer: fxrecv.o answered neither S, A nor T")
+                    tail = self.amiga._read(5, "stream's CRC and the prompt", self.quiet, "floppyxfer")
+                    if tail[4:] != b"?":
+                        raise DebuggerLinkError("floppyxfer: no prompt behind fxrecv.o's long")
+                    self.pending = None
+                    if end == b"A":
+                        self.lastcrc = struct.unpack(">I", tail[:4])[0]
+                        if self.lastcrc == crc:
+                            if chosen:
+                                #Timed whole, from the words to the A: the stream's bytes are taken to cross as fast as a buffer as it lies does, and the rest is the unpacker's work.
+                                ways.lagged(way, size, len(packed) + 4, heard - began)
+                            return
+                    problem = "CRC mismatch" if end == b"A" else "fxrecv.o would not take the stream, or waited for a byte of it past its limit"
             except DebuggerLinkError as e:
                 problem = str(e)
             print(f"floppyxfer sendbuffer: {problem} (attempt {attempt + 1} of {self.snip.retries})", file=sys.stderr)
         raise BufferError(f"Track transfer to the Amiga failed {self.snip.retries} times.")
     def recvbuffer(self):
         #Always verified, unlike sendbuffer: a dump that skipped it could be quietly wrong, and the transfer retries without re-reading the disk.
+        #One exchange, fxsend.o being floppyxfer's usr(): a word, then a stream of that length or, the word 0, the buffer as it lies; the CRC the send loop took of those bytes; the prompt.
+        #Whole units, a chunk at most, go the cheaper so far of packed ("lz4") and as they lie ("raw"), chosen as packedreadmem chooses, with what pointing floppyxfer at the other entry costs counted against it. Any other buffer goes by the entry that is there, which sends it as it lies.
+        if self.fxsend is None:
+            return self._blast()
+        size = self.length
+        entries = {"raw": self.fxsend, "lz4": self.fxsend + self.FXSEND_PACKED}
+        weighed = self.readways is not None and 0 < size <= self.snip.CHUNK and not size % blockpack.UNIT
+        for attempt in range(self.snip.retries):
+            try:
+                if weighed:
+                    ways = self.readways[self.empty]
+                    way = ways.pick(size=size, extra={each: self.switch for each in entries if entries[each] != self.current})
+                else:
+                    way = "lz4" if self.current == entries["lz4"] else "raw"
+                self._usr(entries[way])
+                self._begin(self.FX_CALLUSR)
+                began = self.sent
+                (length,) = struct.unpack(">H", self._result(2, "buffer's length"))
+                headed = time.monotonic()
+                if length and not (weighed and way == "lz4" and length < size):
+                    raise ValueError(f"a stream of {length} bytes")
+                crossed = self.amiga._read(length or size, "buffer", self.quiet, "floppyxfer")
+                tail = self.amiga._read(5, "buffer's CRC and the prompt", self.quiet, "floppyxfer")
+                ended = time.monotonic()
+                if tail[4:] != b"?":
+                    raise ValueError("no prompt behind the CRC")
+                self.pending = None
+                (crc, data, key) = (struct.unpack(">I", tail[:4])[0], crossed, self.snip.keysum(crossed))
+                if crc == key and length:
+                    #The stream is what the Amiga sent; what it holds is checked against the CRC blockpack.o took of the units before it packed them.
+                    (crc, data) = blockpack.unpack(crossed, size // blockpack.UNIT)
+                    key = self.snip.keysum(data)
+                if crc == key:
+                    if weighed:
+                        if way == "raw":
+                            ways.crossed(way, size, ended - began)
+                            ways.worked(way, size, 0.0)
+                        else:
+                            #The wait for the word is the cruncher's work, the rest the line's.
+                            ways.worked(way, size, headed - began)
+                            ways.crossed(way, len(crossed), ended - headed)
+                        ways.left("raw", size, size)
+                        #As packedreadmem gauges it: what the cruncher leaves is known where it was the way, and guessed elsewhere from zlib's fastest level.
+                        ways.gauged("lz4", size, len(crossed) if way == "lz4" else None, len(zlib.compress(data, 1)))
+                        plain = blockpack.pack(data, key, rle=False)
+                        self.empty = plain is not None and blockpack.RAW not in plain[4:4 + size // blockpack.UNIT]
+                    self.lastcrc = key
+                    return data
+                problem = "CRC mismatch"
+            except DebuggerLinkError as e:
+                problem = str(e)
+            except ValueError as e:
+                problem = f"an answer fxsend.o cannot have made: {e}"
+            print(f"floppyxfer recvbuffer: {problem} (attempt {attempt + 1} of {self.snip.retries})", file=sys.stderr)
+        raise BufferError(f"Track transfer from the Amiga failed its CRC {self.snip.retries} times.")
+    def _blast(self):
+        #recvbuffer() without fxsend.o: floppyxfer's own send, then the caller's routine for the CRC.
         #A blast is continuous, so a silence in it is a byte lost; the snippet is at its prompt by then, and _begin finds it there.
         for attempt in range(self.snip.retries):
             try:

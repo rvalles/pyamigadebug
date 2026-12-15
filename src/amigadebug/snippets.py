@@ -90,13 +90,7 @@ class AmigaSnippets(object):
             self.readmembaudrate = kwargs["readmembaudrate"]
         else:
             self.readmembaudrate = self.baudrate
-        #A read has a chooser for the chunks that follow one whose units all filled or repeated and another for the rest: empty stretches come in runs, and cost each way something else altogether. The line is one, so both know its paces.
-        #A 68000 or 68010 can be slower than the line, and every command is a session with no chunk to spend finding out: there a way never worked is weighed at what such a CPU takes, the escape form at what its sender falls behind the line by. The read where it lies goes first where the cruncher's work alone is over half the line's pace, except after an empty chunk, which packs to nothing.
-        line = 10 / self.readmembaudrate
-        lag = max(0.0, self.SLOWSENDER - line)
-        prior = None if self.cpu020 else {"lz4": self.SLOWLZ4, "plain": self.SLOWPASS, "esc": self.SLOWPASS + lag, "rawesc": lag}
-        self.readways = {empty: blockpack.Chooser(("lz4", "raw", "rawesc", "plain", "esc"), lean="raw" if prior and not empty and self.SLOWLZ4 > line / 2 else "lz4", prior=prior) for empty in (False, True)}
-        self.readways[True].pace = self.readways[False].pace
+        self.readways = self.readchoosers(("lz4", "raw", "rawesc", "plain", "esc"), self.readmembaudrate)
         if "writememserper" in kwargs:
             self.writememserper = kwargs["writememserper"]
         else:
@@ -168,6 +162,15 @@ class AmigaSnippets(object):
         if not kwargs.get("quiet"):
             print(f"snip execdebug @ {hex(self.amiga.execdebug)}", file=sys.stderr)
         return
+    def readchoosers(self, ways, baudrate):
+        #A read's choosers among ways on a line of baudrate: one for the chunks that follow one whose units all filled or repeated and another for the rest: empty stretches come in runs, and cost each way something else altogether. The line is one, so both know its paces.
+        #A 68000 or 68010 can be slower than the line, and every command is a session with no chunk to spend finding out: there a way never worked is weighed at what such a CPU takes, the escape form at what its sender falls behind the line by. The read where it lies goes first where the cruncher's work alone is over half the line's pace, except after an empty chunk, which packs to nothing.
+        line = 10 / baudrate
+        lag = max(0.0, self.SLOWSENDER - line)
+        prior = None if self.cpu020 else {"lz4": self.SLOWLZ4, "plain": self.SLOWPASS, "esc": self.SLOWPASS + lag, "rawesc": lag}
+        choosers = {empty: blockpack.Chooser(ways, lean="raw" if prior and not empty and self.SLOWLZ4 > line / 2 else "lz4", prior=prior) for empty in (False, True)}
+        choosers[True].pace = choosers[False].pace
+        return choosers
     def keysum(self, data):
         return self.crc.crc(data)
     def amigakeysum(self, addr, size):
