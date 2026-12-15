@@ -5,6 +5,38 @@ UNIT = 512
 (RAW, FILL, SAME, RLE) = range(4)
 #A run of 3 or more, the shortest that ByteRun1 makes shorter.
 RUNS = re.compile(rb"(.)\1{2,}", re.S)
+class Unescaper(object):
+    #The escape form memsend.S and callproxy.S send memory in: a byte as itself, all but the escape; the escape, a count n of 1 to 255 and a byte for that byte n + 3 times; the escape and 0 for the escape itself.
+    #Fed the stream a piece at a time as it arrives, it takes of each piece only what size bytes of memory need and answers how much that was: what lies behind is not the stream's. left is 0 once out holds them all.
+    #MOST is the most memory one byte of the stream can stand for, so left // MOST more bytes are sure to come.
+    MOST = 258
+    def __init__(self, size, escape):
+        (self.size, self.escape, self.left, self.out, self.state, self.count) = (size, escape, size, bytearray(), 0, 0)
+        return
+    def feed(self, got):
+        at = 0
+        while at < len(got) and (len(self.out) < self.size or self.state):
+            if self.state == 0:
+                most = at + self.size - len(self.out)
+                found = got.find(self.escape, at, most)
+                end = found if found >= 0 else min(len(got), most)
+                self.out += got[at:end]
+                (at, self.state) = (end + (found >= 0), int(found >= 0))
+            elif self.state == 1:
+                (self.count, at) = (got[at], at + 1)
+                if self.count:
+                    self.state = 2
+                else:
+                    self.out.append(self.escape)
+                    self.state = 0
+            else:
+                self.out += got[at:at + 1] * (self.count + 3)
+                (at, self.state) = (at + 1, 0)
+        if len(self.out) > self.size:
+            raise ValueError("an escape stream that runs past the memory asked for")
+        #A code begun at the memory's very end still has bytes to come.
+        self.left = self.size - len(self.out) or self.state
+        return at
 def pad(n):
     return (n + 3) & ~3
 def packedsize(size):

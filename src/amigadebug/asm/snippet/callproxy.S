@@ -1,5 +1,5 @@
 ;Library calls and memory access for the host by framed requests over Paula, so a session pays a few milliseconds a request instead of a debugger round trip.
-;Entered as a call: d0.w its SERPER, d0.hw the debugger's; d1 the payload limit; d2 the build's key, which greetings and PING carry; a0 crc32.o; a1 the workspace, W_FRAME+8 plus the limit.
+;Entered as a call: d0.w its SERPER, d0.hw the debugger's; d1 the payload limit; d2 the build's key, which greetings and PING carry; a0 crc32.o; a1 the workspace, W_FRAME+8 plus the limit; a2 the first of crc32.o's four tables.
 ;Or by setrbf at wake, with a1 a workspace a call has filled in: it greets with a WAKE frame at the debugger's rate and stays there until RATE; EXIT or DEBUG go back to setrbf, DEBUG with d0 set so setrbf calls Debug().
 ;Or by a run's exit, with a0 that run's record besides and the program's return code in d0: it greets with a HOOK frame from the exiting program's own context, and answers its caller as it answers setrbf.
 ;Frames both ways: SYNC, SEQ, CODE, LEN.w, LEN bytes, then CRC-32 (crc32.o's) of SEQ through the payload. EXIT returns through the call's pad at the debugger's rate, with d0-a6 from W_REGS.
@@ -42,7 +42,9 @@ W_GREET equ 74
 W_RECORD equ 76
 ;Set by the host that launches this build, so a host can tell its own proxy from another build's by what it answers.
 W_KEY equ 80
-W_FRAME equ 84
+;The first of crc32.o's four tables, which a READ8's answer takes its CRC through a byte at a time.
+W_TABLE equ 84
+W_FRAME equ 88
 _LVODisable equ -120
 _LVOEnable equ -126
 ;Offsets from a6 = SERDATR, $DFF018.
@@ -50,6 +52,18 @@ SERDAT equ 24
 SERPER equ 26
 INTREQ equ 132
 VHPOSR equ -18
+;The byte in d1 taken into the CRC in d5 through the table at a2; d3 is lost.
+crc macro
+    rol.l #8,d5
+    moveq #0,d3
+    move.b d1,d3
+    eor.b d5,d3
+    clr.b d5
+    add.w d3,d3
+    add.w d3,d3
+    move.l 0(a2,d3.w),d3
+    eor.l d3,d5
+    endm
 callproxy:
     bra.s call
 ;setrbf's entry and a run's exit's, 2 and 6 bytes in as callproxy.py's WAKEOFF and HOOKOFF have them: jmp d16(pc) written as data, a size -phxass cannot change.
@@ -62,6 +76,7 @@ call:
     move.l a0,W_CRC(a5)
     move.l d1,W_LIMIT(a5)
     move.l d2,W_KEY(a5)
+    move.l a2,W_TABLE(a5)
     clr.w W_LASTSEQ(a5)
     sf W_WOKEN(a5)
     sf W_GREET(a5)
@@ -279,19 +294,124 @@ doping:
     moveq #REP_OK,d0
     moveq #16,d2
     bra.s answer
+;The memory sent from where it lies, the answer's CRC-32 taken as each byte goes, in the clocks the loop would wait for the transmitter: a copy into the frame and a pass of crc32.o's over it cost a 68000 77 clocks a byte beside the line's 140.
+;The request: the address, the length as a word (to 65535, whatever the limit), the form as a byte (0 the bytes as they lie) and the escape as a byte.
+;The escape form: a byte as itself, all but the escape; the escape, a count n of 1 to 255 and a byte for that byte n + 3 times; the escape and 0 for the escape itself. LEN and the CRC are the memory's own in either form.
+;The CRC is kept byte-reversed, as crc32sliced.i keeps it, and the table's entries are byte-reversed too.
 doread8:
-    movea.l W_FRAME+4(a5),a1
-    moveq #0,d2
-    move.w W_FRAME+8(a5),d2
-    lea.l W_FRAME+4(a5),a0
-    move.w d2,d1
-    bra.s .next
-.copy
-    move.b (a1)+,(a0)+
+    move.b #REP_OK,W_FRAME+1(a5)
+    move.w W_FRAME+8(a5),W_FRAME+2(a5)
+    movea.l W_TABLE(a5),a2
+    move.w #$0100|SYNCREP,d1
+    bsr sendbyte
+    moveq #-1,d5
+    lea.l W_FRAME(a5),a0
+    moveq #3,d2
+.head
+    move.b (a0)+,d1
+    bsr sendbyte
+    crc
+    dbra d2,.head
+    move.w W_FRAME+10(a5),d7
+    movea.l W_FRAME+4(a5),a0
+    moveq #0,d0
+    move.w W_FRAME+2(a5),d0
+    beq .trailer
+    tst.b W_FRAME+10(a5)
+    bne.s .escaped
+    subq.w #1,d0
+;124 clocks a byte on a 68000, under the 140 a character takes at serper 6
+.loop
+    btst #13,(a6) ;SERDATR TBE
+    beq.s .loop
+    move.b (a0)+,d1
+    move.w d1,SERDAT(a6)
+    crc
+    dbra d0,.loop
+    bra .trailer
+.escaped
+    lea.l 0(a0,d0.l),a4
+;Four alike can begin below a3 only
+    lea.l -3(a4),a3
 .next
-    dbra d1,.copy
-    moveq #REP_OK,d0
-    bra.s answer
+    cmpa.l a3,a0
+    bcc .tail
+    move.b (a0)+,d1
+    cmp.b (a0),d1
+    beq.s .pair
+.lit
+    crc
+    cmp.b d7,d1
+    beq.s .esc
+.put
+    bsr sendbyte
+    bra.s .next
+.esc
+    bsr sendbyte
+    clr.b d1
+    bra.s .put
+.pair
+    cmp.b 1(a0),d1
+    bne.s .lit
+    cmp.b 2(a0),d1
+    bne.s .lit
+;Four alike from the byte before a0: counted on, to 258 in all or the end
+    lea.l 3(a0),a1
+    move.l a4,d3
+    sub.l a1,d3
+    cmpi.l #254,d3
+    bls.s .capped
+    move.w #254,d3
+.capped
+    subq.w #1,d3
+    bcs.s .counted
+.count
+    cmp.b (a1)+,d1
+    dbne d3,.count
+    beq.s .counted
+    subq.l #1,a1
+.counted
+;Every byte of the run goes into the CRC
+    move.l a1,d4
+    sub.l a0,d4
+.runcrc
+    crc
+    dbra d4,.runcrc
+    move.l a1,d3
+    sub.l a0,d3
+    subq.w #2,d3
+    movea.l a1,a0
+    move.b d1,d4
+    move.b d7,d1
+    bsr sendbyte
+    move.b d3,d1
+    bsr sendbyte
+    move.b d4,d1
+    bra.s .put
+.tail
+    cmpa.l a4,a0
+    bcc.s .trailer
+    move.b (a0)+,d1
+    crc
+    cmp.b d7,d1
+    bne.s .last
+    bsr sendbyte
+    clr.b d1
+.last
+    bsr sendbyte
+    bra.s .tail
+.trailer
+    ror.w #8,d5
+    swap d5
+    ror.w #8,d5
+    not.l d5
+    moveq #3,d4
+.sum
+    rol.l #8,d5
+    move.b d5,d1
+    bsr sendbyte
+    dbra d4,.sum
+    bra hunt
 doread16:
     movea.l W_FRAME+4(a5),a1
     move.w (a1),W_FRAME+4(a5)

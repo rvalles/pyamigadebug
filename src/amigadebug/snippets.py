@@ -3,6 +3,7 @@ import struct
 import time
 from .debugger import DebuggerLinkError
 from . import blockpack
+from .callproxy import crctable
 from .crc import Crc
 from .resources import asmdata
 #A public port is exec's own registry of things meant to outlive whoever made them, and its list dies with a reboot, which is exactly when snippet addresses stop being valid.
@@ -51,6 +52,8 @@ class AmigaSnippets(object):
         self.crcname = kwargs.get("crcname", "crc32.o")
         #Whether packedreadmem has blockpack.o try ByteRun1, which the session decides by CPU.
         self.packruns = kwargs.get("packruns", False)
+        #The read memsend.o's own CRC vouched for last, for verifiedreadmem.
+        self.vouched = None
         self.crc = Crc(model="CRC-32/ISO-HDLC", reciprocal=True)
         self.verifyupload = False
         self.verifyuse = False
@@ -341,15 +344,18 @@ class AmigaSnippets(object):
             elif (heard := self.serial.read(1)) and heard in wanted:
                 return (heard, time.monotonic())
         return (None, time.monotonic())
-    def _readmem(self, addr, size):
+    def _readmem(self, addr, size, escape=None):
+        #(the bytes memsend.o sent, the CRC-32 it took of the memory as it sent them), the CRC None in a session with no CRC routine for it to take one through, the bytes None where what came was no stream of the escape form. escape: that byte the escape of the form asked for.
         ser = self.serial
         if self.debug:
             print(f"snip readmem: addr: {hex(addr)} size: {hex(size)}", file=sys.stderr)
         serper = self.readmemserper | (self.amiga.serper << 16)
         resting = ser.timeout
-        (called, sent, started) = (False, time.monotonic(), False)
+        table = self.amigacrc + crctable(self.crcname) if self.__dict__.get("amigacrc") else 0
+        unpacker = blockpack.Unescaper(size, escape) if table and escape is not None else None
+        (called, sent, started, astray, crc) = (False, time.monotonic(), False, False, None)
         try:
-            self.amiga.callargs(addr=self.memsend, a0=addr, d0=size, d1=serper, wait=False)
+            self.amiga.callargs(addr=self.memsend, a0=addr, d0=size, d1=serper, a2=table, d2=0x100 | escape if unpacker else 0, wait=False)
             (called, sent) = (True, time.monotonic())
             ser.baudrate = self.readmembaudrate
             #Bound the read before the transfer starts: memsend blasts with no flow control, so a reconfigure once it is under way drops bytes off the end.
@@ -357,29 +363,69 @@ class AmigaSnippets(object):
             ser.write(b"S")
             ser.flush()
             sent = time.monotonic()
-            data = self.amiga._read(1, "data", who="memsend")
-            started = True
-            data += self.amiga._read(size - 1, "data", who="memsend")
+            behind = b""
+            if unpacker:
+                #The form's own length is not known until it ends, so what has arrived is taken whole: the stream's last bytes and the CRC's first in one read, as it may be.
+                astray = True
+                while unpacker.left:
+                    more = self.amiga._read(max(1, unpacker.left // unpacker.MOST, min(ser.in_waiting, 65536)), "data", who="memsend")
+                    started = True
+                    behind = more[unpacker.feed(more):]
+                if len(behind) > 4:
+                    raise ValueError("bytes behind the stream and its CRC")
+                data = bytes(unpacker.out)
+            else:
+                data = self.amiga._read(1, "data", who="memsend")
+                started = True
+                data += self.amiga._read(size - 1, "data", who="memsend")
+            if table:
+                crc = struct.unpack(">I", behind + self.amiga._read(4 - len(behind), "the CRC", who="memsend"))[0]
+            astray = False
+        except ValueError:
+            #A byte damaged on the line made a count or an escape of something else.
+            data = None
         finally:
             if called:
                 #With nothing read the ping may not have arrived, and a memsend still waiting for it would take the end character for it and start sending.
                 if not started:
                     time.sleep(max(0, sent + self.GIVENUP + self.QUIETWAIT - time.monotonic()))
+                elif astray:
+                    #A damaged stream in the escape form ends where nobody knows: memsend is left to finish it before the end character goes.
+                    self._quiet(2 * size + 4)
                 self.amiga._settimeout(resting)
                 self._endsnippet()
-        return data
-    def readmem(self, addr, size):
+        return (data, crc)
+    def _quiet(self, most):
+        #Until the line has said nothing for a twentieth of a second, or for as long as most bytes take at the read's rate and a second more; what comes is dropped.
+        (until, last) = (time.monotonic() + 1.0 + 10 * most / self.readmembaudrate, time.monotonic())
+        while time.monotonic() < min(until, last + 0.05):
+            if self.serial.in_waiting:
+                self.serial.read(self.serial.in_waiting)
+                last = time.monotonic()
+            else:
+                time.sleep(0.005)
+        return
+    def readmem(self, addr, size, escape=None):
         if size == 0:
             return b''
+        self.vouched = None
         if size < self.readmem_threshold:
             return self.amiga._readmem(addr, size)
-        return self._readmem(addr, size)
+        for attempt in range(self.retries):
+            (data, crc) = self._readmem(addr, size, escape)
+            if data is not None and (crc is None or crc == self.keysum(data)):
+                #What memsend.o's own CRC of these bytes stands for, a verified read needs no call of crc32.o's for.
+                self.vouched = None if crc is None else (addr, size)
+                return data
+            print(f"readmem {hex(addr)}+{hex(size)}: what arrived is not what memsend took the CRC of as it sent (attempt {attempt + 1} of {self.retries})", file=sys.stderr)
+        raise DebuggerLinkError(f"memsend: {self.retries} reads of {hex(size)} bytes at {hex(addr)} arrived damaged, by the CRC it took of each as it sent.")
     def verifiedreadmem(self, addr, size):
         #A mismatch or a stall is worth another go rather than an immediate failure, which is the whole point over bad wiring.
         for attempt in range(self.retries):
             try:
+                self.vouched = None
                 data = self.amiga.readmem(addr, size)
-                if self.amigakeysum(addr, size) == self.keysum(data):
+                if self.vouched == (addr, size) or self.amigakeysum(addr, size) == self.keysum(data):
                     return data
                 problem = "CRC mismatch"
             except DebuggerLinkError as e:

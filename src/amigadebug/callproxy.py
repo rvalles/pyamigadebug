@@ -1,6 +1,7 @@
 import sys
 import struct
 import time
+from . import blockpack
 from .crc import Crc
 from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
 from .resources import asmdata
@@ -19,8 +20,10 @@ WWOKEN = 72
 WREGS = 12
 #The build's key, which the launch passes and greetings and PING answers carry, so a host can tell its own proxy from another build's.
 WKEY = 80
+#The first of the CRC routine's tables, which the launch passes and a READ8's answer takes its CRC through.
+WTABLE = 84
 #The workspace up to its frame buffer, plus that buffer's header and CRC around the payload.
-WFRAME = 84
+WFRAME = 88
 WSHEAD = WFRAME + 8
 #setrbf's way in and a run's exit's, past the call entry's bra.s.
 (WAKEOFF, HOOKOFF) = (2, 6)
@@ -49,6 +52,14 @@ MARKS = (b"SAD", b"rom-wack")
 CRCSNIPPETS = ("crc32.o", "crc32_020.o")
 def crcsnippet(cputype):
     return CRCSNIPPETS[0] if cputype in ("68000", "68010") else CRCSNIPPETS[1]
+def crctable(crcname=CRCSNIPPETS[0]):
+    #How far into a CRC routine the first of its four tables lies: they are its last 4 KB, their entries byte-reversed. memsend.o and a READ8's answer take a CRC through that one a byte at a time, as they send.
+    blob = asmdata(crcname)
+    if blob[-4096:-4088] != bytes.fromhex("0000000096300777"):
+        raise ValueError(f"{crcname} does not end with CRC-32's four tables")
+    return len(blob) - 4096
+#A READ8 is answered from the memory itself, whatever the limit, so how much one asks for is the host's to choose up to a word's 65535: a 32 KB chunk and its stream's header in one answer, and no more than that to send again when one is damaged.
+READMOST = 0x9000
 def buildkey(crcname=CRCSNIPPETS[0]):
     #callproxy.o's bytes and those of the CRC routine it frames with.
     return Crc(model="CRC-32/ISO-HDLC", reciprocal=True).crc(asmdata("callproxy.o") + asmdata(crcname))
@@ -75,7 +86,7 @@ def hookplace(snip, limit=4096):
     #The values a call entry would write, so a proxy running from this workspace is not disturbed; its request number is left alone.
     snip.amiga.poke16(work + WSERPER, snip.amiga.serper)
     snip.amiga.writemem(work + WLIMIT, struct.pack(">II", limit, crc))
-    snip.amiga.poke32(work + WKEY, buildkey(snip.crcname))
+    snip.amiga.writemem(work + WKEY, struct.pack(">II", buildkey(snip.crcname), crc + crctable(snip.crcname)))
     return (proxy + HOOKOFF, work)
 def untargetinto(mem, blocks):
     #Whichever session aimed setrbf into one of these (address, size) blocks, the next magic byte must reach Debug() once they are freed.
@@ -179,7 +190,7 @@ class CallProxy(object):
         (self.snip, self.serial, self.limit, self.retries) = (snip, snip.serial, limit, snip.retries)
         debugger = self._debugger
         #At the mask a synchronous call gets, so the calls the proxy makes run as they would through the debugger.
-        debugger.callargs(addr=proxy, d0=snip.serper | (debugger.serper << 16), d1=limit, d2=buildkey(snip.crcname), a0=crc, a1=work, wait=False, ipl=debugger.SYNCIPL)
+        debugger.callargs(addr=proxy, d0=snip.serper | (debugger.serper << 16), d1=limit, d2=buildkey(snip.crcname), a0=crc, a1=work, a2=crc + crctable(snip.crcname), wait=False, ipl=debugger.SYNCIPL)
         self.resting = self.serial.timeout
         self.serial.baudrate = snip.baudrate
         debugger._settimeout(PORTTIMEOUT)
@@ -416,8 +427,9 @@ class CallProxy(object):
                 return None
             buf += self.serial.read(n - len(buf))
         return buf
-    def _answer(self, seq, replysize, until):
+    def _answer(self, seq, replysize, until, escape=None):
         #The next frame answering seq, (NAK, b"") for a NAK or a frame that does not check, or None for silence. Only a header that could answer this request starts a frame; any other byte is noise.
+        #escape: the payload comes in the escape form, as a READ8 asked for it; its length and its CRC are still the memory's own.
         (buf, noisy) = (b"", False)
         while True:
             #A byte at a time up to a SYNC, so a debugger's few bytes count as they come.
@@ -434,21 +446,37 @@ class CallProxy(object):
                 #A reply with its header damaged is noise and then quiet, and is asked for again rather than waited on.
                 (buf, noisy, until) = (buf[1:], True, min(until, time.monotonic() + REPLYWAIT + 30 * (replysize + 9) / self.serial.baudrate))
                 continue
+            if escape is not None and status == OK:
+                return self._escaped(buf[1:], length, escape)
             #The proxy sends a frame back to back, so one cut short has lost a byte rather than being slow.
             rest = self._get(length + 4, time.monotonic() + REPLYWAIT + 30 * (length + 4) / self.serial.baudrate)
             if rest is None or self.crc.crc(buf[1:] + rest[:length]) != struct.unpack(">I", rest[length:])[0]:
                 return (NAK, b"")
             return (status, rest[:length])
+    def _escaped(self, header, length, escape):
+        #The rest of an answer in the escape form, read as it comes since its own length is not known until it ends: two bytes of stream a byte of memory at the most.
+        (unpacker, behind, until) = (blockpack.Unescaper(length, escape), b"", time.monotonic() + REPLYWAIT + 30 * (2 * length + 4) / self.serial.baudrate)
+        try:
+            while unpacker.left:
+                #What has arrived is taken whole, the stream's last bytes and the CRC's first in one read as it may be.
+                if (more := self._get(max(1, unpacker.left // unpacker.MOST, min(self.serial.in_waiting, 65536)), until)) is None:
+                    return (NAK, b"")
+                behind = more[unpacker.feed(more):]
+        except ValueError:
+            return (NAK, b"")
+        if len(behind) > 4 or (rest := self._get(4 - len(behind), until)) is None or self.crc.crc(header + bytes(unpacker.out)) != struct.unpack(">I", behind + rest)[0]:
+            return (NAK, b"")
+        return (OK, bytes(unpacker.out))
     def _noise(self, byte):
         self.noise += 1
         self.heard = (self.heard + byte)[-max(map(len, MARKS)):]
         if self.noise > self.noisecap or any(mark in self.heard for mark in MARKS):
             raise _Talking()
         return
-    def _late(self, replysize):
+    def _late(self, replysize, escape=None):
         #Out past the proxy's in-frame deadline, so a retry starts on a proxy hunting again; an answer that turns up meanwhile still counts.
         until = time.monotonic() + FRAMEDEADLINE
-        while (answer := self._answer(self.seq, replysize, until)) is not None:
+        while (answer := self._answer(self.seq, replysize, until, escape)) is not None:
             if answer[0] != NAK:
                 return answer
         return None
@@ -490,7 +518,7 @@ class CallProxy(object):
         #Only now, so a second break in here leaves the next command to settle again.
         self.unanswered = None
         return
-    def _transact(self, code, payload, replysize):
+    def _transact(self, code, payload, replysize, escape=None):
         if self.unanswered is not None:
             self._settle()
         while True:
@@ -500,16 +528,18 @@ class CallProxy(object):
             #An F ends EXIT's and DEBUG's wait at the debugger's rate, so one retried after its answer was lost must carry none.
             if code not in (EXIT, DEBUG) or b"F" not in frame:
                 break
-        wire = (len(frame) + replysize + 9) * 10 / self.serial.baudrate
+        #An answer in the escape form is twice its memory at the longest, and what is left of a damaged one is noise.
+        most = replysize * (1 if escape is None else 2)
+        wire = (len(frame) + most + 9) * 10 / self.serial.baudrate
         #Counted over every try, since SAD's banner comes back only every few seconds; a call answers twice, ACCEPTED and its result.
-        (self.noise, self.heard, self.noisecap) = (0, b"", NOISE + replysize + 18)
+        (self.noise, self.heard, self.noisecap) = (0, b"", NOISE + most + 18)
         try:
             for attempt in range(self.retries):
                 self._debugger._writeall(frame)
-                answer = self._answer(self.seq, replysize, time.monotonic() + REPLYWAIT + 3 * wire)
+                answer = self._answer(self.seq, replysize, time.monotonic() + REPLYWAIT + 3 * wire, escape)
                 if answer is None or answer[0] == NAK:
                     self.retried += 1
-                    answer = self._late(replysize)
+                    answer = self._late(replysize, escape)
                 if answer is not None and answer[0] == ACCEPTED:
                     #A call that blocks leaves us blind until it returns, so silence past syncdeadline is reported; a result that does not check is asked for again, and answered from the kept registers.
                     answer = self._answer(self.seq, replysize, time.monotonic() + self._debugger.syncdeadline)
@@ -532,11 +562,12 @@ class CallProxy(object):
             raise
         raise DebuggerLinkError(f"callproxy: no answer to command {code} in {self.retries} tries.")
     #Not _read: that is the debugger's own serial read, which memsend and the rest reach through this wrapper once the proxy has gone.
-    def _fetch(self, addr, size):
+    def _fetch(self, addr, size, escape=None):
+        #escape: that byte the escape of the form the memory is asked for in, which leaves runs of four and more alike off the line.
         data = b""
         while len(data) < size:
-            n = min(size - len(data), self.limit)
-            data += self._transact(READ8, struct.pack(">IH", addr + len(data), n), n)
+            n = min(size - len(data), READMOST)
+            data += self._transact(READ8, struct.pack(">IHBB", addr + len(data), n, escape is not None, escape or 0), n, escape)
         return data
     def _store(self, addr, data):
         for start in range(0, len(data), self.limit - 4):
@@ -583,10 +614,11 @@ class CallProxy(object):
     readstrn = AmigaDebugger.readstrn
     getregs = AmigaDebugger.getregs
     libcall = AmigaDebugger.libcall
-    def readmem(self, addr, size):
+    def readmem(self, addr, size, escape=None):
         if self._ondebugger(self._sized(size)):
-            return self._debugger.readmem(addr, size)
-        return self._fetch(addr, size)
+            #A debugger's own read knows no form; the snippets' in its place does.
+            return self._debugger.readmem(addr, size) if escape is None else self._debugger.readmem(addr, size, escape)
+        return self._fetch(addr, size, escape)
     def writemem(self, addr, data):
         if self._ondebugger(self._sized(len(data))):
             return self._debugger.writemem(addr, data)
