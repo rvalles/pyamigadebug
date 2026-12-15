@@ -16,6 +16,9 @@ blockunpack:
     lea.l 0(a5,d2.l),a0
     move.l d0,d6
     subq.l #1,d6
+    ;A stream that ends inside its own classes holds no unit
+    cmpa.l a6,a0
+    bhi.w .stop
 .unit
     move.b (a5)+,d0
     beq.b .raw
