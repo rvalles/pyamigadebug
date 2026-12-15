@@ -634,9 +634,24 @@ class AmigaSnippets(object):
                     return landed["packed"] if "packed" in landed else self._packed("zx0", data)
                 return (packed, not thread.is_alive())
         return (lambda: self._packed("zx0", data), False)
-    def packedwritemem(self, addr, data, stream):
+    def packedwritemem(self, addr, data, stream=None):
         #verifiedwritemem with the data packed here and unpacked on the Amiga from stream, room for packedsize(len(data)); the CRC is of the units as unpacked.
+        #With no stream any stretch of memory is written, a chunk at a time through the buffer packedreadmem keeps: the byte before an even address and what is left under a unit at the end by verifiedwritemem, as all of it is where there is no memory for the buffer.
         #Units that all fill or repeat go as blockunpack.o's stream, which nothing unpacks faster. Any other chunk is packed every way, and goes the one that costs least by the sizes made and what each unpacker's call has cost so far: an LZ4 block, a DEFLATE stream, blockunpack.o's ("plain"), or a ZX0 stream where salvador is at hand.
+        if stream is None:
+            head = addr & 1 if data else 0
+            body = (len(data) - head) // blockpack.UNIT * blockpack.UNIT
+            try:
+                stream = self.getbuffer("blockstream", blockpack.packedsize(self.CHUNK)) if body else 0
+            except BufferError:
+                return self.verifiedwritemem(addr, data)
+            if head:
+                self.verifiedwritemem(addr, data[:head])
+            for at in range(head, head + body, self.CHUNK):
+                self.packedwritemem(addr + at, data[at:min(at + self.CHUNK, head + body)], stream)
+            if len(data) - head - body:
+                self.verifiedwritemem(addr + head + body, data[head + body:])
+            return
         if not data or len(data) % blockpack.UNIT:
             return self.verifiedwritemem(addr, data)
         (size, units, crc) = (len(data), len(data) // blockpack.UNIT, self.keysum(data))
