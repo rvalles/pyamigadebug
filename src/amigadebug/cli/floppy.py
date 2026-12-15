@@ -70,6 +70,8 @@ def _readbootblock(session, floppy):
     bufaddr = execlib.AllocMem(1024, execlib.MEMF_CHIP)
     try:
         if ioerr := floppy.read(bufaddr, 1024, 0):
+            #A failed read leaves the drive spinning, and nothing else stops it.
+            floppy.motoroff()
             raise SystemExit(f"Could not read the current bootblock: ioerr {ioerr:#x}. Is a formatted disk in the drive?")
         return session.amiga.readmem(bufaddr, 1024)
     finally:

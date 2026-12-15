@@ -389,10 +389,13 @@ class FloppyUtils(object):
             #The CRC below only proves host and Amiga agree about whatever is in the buffer.
             if ioerr := floppy.clear():
                 raise IOError(f"CMD_CLEAR before reading the disk failed with io_Error {ioerr}.")
-            if ioerr := floppy.read(bufaddr, size, 0):
-                raise IOError(f"CMD_READ of the whole disk failed with io_Error {ioerr}.")
-            #A motor that will not stop does not make the bytes already read any less real.
-            floppy.motoroff()
+            #A failed read must not leave the drive spinning: nothing else stops it.
+            try:
+                if ioerr := floppy.read(bufaddr, size, 0):
+                    raise IOError(f"CMD_READ of the whole disk failed with io_Error {ioerr}.")
+            finally:
+                #A motor that will not stop does not make the bytes already read any less real.
+                floppy.motoroff()
             return self.snip.packedreadmem(bufaddr, size)
         finally:
             self.execlib.FreeMem(bufaddr, size)
@@ -429,8 +432,9 @@ class FloppyUtils(object):
                     if self.snip.amigakeysum(bufaddr, tracksize) != self.snip.keysum(blockdump[trackstart:trackend]):
                         raise BufferError(f"Verify CRC mismatch on track {track}.")
             print("Done     ", file=sys.stderr)
-            floppy.motoroff()
         finally:
+            #A failed write must not leave the drive spinning: nothing else stops it.
+            floppy.motoroff()
             self.execlib.FreeMem(bufaddr, tracksize)
         return
     def writebootblockformat(self, floppy, bootblock):
@@ -447,8 +451,9 @@ class FloppyUtils(object):
                 raise BufferError(f"Couldn't format track 0: ioerr {ioerr:#x}. Is the floppy write-protected, missing, or bad?")
             if ioerr := floppy.update():
                 raise BufferError(f"Couldn't update after formatting: ioerr {ioerr:#x}.")
-            floppy.motoroff()
         finally:
+            #A failed write must not leave the drive spinning: nothing else stops it.
+            floppy.motoroff()
             self.execlib.FreeMem(bufaddr, tracksize)
         return
     def writebootblock(self, floppy, bootblock):
@@ -474,10 +479,12 @@ class FloppyUtils(object):
                 raise BufferError("Couldn't write. Is the floppy write-protected?")
             if ioerr := floppy.update():
                 raise BufferError("Couldn't update after write. Is the floppy write-protected?")
-            if ioerr := floppy.motoroff():
-                raise Exception("Couldn't stop motor. Why?!")
         finally:
+            #A failed write must not leave the drive spinning: nothing else stops it.
+            ioerr = floppy.motoroff()
             self.execlib.FreeMem(bufaddr, 1024)
+        if ioerr:
+            raise Exception("Couldn't stop motor. Why?!")
         return
     def rawbuffer(self, size=RAWTRACKBYTES):
         #On rawops the buffer has to be chip.
