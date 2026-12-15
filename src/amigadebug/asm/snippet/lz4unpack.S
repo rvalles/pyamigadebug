@@ -1,4 +1,4 @@
-;A chunk of 512-byte units unpacked from one LZ4 block by a decoder that checks every length and offset first, then the CRC of them all by the session's own routine.
+;A chunk of 512-byte units unpacked from one LZ4 block by a decoder that checks every length and offset first, then the CRC of them all by the session's own routine: for a block nothing has vouched for. lz4unpack_unsafe.S is the one for a block that crossed the line checked.
 ;a0 the block, d1 its length, a1 the units, d0 how many (1 to 65535), a2 the CRC routine (a0 data, d0 bytes; d0 the CRC; d1/a0/a1 its own).
 ;Returns d0 the CRC of the units as the block left them: one that is not a block of exactly these units leaves them holding anything, and nothing outside them touched.
 lz4unpack:

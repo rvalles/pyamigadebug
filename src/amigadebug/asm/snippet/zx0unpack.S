@@ -1,4 +1,4 @@
-;A chunk of 512-byte units unpacked from one ZX0 stream (the format's version 2, which ends itself) by a decoder that checks every count and offset first, then the CRC of them all by the session's own routine.
+;A chunk of 512-byte units unpacked from one ZX0 stream (the format's version 2, which ends itself) by a decoder that checks every count and offset first, then the CRC of them all by the session's own routine: for a stream nothing has vouched for. zx0unpack_unsafe.S is the one for a stream that crossed the line checked.
 ;a0 the stream, d1 its length, a1 the units, d0 how many (1 to 65535), a2 the CRC routine (a0 data, d0 bytes; d0 the CRC; d1/a0/a1 its own).
 ;Returns d0 the CRC of the units as the stream left them: one that is not a stream of exactly these units leaves them holding anything, and nothing outside them touched.
 zx0unpack:

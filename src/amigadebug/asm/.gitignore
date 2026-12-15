@@ -9,5 +9,7 @@
 !*.x68
 !*.desc
 !nativeobjs.list
+#Other people's sources are kept whole under thirdparty/, their licences beside them, whatever the files are called.
+!thirdparty/**
 #Re-excluded after the whitelist, because out/ holds copies of .desc and nativeobjs.list that the rules above would otherwise let back in.
 out/

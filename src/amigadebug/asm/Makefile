@@ -11,7 +11,7 @@ checkstublayout = ../../../helpers/checkstublayout.py
 vpath %.S snippet boot exe
 vpath %.i include
 $(shell mkdir -p $(out))
-blobs = arossad nmiprobe nmiarm coldkick kickresident mmukick kickmark kickgary kickclaim kickguard kickfault coolcapture bootahead debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc16_020 crc16_xmodem_020 crc32 crc32c crc32_020 crc32c_020 crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w compare blockpack blockunpack lz4pack lz4pack_020 lz4unpack zx0unpack zx0unpack_020 deflateunpack deflateunpack_020 adler32 adler32_020 memrecv memsend memsend_bne memsend_simple callproxy runexit floppyxfer floppystep flashid flashprog flasherase ataio vbrmodule vbr mmuprobe mmutest socketsnap romfixmodule romfixmodule-noaga
+blobs = arossad nmiprobe nmiarm coldkick kickresident mmukick kickmark kickgary kickclaim kickguard kickfault coolcapture bootahead debug orange debugloop crc16 crc16_xmodem crc16_1lut crc16_xmodem_1lut crc16_020 crc16_xmodem_020 crc32 crc32c crc32_020 crc32c_020 crc32_1lut crc32c_1lut crc32_nolut crc32c_nolut fletcher16 fletcher32 fletcher64w compare blockpack blockunpack lz4pack lz4pack_020 lz4unpack_unsafe zx0unpack_unsafe deflateunpack_unsafe lz4unpack zx0unpack zx0unpack_020 deflateunpack deflateunpack_020 adler32 adler32_020 memrecv memsend memsend_bne memsend_simple callproxy runexit floppyxfer floppystep flashid flashprog flasherase ataio vbrmodule vbr mmuprobe mmutest socketsnap romfixmodule romfixmodule-noaga
 commands = debug maybedebug setrbf unsetrbf checkrbf rbfstatus softreset hardreset setnmi unsetnmi checknmi nmistatus settrap unsettrap checktrap trapstatus wbdepth wbmono checkcpu setvbr unsetvbr checkvbr vbrstatus softkick romfix
 bootblocks = dos debug optdebug debugstrap strapexit warmdos noboot
 #Deliberate crashers, one per vector kickfault is meant to catch. Built by `make faultymodules` and NOT part of artifacts: they are test fixtures, not something the package should ship.
@@ -23,7 +23,7 @@ faultyvectors = 0 2 3 4 5 6 7 10 11 14
 descs = $(patsubst boot/%,$(out)/%,$(wildcard boot/*.desc))
 artifacts = $(addsuffix .o,$(addprefix $(out)/,$(blobs))) $(addprefix $(out)/,$(commands)) $(addsuffix .dd,$(addprefix $(out)/bootblock_,$(bootblocks))) $(descs) $(out)/nativeobjs.list
 #All the -Fbin; they get copied/run at arbitrary addr w/o relocation. The hunk tools are relocated by the loader.
-picsources = $(addprefix snippet/,arossad.S nmiprobe.S nmiarm.S coldkick.S kickresident.S mmukick.S kickmark.S kickgary.S kickclaim.S kickguard.S kickfault.S coolcapture.S bootahead.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc16_020.S crc32_nolut.S crc32.S crc32_020.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S compare.S blockpack.S blockunpack.S lz4pack.S lz4unpack.S zx0unpack.S adler32.S adler32_020.S memrecv.S memsend.S memsend_bne.S memsend_simple.S callproxy.S runexit.S floppyxfer.S flashid.S flashprog.S flasherase.S ataio.S floppystep.S vbrmodule.S vbr.S mmuprobe.S mmutest.S socketsnap.S romfixmodule.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
+picsources = $(addprefix snippet/,arossad.S nmiprobe.S nmiarm.S coldkick.S kickresident.S mmukick.S kickmark.S kickgary.S kickclaim.S kickguard.S kickfault.S coolcapture.S bootahead.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc16_020.S crc32_nolut.S crc32.S crc32_020.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S compare.S blockpack.S blockunpack.S lz4pack.S lz4unpack_unsafe.S zx0unpack_unsafe.S deflateunpack_unsafe.S lz4unpack.S zx0unpack.S adler32.S adler32_020.S memrecv.S memsend.S memsend_bne.S memsend_simple.S callproxy.S runexit.S floppyxfer.S flashid.S flashprog.S flasherase.S ataio.S floppystep.S vbrmodule.S vbr.S mmuprobe.S mmutest.S socketsnap.S romfixmodule.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
 .PHONY: all piccheck layoutcheck faultymodules inflatetest clean
 #all leads because the first target is what a bare make builds: with piccheck first, make ran the checks and built nothing.
 all: piccheck $(artifacts)
@@ -270,6 +270,16 @@ $(out)/lz4pack.o: lz4pack.S
 $(out)/lz4pack_020.o: lz4pack.S
 	@echo "* assembling lz4pack_020 (the same, its literals copied by longwords)..."
 	$(as) $(asflags) -DCPU020 $< -o $@
+#The three _unsafe decoders are other people's, kept as they came under thirdparty/ with their licences; each wrapper adds the registers and the CRC. They trust their stream, and are for one the line has vouched for.
+$(out)/lz4unpack_unsafe.o: lz4unpack_unsafe.S thirdparty/lz4-68k/lz4_fastest.asm
+	@echo "* assembling lz4unpack_unsafe (an LZ4 block unpacked into its units by lz4-68k, then their CRC)..."
+	$(as) $(asflags) $< -o $@
+$(out)/zx0unpack_unsafe.o: zx0unpack_unsafe.S thirdparty/unzx0_68000/unzx0_68000.S
+	@echo "* assembling zx0unpack_unsafe (a ZX0 stream unpacked into its units by unzx0_68000, then their CRC)..."
+	$(as) $(asflags) $< -o $@
+$(out)/deflateunpack_unsafe.o: deflateunpack_unsafe.S thirdparty/inflate/inflate.asm
+	@echo "* assembling deflateunpack_unsafe (a gzip member's DEFLATE stream unpacked into its units by Keir Fraser's inflate, then their CRC)..."
+	$(as) $(asflags) $< -o $@
 #The unpackers that no stream can lead outside it and the units are ours. DEFLATE's is softkick's inflater, whose sources lie under exe/.
 $(out)/lz4unpack.o: lz4unpack.S
 	@echo "* assembling lz4unpack (an LZ4 block unpacked into its units, every length and offset checked, then their CRC)..."

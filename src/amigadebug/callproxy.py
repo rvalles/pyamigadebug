@@ -623,7 +623,8 @@ class CallProxy(object):
         if self._ondebugger(self._sized(len(data))):
             return self._debugger.writemem(addr, data)
         self._store(addr, bytes(data))
-        return
+        #True where the bytes were checked on their way: every frame carries a CRC-32, and a debugger's own write none.
+        return True
     def _readmem(self, addr, size):
         if self._ondebugger(self._sized(size)):
             return self._debugger._readmem(addr, size)

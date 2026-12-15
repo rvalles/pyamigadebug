@@ -560,8 +560,8 @@ class AmigaSnippets(object):
                 problem = f"a stream blockpack.o cannot have made: {e}"
             print(f"packedreadmem {hex(addr)}+{hex(size)}: {problem} (attempt {attempt + 1} of {self.retries})", file=sys.stderr)
         raise BufferError(f"CRC doesn't match after transfer, {self.retries} attempts reading {hex(size)} packed at {hex(addr)}.")
-    #Each way a write can go: its unpacker, which no stream can lead outside it and the units, with the name and size of the memory it takes in a3.
-    UNPACKERS = {"plain": ("blockunpack", None), "lz4": ("lz4unpack", None), "deflate": ("deflateunpack", ("gunzip", 8452)), "zx0": ("zx0unpack", None)}
+    #Each way a write can go: its unpacker that trusts whatever stream it is given, and its unpacker that no stream can lead outside it and the units, each with the name and size of the memory it takes in a3; None where a way has no such unpacker.
+    UNPACKERS = {"plain": (None, ("blockunpack", None)), "lz4": (("lz4unpack_unsafe", None), ("lz4unpack", None)), "deflate": (("deflateunpack_unsafe", ("inflate", 2928)), ("deflateunpack", ("gunzip", 8452))), "zx0": (("zx0unpack_unsafe", None), ("zx0unpack", None))}
     #The snippets with a 68020's build beside their 68000's, NAME_020.o.
     BUILDS020 = frozenset(("deflateunpack", "zx0unpack", "lz4pack"))
     def _build(self, name):
@@ -570,6 +570,9 @@ class AmigaSnippets(object):
         #data packed for the way's unpacker; None where that is no shorter than the data.
         if way == "lz4":
             packed = lz4block.pack(data)
+            #lz4-68k checks nothing it is given, so the block is unpacked here before it goes.
+            if lz4block.unpack(packed, len(data)) != data:
+                raise RuntimeError("lz4block.pack made a block that does not unpack to its data")
         elif way == "zx0":
             packed = zx0.pack(data)
         else:
@@ -577,9 +580,10 @@ class AmigaSnippets(object):
             packer = zlib.compressobj(9, zlib.DEFLATED, 31)
             packed = packer.compress(data) + packer.flush()
         return packed if len(packed) < len(data) else None
-    def _unpacker(self, way):
-        #(the way's unpacker to call, the memory for its a3).
-        (name, room) = self.UNPACKERS[way]
+    def _unpacker(self, way, checked):
+        #(the way's unpacker to call, the memory for its a3): the trusting one where the line has vouched for the stream, else the one no stream can lead astray.
+        (trusting, safe) = self.UNPACKERS[way]
+        (name, room) = trusting if trusting and checked else safe
         return (self._build(name), self.getbuffer(*room) if room else 0)
     def packahead(self, data):
         #A chunk a coming packedwritemem will be given. salvador takes a quarter of a second over one, so where it is at hand and ZX0 is near the cheapest way it packs the chunk meanwhile, on a thread of its own: the library's call leaves Python free.
@@ -637,10 +641,11 @@ class AmigaSnippets(object):
         for attempt in range(self.retries):
             try:
                 began = time.monotonic()
-                self.amiga.writemem(*((stream, packed) if packed else (addr, data)))
+                #Only the call proxy's True says the bytes were checked on their way: a debugger's own write answers nothing, or SAD's the bytes it was given.
+                checked = (self.amiga.writemem(stream, packed) if packed else self.amiga.writemem(addr, data)) is True
                 self.writeways.crossed(way, len(packed or data), time.monotonic() - began)
                 #Placed before the unpacking is timed: a first use uploads the unpacker and allocates its memory.
-                (unpacker, tables) = self._unpacker(way) if packed else (0, 0)
+                (unpacker, tables) = self._unpacker(way, checked) if packed else (0, 0)
                 began = time.monotonic()
                 got = self.amiga.callargs(addr=unpacker, a0=stream, d1=len(packed), a1=addr, d0=units, a2=self.amigacrc, a3=tables, a4=self.amigacrc + crctable(self.crcname), result="d0") if packed else self.amigakeysum(addr, size)
                 if got == crc:

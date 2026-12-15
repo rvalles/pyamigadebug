@@ -146,6 +146,20 @@ The m68k objects the Amiga side runs are built with `make` in
 `src/amigadebug/asm/`, land in its `out/` directory, and are loaded from there
 as package data.
 
+## Third-party code
+
+Three of those objects hold decoders written by others, which unpack data sent
+packed to the Amiga. Their sources are kept unchanged under
+`src/amigadebug/asm/thirdparty/`, each with its licence, and the licences ship
+with the package:
+
+* lz4-68k, an LZ4 block decoder by Arnaud Carré, under the MIT licence.
+  https://github.com/arnaud-carre/lz4-68k
+* unzx0_68000, a ZX0 decoder by Emmanuel Marty, in Chris Hodges' faster form,
+  under the zlib licence. https://git.platon42.de/chrisly42/unzx0_68000
+* inflate, a DEFLATE decoder by Keir Fraser, in the public domain by the
+  Unlicense. https://github.com/keirf/Amiga-Stuff
+
 # amigaXfer
 
 This is a tool for data transfer between an Amiga and another computer using

@@ -1,0 +1,16 @@
+Other people's 68000 code, kept as it came: each directory holds the files unchanged and the licence they came under. Nothing here is ours, and what is ours calls it from snippet/ without touching it.
+
+lz4-68k/lz4_fastest.asm
+  An LZ4 block decoder by Arnaud Carré, MIT licence (LICENSE).
+  From https://github.com/arnaud-carre/lz4-68k, commit 773f8a083764d2fd001408f65ffcb94ae8e13a6c (2025-03-15).
+  Used by snippet/lz4unpack_unsafe.S.
+
+unzx0_68000/unzx0_68000.S
+  A ZX0 decoder by Emmanuel Marty, in Chris Hodges' faster form, zlib licence (LICENSE.md). The ZX0 format is Einar Saukas's.
+  From https://git.platon42.de/chrisly42/unzx0_68000, commit 143908043deb7d60fac475d7e885054c7050f6f9 (2023-05-09).
+  Used by snippet/zx0unpack_unsafe.S.
+
+inflate/inflate.asm
+  A DEFLATE decoder by Keir Fraser, public domain by the Unlicense (COPYING); its syntax fixed for Amiga assemblers by phx.
+  From https://github.com/keirf/Amiga-Stuff, inflate/inflate.asm and COPYING at commit fdf7f28e6eb8e6084581df083d37d363052527fd (2025-12-27).
+  Used by snippet/deflateunpack_unsafe.S.
