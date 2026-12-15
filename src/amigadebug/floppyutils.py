@@ -393,7 +393,7 @@ class FloppyUtils(object):
                 raise IOError(f"CMD_READ of the whole disk failed with io_Error {ioerr}.")
             #A motor that will not stop does not make the bytes already read any less real.
             floppy.motoroff()
-            return self.snip.verifiedreadmem(bufaddr, size)
+            return self.snip.packedreadmem(bufaddr, size)
         finally:
             self.execlib.FreeMem(bufaddr, size)
     def writefloppy(self, floppy, blockdump, verify=2):

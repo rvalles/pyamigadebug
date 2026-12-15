@@ -476,7 +476,7 @@ class DosFrame(wx.Frame):
                 self.StopFromWorker()
                 return
             wx.CallAfter(self.UpdateStatus, "Xfer+CRC")
-            fh.write(self.snip.verifiedreadmem(self.bufaddr, returnedLength))
+            fh.write(self.snip.packedreadmem(self.bufaddr, returnedLength))
             block += 1
             wx.CallAfter(self.UpdateProgressValue, block)
             if self.abort.is_set():

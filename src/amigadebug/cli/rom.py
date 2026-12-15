@@ -40,7 +40,7 @@ def rundump(args):
         for (romaddr, length) in romutil.getranges():
             for addr in range(romaddr, romaddr + length, STEPSIZE):
                 print(f"Reading {addr:#x}", end="\r", flush=True, file=sys.stderr)
-                image += session.snip.verifiedreadmem(addr, STEPSIZE)
+                image += session.snip.packedreadmem(addr, STEPSIZE)
     finally:
         session.close()
     with open(args.destination, "wb") as fh:

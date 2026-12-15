@@ -67,12 +67,12 @@ class DosUtils(object):
             try:
                 while True:
                     actualLength = self.doslib.Read(fh, bufaddr, self.bufsize)
-                    #Unsigned, so it passes the zero test below and asks verifiedreadmem for 4 GB.
+                    #Unsigned, so it passes the zero test below and asks the read for 4 GB.
                     if actualLength == self.doslib.IOERROR:
                         raise IOError(self._ioerr(f"Read() failed on {filepath}"))
                     if not actualLength:
                         break
-                    data += self.snip.verifiedreadmem(bufaddr, actualLength)
+                    data += self.snip.packedreadmem(bufaddr, actualLength)
                     if actualLength < self.bufsize:
                         break
             finally:

@@ -510,10 +510,10 @@ def runfastrom(args):
         if kicker.readmem(base, 0x400) != kicker.socket()[32:]:
             raise Refused("the socket ROM's addresses show another image, as under a kick the MMU maps: unkick and reset first.")
         print(f"reading the socket ROM, {(0x1000000 - base) // 1024}K at {base:#x}")
-        rom = kicker.readmem(base, 0x1000000 - base)
+        rom = session.snip.packedreadmem(base, 0x1000000 - base)
         if base == 0xF80000 and kicker.extmodules():
             print(f"reading its extended half, 512K at {EXTBASE:#x}, where exec found modules")
-            rom = kicker.readmem(EXTBASE, 0x80000) + rom
+            rom = session.snip.packedreadmem(EXTBASE, 0x80000) + rom
     except BaseException:
         session.close()
         raise
