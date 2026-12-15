@@ -1,10 +1,13 @@
 import collections
 import sys
 import struct
+import threading
 import time
 import zlib
 from .debugger import DebuggerLinkError
 from . import blockpack
+from . import lz4block
+from . import zx0
 from .callproxy import crctable
 from .crc import Crc
 from .resources import asmdata
@@ -56,10 +59,12 @@ class AmigaSnippets(object):
         self.crcname = kwargs.get("crcname", "crc32.o")
         #lz4pack.o's step, which the session picks by CPU, and whether that CPU is a 68020 or later, which some snippets have a build of their own for.
         (self.packstep, self.cpu020) = (kwargs.get("packstep", 2), kwargs.get("cpu020", False))
-        #How a packed read goes, by what each way has cost this session: the first way is tried first. It leans to LZ4, since it must choose before it has seen the chunk.
-        self.readways = blockpack.Chooser(("lz4", "plain", "esc"), lean="lz4")
+        #How a packed read and a packed write go, by what each way has cost this session: the first of each is tried first. A read leans to LZ4, since it must choose before it has seen the chunk; a write has every way's stream in hand.
+        (self.readways, self.writeways) = (blockpack.Chooser(("lz4", "plain", "esc"), lean="lz4"), blockpack.Chooser(("lz4", "deflate", "plain") + (("zx0",) if zx0.LIBRARY else ())))
         #How often each byte has come in this session's packed reads, for the escape form's escape; and the read memsend.o's own CRC vouched for last, for verifiedreadmem.
         (self.seen, self.vouched) = ([0] * 256, None)
+        #The chunks salvador is packing ahead of their writes, each as (the chunk, the thread, where its stream lands); and what salvador's packing has taken, seconds a byte, and made, as a share of DEFLATE's stream.
+        (self.ahead, self.zx0pace, self.zx0share) = ([], None, None)
         self.crc = Crc(model="CRC-32/ISO-HDLC", reciprocal=True)
         self.verifyupload = False
         self.verifyuse = False
@@ -500,7 +505,7 @@ class AmigaSnippets(object):
         #verifiedreadmem with the data packed by blockpack.o into stream, room for packedsize(size); the CRC is the whole data's, taken before packing, so it vouches for the packing too.
         #With no stream any stretch of memory is read, a chunk at a time through a buffer the session keeps: the byte before an even address and what is left under a unit at the end by verifiedreadmem, as all of it is where there is no memory for the buffer.
         #Three ways, the cheapest so far chosen: fill and same alone ("plain"); lz4pack.o's block as well, from the first unit that neither fills nor repeats ("lz4"); or the plain way's stream sent in the escape form ("esc"), which costs the Amiga nothing where its CPU is faster than the line and too much where it is not.
-        #ByteRun1, which blockpack.o also knows, is asked for by no way here: wherever it would pay, an LZ4 block pays more.
+        #ByteRun1, which blockpack.o also knows, is asked for by no way, here or in a write: wherever it would pay, an LZ4 block pays more.
         if stream is None:
             head = addr & 1 if size else 0
             body = (size - head) // blockpack.UNIT * blockpack.UNIT
@@ -555,21 +560,92 @@ class AmigaSnippets(object):
                 problem = f"a stream blockpack.o cannot have made: {e}"
             print(f"packedreadmem {hex(addr)}+{hex(size)}: {problem} (attempt {attempt + 1} of {self.retries})", file=sys.stderr)
         raise BufferError(f"CRC doesn't match after transfer, {self.retries} attempts reading {hex(size)} packed at {hex(addr)}.")
+    #Each way a write can go: its unpacker, which no stream can lead outside it and the units, with the name and size of the memory it takes in a3.
+    UNPACKERS = {"plain": ("blockunpack", None), "lz4": ("lz4unpack", None), "deflate": ("deflateunpack", ("gunzip", 8452)), "zx0": ("zx0unpack", None)}
     #The snippets with a 68020's build beside their 68000's, NAME_020.o.
-    BUILDS020 = frozenset(("lz4pack",))
+    BUILDS020 = frozenset(("deflateunpack", "zx0unpack", "lz4pack"))
     def _build(self, name):
         return self.getaddrasm(f"{name}_020.o" if self.cpu020 and name in self.BUILDS020 else f"{name}.o")
+    def _packed(self, way, data):
+        #data packed for the way's unpacker; None where that is no shorter than the data.
+        if way == "lz4":
+            packed = lz4block.pack(data)
+        elif way == "zx0":
+            packed = zx0.pack(data)
+        else:
+            #A gzip member, whose trailer deflateunpack.o holds the stream to: zlib's own ten bytes of header, with none of the optional fields.
+            packer = zlib.compressobj(9, zlib.DEFLATED, 31)
+            packed = packer.compress(data) + packer.flush()
+        return packed if len(packed) < len(data) else None
+    def _unpacker(self, way):
+        #(the way's unpacker to call, the memory for its a3).
+        (name, room) = self.UNPACKERS[way]
+        return (self._build(name), self.getbuffer(*room) if room else 0)
+    def packahead(self, data):
+        #A chunk a coming packedwritemem will be given. salvador takes a quarter of a second over one, so where it is at hand and ZX0 is near the cheapest way it packs the chunk meanwhile, on a thread of its own: the library's call leaves Python free.
+        if "zx0" not in self.writeways.ways or not data or len(data) % blockpack.UNIT or not self.writeways.near("zx0"):
+            return
+        landed = {}
+        thread = threading.Thread(target=lambda: landed.update(packed=self._packed("zx0", data)), daemon=True)
+        thread.start()
+        #Two at most: the chunk being written now, packed while the one before it went, and this one.
+        self.ahead = self.ahead[-1:] + [(data, thread, landed)]
+        return
+    def _zx0(self, data):
+        #How a chunk's ZX0 stream is to be had, as (a call that gives it, whether that call returns at once): at once where salvador packed it ahead and has done; else after salvador, which is packing it still or has yet to start.
+        for entry in self.ahead:
+            if entry[0] == data:
+                self.ahead.remove(entry)
+                (chunk, thread, landed) = entry
+                def packed():
+                    thread.join()
+                    #A thread that died of salvador's refusal left nothing: packed again here, the refusal is the caller's to see.
+                    return landed["packed"] if "packed" in landed else self._packed("zx0", data)
+                return (packed, not thread.is_alive())
+        return (lambda: self._packed("zx0", data), False)
     def packedwritemem(self, addr, data, stream):
         #verifiedwritemem with the data packed here and unpacked on the Amiga from stream, room for packedsize(len(data)); the CRC is of the units as unpacked.
+        #Units that all fill or repeat go as blockunpack.o's stream, which nothing unpacks faster. Any other chunk is packed every way, and goes the one that costs least by the sizes made and what each unpacker's call has cost so far: an LZ4 block, a DEFLATE stream, blockunpack.o's ("plain"), or a ZX0 stream where salvador is at hand.
         if not data or len(data) % blockpack.UNIT:
             return self.verifiedwritemem(addr, data)
-        (units, crc) = (len(data) // blockpack.UNIT, self.keysum(data))
-        if (packed := blockpack.pack(data, crc)) is None:
-            return self.verifiedwritemem(addr, data)
+        (size, units, crc) = (len(data), len(data) // blockpack.UNIT, self.keysum(data))
+        streams = {"plain": blockpack.pack(data, crc, rle=False)}
+        chosen = streams["plain"] is None or blockpack.RAW in streams["plain"][4:4 + units]
+        way = "plain"
+        if chosen:
+            streams.update((each, self._packed(each, data)) for each in ("lz4", "deflate"))
+            (sizes, waits) = ({each: len(packed or data) for (each, packed) in streams.items()}, {})
+            if "zx0" in self.writeways.ways:
+                (zx0stream, ready) = self._zx0(data)
+                if ready:
+                    streams["zx0"] = zx0stream()
+                    sizes["zx0"] = len(streams["zx0"] or data)
+                else:
+                    #Not packed yet: its bytes guessed from DEFLATE's by their share so far, and salvador's time counted against it.
+                    (sizes["zx0"], waits["zx0"]) = (min(size, (self.zx0share or 1.0) * sizes["deflate"]), (self.zx0pace or 0.0) * size)
+            way = self.writeways.pick(sizes, size, waits)
+            if way not in streams:
+                #ZX0 chosen before salvador had done: waited for, which its place in the choice has paid for.
+                began = time.monotonic()
+                streams[way] = zx0stream()
+                self.zx0pace = blockpack.Chooser._mean(self.zx0pace, (time.monotonic() - began) / size)
+            if "zx0" in streams:
+                self.zx0share = blockpack.Chooser._mean(self.zx0share, len(streams["zx0"] or data) / sizes["deflate"])
+            for each in streams:
+                self.writeways.left(each, size, len(streams[each] or data))
+        packed = streams[way]
         for attempt in range(self.retries):
             try:
-                self.amiga.writemem(stream, packed)
-                if self.amiga.callargs(addr=self.getaddrasm("blockunpack.o"), a0=stream, d1=len(packed), a1=addr, d0=units, a2=self.amigacrc, result="d0") == crc:
+                began = time.monotonic()
+                self.amiga.writemem(*((stream, packed) if packed else (addr, data)))
+                self.writeways.crossed(way, len(packed or data), time.monotonic() - began)
+                #Placed before the unpacking is timed: a first use uploads the unpacker and allocates its memory.
+                (unpacker, tables) = self._unpacker(way) if packed else (0, 0)
+                began = time.monotonic()
+                got = self.amiga.callargs(addr=unpacker, a0=stream, d1=len(packed), a1=addr, d0=units, a2=self.amigacrc, a3=tables, a4=self.amigacrc + crctable(self.crcname), result="d0") if packed else self.amigakeysum(addr, size)
+                if got == crc:
+                    if chosen:
+                        self.writeways.worked(way, size, time.monotonic() - began)
                     return
                 problem = "CRC mismatch"
             except DebuggerLinkError as e:

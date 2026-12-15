@@ -71,7 +71,7 @@ def register(subparsers):
     sub.add_argument("destination", metavar="DESTINATION", help="The image file; its sidecar is DESTINATION.json.")
     sub.add_argument("--count", type=int, help="Blocks to read. Defaults to the rest of the partition or disk from --first.")
     sub.set_defaults(run=runread)
-    sub = blockoptions(diskoptions(commands.add_parser("write", help="Write a file onto a partition, the whole disk or from a block of either, every chunk read back, previewed unless --yes; resumable, SOURCE.write.json keeping how far it got. A chunk that will not write or read back after --retries stops it there. DOS's mounts on the disk stay inhibited meanwhile.")))
+    sub = blockoptions(diskoptions(commands.add_parser("write", help="Write a file onto a partition, the whole disk or from a block of either, every chunk read back, previewed unless --yes; resumable, SOURCE.write.json keeping how far it got. A chunk that will not write or read back after --retries stops it there. DOS's mounts on the disk stay inhibited meanwhile. Chunks cross the line packed, as LZ4 or DEFLATE by whichever proves faster; with $AMIGADEBUG_SALVADOR naming salvador's shared library, as ZX0 too.")))
     sub.add_argument("source", metavar="SOURCE", help="The image file, whole blocks of it.")
     sub.add_argument("--yes", action="store_true", help="Write it. Without it, where it would go is shown and nothing is written.")
     sub.add_argument("--force", action="store_true", help="With --whole, write over the RDB's own blocks all the same; restore is the way to put a table back.")

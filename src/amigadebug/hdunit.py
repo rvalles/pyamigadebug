@@ -847,6 +847,8 @@ def writeimage(disk, export, source, first, about, retries=0, checkpoint=30, pro
                 n = min(chunk, count - at)
                 f.seek(at * size)
                 data = f.read(n * size)
+                #The chunk after this one, for a packer that works ahead of the line.
+                export.snip.packahead(f.read(min(chunk, count - at - n) * size))
                 for attempt in range(retries + 1):
                     try:
                         export.write((first + at) * size, data)
