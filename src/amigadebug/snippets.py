@@ -61,8 +61,8 @@ class AmigaSnippets(object):
         (self.packstep, self.cpu020) = (kwargs.get("packstep", 2), kwargs.get("cpu020", False))
         #How a packed read and a packed write go, by what each way has cost this session: the first of each is tried first. A read leans to LZ4, since it must choose before it has seen the chunk; a write has every way's stream in hand.
         (self.readways, self.writeways) = (blockpack.Chooser(("lz4", "plain", "esc"), lean="lz4"), blockpack.Chooser(("lz4", "deflate", "plain") + (("zx0",) if zx0.LIBRARY else ())))
-        #How often each byte has come in this session's packed reads, for the escape form's escape; and the read memsend.o's own CRC vouched for last, for verifiedreadmem.
-        (self.seen, self.vouched) = ([0] * 256, None)
+        #How often each byte has come in this session's packed reads, for the escape form's escape.
+        self.seen = [0] * 256
         #The chunks salvador is packing ahead of their writes, each as (the chunk, the thread, where its stream lands); and what salvador's packing has taken, seconds a byte, and made, as a share of DEFLATE's stream.
         (self.ahead, self.zx0pace, self.zx0share) = ([], None, None)
         self.crc = Crc(model="CRC-32/ISO-HDLC", reciprocal=True)
@@ -419,14 +419,14 @@ class AmigaSnippets(object):
     def readmem(self, addr, size, escape=None):
         if size == 0:
             return b''
-        self.vouched = None
         if size < self.readmem_threshold:
             return self.amiga._readmem(addr, size)
         for attempt in range(self.retries):
             (data, crc) = self._readmem(addr, size, escape)
             if data is not None and (crc is None or crc == self.keysum(data)):
                 #What memsend.o's own CRC of these bytes stands for, a verified read needs no call of crc32.o's for.
-                self.vouched = None if crc is None else (addr, size)
+                if crc is not None:
+                    self.amiga.vouched = (addr, size)
                 return data
             print(f"readmem {hex(addr)}+{hex(size)}: what arrived is not what memsend took the CRC of as it sent (attempt {attempt + 1} of {self.retries})", file=sys.stderr)
         raise DebuggerLinkError(f"memsend: {self.retries} reads of {hex(size)} bytes at {hex(addr)} arrived damaged, by the CRC it took of each as it sent.")
@@ -434,9 +434,10 @@ class AmigaSnippets(object):
         #A mismatch or a stall is worth another go rather than an immediate failure, which is the whole point over bad wiring.
         for attempt in range(self.retries):
             try:
-                self.vouched = None
+                #Set by a read whose own line took a CRC of the memory as it sent it, memsend.o's or the call proxy's frames: the second pass would vouch for nothing more.
+                self.amiga.vouched = None
                 data = self.amiga.readmem(addr, size)
-                if self.vouched == (addr, size) or self.amigakeysum(addr, size) == self.keysum(data):
+                if self.amiga.vouched == (addr, size) or self.amigakeysum(addr, size) == self.keysum(data):
                     return data
                 problem = "CRC mismatch"
             except DebuggerLinkError as e:

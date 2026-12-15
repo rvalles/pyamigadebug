@@ -111,7 +111,7 @@ class Woken(AmigaDebugger):
         return
 class CallProxy(object):
     #Session's debugger while --proxy is on: memory access and synchronous calls go to callproxy.o while it runs, anything else exits it first and goes to the debugger, whose own internals never see the proxy.
-    OWN = frozenset(("_debugger", "live", "snip", "serial", "limit", "seq", "regs", "resting", "crc", "retries", "retried", "exits", "noise", "heard", "noisecap", "proxy", "work", "woken", "attach", "hooked", "price", "spent", "move", "unanswered"))
+    OWN = frozenset(("_debugger", "live", "snip", "serial", "limit", "seq", "regs", "resting", "crc", "retries", "retried", "exits", "noise", "heard", "noisecap", "proxy", "work", "woken", "attach", "hooked", "price", "spent", "move", "unanswered", "vouched"))
     #What a session sets on its debugger, carried to the one a woken session is handed over to.
     CARRIED = ("readmem", "writemem", "execdebug", "maxpc", "cacheclear")
     def __init__(self, debugger, attach=None):
@@ -121,6 +121,8 @@ class CallProxy(object):
         (self.seq, self.retried, self.exits) = (0, 0, [])
         #The command a break cut off, whose answer the next one must not meet: its number, code, reply size and whether ACCEPTED had come.
         self.unanswered = None
+        #The address and size of the last read that came through here whole, for a verified read: every frame's CRC is the Amiga's own of the memory as it sent it.
+        self.vouched = None
         #Woken by setrbf rather than launched from a debugger; attach is the session's, which binds the debugger DEBUG hands over to.
         (self.proxy, self.work, self.woken, self.attach) = (None, None, False, attach)
         #The record and return code of the run whose exit greeted, where the greeting came from one and not from setrbf.
@@ -618,7 +620,9 @@ class CallProxy(object):
         if self._ondebugger(self._sized(size)):
             #A debugger's own read knows no form; the snippets' in its place does.
             return self._debugger.readmem(addr, size) if escape is None else self._debugger.readmem(addr, size, escape)
-        return self._fetch(addr, size, escape)
+        data = self._fetch(addr, size, escape)
+        self.vouched = (addr, size)
+        return data
     def writemem(self, addr, data):
         if self._ondebugger(self._sized(len(data))):
             return self._debugger.writemem(addr, data)
