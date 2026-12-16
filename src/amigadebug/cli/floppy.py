@@ -166,10 +166,13 @@ def runrescue(args):
             try:
                 bufaddr = floppyutil.rawbuffer()
                 try:
-                    (diskdump, badtracks, unconfirmed) = _rescuetracks(floppyutil, floppy, args.max_attempts, bufaddr)
+                    #A rescue cut short must not leave the drive spinning: nothing else stops it.
+                    try:
+                        (diskdump, badtracks, unconfirmed) = _rescuetracks(floppyutil, floppy, args.max_attempts, bufaddr)
+                    finally:
+                        floppy.motoroff()
                 finally:
                     session.execlib.FreeMem(bufaddr, RAWTRACKBYTES)
-                floppy.motoroff()
             finally:
                 _closefloppy(session, ioaddr, msgport)
         else:
@@ -183,8 +186,10 @@ def runrescue(args):
                     if not (bufaddr := fxio.allocbuf(RAWTRACKBYTES, session.execlib.MEMF_CHIP|session.execlib.MEMF_PUBLIC|session.execlib.MEMF_CLEAR)):
                         raise SystemExit(f"no {RAWTRACKBYTES} bytes of chip memory for the raw track buffer")
                     try:
-                        (diskdump, badtracks, unconfirmed) = _rescuetracks(floppyutil, None, args.max_attempts, bufaddr, fxio=fxio)
-                        fxio.motoroff()
+                        try:
+                            (diskdump, badtracks, unconfirmed) = _rescuetracks(floppyutil, None, args.max_attempts, bufaddr, fxio=fxio)
+                        finally:
+                            fxio.motoroff()
                     finally:
                         fxio.freebuf(RAWTRACKBYTES)
                 finally:
