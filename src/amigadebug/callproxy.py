@@ -532,7 +532,8 @@ class CallProxy(object):
             body = struct.pack(">BBH", self.seq, code, len(payload)) + payload
             frame = bytes([SYNCREQ]) + body + struct.pack(">I", self.crc.crc(body))
             #An F ends EXIT's and DEBUG's wait at the debugger's rate, so one retried after its answer was lost must carry none.
-            if code not in (EXIT, DEBUG) or b"F" not in frame:
+            #Nor a RATE: its retries reach a proxy that has moved, which they send to listen at the debugger's rate, where it hears the rest of them. No number mends a payload that holds the byte itself, as SERPER 70's does.
+            if code not in (EXIT, DEBUG, RATE) or b"F" not in frame or b"F" in payload:
                 break
         #An answer in the escape form is twice its memory at the longest, and what is left of a damaged one is noise.
         most = replysize * (1 if escape is None else 2)
