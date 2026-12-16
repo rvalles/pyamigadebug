@@ -12,7 +12,7 @@ from .sad import SAD
 from .arossad import AROSSAD
 from .execlibrary import ExecLibrary
 from .snippets import AmigaSnippets, finddirectory
-from .callproxy import CRCSNIPPETS, CallProxy, ProxyMismatch, Woken, crcsnippet, untargetinto
+from .callproxy import CRCSNIPPETS, CallProxy, NoProxy, ProxyMismatch, Woken, crcsnippet, fetch, untargetinto
 from .serialrate import rateforserper, serperforrate, usablerate
 from .systime import ZONEMAX, ZONESTEP, SysTime, hostutc, hostzone, rememberedzone, rememberzone, zonename
 #A registry rather than a chain of comparisons: the old form fell back to RomWack for any name it did not know, so a typo attached the wrong protocol to a live machine.
@@ -85,6 +85,8 @@ class Session(object):
         self.woke = wake or rejoin
         #Woken from a running machine, whose clock ran until the wake; a debugger found parked may have held it stopped for hours.
         self.fresh = False
+        #A call proxy that a host left running was ended on the way to this session.
+        self.fetched = False
         #What close() gives the system time back from: the battery clock, or the Amiga's offset from the host's UTC, or the host's local time where the clock was never set.
         (self.port, self.settime, self.battclock, self.zone, self.neverset) = (port, settime, None, None, False)
         self.amiga = None
@@ -105,7 +107,9 @@ class Session(object):
         #The sync is INSIDE this, not before it, because a failed attach is the common case rather than the rare one: whoever is probing whether a machine is parked reaches it every time the machine is running.
         #Leaving it outside kept the port locked for the rest of the process. The traceback holds the frame that holds the half-built session that holds the serial object, and that cycle outlives refcounting, so the fd survived until a gc pass. MEASURED 2026-09-19 on a pty: reopening failed straight after the failure and succeeded after gc.collect(). Over rfc2217 the exclusive open protects nothing and none of this showed.
         try:
-            self.amiga = self._rejoin(synctimeout) if rejoin else self._wake(synctimeout) if wake else self._sync(synctimeout)
+            self.amiga = self._rejoin(synctimeout) if rejoin else self._wake(synctimeout) if wake else self._sync(synctimeout, first=True)
+            if self.fetched:
+                self._tellfetched()
             self.attached = hostutc()
             #At a debugger prompt a session that needs no transport starts on the debugger and may move onto one it finds, once it has spent there what the move costs (_move).
             lazy = False
@@ -267,9 +271,19 @@ class Session(object):
         #The magic byte answered by the proxy, once a session has pointed setrbf at it, or by the debugger, until one has.
         cls = DEBUGGERS[self.debuggername]
         woken = CallProxy(Woken(self.serial, cls), attach=self._handedover)
-        proxied = woken.wake(timeout=cls.synctimeout if synctimeout is None else synctimeout)
-        #Whichever answered the byte, the proxy or setrbf's Debug(), the machine ran until it did; silence raises.
-        self.fresh = True
+        while True:
+            try:
+                proxied = woken.wake(timeout=cls.synctimeout if synctimeout is None else synctimeout)
+                break
+            except DebuggerLinkError as error:
+                #Silence may be a call proxy a host that died left, which the F's end; then the byte once more, and what answers that stands.
+                if self.fetched:
+                    raise DebuggerLinkError(f"{error} Something answered the F's that end such a proxy, and the byte went unanswered again after them: a debugger may have the machine, which a command without --wake attaches to.") from None
+                if not fetch(self.serial, cls.baudrate):
+                    raise DebuggerLinkError(f"{error} The F's that end such a proxy were not answered either; --rejoin takes over one that still answers at its own rate.") from None
+                self.fetched = True
+        #Whichever answered the byte, the proxy or setrbf's Debug(), the machine ran until it did, unless such a proxy had held it; silence raises.
+        self.fresh = not self.fetched
         if woken.hooked is not None:
             print(f"NOTE: the Amiga was waiting at the exit of a program started by run, which returned {woken.hooked[1]}; this session runs there, in that program's place, and the program finishes once the Amiga is let go.", file=sys.stderr)
         return self._proxied(woken, proxied, synctimeout)
@@ -278,7 +292,16 @@ class Session(object):
         cls = DEBUGGERS[self.debuggername]
         woken = CallProxy(Woken(self.serial, cls), attach=self._handedover)
         rates = [usablerate(self.serial, rateforserper(self.serper if self.rate is None else serperforrate(self.rate, pal), pal)) for pal in (True, False)]
-        return self._proxied(woken, woken.rejoin(list(dict.fromkeys(rates))), synctimeout)
+        try:
+            proxied = woken.rejoin(list(dict.fromkeys(rates)))
+        except NoProxy as error:
+            #A wake's F's reach a proxy that hunts at another rate, and its byte a machine that runs.
+            print(f"NOTE: {error} Going on as --wake does.", file=sys.stderr)
+            return self._wake(synctimeout)
+        if proxied is False:
+            self.woke = False
+            print("NOTE: the call proxy that answered was launched from a debugger, and what it had interrupted went with its host: it was sent back to that debugger, where the Amiga is left halted, and `amigadebug reboot` starts it afresh.", file=sys.stderr)
+        return self._proxied(woken, proxied, synctimeout)
     def _proxied(self, woken, proxied, synctimeout):
         #True for this build's proxy, which a session that may not use it sends to the debugger; None for another build's, already sent there.
         if proxied is None:
@@ -288,6 +311,14 @@ class Session(object):
                 return woken
             woken.handover(attach=False)
         return self._sync(synctimeout)
+    def _tellfetched(self):
+        #The debugger's own warning names the pad such a proxy came back through; a session that woke lets nothing run on from it.
+        if self.amiga.strandedpad:
+            self.woke = False
+            print("NOTE: a call proxy that a host left running was ended to reach this debugger, and what it had interrupted went with that host: the Amiga is left halted, and `amigadebug reboot` starts it afresh.", file=sys.stderr)
+        elif self.woke:
+            print("NOTE: a call proxy that a host left running held the Amiga and was ended, and the machine woken again; whatever that host was doing is left as it stood.", file=sys.stderr)
+        return
     def _handedover(self):
         #A woken session that needs the debugger goes on as one that attached to setrbf's Debug(), set up as such an attach would have been.
         self.amiga.bind(self._sync(None))
@@ -298,22 +329,32 @@ class Session(object):
             self.execlib.enterdebugloop(self.quiet)
             self.indebugloop = True
         return
-    def _sync(self, synctimeout):
+    def _sync(self, synctimeout, first=False):
         cls = DEBUGGERS[self.debuggername]
         if self.syncabort is not None:
             return cls(serial=self.serial, Debug=self.debug, syncabort=self.syncabort)
         if synctimeout is None:
             synctimeout = cls.synctimeout
-        abort = threading.Event()
-        timer = threading.Timer(synctimeout, abort.set)
-        timer.start()
-        try:
-            return cls(serial=self.serial, Debug=self.debug, syncabort=abort)
-        except (DebuggerLinkError, TimeoutError) as error:
-            #A machine waiting at a run's exit is in the call proxy, where no debugger answers and the magic byte does.
-            raise type(error)(f"{error} If a program started by run has exited since, the Amiga is waiting at that exit, where --wake reaches it.") from None
-        finally:
-            timer.cancel()
+        fetched = False
+        while True:
+            abort = threading.Event()
+            timer = threading.Timer(synctimeout, abort.set)
+            timer.start()
+            try:
+                return cls(serial=self.serial, Debug=self.debug, syncabort=abort)
+            except (DebuggerLinkError, TimeoutError) as error:
+                if fetched:
+                    raise type(error)(f"{error} More than an F answered the F's that end a call proxy left by a host that died, as a debugger does when such a proxy returns to it, yet none answers after them as the one --debugger names.") from None
+                #first: a session's own attach, where a whole timeout without a debugger may be such a proxy: the F's end one, and the attach is made once more.
+                if not first or not abort.is_set() or not (answer := fetch(self.serial, cls.baudrate)):
+                    #A machine waiting at a run's exit is in the call proxy, where no debugger answers and the magic byte does.
+                    raise type(error)(f"{error} If a program started by run has exited since, the Amiga is waiting at that exit, where --wake reaches it.") from None
+                #F alone is no debugger entered anew, and a second attach would only wait as long again.
+                if not answer.strip(b"F"):
+                    raise type(error)(f"{error} The F's that end a call proxy left by a host that died came back as F alone: either such a proxy was woken and has let the Amiga run on, where --wake reaches it, or a debugger other than the one --debugger names is at its prompt and echoed them.") from None
+                self.fetched = fetched = True
+            finally:
+                timer.cancel()
     def _startcalltask(self):
         #Before any call long enough to be preempted: by the time a capture is visible it has already cost the interrupted task its context.
         #Skipped where calls borrow the interrupted task's own stack, since there a capture is indistinguishable from that task's own context.

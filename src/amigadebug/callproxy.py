@@ -44,6 +44,10 @@ PORTTIMEOUT = 0.1
 #The proxy drops a frame after a second without a byte; a retry waits that out so it starts on a proxy that is hunting again.
 FRAMEDEADLINE = 1.2
 REPLYWAIT = 1.0
+#After the first F alone: it may only send a hunting proxy to listen at the debugger's rate, for 300 flips of the line counter, which a 31 kHz screen gets through in 1.07s. An F's answer comes within milliseconds.
+EFFWAIT = 0.4
+#The F's for a line nothing answers on; then how long a silence ends what answered them, and how long that may go on.
+(FETCHES, FETCHQUIET, FETCHMOST) = (3, 0.5, 5.0)
 #Stray bytes past one damaged reply's worth that mean the debugger is talking: a crash took the machine there, and ROM-Wack's banner at our rate is hundreds of them.
 NOISE = 16
 #What each debugger says on entering, which a socket port carries intact: SAD's banner and AROS's prompt both start SAD.
@@ -96,7 +100,36 @@ def untargetinto(mem, blocks):
     if any(addr <= at < addr + size for at in struct.unpack_from(">II", area, RBF_ENTRY) if at for (addr, size) in blocks):
         mem.writemem(data + RBF_ENTRY, bytes(8))
     return
+def effs(serial, tries):
+    #F at the rate the port is at, again while nothing comes back; whether anything did, left unread.
+    for attempt in range(tries):
+        serial.write(b"F")
+        serial.flush()
+        until = time.monotonic() + (REPLYWAIT if attempt else EFFWAIT)
+        while not serial.in_waiting and time.monotonic() < until:
+            time.sleep(0.01)
+        if serial.in_waiting:
+            return True
+    return False
+def fetch(serial, baudrate):
+    #For a line nothing answers on: a host that died may have left the Amiga in a call proxy, which F at the debugger's rate ends. What answered, read to its end; empty for nothing.
+    #F alone tells nothing apart: a woken proxy answers it as it lets the Amiga run on, and a debugger's prompt echoes one typed at it. More than that is a debugger entered anew.
+    serial.baudrate = baudrate
+    if not effs(serial, FETCHES):
+        return b""
+    answer = bytearray()
+    (quiet, most) = (time.monotonic() + FETCHQUIET, time.monotonic() + FETCHMOST)
+    while time.monotonic() < min(quiet, most):
+        if serial.in_waiting:
+            answer += serial.read(serial.in_waiting)
+            quiet = time.monotonic() + FETCHQUIET
+        else:
+            time.sleep(0.01)
+    return bytes(answer)
 class _Talking(Exception):
+    pass
+class NoProxy(DebuggerLinkError):
+    #No proxy answered a rejoin's PING; the F's and the magic byte are still to try.
     pass
 class ProxyMismatch(DebuggerCallError):
     #A proxy answered that this session must not use. Nothing went wrong on the wire, so the CLI gives the message alone.
@@ -249,7 +282,7 @@ class CallProxy(object):
         if code is None:
             self._debugger._settimeout(self.resting)
             if first is None:
-                raise DebuggerLinkError(f"callproxy: nothing answered the magic byte {MAGIC:#x} in {timeout}s; setrbf is not resident, the machine is not running, or a host died mid-call and left it in the call proxy, which --rejoin takes over.")
+                raise DebuggerLinkError(f"callproxy: nothing answered the magic byte {MAGIC:#x} in {timeout}s; setrbf is not resident, the machine is not running, or a host died mid-call and left it in the call proxy.")
             return False
         if not self._greeted(code, payload):
             self.handover(attach=False)
@@ -257,7 +290,7 @@ class CallProxy(object):
         return True
     def rejoin(self, rates, retries=5):
         #A woken proxy whose host has gone hunts at the snippets' rate mid-conversation, where the magic byte is noise; a PING finds it at the rate for PAL's clock or NTSC's. Never at the debugger's, which a debugger parked there would take as typing.
-        #True where this build's woken proxy answered, None where another build's did and has been sent to the debugger; one launched from a debugger is refused, its interrupted context having gone with its host.
+        #True where this build's woken proxy answered, None where another build's did and has been sent to the debugger. False for one launched from a debugger: its interrupted context went with its host, and EXIT returns it through its pad to that debugger.
         debugger = self._debugger
         (self.serial, self.retries, self.resting) = (debugger.serial, 2, debugger.serial.timeout)
         for baudrate in rates:
@@ -273,12 +306,12 @@ class CallProxy(object):
         else:
             self.live = False
             debugger._settimeout(self.resting)
-            raise DebuggerLinkError(f"callproxy: no call proxy of this build's answered a PING at {' or '.join(map(str, rates))} baud, the snippet rate the dead host would have set.")
+            raise NoProxy(f"callproxy: no call proxy of this build's answered a PING at {' or '.join(map(str, rates))} baud, the snippet rate the dead host would have set.")
         (self.regs, self.retries) = ([0] * len(REGS), retries)
         if not woken:
-            self.live = False
-            debugger._settimeout(self.resting)
-            raise ProxyMismatch("callproxy: the call proxy on the Amiga was launched from a debugger, not woken, and what it interrupted went with the host that launched it: nothing can let the machine run on, so reset it.")
+            #As a woken one's EXIT, with no context to write first and no call of this host's to end.
+            self.stop()
+            return False
         if protocol != PROTOCOL or key not in buildkeys():
             self.handover(attach=False)
             return None
@@ -388,18 +421,10 @@ class CallProxy(object):
         self.serial.baudrate = debugger.baudrate
         #Again while nothing comes back, since every debugger speaks on entering through the pad and a lost F would leave the machine in the proxy for good; what it says is left for endcall().
         #A woken EXIT has no debugger to speak, so the proxy answers the F itself.
-        answered = False
-        for attempt in range(self.retries if byte else 0):
-            self.serial.write(b"F")
-            self.serial.flush()
-            until = time.monotonic() + REPLYWAIT
-            while not self.serial.in_waiting and time.monotonic() < until:
-                time.sleep(0.01)
-            if (answered := bool(self.serial.in_waiting)):
-                break
+        answered = effs(self.serial, self.retries if byte else 0)
         if self.woken:
             if byte and not answered:
-                raise DebuggerLinkError(f"callproxy: nothing answered the F that ends the woken proxy in {self.retries} tries, so it may still hold the machine.")
+                raise DebuggerLinkError(f"callproxy: nothing answered the F that ends the proxy in {self.retries} tries, so it may still hold the machine.")
             if attach:
                 self.attach()
             return
