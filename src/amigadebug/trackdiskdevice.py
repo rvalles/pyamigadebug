@@ -108,8 +108,16 @@ class TrackdiskDevice(object):
         #DoIO writes IOF_QUICK over io_Flags before it enters the device -- "always set to IOF_QUICK", exec.library/DoIO -- so IOTDF_INDEXSYNC and IOTDF_WORDSYNC never arrive through it. The device's own vector takes the flags as given, and WaitIO collects the reply since IOF_QUICK is left clear.
         #MEASURED 2026-09-14: through DoIO an index-synced read scatters like an unsynced one and io_Flags reads back 0; through here it lands within 8 bits every time and io_Flags still reads 0x10.
         device = self.amiga.peek32(self.ioreqaddr + self.io_Device)
-        self.amiga.libcall(base=device, lvo=self.DEV_BEGINIO, a1=self.ioreqaddr)
-        return self.execlib.WaitIO(self.ioreqaddr)
+        #Marked replied, the request reads NT_MESSAGE only once the device has taken it: an idle one can read so too.
+        self.amiga.poke8(self.ioreqaddr + self.execlib.ln_Type, self.execlib.NT_REPLYMSG)
+        try:
+            self.amiga.libcall(base=device, lvo=self.DEV_BEGINIO, a1=self.ioreqaddr)
+            return self.execlib.WaitIO(self.ioreqaddr)
+        except KeyboardInterrupt:
+            #A request left in flight is queued a second time by the next command on it, which never returns.
+            if self.amiga.peek8(self.ioreqaddr + self.execlib.ln_Type) == self.execlib.NT_MESSAGE:
+                self.execlib.WaitIO(self.ioreqaddr)
+            raise
     def rawread(self, addr, length, track, flags):
         self.amiga.poke32(self.ioreqaddr + self.io_Data, addr)
         self.amiga.poke32(self.ioreqaddr + self.io_Length, length)
