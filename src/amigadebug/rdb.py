@@ -236,6 +236,9 @@ class RDB(object):
         for part in self.partitions:
             if part.count and (part.first + part.count) * self.blocksize > 1 << 32:
                 warnings.append(f"partition {part.name}: ends at block {part.first + part.count - 1}, past 4 GiB, out of the standard 32-bit commands' reach: it needs a filesystem using TD64, NSD or SCSI commands, and a driver that takes them")
+            #The strap reads boot blocks by a 32-bit byte offset, whatever the driver takes.
+            if part.count and part.env.get("BootBlocks") and part.first * self.blocksize >= 1 << 32:
+                warnings.append(f"partition {part.name}: BootBlocks is {part.env['BootBlocks']} and the partition starts at block {part.first}, past 4 GiB, where Kickstart 2.04 to 3.2.2 read no boot block: block {(part.first * self.blocksize & 0xFFFFFFFF) // self.blocksize} is read instead, so the partition's own never run" + (", and it is passed over at boot unless that block passes for a boot block" if part.bootable else ""))
             if part.count and chsblocks and part.first + part.count > chsblocks:
                 warnings.append(f"partition {part.name}: ends at block {part.first + part.count - 1}, past the drive's CHS size of {chsblocks} blocks, the most Commodore's IDE scsi.device (Kickstart 2.05 to 3.1) reaches on it")
             if part.env.get("MaxTransfer", 0) > GAYLEMAXTRANSFER:
