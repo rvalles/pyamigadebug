@@ -6,9 +6,18 @@ from ..callproxy import ProxyMismatch
 from ..session import DEBUGGERS
 from ..softkick import Refused
 from . import a500flash, assign, berry, boot, breakcmd, clock, crashstrap, disk, dshell, files, hxcda, floppy, gdb, info, inputcmd, kickfile, memory, mount, nmi, power, regs, resident, rom, run, screen, screenshot, softkick, traps
+def hangup(signum, frame):
+    #Once: a shell passes the terminal's hangup on to its jobs, and a second would cut short the close the first began.
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    #What that close says has nowhere to go, and a write to a terminal that has gone would raise in the middle of it.
+    sys.stdout = sys.stderr = open(os.devnull, "w")
+    raise KeyboardInterrupt
 def main(argv=None):
     #As Ctrl-C, so a kill or a timeout still runs the finally that closes the session instead of leaving a call half done in the frame.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
+    #A closed terminal too, where the platform has the signal and nothing has it ignored, as nohup does.
+    if hasattr(signal, "SIGHUP") and signal.getsignal(signal.SIGHUP) is not signal.SIG_IGN:
+        signal.signal(signal.SIGHUP, hangup)
     #A line at a time even into a pipe, so a reader taking both streams together sees them in the order written.
     sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(prog="amigadebug", description="Drive an Amiga through its kickstart ROM debugger over a serial port. The Amiga must already be halted in the debugger, which is what crashstrap is for when nothing else can put it there.")
