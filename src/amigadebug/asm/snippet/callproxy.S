@@ -29,8 +29,11 @@ GREET_WAKE equ 1
 GREET_HOOK equ 2
 ;VHPOSR bit-7 flips allowed between two bytes of a frame: two a frame, so about a second on PAL and 0.8 on NTSC, whatever the CPU.
 DEADLINE equ 100
+;Such flips spent listening at the debugger's rate for a host gone back to it: 3s on PAL, 2.5 on NTSC and 1.25 on a 31 kHz screen of 525 lines, which must outlast the second between two of the host's F's.
+AWAY equ 300
 W_SERPER equ 0
-W_LASTSEQ equ 2
+;The SERPER hunted at: the call's own, the debugger's when greeted, then RATE's.
+W_RATE equ 2
 W_LIMIT equ 4
 W_CRC equ 8
 W_REGS equ 12
@@ -39,6 +42,7 @@ W_WOKEN equ 72
 W_BUSY equ 73
 ;Which greeting the magic byte repeats, until the first request clears it.
 W_GREET equ 74
+W_LASTSEQ equ 75
 W_RECORD equ 76
 ;Set by the host that launches this build, so a host can tell its own proxy from another build's by what it answers.
 W_KEY equ 80
@@ -77,13 +81,12 @@ call:
     move.l d1,W_LIMIT(a5)
     move.l d2,W_KEY(a5)
     move.l a2,W_TABLE(a5)
-    clr.w W_LASTSEQ(a5)
+    clr.b W_LASTSEQ(a5)
     sf W_WOKEN(a5)
     sf W_GREET(a5)
     st W_BUSY(a5)
-    move.l d0,d7
-    swap d7
-    move.w d7,W_SERPER(a5)
+;The debugger's SERPER and ours, as d0 holds them.
+    move.l d0,W_SERPER(a5)
     lea.l $DFF018,a6
 .tsre
     btst #12,(a6) ;SERDATR TSRE, as we change serper
@@ -105,7 +108,11 @@ hunt:
     beq.s .frame
 ;A host that came after the greeting asks for it with the byte it wakes setrbf by; once a request has come that byte is line noise again.
     cmp.b #MAGIC,d1
+    beq.s .magic
+    and.w #$01FF,d1
     bne.s hunt
+    bra away
+.magic
     tst.b W_GREET(a5)
     beq.s hunt
     bsr greet
@@ -184,12 +191,13 @@ greeted:
     move.b d0,W_GREET(a5)
     st W_BUSY(a5)
     lea.l $DFF018,a6
-    clr.w W_LASTSEQ(a5)
+    clr.b W_LASTSEQ(a5)
     st W_WOKEN(a5)
 .tsre
     btst #12,(a6)
     beq.s .tsre
     move.w W_SERPER(a5),SERPER(a6)
+    move.w W_SERPER(a5),W_RATE(a5)
     bsr.s greet
     bra hunt
 ;A frame the host did not ask for, so its number is 0: who this is, and from a run's exit that run's record and the return code in it.
@@ -486,6 +494,7 @@ docall:
     bra answer
 doexit:
     bsr.s handback
+exited:
     tst.b W_WOKEN(a5)
     bne.s .woken
     sf W_BUSY(a5)
@@ -520,6 +529,7 @@ dorate:
     btst #12,(a6)
     beq.s .tsre
     move.w W_FRAME+4(a5),SERPER(a6)
+    move.w W_FRAME+4(a5),W_RATE(a5)
     bra hunt
 ;The answer goes out at our rate, then the debugger's comes back once TSRE says it has left, and an F at that rate ends it, as memsend's does.
 ;Only an F, so an EXIT retried after its answer was lost stays here rather than spilling into the debugger.
@@ -539,3 +549,36 @@ handback:
     cmp.b #'F',d1
     bne.s .end
     rts
+;A character of all zeros with no stop bit was not sent at our rate: it is how a faster rate reads a host gone back to the debugger's, whose F cannot be heard from here.
+;So the F that ends an EXIT's wait is listened for at that rate, and ours comes back when none comes: a later host's first bytes read the same, and it looks for the proxy where it was left.
+;Not from the debugger's own rate, where such a character is a break.
+away:
+    move.w W_RATE(a5),d0
+    cmp.w W_SERPER(a5),d0
+    beq hunt
+.tsre
+    btst #12,(a6)
+    beq.s .tsre
+    move.w W_SERPER(a5),SERPER(a6)
+    move.w #AWAY,d3
+    move.b VHPOSR(a6),d4
+.wait
+    move.w (a6),d1
+    btst #14,d1
+    bne.s .got
+    move.b VHPOSR(a6),d5
+    eor.b d5,d4
+    bpl.s .same
+    subq.w #1,d3
+    beq.s .ours
+.same
+    move.b d5,d4
+    bra.s .wait
+.got
+    move.w #$0800,INTREQ(a6)
+    cmp.b #'F',d1
+    bne.s .wait
+    bra exited
+.ours
+    move.w W_RATE(a5),SERPER(a6)
+    bra hunt

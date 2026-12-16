@@ -83,7 +83,7 @@ def hookplace(snip, limit=4096):
     #A workspace no entry has run from yet holds whatever the memory held, and an exit that read its line as taken would wait for good.
     if fresh:
         snip.amiga.writemem(work + WWOKEN, bytes(WFRAME - WWOKEN))
-    #The values a call entry would write, so a proxy running from this workspace is not disturbed; its request number is left alone.
+    #The values a call entry would write, so a proxy running from this workspace is not disturbed; the rate it hunts at is left alone.
     snip.amiga.poke16(work + WSERPER, snip.amiga.serper)
     snip.amiga.writemem(work + WLIMIT, struct.pack(">II", limit, crc))
     snip.amiga.writemem(work + WKEY, struct.pack(">II", buildkey(snip.crcname), crc + crctable(snip.crcname)))
@@ -348,7 +348,11 @@ class CallProxy(object):
         #Launched from a debugger, EXIT leaves these in the frame its pad returns to, so writecontext() finds nothing to write (#339).
         if not self.woken:
             context = self._debugger.context
-            self._store(self.work + WREGS, struct.pack(">15I", *context["d"], *context["a"]))
+            try:
+                self._store(self.work + WREGS, struct.pack(">15I", *context["d"], *context["a"]))
+            except DebuggerLinkError:
+                #Unanswered, the write is only a saving lost: what hands the machine back is still to come, and writecontext() writes what the frame then lacks.
+                pass
         self.live = False
         try:
             self._transact(EXIT, b"", 0)
@@ -357,7 +361,7 @@ class CallProxy(object):
             self._todebugger(byte=False)
             return
         except DebuggerLinkError:
-            #EXIT's answer may be what was lost, and the proxy then waits at the debugger's rate for the F that nothing else gives it.
+            #EXIT's answer may be what was lost, and the proxy then waits at the debugger's rate for the F that nothing else gives it. One still hunting at its own rate, no frame having reached it, reads the first F below as a host gone back to the debugger's and takes the next as that F.
             pass
         self._todebugger()
         #The woken proxy's own F, which no debugger is there to take: left unread it is the first thing a caller that keeps the port hears.
