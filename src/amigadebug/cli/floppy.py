@@ -160,42 +160,43 @@ def runrescue(args):
     session = opensession(args)
     try:
         floppyutil = FloppyUtils(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
-        #One buffer for the whole disk: allocating per read costs two library calls, each about as dear as the transfer.
-        if args.nofloppyxfer:
-            (floppy, ioaddr, msgport) = _openfloppy(session, args.unit)
-            try:
-                bufaddr = floppyutil.rawbuffer()
+        with floppyutil.rawlimit():
+            #One buffer for the whole disk: allocating per read costs two library calls, each about as dear as the transfer.
+            if args.nofloppyxfer:
+                (floppy, ioaddr, msgport) = _openfloppy(session, args.unit)
                 try:
-                    #A rescue cut short must not leave the drive spinning: nothing else stops it.
+                    bufaddr = floppyutil.rawbuffer()
                     try:
-                        (diskdump, badtracks, unconfirmed) = _rescuetracks(floppyutil, floppy, args.max_attempts, bufaddr)
-                    finally:
-                        floppy.motoroff()
-                finally:
-                    session.execlib.FreeMem(bufaddr, RAWTRACKBYTES)
-            finally:
-                _closefloppy(session, ioaddr, msgport)
-        else:
-            #The snippet owns the wire while it runs, so it is entered and left around the whole disk rather than per track.
-            fxio = FloppyXferIO(session.snip)
-            try:
-                fxio.setunit(args.unit)
-                if (err := fxio.opendev()):
-                    raise SystemExit(fxio.openerror(err, args.unit))
-                try:
-                    if not (bufaddr := fxio.allocbuf(RAWTRACKBYTES, session.execlib.MEMF_CHIP|session.execlib.MEMF_PUBLIC|session.execlib.MEMF_CLEAR)):
-                        raise SystemExit(f"no {RAWTRACKBYTES} bytes of chip memory for the raw track buffer")
-                    try:
+                        #A rescue cut short must not leave the drive spinning: nothing else stops it.
                         try:
-                            (diskdump, badtracks, unconfirmed) = _rescuetracks(floppyutil, None, args.max_attempts, bufaddr, fxio=fxio)
+                            (diskdump, badtracks, unconfirmed) = _rescuetracks(floppyutil, floppy, args.max_attempts, bufaddr)
                         finally:
-                            fxio.motoroff()
+                            floppy.motoroff()
                     finally:
-                        fxio.freebuf(RAWTRACKBYTES)
+                        session.execlib.FreeMem(bufaddr, RAWTRACKBYTES)
                 finally:
-                    fxio.closedev()
-            finally:
-                fxio.exit()
+                    _closefloppy(session, ioaddr, msgport)
+            else:
+                #The snippet owns the wire while it runs, so it is entered and left around the whole disk rather than per track.
+                fxio = FloppyXferIO(session.snip)
+                try:
+                    fxio.setunit(args.unit)
+                    if (err := fxio.opendev()):
+                        raise SystemExit(fxio.openerror(err, args.unit))
+                    try:
+                        if not (bufaddr := fxio.allocbuf(RAWTRACKBYTES, session.execlib.MEMF_CHIP|session.execlib.MEMF_PUBLIC|session.execlib.MEMF_CLEAR)):
+                            raise SystemExit(f"no {RAWTRACKBYTES} bytes of chip memory for the raw track buffer")
+                        try:
+                            try:
+                                (diskdump, badtracks, unconfirmed) = _rescuetracks(floppyutil, None, args.max_attempts, bufaddr, fxio=fxio)
+                            finally:
+                                fxio.motoroff()
+                        finally:
+                            fxio.freebuf(RAWTRACKBYTES)
+                    finally:
+                        fxio.closedev()
+                finally:
+                    fxio.exit()
     finally:
         session.close()
     with open(args.destination, "wb") as fh:

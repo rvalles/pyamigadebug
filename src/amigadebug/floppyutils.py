@@ -1,3 +1,4 @@
+import contextlib
 import sys
 import struct
 from .crc import Crc
@@ -480,6 +481,17 @@ class FloppyUtils(object):
     def rawbuffer(self, size=RAWTRACKBYTES):
         #On rawops the buffer has to be chip.
         return self.execlib.AllocMem(size, self.execlib.MEMF_CHIP|self.execlib.MEMF_PUBLIC|self.execlib.MEMF_CLEAR)
+    @contextlib.contextmanager
+    def rawlimit(self):
+        #Trackdisk before V36 checks a raw read's or write's io_Length against the long AT $8000 (cmp.l $8000,d0, meant as #$8000), which a cleared buffer over it makes 0: held with $8000 in it, the limit is the 32K the autodoc gives.
+        held = self.execlib.version < 36 and self.execlib.AllocAbs(8, 0x8000)
+        if held:
+            self.amiga.poke32(0x8000, 0x8000)
+        try:
+            yield
+        finally:
+            if held:
+                self.execlib.FreeMem(0x8000, 8)
     def readrawtrack(self, floppy, track, flags, size=RAWTRACKBYTES, bufaddr=None, fxio=None):
         #A track is 11968 (1088*11) + a 696 gap. Pass a larger size, up to TD_RAWREAD's ~32K limit, for multiple revolutions in one DMA transfer.
         #bufaddr lets a caller doing repeated reads own the buffer: AllocMem and FreeMem are a library call each, and one costs about as much as the transfer itself.
