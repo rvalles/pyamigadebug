@@ -49,6 +49,8 @@ class RomWack(AmigaDebugger):
     STEPCHARS = {b'_\x18': b'\t', b'_\r': b'\x18'}
     #A ping is answered straight away, so an attach that has not landed in this long is not going to.
     synctimeout = 6.0
+    #Interrupts may be on: from the attach until the hold has read or switched them off, and again from its release.
+    _live = True
     serper = 372 #romwack rawioinit() puts 372 in SERPER
     baudrate = 9600
     #What to poke at a machine that will enter through a bootblock. optdebug tests SERDATR's RBF, which any byte sets, and only RawPutChar cares which: a DEL left pending when the bootblock calls Debug() is taken as a fresh request, and since it re-tests a stale D0 without ever reading the port, the entries nest a frame deeper each time until the supervisor stack is gone. Measured 2026-08-24: DEL gave pc 0xb200000.
@@ -110,6 +112,7 @@ class RomWack(AmigaDebugger):
         #ROM-Wack polls Paula's one-byte receive buffer at the entry's own mask, as SAD does, so an interrupt server outlasting a byte time loses a typed character.
         #The frame size change after its read of INTENAR dumps from there, at most that and INTREQR, which read without effect.
         self._holdinterrupts()
+        self._live = False
         try:
             self.execbase = self.peek32(0x4)
             self.execdebug = self.execbase - 114
@@ -250,11 +253,25 @@ class RomWack(AmigaDebugger):
             return int(b"".join(fields), 16)
         except ValueError:
             raise DebuggerLinkError(f"Unparseable {what}: {line!r}") from None
+    def _word(self, text, what):
+        #RawPutChar's look after it writes an echo throws away a character that has arrived by then, and with interrupts on a server makes that echo late: there each character waits for the echo of the one before.
+        if not self._live:
+            self.serial.write(text)
+            self.serial.flush()
+            return self._read(len(text), what)
+        echo = b''
+        for at in range(len(text)):
+            self.serial.write(text[at:at + 1])
+            self.serial.flush()
+            echo += self._read(1, what)
+        return echo
     def _typed(self, text, what, at=None):
         #The line editor echoes a line as it took it, CR CR LF on 37.175 and CR LF on 47.111, so a character lost on the way in shows here before anything acts on the line: an address short of a digit has only moved the current location.
         #With at, a time.time(), the CR that makes the line act is held until half the echo's round trip before it, and how late it went is answered; a bad echo sends it at once, as it would have gone with the line.
         late = None
-        if at is None:
+        if at is None and self._live:
+            line = self._typedwhole(text, what)
+        elif at is None:
             self.serial.write(text + b'\r')
             line = self._readline(what)
         else:
@@ -279,9 +296,7 @@ class RomWack(AmigaDebugger):
         #The CR goes only once text has echoed whole, and anything that stops short of the line's end, a lost character or an interrupt, ends the word through _endword: no partial line ever runs.
         #cr=False leaves the CR to the caller, for the commands that hand the machine over and print nothing after it.
         try:
-            self.serial.write(text)
-            self.serial.flush()
-            if (echo := self._read(len(text), what)) != text:
+            if (echo := self._word(text, what)) != text:
                 raise DebuggerLinkError(f"RomWack: {what}: typed {text!r}, the line editor took {echo!r}")
             if not cr:
                 return echo
@@ -359,6 +374,12 @@ class RomWack(AmigaDebugger):
         self._readline("regs SF")
         self._ssp = machinestate["ssp"]
         return machinestate
+    def _address(self, addr, what):
+        text = hex(addr)[2:].encode("ascii")
+        if self._live:
+            return self._typedwhole(text, what)
+        self.serial.write(text + b'\r')
+        return self._readline(what)
     def peek16(self, addr):
         if addr & 1:
             #ROM-Wack dumps in whole words from an even address, so an odd one is assembled from the two words it straddles rather than silently reading the aligned word below it.
@@ -368,8 +389,7 @@ class RomWack(AmigaDebugger):
         self._ready()
         self._framesize(2, "peek16 framesize echo")
         self._readline("peek16 framesize dump")
-        self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self._readline("peek16 address echo")
+        self._address(addr, "peek16 address echo")
         line = self._readline("peek16 dump", 1)
         value = self._hex(self._dumpfields(line, addr, "peek16 dump")[1:2], line, "peek16 dump", 1)
         return value
@@ -396,8 +416,7 @@ class RomWack(AmigaDebugger):
         self._ready()
         self._framesize(4, "peek32 framesize echo")
         self._readline("peek32 framesize dump")
-        self.serial.write(f'{hex(addr)[2:]}\r'.encode("ascii"))
-        self._readline("peek32 address echo")
+        self._address(addr, "peek32 address echo")
         line = self._readline("peek32 dump", 2)
         value = self._hex(self._dumpfields(line, addr, "peek32 dump")[1:3], line, "peek32 dump", 2)
         return value
@@ -613,6 +632,10 @@ class RomWack(AmigaDebugger):
         self._ssp = None
         self._endstopscan()
         return
+    def releaseinterrupts(self):
+        #From its poke's CR on the machine's interrupts are back.
+        self._live = self._live or self._intenheld
+        return super().releaseinterrupts()
     def _resume(self):
         self._ready()
         #ROM-Wack saves INTENAR, whose bit 15 reads 0, and writes it back to INTENA on exit, which CLEARS the RBF and TBE it found on rather than restoring them; with SET added its own exit restores them, each only if it was on.
