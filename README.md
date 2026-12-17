@@ -184,6 +184,12 @@ sources.
 It is able to e.g. read/write/compare floppies, install bootblocks, send/receive
 files and dump the kickstart rom.
 
+If amigaXfer, or the computer it runs on, dies while it is connected, the Amiga
+is left waiting for it, and the next Connect takes it back by itself. A reset of
+the Amiga is needed instead when it died with the floppy tool open, or at a
+transfer rate of 9600, where `python -m amigadebug --serper 372 --rejoin info`
+also takes it back.
+
 Highlights:
 * Uses the kickstart's serial debugger, and thus it does not require an agent.
 * Supports RomWack (AmigaOS 1.x, 2.x) and SAD (AmigaOS 3.x) builtin debuggers.

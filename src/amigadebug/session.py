@@ -53,6 +53,12 @@ def prompttcp(port):
     if sys.platform == "linux":
         port._socket = PromptSocket(sock)
     return
+class _Either(object):
+    #A caller's abort or a deadline, whichever comes first, as the one event a debugger's attach looks at.
+    def __init__(self, *events):
+        self.events = events
+    def is_set(self):
+        return any(event.is_set() for event in self.events)
 class Session(object):
     #Everything a script needs before it can do anything: the serial port, a synced debugger, exec.library, and the snippet transport.
     def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False, wake=False, rejoin=False, settime=True, syncabort=None, verbose=False):
@@ -315,7 +321,7 @@ class Session(object):
         #The debugger's own warning names the pad such a proxy came back through; a session that woke lets nothing run on from it.
         if self.amiga.strandedpad:
             self.woke = False
-            print("NOTE: a call proxy that a host left running was ended to reach this debugger, and what it had interrupted went with that host: the Amiga is left halted, and `amigadebug reboot` starts it afresh.", file=sys.stderr)
+            print("NOTE: a call proxy that a host left running was ended to reach this debugger, and what it had interrupted went with that host: the Amiga is left halted, and `amigadebug reboot`, or amigaXfer's Reset exit, starts it afresh.", file=sys.stderr)
         elif self.woke:
             print("NOTE: a call proxy that a host left running held the Amiga and was ended, and the machine woken again; whatever that host was doing is left as it stood.", file=sys.stderr)
         return
@@ -331,10 +337,23 @@ class Session(object):
         return
     def _sync(self, synctimeout, first=False):
         cls = DEBUGGERS[self.debuggername]
-        if self.syncabort is not None:
-            return cls(serial=self.serial, Debug=self.debug, syncabort=self.syncabort)
         if synctimeout is None:
             synctimeout = cls.synctimeout
+        if self.syncabort is not None:
+            #A caller's wait has no end of its own, and one timeout's silence may be a call proxy left by a host that died: the F's go once, and the wait goes on as the caller's.
+            if first:
+                timed = threading.Event()
+                timer = threading.Timer(synctimeout, timed.set)
+                timer.start()
+                try:
+                    return cls(serial=self.serial, Debug=self.debug, syncabort=_Either(self.syncabort, timed))
+                except (DebuggerLinkError, TimeoutError):
+                    if self.syncabort.is_set() or not timed.is_set():
+                        raise
+                    self.fetched = bool(fetch(self.serial, cls.baudrate).strip(b"F"))
+                finally:
+                    timer.cancel()
+            return cls(serial=self.serial, Debug=self.debug, syncabort=self.syncabort)
         fetched = False
         while True:
             abort = threading.Event()
@@ -344,7 +363,7 @@ class Session(object):
                 return cls(serial=self.serial, Debug=self.debug, syncabort=abort)
             except (DebuggerLinkError, TimeoutError) as error:
                 if fetched:
-                    raise type(error)(f"{error} More than an F answered the F's that end a call proxy left by a host that died, as a debugger does when such a proxy returns to it, yet none answers after them as the one --debugger names.") from None
+                    raise type(error)(f"{error} Something answered the F's sent to end a call proxy that a dead host left, but no {cls.__name__} prompt came after them: a floppyxfer that such a host left running answers that way, and so does a debugger other than the one --debugger names. Run the command again; if it fails the same way, check --debugger or reset the Amiga.") from None
                 #first: a session's own attach, where a whole timeout without a debugger may be such a proxy: the F's end one, and the attach is made once more.
                 if not first or not abort.is_set() or not (answer := fetch(self.serial, cls.baudrate)):
                     #A machine waiting at a run's exit is in the call proxy, where no debugger answers and the magic byte does.
