@@ -24,7 +24,7 @@ def register(subparsers):
     rescue.add_argument("destination", help="Local path to write the ADF to.")
     rescue.add_argument("--unit", type=int, default=0, help="trackdisk.device unit number. Defaults to 0.")
     rescue.add_argument("--max-attempts", type=int, default=20, help="Raw reads of a track before giving up on it. Defaults to 20.")
-    rescue.add_argument("--nofloppyxfer", action="store_true", help="Read each raw track through trackdisk.device instead of the resident floppyxfer command loop. Slower, since every attempt costs a library call, but it is a genuinely different path on the Amiga side.")
+    rescue.add_argument("--nofloppyxfer", action="store_true", help="Read each raw track through trackdisk.device instead of the resident floppyxfer command loop. A genuinely different path on the Amiga side, and about as fast.")
     rescue.set_defaults(run=runrescue)
     pcwrite = sub.add_parser("pcwrite", help="Write a 720K PC disk image to the floppy in the drive, as the IBM MFM tracks a PC would have laid down.")
     pcwrite.add_argument("source", help="Local 737280-byte image to write: 80 cylinders, 2 heads, 9 sectors of 512.")
