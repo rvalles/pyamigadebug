@@ -516,9 +516,16 @@ class ExecLibrary(Library):
             eclockfreq = self.amiga.peek32(self.base+self.ex_EClockFrequency)
             if not quiet:
                 print(f"EClockFreq: {eclockfreq}", file=sys.stderr)
-            #timer.device fills this in during the resident walk, so an entry taken before that reads zero, and zero is below the threshold: answering from it would call every machine PAL. Fall through to the fields and the measurements instead.
+            #timer.device fills this in during the resident walk, so an entry taken before that reads zero, and zero is below the threshold: answering from it would call every machine PAL. Fall through to Agnus's ID instead.
             if eclockfreq:
                 return eclockfreq < 712644
+        #Agnus's ID, not VBlankFrequency, which a 50/60Hz switch rewrites and 1.3's beam test can tear to 60: a nonzero ID sets $1000 for an NTSC crystal, and no switch changes it.
+        vposr = self.amiga.peek16(VPOSR)
+        if not quiet:
+            print(f"VPOSR: {vposr:#06x}", file=sys.stderr)
+        if vposr & 0x7f00:
+            return not (vposr & 0x1000)
+        #$00 is PAL's 8367 or 8371, but also NTSC's thin 8361, against the HRM's $10, so VBlankFrequency and the measurements below decide.
         vblankfreq = self.amiga.peek8(self.base+self.VBlankFrequency)
         if not quiet:
             print(f"VBlankFreq: {vblankfreq}", file=sys.stderr)
