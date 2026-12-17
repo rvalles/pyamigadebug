@@ -1,7 +1,8 @@
+import contextlib
 import sys
 from .doslibrary import DosLibrary
 from .floppyxferio import FloppyXferIO
-from .floppyutils import IBMIMAGEBYTES, IBMSECTORSIZE, IBMSECTORSPERTRACK, IBMTRACKBYTES, RAWTRACKBYTES, ibmidoffset, ibmsectormap, ibmtrack
+from .floppyutils import IBMIMAGEBYTES, IBMSECTORSIZE, IBMSECTORSPERTRACK, IBMTRACKBYTES, RAWTRACKBYTES, ibmidoffset, ibmsectormap, ibmtrack, rawlimit
 from .trackdiskdevice import TrackdiskDevice
 class FloppyXferUtils(object):
     tracksize = 512*11
@@ -21,7 +22,11 @@ class FloppyXferUtils(object):
         self.inhibited = False
         self.trackbuffer = None
         self.settles = False
+        self.limit = contextlib.ExitStack()
         try:
+            #Before floppyxfer owns the wire, as AllocAbs is a library call, and before the unit or the buffer can be allocated over $8000.
+            if raw:
+                self.limit.enter_context(rawlimit(snip.amiga, snip.execlib))
             self.fxio = FloppyXferIO(snip) #from here, floppyxfer is running exclusively.
             self.trackbuffer = self.fxio.allocbuf(self.buffersize, self._bufferflags())
             if not self.trackbuffer:
@@ -62,6 +67,7 @@ class FloppyXferUtils(object):
             #Put back what was there rather than cleared: the field belongs to whatever process the session borrowed.
             self.snip.amiga.poke32(self.process + DosLibrary.pr_WindowPtr, self.windowptr)
             self.snip.execlib.CloseLibrary(self.dosbase)
+        self.limit.close()
         return
     def _opendos(self):
         #Both halves want the wire before floppyxfer takes it: a library to open, and a string to place where the snippet can reach it.
@@ -100,6 +106,7 @@ class FloppyXferUtils(object):
         if self.dosbase:
             self.snip.amiga.poke32(self.process + DosLibrary.pr_WindowPtr, self.windowptr)
             self.snip.execlib.CloseLibrary(self.dosbase)
+        self.limit.close()
         return
     def readfloppy(self):
         diskdump = bytearray()

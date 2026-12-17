@@ -1,7 +1,7 @@
 import sys
 import struct
 from ..floppyxferio import FloppyXferIO
-from ..floppyutils import FloppyUtils, IBMCAPTUREBYTES, IBMIMAGEBYTES, RAWTRACKBYTES, SECTORSPERTRACK, validatedata
+from ..floppyutils import FloppyUtils, IBMCAPTUREBYTES, IBMIMAGEBYTES, RAWTRACKBYTES, SECTORSPERTRACK, rawlimit, validatedata
 from ..floppyxferutils import FloppyXferUtils
 from ..trackdiskdevice import TrackdiskDevice
 from ._common import left, opensession
@@ -160,7 +160,7 @@ def runrescue(args):
     session = opensession(args)
     try:
         floppyutil = FloppyUtils(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
-        with floppyutil.rawlimit():
+        with rawlimit(session.amiga, session.execlib):
             #One buffer for the whole disk: allocating per read costs two library calls, each about as dear as the transfer.
             if args.nofloppyxfer:
                 (floppy, ioaddr, msgport) = _openfloppy(session, args.unit)

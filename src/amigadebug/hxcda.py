@@ -3,7 +3,7 @@ import time
 from contextlib import contextmanager
 from .fat32 import ATTRDIR, ATTRHIDDEN, Fat32
 from .floppyxferio import FloppyXferIO
-from .floppyutils import IBMSECTORSIZE, IBMSYNCWORD, IBMGAPBYTES, RAWTRACKBYTES, bintomfm, ibmcrc, ibmfindsector, ibmsectormap
+from .floppyutils import IBMSECTORSIZE, IBMSYNCWORD, IBMGAPBYTES, RAWTRACKBYTES, bintomfm, ibmcrc, ibmfindsector, ibmsectormap, rawlimit
 from .trackdiskdevice import TrackdiskDevice
 #HxC Direct Access, the in-band channel a Gotek exposes on a cylinder past the end of the disk. FlashFloppy implements the same protocol for compatibility, so this drives either.
 #A selection only ever names something in the directory the device is already showing, and HxC DA 1.2 has no command that leaves one: the way back out is the device's own buttons, or a power cycle.
@@ -167,34 +167,36 @@ def parsestatus(data):
 @contextmanager
 def directaccess(session, unit, size=CAPTUREBYTES, batch=False):
     #trackdisk only steps when the asked-for track differs from the one it thinks it is on, so seeding that and moving the head underneath makes it DMA whatever is really there. Measured 2026-08-23.
-    if batch:
-        with _xfervisit(session, unit, size) as track:
-            yield track
-        return
-    (amiga, execlib) = (session.amiga, session.execlib)
-    msgport = execlib.createmsgport()
-    ioaddr = execlib.createiorequest(msgport)
-    if (err := execlib.OpenDevice(session.snip.getaddrstr("trackdisk.device"), unit, ioaddr, 0)):
-        execlib.deleteiorequest(ioaddr)
-        execlib.deletemsgport(msgport)
-        raise RuntimeError(f"OpenDevice trackdisk.device unit {unit} failed: {err:#x}")
-    floppy = TrackdiskDevice(debugger=amiga, execlib=execlib, ioreqaddr=ioaddr)
-    buf = execlib.AllocMem(size, execlib.MEMF_CHIP)
-    try:
-        #The seed read is what leaves trackdisk believing it is on track 0, so its error matters: unacknowledged, the next read seeks for real.
-        _seed(session, unit, floppy, buf, size)
-        steprange(session, unit, inward=True)
+    #Before either route opens the unit or allocates the capture, which could otherwise land over $8000.
+    with rawlimit(session.amiga, session.execlib):
+        if batch:
+            with _xfervisit(session, unit, size) as track:
+                yield track
+            return
+        (amiga, execlib) = (session.amiga, session.execlib)
+        msgport = execlib.createmsgport()
+        ioaddr = execlib.createiorequest(msgport)
+        if (err := execlib.OpenDevice(session.snip.getaddrstr("trackdisk.device"), unit, ioaddr, 0)):
+            execlib.deleteiorequest(ioaddr)
+            execlib.deletemsgport(msgport)
+            raise RuntimeError(f"OpenDevice trackdisk.device unit {unit} failed: {err:#x}")
+        floppy = TrackdiskDevice(debugger=amiga, execlib=execlib, ioreqaddr=ioaddr)
+        buf = execlib.AllocMem(size, execlib.MEMF_CHIP)
         try:
-            yield _Track(session, floppy, buf, size)
+            #The seed read is what leaves trackdisk believing it is on track 0, so its error matters: unacknowledged, the next read seeks for real.
+            _seed(session, unit, floppy, buf, size)
+            steprange(session, unit, inward=True)
+            try:
+                yield _Track(session, floppy, buf, size)
+            finally:
+                #Always, including the failure paths: leaving the head where trackdisk does not think it is makes the next read return the wrong cylinder silently.
+                steprange(session, unit, inward=False)
+                floppy.motoroff()
         finally:
-            #Always, including the failure paths: leaving the head where trackdisk does not think it is makes the next read return the wrong cylinder silently.
-            steprange(session, unit, inward=False)
-            floppy.motoroff()
-    finally:
-        execlib.FreeMem(buf, size)
-        execlib.CloseDevice(ioaddr)
-        execlib.deleteiorequest(ioaddr)
-        execlib.deletemsgport(msgport)
+            execlib.FreeMem(buf, size)
+            execlib.CloseDevice(ioaddr)
+            execlib.deleteiorequest(ioaddr)
+            execlib.deletemsgport(msgport)
 def _seed(session, unit, floppy, buf, size, tries=3):
     #A selection changes the disk under trackdisk, and the drive latches that on /CHNG until something steps.
     for attempt in range(tries):
