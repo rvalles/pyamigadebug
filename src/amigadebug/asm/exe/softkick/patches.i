@@ -869,6 +869,12 @@ romfixtable:
     dc.b $82,$03,$81,$08,$01,$67,$32,$82,$09,$02,$70,$00,$30,$2f,$81,$0c
     dc.b $04,$4e,$71,$4e,$71,$4e,$71,$4e,$71
     even
+;trackdisk TD_RAWREAD and TD_RAWWRITE length check
+    dc.w 12,1,33,34,4,$b0b9
+    dc.l $7f1b65b9
+    dc.w 7
+    dc.b $82,$00,$01,$b0,$bc,$83,$03
+    even
 ;exec FreePooled empty puddle test
     dc.w 20,1,39,40,8,$d0a9
     dc.l $db2b10fd

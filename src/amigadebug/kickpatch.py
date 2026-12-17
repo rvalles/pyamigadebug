@@ -91,6 +91,7 @@ ROMFIXES = (
     ("layers DeleteLayer unlock", 33, 34, 1, 46, 12, "e41c", 0x3cafe4e6, "8800016710820a020018588f810f01e4308111821301588f8215024e714e71"),
     ("layers DeleteLayer unlock", 33, 34, 1, 46, 12, "e4ac", 0xe1036769, "8800016710820a020018588f810f01e4c08111821301588f8215024e714e71"),
     ("expansion DiagArea copy", 33, 33, 1, 26, 14, "672a", 0xe3d481f3, "820381080167328209027000302f810c044e714e714e714e71"),
+    ("trackdisk TD_RAWREAD and TD_RAWWRITE length check", 33, 34, 1, 12, 4, "b0b9", 0x7f1b65b9, "820001b0bc8303"),
     ("exec FreePooled empty puddle test", 39, 40, 1, 20, 8, "d0a9", 0xdb2b10fd, "830001001c8604"),
     ("graphics BltBitMap d7", 39, 39, 1, 164, 34, "be28", 0xfa179feb, "c70086480150c7844e"),
     ("graphics WriteChunkyPixels a2/a6", 40, 40, 1, 54, 8, "48a7", 0x027f8107, "86000248e700a28209020022518f890e034cef4400001c8117010028811a"),
