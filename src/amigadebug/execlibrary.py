@@ -511,6 +511,18 @@ class ExecLibrary(Library):
         rate = ((second - first) & 0xffffff) / (((before + time.time()) / 2) - start)
         pal = abs(rate - PALCLOCK / COLOURCLOCKSPERLINE) < abs(rate - NTSCCLOCK / COLOURCLOCKSPERLINE)
         return (pal, rate)
+    def beamtop(self):
+        #From memory of its own: the snippets' serial rate waits on is_pal, so they do not exist yet.
+        code = asmdata("beamtop.o")
+        addr = self.AllocMem(len(code), self.MEMF_PUBLIC)
+        try:
+            self.amiga.writemem(addr, code)
+            if self.amiga.readmem(addr, len(code)) != code:
+                raise BufferError(f"The beam-reading routine did not land intact at {addr:#x}; refusing to run it.")
+            self.ClearCacheU()
+            return self.amiga.callargs(addr=addr, result="d0")
+        finally:
+            self.FreeMem(addr, len(code))
     def is_pal(self, quiet=False):
         if self.version >= 36:
             eclockfreq = self.amiga.peek32(self.base+self.ex_EClockFrequency)
@@ -529,20 +541,19 @@ class ExecLibrary(Library):
         vblankfreq = self.amiga.peek8(self.base+self.VBlankFrequency)
         if not quiet:
             print(f"VBlankFreq: {vblankfreq}", file=sys.stderr)
+        #Trusted though 1.3's beam test can tear a PAL boot to 60: checking would cost seconds on every session start under ROM-Wack.
         if vblankfreq in (50, 60):
             return vblankfreq == 50
-        #Nothing in exec answers here, either because this kickstart predates the fields or because it has not filled them in yet, and answering NTSC would be a guess dressed as fact.
-        (fiftyhz, taken) = self.beamis50hz()
-        if fiftyhz:
-            #More than 256 lines needs the slower crystal, so this settles it.
+        #1.0 and 1.1 never set the field, so the frame is read there; from 1.2 only an entry before graphics' init lacks it, and the line rate answers that without running code.
+        if self.version < 33:
+            top = self.beamtop()
             if not quiet:
-                print(f"exec does not answer the video standard here; {taken} beam samples show a 50Hz frame, so a PAL colour clock.", file=sys.stderr)
-            return True
-        #60Hz is either a real NTSC machine or a PAL one toggled to it, and only the line rate separates them.
-        why = "the beam was inconclusive" if fiftyhz is None else f"{taken} beam samples show a 60Hz frame"
+                print(f"BeamTop: {top}", file=sys.stderr)
+            if top:
+                return top > 262
         (pal, rate) = self.hsyncispal()
         if not quiet:
-            print(f"exec does not answer the video standard here; {why}, and hsync at {rate:.0f}Hz means a {'PAL' if pal else 'NTSC'} colour clock.", file=sys.stderr)
+            print(f"exec does not answer the video standard here; hsync at {rate:.0f}Hz means a {'PAL' if pal else 'NTSC'} colour clock.", file=sys.stderr)
         return pal
     def enterdebugloop(self, quiet=False):
         if self.amiga.debugger != "SAD":

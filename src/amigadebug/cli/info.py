@@ -28,13 +28,13 @@ def register(subparsers):
     tasks.set_defaults(run=runtasks)
     residents = sub.add_parser("residents", help="List the resident modules exec built the system from, in the order it ran them, following a link to a second table if there is one. Peeks only.")
     residents.set_defaults(run=runresidents)
-    memory = sub.add_parser("memory", help="List exec's memory regions with what is free in each, then the totals AvailMem answers. The list is peeks only; the totals are four calls into exec, so unlike the rest of info this runs code on the machine.")
+    memory = sub.add_parser("memory", help="List exec's memory regions with what is free in each, then the totals AvailMem answers. The list is peeks only; the totals are four calls into exec, so this runs code on the machine.")
     memory.set_defaults(run=runmemory)
-    mmu = sub.add_parser("mmu", help="Print a 68030's MMU registers: TC, the two transparent translation registers and the two root pointers, with what the first three enable. Unlike the rest of info this runs code on the machine: one routine in memory it allocates and frees.")
+    mmu = sub.add_parser("mmu", help="Print a 68030's MMU registers: TC, the two transparent translation registers and the two root pointers, with what the first three enable. This runs code on the machine: one routine in memory it allocates and frees.")
     mmu.set_defaults(run=runmmu)
     return parser
 def run(args):
-    #No snippets: everything here is a handful of peeks, and bootstrapping the transport would allocate memory for nothing. Attaching disables interrupts either way, which the wire needs.
+    #No snippets: everything here is a handful of peeks, bar one routine the video line may run under 1.0 and 1.1, and bootstrapping the transport would allocate memory for nothing. Attaching disables interrupts either way, which the wire needs.
     #No proxy either: the debugger and the machine state it stopped are what this prints.
     session = opensession(args, snippets=False, proxy=False)
     try:
