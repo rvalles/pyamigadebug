@@ -1,15 +1,10 @@
 import sys
-import math
-import random
 import struct
 import time
 from .library import Library
 from .resources import asmdata
 from .serialrate import NTSCCLOCK, PALCLOCK
-#VPOSR bit 0 is V8, set only on lines 256 and up: 56 of PAL's 312 lines against 6 of NTSC's 262.
 VPOSR = 0xdff004
-PALV8 = 56 / 312
-NTSCV8 = 6 / 262
 #A scanline is 227 colour clocks on both standards, so the horizontal rate follows the crystal.
 COLOURCLOCKSPERLINE = 227
 (CIABTODHI, CIABTODMID, CIABTODLOW) = (0xbfda00, 0xbfd900, 0xbfd800)
@@ -478,21 +473,6 @@ class ExecLibrary(Library):
             return False
         tasktype = self.amiga.peek8(curtask + self.ln_Type)
         return tasktype == self.NT_PROCESS
-    def beamis50hz(self, odds=99, maxsamples=150):
-        #Answers the display mode, not the crystal: a PAL machine toggled to 60Hz looks like NTSC here.
-        #V8 alone: ROM-Wack prints between the two words of a long, so a line number spans two moments.
-        #Sequential, so an obvious machine stops early instead of paying the worst case.
-        setweight = math.log(PALV8 / NTSCV8)
-        clearweight = math.log((1 - PALV8) / (1 - NTSCV8))
-        bound = math.log(odds)
-        weight = 0.0
-        for taken in range(1, maxsamples + 1):
-            weight += setweight if (self.amiga.peek16(VPOSR) & 1) else clearweight
-            if abs(weight) >= bound:
-                return (weight > 0, taken)
-            #Jittered, so the sampling period cannot lock to one phase of the frame.
-            time.sleep(random.uniform(0, 0.012))
-        return (None, maxsamples)
     def _readtodb(self):
         #The high byte latches all three and the low byte releases it, so this is one instant.
         hi = self.amiga.peek8(CIABTODHI)
