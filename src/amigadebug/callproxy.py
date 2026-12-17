@@ -115,6 +115,8 @@ def fetch(serial, baudrate):
     #For a line nothing answers on: a host that died may have left the Amiga in a call proxy, which F at the debugger's rate ends. What answered, read to its end; empty for nothing.
     #F alone tells nothing apart: a woken proxy answers it as it lets the Amiga run on, and a debugger's prompt echoes one typed at it. More than that is a debugger entered anew.
     serial.baudrate = baudrate
+    #At 9600 a space is low for six bit times, a whole character of zeros with no stop bit to a proxy hunting at 19200, where an F's three are not.
+    serial.write(b" ")
     if not effs(serial, FETCHES):
         return b""
     answer = bytearray()
