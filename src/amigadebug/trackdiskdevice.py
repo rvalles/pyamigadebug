@@ -124,6 +124,9 @@ class TrackdiskDevice(object):
         self.amiga.poke32(self.ioreqaddr + self.io_Offset, track)
         self.amiga.poke8(self.ioreqaddr + self.io_Flags, flags)
         self.amiga.poke16(self.ioreqaddr + self.io_Command, self.TD_RAWREAD)
+        #One DoIO leaves nothing in flight between two calls; only a read that asks for a sync flag needs BeginIO, since DoIO drops the flags.
+        if not flags:
+            return self.execlib.DoIO(self.ioreqaddr)
         return self.beginio()
     def rawwrite(self, addr, length, track, flags):
         self.amiga.poke32(self.ioreqaddr + self.io_Data, addr)
