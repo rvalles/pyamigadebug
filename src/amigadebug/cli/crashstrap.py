@@ -16,6 +16,8 @@ def _reportentry(what, session):
     print(f"  pc {state['pc']:#x} sr {state['sr']:#06x} xcpt {state['xcpt']:#x} usp {state['usp']:#x}")
     return
 def run(args):
+    if args.debugger == "arossad":
+        raise SystemExit("AROS does not stop in its debugger on a crash: it puts up a requester, or prints the alert on the serial port and reboots, and reads no DEL, so a crash leaves nothing to attach to. Nothing was fired.")
     print("If this stops part way through, power cycle the Amiga. CoolCapture lives in ExecBase and no warm reboot clears it.", file=sys.stderr)
     if alreadyparked(args.serial, args.debugger):
         print("The Amiga is already halted in the debugger, so there is nothing to crash; carrying on from where it is.", file=sys.stderr)
