@@ -4,6 +4,9 @@ from .stublayout import AROSMAGIC, AROSVBRTAG, AROS_HELDVBR, AROS_GIVEVBR, AROS_
 import re
 import struct
 import time
+class NoFrame(DebuggerCallError):
+    #An entry without our stub's frame has no registers to reach. Nothing went wrong on the wire, so the CLI gives the message alone.
+    pass
 class AROSSAD(AmigaDebugger):
     #AROS m68k's own debugger, which calls itself SAD. Nothing to do with Commodore's SAD in sad.py: that one speaks a binary $AF protocol at 9600, this is line-oriented ASCII at 115200 and shares only the three letters.
     #The name is theirs, not ours: it appears throughout its own output and once in the autodoc for exec.library/Debug(), "Runs SAD - internal debuger".
@@ -345,7 +348,7 @@ class AROSSAD(AmigaDebugger):
         return
     def _regaddr(self, reg):
         if self.frame is None:
-            raise DebuggerCallError(f"AROSSAD: no register frame to reach {reg} through. This entry did not come in through our stub, so install one and enter again.")
+            raise NoFrame(f"AROSSAD: no register frame to reach {reg} through. This entry did not come in through our stub, so install one and enter again.")
         reg = reg.lower()
         if reg in ("sp", "a7", "usp"):
             #A7 in the frame is the supervisor stack we are standing on; the register the interrupted code will resume with is the USP the stub saved.

@@ -2,6 +2,7 @@ import argparse
 import os
 import sys
 import signal
+from ..arossad import NoFrame
 from ..callproxy import ProxyMismatch
 from ..session import DEBUGGERS
 from ..softkick import Refused
@@ -42,5 +43,5 @@ def main(argv=None):
         parser.error("no serial port: give -s, or set AMIGADEBUG_SERIAL")
     try:
         return args.run(args)
-    except (ProxyMismatch, Refused) as error:
+    except (NoFrame, ProxyMismatch, Refused) as error:
         raise SystemExit(str(error)) from None
