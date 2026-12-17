@@ -116,9 +116,11 @@ def fetch(serial, baudrate):
     #F alone tells nothing apart: a woken proxy answers it as it lets the Amiga run on, and a debugger's prompt echoes one typed at it. More than that is a debugger entered anew.
     serial.baudrate = baudrate
     #At 9600 a space is low for six bit times, a whole character of zeros with no stop bit to a proxy hunting at 19200, where an F's three are not.
-    serial.write(b" ")
+    #Only behind F's nothing answered: a floppyxfer a dead host left at 115200 answers F's, but a space ends it, and the F after it reaches 1.3's ROM-Wack misframed, as a DEL that crashes it.
     if not effs(serial, FETCHES):
-        return b""
+        serial.write(b" ")
+        if not effs(serial, FETCHES):
+            return b""
     answer = bytearray()
     (quiet, most) = (time.monotonic() + FETCHQUIET, time.monotonic() + FETCHMOST)
     while time.monotonic() < min(quiet, most):
