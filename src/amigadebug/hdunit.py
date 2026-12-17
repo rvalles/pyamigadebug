@@ -40,13 +40,15 @@ def disks(machine):
     (found, bydevnode) = ({}, {})
     def put(device, unit, name, env, devnode):
         (first, end, dostype) = _bounds(env)
-        part = {"name": name, "first": first, "end": end, "dostype": dostype, "bootpri": env[15] if env[0] >= 15 else None, "boot": False, "dos": False, "port": 0, "volume": None, "inhibited": False, "devnode": devnode}
+        part = {"name": name, "first": first, "end": end, "dostype": dostype, "bootpri": None, "boot": False, "dos": False, "port": 0, "volume": None, "inhibited": False, "devnode": devnode}
         found.setdefault((device, unit), {"version": versions.get(device), "partitions": []})["partitions"].append(part)
         bydevnode[devnode] = part
         return part
     for entry in BootList(amiga, execlib).nodes():
         if entry["device"] is not None and len(entry["env"]) >= 11:
-            put(entry["device"], entry["unit"], entry["name"], entry["env"], entry["devnode"])["boot"] = True
+            part = put(entry["device"], entry["unit"], entry["name"], entry["env"], entry["devnode"])
+            #The node's own priority, which the strap boots by: a partition not marked bootable gets -128 whatever its BootPri.
+            (part["boot"], part["bootpri"]) = (True, entry["pri"])
     dosbase = execlib.OldOpenLibrary(snip.getaddrstr("dos.library"))
     if dosbase:
         try:

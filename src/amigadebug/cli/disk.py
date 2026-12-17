@@ -128,7 +128,7 @@ def opendisk(session, args):
 def describepart(part, blocksize):
     words = [dostypename(part["dostype"]) if part["dostype"] is not None else "no DosType", size((part["end"] - part["first"]) // blocksize, blocksize), f"bytes {part['first']:#x} to {part['end']:#x}"]
     if part["boot"]:
-        words.append("boot node" + (f" priority {part['bootpri'] - (1 << 32) if part['bootpri'] >= 1 << 31 else part['bootpri']}" if part["bootpri"] is not None else ""))
+        words.append(f"boot node priority {part['bootpri']}")
     if part["dos"]:
         words.append(f"in DOS's list as {part['name']}:" + ("" if part["port"] else ", its handler not started"))
     if part["volume"]:
