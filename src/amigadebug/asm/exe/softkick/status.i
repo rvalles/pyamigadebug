@@ -310,17 +310,7 @@ report:
     move.l d0,(a1)+
     lea.l caughtmsg(pc),a0
     bsr printargs
-    tst.w g_fhas(a5)
-    beq.b .regs
-    lea.l g_args(a5),a1
-    move.l g_faccess(a5),(a1)+
-    move.l g_fssw(a5),d0
-    move.l d0,(a1)+
-    andi.l #7,d0
-    move.l d0,(a1)+
-    lea.l accessedmsg(pc),a0
-    bsr printargs
-.regs
+    bsr accessline
     movea.l a2,a0
     bsr printregs
 .reported
@@ -355,6 +345,20 @@ printtags:
     lea.l newline(pc),a0
     bsr puts
     movem.l (sp)+,d2/a2
+    rts
+;What decodefault last found accessed, as one line, where the frame names a data access.
+accessline:
+    tst.w g_fhas(a5)
+    beq.b .none
+    lea.l g_args(a5),a1
+    move.l g_faccess(a5),(a1)+
+    move.l g_fssw(a5),d0
+    move.l d0,(a1)+
+    andi.l #7,d0
+    move.l d0,(a1)+
+    lea.l accessedmsg(pc),a0
+    bra printargs
+.none
     rts
 ;a0 = a kickfault record; prints its d and a registers.
 printregs:
@@ -696,6 +700,7 @@ tripleinfo:
     bsr faultline
     tst.w KICKFAULT_OFF_COUNT(a2)
     beq.b .regsdone
+    bsr accessline
     movea.l a2,a0
     bsr printregs
 .regsdone
@@ -739,6 +744,9 @@ tripleinfo:
     lea.l orphanmsg(pc),a0
     bsr printargs
     bsr faultline
+    tst.w KICKFAULT_OFF_COUNT(a2)
+    beq.b .done
+    bsr accessline
 .done
     movem.l (sp)+,d2-d7/a2-a4
     rts

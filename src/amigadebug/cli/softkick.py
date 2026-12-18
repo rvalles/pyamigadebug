@@ -160,14 +160,19 @@ def _report(session, kicker):
         #Whichever boot crashed wrote this, not the one answering now: no boot ever clears it, and only loading kickfault afresh does.
         if (record := kicker.findfault(block)) is not None and (fault := kicker.decodefault(record)):
             print(f"  A FAULT WAS CAUGHT: {fault['what']} (vector {fault['vector']}) at PC {fault['pc']:#010x}, SR {fault['sr']:#06x}, SSP {fault['ssp']:#010x}, {fault['count']} in all")
-            if "stagec" in fault:
-                ssw = fault["ssw"]
-                print(f"    {fault['frameshape']}, special status {ssw:#06x}: " + (f"a data {'read from' if ssw & 0x40 else 'write to'} {fault['accessed']:#010x} in function code {ssw & 7}" if "accessed" in fault else "an instruction fetch") + f", pipe stages C {fault['stagec']:#06x} B {fault['stageb']:#06x}")
-            elif "accessed" in fault:
-                print(f"    dereferencing {fault['accessed']:#010x}, special status {fault['ssw']:#06x}, function code {fault['ssw'] & 7}")
+            if (line := _faultaccess(fault)):
+                print(line)
             print("    d " + " ".join(f"{v:08x}" for v in fault["d"]))
             print("    a " + " ".join(f"{v:08x}" for v in fault["a"]))
     return window
+def _faultaccess(fault):
+    #What a group 0 frame says was accessed, as one line, or None where the frame names nothing.
+    if "stagec" in fault:
+        ssw = fault["ssw"]
+        return f"    {fault['frameshape']}, special status {ssw:#06x}: " + (f"a data {'read from' if ssw & 0x40 else 'write to'} {fault['accessed']:#010x} in function code {ssw & 7}" if "accessed" in fault else "an instruction fetch") + f", pipe stages C {fault['stagec']:#06x} B {fault['stageb']:#06x}"
+    if "accessed" in fault:
+        return f"    dereferencing {fault['accessed']:#010x}, special status {fault['ssw']:#06x}, function code {fault['ssw'] & 7}"
+    return None
 def _reboot(session):
     #The reset `amigadebug reboot` makes: an armed ColdCapture is read only by the next reset, so resuming would change nothing.
     session.amiga.coldreboot()
@@ -408,6 +413,8 @@ def runstatus(args):
                 fault = kicker.decodefault(record)
                 print(f"  kickfault record at {record:#010x}: " + (f"{fault['what']} (vector {fault['vector']}) pc {fault['pc']:#010x} sr {fault['sr']:#06x}, {fault['count']} fault(s), SysBase was {fault['sysbase']:#010x}" if fault else "armed, nothing caught"))
                 if fault:
+                    if (line := _faultaccess(fault)):
+                        print(line)
                     print("    d " + " ".join(f"{v:08x}" for v in fault["d"]))
                     print("    a " + " ".join(f"{v:08x}" for v in fault["a"]))
                 if (guru := kicker.guruinfo(record)):
@@ -424,6 +431,8 @@ def runstatus(args):
             fault = kicker.decodefault(record)
             print(f"kickfault record at {record:#010x}, found by its magic since no triple points at it: "
                   + (f"{fault['what']} (vector {fault['vector']}) pc {fault['pc']:#010x}, {fault['count']} fault(s)" if fault else "armed, nothing caught"))
+            if fault and (line := _faultaccess(fault)):
+                print(line)
         if (block := kicker.findstub()[0]) is not None:
             for (where, size) in kicker.modules(block):
                 print(f"  loaded module {where:#010x}..{where + size:#010x}")
