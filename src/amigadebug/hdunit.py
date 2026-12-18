@@ -318,12 +318,19 @@ def commit(table, backup, dosdevice=None, force=False, about=None):
         raise IOError(f"written, and blocks {left} do not read back as the table has them")
     return written
 def restoreplan(reader, image):
-    #A backup image's table, and its blocks the disk holds otherwise, the highest first so the RDSK comes last.
-    size = reader.bd.blocksize
+    #A backup image's table, and the blocks to write: the image's that the disk holds otherwise, the highest first so the RDSK comes last; then zeros, where the image has zeros and past the image where the disk's table now reaches, once nothing on the disk leads to them.
+    (size, count) = (reader.bd.blocksize, len(image) // reader.bd.blocksize)
     old = RDB(lambda n: image[n * size:(n + 1) * size].ljust(size, b"\0"), reader.bd.blocks, size)
-    return (old, [(n, image[n * size:(n + 1) * size]) for n in reversed(range(len(image) // size)) if reader(n) != image[n * size:(n + 1) * size]])
+    now = RDB(reader, reader.bd.blocks, size)
+    (empty, plan, clear) = (bytes(size), [], [])
+    for n in reversed(range(count)):
+        data = image[n * size:(n + 1) * size]
+        if reader(n) != data:
+            (clear if data == empty else plan).append((n, data))
+    past = [(n, empty) for n in sorted(set(now.inuse) - set(old.inuse)) if n >= count and reader(n) != empty]
+    return (old, plan + sorted(clear) + past)
 def restore(reader, backup, dosdevice=None):
-    #A commit's backup back onto the disk: each block the disk holds otherwise. Returns them.
+    #A commit's backup back onto the disk, in restoreplan()'s order. Returns the blocks written.
     reader.forget()
     (old, plan) = restoreplan(reader, open(backup, "rb").read())
     size = reader.bd.blocksize

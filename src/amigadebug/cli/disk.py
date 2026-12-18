@@ -400,7 +400,8 @@ def runrestore(args):
             print(f"the table in {args.source}:")
             for line in old.lines() + [f"DANGER{'' if key in before else ', made by this restore'}: partition {line}" for (key, line) in dangers]:
                 print(f"  {line}")
-            print(f"blocks the disk holds otherwise: {', '.join(str(block) for (block, data) in plan) or 'none'}")
+            (writes, clears) = ([block for (block, data) in plan if any(data)], [block for (block, data) in plan if not any(data)])
+            print(f"blocks the disk holds otherwise: {', '.join(map(str, writes)) or 'none'}" + (f"; then cleared, nothing leading to them: {', '.join(map(str, clears))}" if clears else ""))
             for refusal in refusals + made:
                 print(f"REFUSES IT: {refusal}")
             if not args.yes:
