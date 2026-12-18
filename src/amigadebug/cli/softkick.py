@@ -160,11 +160,11 @@ def _report(session, kicker):
         #Whichever boot crashed wrote this, not the one answering now: no boot ever clears it, and only loading kickfault afresh does.
         if (record := kicker.findfault(block)) is not None and (fault := kicker.decodefault(record)):
             print(f"  A FAULT WAS CAUGHT: {fault['what']} (vector {fault['vector']}) at PC {fault['pc']:#010x}, SR {fault['sr']:#06x}, SSP {fault['ssp']:#010x}, {fault['count']} in all")
-            if "accessed" in fault:
-                print(f"    dereferencing {fault['accessed']:#010x}, special status {fault['ssw']:#06x}, function code {fault['ssw'] & 7}")
-            elif "stagec" in fault:
+            if "stagec" in fault:
                 ssw = fault["ssw"]
-                print(f"    {fault['frameshape']}, special status {ssw:#06x}: " + (f"a data {'read' if ssw & 0x40 else 'write'} in function code {ssw & 7}" if ssw & 0x100 else "an instruction fetch") + f", pipe stages C {fault['stagec']:#06x} B {fault['stageb']:#06x}")
+                print(f"    {fault['frameshape']}, special status {ssw:#06x}: " + (f"a data {'read from' if ssw & 0x40 else 'write to'} {fault['accessed']:#010x} in function code {ssw & 7}" if "accessed" in fault else "an instruction fetch") + f", pipe stages C {fault['stagec']:#06x} B {fault['stageb']:#06x}")
+            elif "accessed" in fault:
+                print(f"    dereferencing {fault['accessed']:#010x}, special status {fault['ssw']:#06x}, function code {fault['ssw'] & 7}")
             print("    d " + " ".join(f"{v:08x}" for v in fault["d"]))
             print("    a " + " ".join(f"{v:08x}" for v in fault["a"]))
     return window

@@ -368,7 +368,7 @@ printregs:
     bsr print
     addq.l #4,sp
     rts
-;a0 = a kickfault record; g_fsr and g_fpc from its frame, and g_fssw and g_faccess with g_fhas set when the frame names the access, as decodefault reads it.
+;a0 = a kickfault record; g_fsr and g_fpc from its frame, and g_fssw and g_faccess with g_fhas set when the frame names a data access, as decodefault reads it.
 ;A 68010 stacks format $8 and a 68020 or 68030 $A or $B, with the vector's offset $008 or $00C below it; a 68000 stacks there the instruction it was executing, which none of those six words can be.
 decodefault:
     movem.l d2/a1,-(sp)
@@ -399,6 +399,10 @@ decodefault:
     moveq.l #0,d2
     move.w 10(a1),d2
     move.l d2,g_fssw(a5)
+    btst.l #8,d2
+    beq.b .short
+    move.l 16(a1),g_faccess(a5)
+    st.b g_fhas(a5)
     bra.b .short
 .group0
     move.w 8(a1),g_fsr+2(a5)

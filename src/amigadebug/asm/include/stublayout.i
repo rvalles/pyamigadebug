@@ -174,36 +174,36 @@ KICKFAULT_CAUGHTBASE equ $61
 ;exec's alert path marks address 0 with 'HELP' while it runs, and the NEXT boot's cold start copies the alert number from $100 into LastAlert and carries on. The marker is the carrier between two boots, NOT a flag anything tests to decide whether to display -- that is LastAlert.
 KICKFAULT_HELP equ $48454C50
 KICKFAULT_GURUCOLOUR equ $f00 ;red, so a cleared guru is still impossible to miss on the screen
-KICKFAULT_OFF_FLAGS equ 136
+KICKFAULT_OFF_FLAGS equ 144
 ;Bit 0 is the host's switch and is set by default; bit 1 is the module's answer. Without the second bit a bank 1 that was never filled is indistinguishable from one whose LastAlert genuinely read zero, and on 1.3 every field it holds can legitimately be zero.
 KICKFAULT_FLAGBIT_CLEAR equ 0
 KICKFAULT_FLAGBIT_TOOK equ 1
-KICKFAULT_OFF_HELP equ 138 ;what address 0 held, kept as evidence the alert path ran and never as the gate
-KICKFAULT_OFF_ALERTDATA equ 142 ;ExecBase+74, recorded raw rather than interpreted
-KICKFAULT_OFF_GURUTASK equ 146 ;ThisTask as the boot found it
+KICKFAULT_OFF_HELP equ 146 ;what address 0 held, kept as evidence the alert path ran and never as the gate
+KICKFAULT_OFF_ALERTDATA equ 150 ;ExecBase+74, recorded raw rather than interpreted
+KICKFAULT_OFF_GURUTASK equ 154 ;ThisTask as the boot found it
 ;The task the fault happened in, and enough of its TCB to say WHICH task. The host knows the two it could legitimately be -- the interrupted task the session hijacks, and the call task the session builds -- so anything else is the answer to a different question. The stack bounds say whether the SSP was even inside it.
-KICKFAULT_OFF_TASK equ 150
-KICKFAULT_OFF_TASKTYPE equ 154 ;ln_Type
-KICKFAULT_OFF_TASKPRI equ 155 ;ln_Pri
-KICKFAULT_OFF_TASKNAME equ 156 ;ln_Name, a pointer, since the string may be gone by the time it is read
-KICKFAULT_OFF_SPLOWER equ 160
-KICKFAULT_OFF_SPUPPER equ 164
+KICKFAULT_OFF_TASK equ 158
+KICKFAULT_OFF_TASKTYPE equ 162 ;ln_Type
+KICKFAULT_OFF_TASKPRI equ 163 ;ln_Pri
+KICKFAULT_OFF_TASKNAME equ 164 ;ln_Name, a pointer, since the string may be gone by the time it is read
+KICKFAULT_OFF_SPLOWER equ 168
+KICKFAULT_OFF_SPUPPER equ 172
 ;The SYSTEM stack, which is the one the SSP in this record belongs to when the fault was in supervisor mode. Without it there is no way to tell a supervisor stack legitimately sitting below the task's stack from one that has run off its own bottom, and that is the whole question the register dump raises.
-KICKFAULT_OFF_SYSSTKUPPER equ 168
-KICKFAULT_OFF_SYSSTKLOWER equ 172
+KICKFAULT_OFF_SYSSTKUPPER equ 176
+KICKFAULT_OFF_SYSSTKLOWER equ 180
 ;LastAlert, ExecBase+514: the alert number and the task, and THE FLAG alert.hook tests before it draws a guru. AlertData at +74 was MEASURED reading zero, so the number was never there.
-KICKFAULT_OFF_LASTALERT equ 176
-KICKFAULT_SIZE equ 184
+KICKFAULT_OFF_LASTALERT equ 184
+KICKFAULT_SIZE equ 192
 KICKFAULT_OFF_MAGIC equ 0
 KICKFAULT_OFF_COUNT equ 4 ;every fault counts, but only the first fills the record
 KICKFAULT_OFF_VECTOR equ 6
 KICKFAULT_OFF_SSP equ 8 ;where the frame started, which is the supervisor stack at the fault
 KICKFAULT_OFF_FRAME equ 12
-KICKFAULT_FRAMESIZE equ 16
-KICKFAULT_OFF_REGS equ 28 ;d0-d7 then a0-a6, ascending
+KICKFAULT_FRAMESIZE equ 24 ;to a 68040 access error's fault address at +$14; a 68020/030's is at +$10
+KICKFAULT_OFF_REGS equ 36 ;d0-d7 then a0-a6, ascending
 KICKFAULT_VECTORS equ 11 ;settrap.S's vetted group, 2-7, 10, 11, 14, 15 and 24 -- see kickfault.S for why 8 and 9 are out
-KICKFAULT_OFF_ORIG equ 88 ;each hooked vector as it was, so the chain puts the machine back on its old path
-KICKFAULT_OFF_SYSBASE equ 132 ;$4 as the fault found it, since a6 alone cannot say whether it WAS SysBase
+KICKFAULT_OFF_ORIG equ 96 ;each hooked vector as it was, so the chain puts the machine back on its old path
+KICKFAULT_OFF_SYSBASE equ 140 ;$4 as the fault found it, since a6 alone cannot say whether it WAS SysBase
 KICKBLOCK_MODULES equ $1200 ;what loadmodule has placed in the free space: address and size per entry, zero terminated
 KICKMODULE_ENTRY equ 8
 KICKBLOCK_FREE equ $1280 ;where loaded modules land, handed out by the host a block at a time

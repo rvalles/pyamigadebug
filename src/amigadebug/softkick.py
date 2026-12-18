@@ -970,10 +970,12 @@ class SoftKick(object):
         cycleframe = vector in (2, 3) and formatted and marker >> 12 != 8
         longframe = vector in (2, 3) and not formatted
         if cycleframe:
-            #The record's 16 bytes end with the special status word and pipe stages C and B; the faulted address is at +$10, past them.
+            #The special status word and pipe stages C and B at +$0A, and the data access's address at +$10 where the word's DF bit says a data access faulted.
             (sr, pc) = struct.unpack_from(">HI", frame, 0)
             extra = {"frameshape": f"68020/68030 format {marker >> 12:X}", "format": marker, "vectoragrees": (marker & 0xFFF) // 4 == vector}
             (extra["ssw"], extra["stagec"], extra["stageb"]) = struct.unpack_from(">HHH", frame, 10)
+            if extra["ssw"] & 0x100:
+                extra["accessed"] = struct.unpack_from(">I", frame, 16)[0]
         elif not longframe:
             (sr, pc) = struct.unpack_from(">HI", frame, 0)
             extra = {"frameshape": f"68010 format {marker >> 12}" if marker >> 12 or vector not in (2, 3) else "68000 short"}

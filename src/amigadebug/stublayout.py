@@ -94,21 +94,21 @@ KICKFAULTCAUGHTBASE = 0x61
 #exec's alert path marks address 0 with 'HELP' while it runs, and the next boot's cold start copies the alert number from $100 into LastAlert and carries on. The marker is the carrier between two boots, not the flag that decides whether a guru is displayed -- that is LastAlert.
 KICKFAULTHELP = 0x48454C50
 KICKFAULTGURUCOLOUR = 0xF00
-(KICKFAULT_FLAGS, KICKFAULT_HELP, KICKFAULT_ALERTDATA, KICKFAULT_GURUTASK) = (136, 138, 142, 146)
+(KICKFAULT_FLAGS, KICKFAULT_HELP, KICKFAULT_ALERTDATA, KICKFAULT_GURUTASK) = (144, 146, 150, 154)
 #Bit 0 is the host's switch and is set by default; bit 1 is the module's answer, because a bank 1 that was never filled is otherwise indistinguishable from one whose LastAlert genuinely read zero.
 (KICKFAULT_FLAGBIT_CLEAR, KICKFAULT_FLAGBIT_TOOK) = (0, 1)
 #settrap.S's vetted group, 2-7, 10, 11, 14, 15 and 24; 8 is Supervisor()'s own door and 9 is the debugger's -- see kickfault.S.
 KICKFAULTVECTORS_HOOKED = 11
 #The task the fault happened in, and enough of its TCB to identify it against the two the host already knows.
-(KICKFAULT_TASK, KICKFAULT_TASKTYPE, KICKFAULT_TASKPRI, KICKFAULT_TASKNAME) = (150, 154, 155, 156)
-(KICKFAULT_SPLOWER, KICKFAULT_SPUPPER) = (160, 164)
+(KICKFAULT_TASK, KICKFAULT_TASKTYPE, KICKFAULT_TASKPRI, KICKFAULT_TASKNAME) = (158, 162, 163, 164)
+(KICKFAULT_SPLOWER, KICKFAULT_SPUPPER) = (168, 172)
 #The SYSTEM stack, which is what the SSP belongs to on a supervisor-mode fault.
-(KICKFAULT_SYSSTKUPPER, KICKFAULT_SYSSTKLOWER) = (168, 172)
+(KICKFAULT_SYSSTKUPPER, KICKFAULT_SYSSTKLOWER) = (176, 180)
 #LastAlert, ExecBase+514: the alert number and the task, and the flag alert.hook tests before drawing a guru.
-KICKFAULT_LASTALERT = 176
-KICKFAULTSIZE = 184
-(KICKFAULT_MAGIC, KICKFAULT_COUNT, KICKFAULT_VECTOR, KICKFAULT_SSP, KICKFAULT_FRAME, KICKFAULT_REGS, KICKFAULT_ORIG, KICKFAULT_SYSBASE) = (0, 4, 6, 8, 12, 28, 88, 132)
-KICKFAULT_FRAMESIZE = 16
+KICKFAULT_LASTALERT = 184
+KICKFAULTSIZE = 192
+(KICKFAULT_MAGIC, KICKFAULT_COUNT, KICKFAULT_VECTOR, KICKFAULT_SSP, KICKFAULT_FRAME, KICKFAULT_REGS, KICKFAULT_ORIG, KICKFAULT_SYSBASE) = (0, 4, 6, 8, 12, 36, 96, 140)
+KICKFAULT_FRAMESIZE = 24
 KICKFAULTVECTORS = {2: "bus error", 3: "address error", 4: "illegal instruction", 5: "divide by zero", 6: "CHK", 7: "TRAPV", 8: "privilege violation", 9: "trace", 10: "line A", 11: "line F", 13: "coprocessor protocol violation", 14: "format error", 15: "uninitialised interrupt", 24: "spurious interrupt"}
 #The recorded autoconfig memory, which the incoming exec cannot rediscover because autoconfig answers once per power-on.
 KICKBOARDMAGIC = 0x424F4152
