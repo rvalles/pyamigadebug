@@ -962,12 +962,13 @@ class SoftKick(object):
         frame = raw[KICKFAULT_FRAME:KICKFAULT_FRAME + KICKFAULT_FRAMESIZE]
         #A 68010 puts SR, PC and a format/vector word at the top of EVERY frame; a plain 68000 does that only for the short ones and shapes bus and address errors as function code, access address, instruction register, SR, PC.
         #WHICH SHAPE A FRAME HAS IS DECIDED BY THE FRAME, NOT BY AttnFlags. This asked exec what CPU it thought it had and chose the layout from the answer, and on a soft-kicked 1.3 that read a 68000-shaped group 0 frame as a 68010 one: it reported the faulted address as the PC, the instruction as the format word and the special status word as the SR, and every number in the record was wrong but plausible.
-        #A 68010 stacks format $8 for a group 0 fault, so the word at +6 is $8 followed by the vector offset.
-        #A 68000 stacks SSW, access address, INSTRUCTION, SR, PC, so its word at +6 is whatever it was executing. The top nibble tells them apart; the vector the word names is then a SEPARATE check, and it has to stay separate because that check is what caught the entry-stride bug.
+        #A 68010 stacks format $8 for a group 0 fault and a 68020 or 68030 $A or $B, so the word at +6 is that nibble and the vector's offset, $008 or $00C.
+        #A 68000 stacks SSW, access address, INSTRUCTION, SR, PC, so its word at +6 is the instruction it was executing, and an OR, DIVU, DIVS or SBCD starts with $8 as a format word does. Only the offset rules those out: with a format's nibble and $008 or $00C below it an instruction is OR.B or CMP.B from an address register, or line A, and none of those can be executing when a group 0 fault is taken.
+        #Which vector the word names stays a SEPARATE check, vectoragrees: a frame naming the other group 0 vector than its hook is still a frame, and that check is what caught the entry-stride bug.
         marker = struct.unpack_from(">H", frame, 6)[0]
-        #A 68020 or 68030 stacks format $A or $B, and no 68000 can be executing $A008, $A00C, $B008 or $B00C (line A, or CMP.B from an address register) when a group 0 fault is taken.
-        cycleframe = vector in (2, 3) and marker >> 12 in (0xA, 0xB) and (marker & 0xFFF) in (8, 12)
-        longframe = vector in (2, 3) and marker >> 12 != 8 and not cycleframe
+        formatted = marker >> 12 in (8, 0xA, 0xB) and (marker & 0xFFF) in (8, 12)
+        cycleframe = vector in (2, 3) and formatted and marker >> 12 != 8
+        longframe = vector in (2, 3) and not formatted
         if cycleframe:
             #The record's 16 bytes end with the special status word and pipe stages C and B; the faulted address is at +$10, past them.
             (sr, pc) = struct.unpack_from(">HI", frame, 0)
