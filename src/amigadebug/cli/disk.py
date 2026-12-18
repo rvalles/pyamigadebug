@@ -66,6 +66,7 @@ def register(subparsers):
     sub.add_argument("source", metavar="SOURCE", help="The backup, with its sidecar beside it.")
     sub.add_argument("--yes", action="store_true", help="Write it. Without it, the backup's table and the blocks that would change are shown and nothing is written.")
     sub.add_argument("--force", action="store_true", help="Restore it whatever the checks found, each said aloud.")
+    sub.add_argument("--backup", metavar="DESTINATION", help="Where the RDB's blocks as the disk holds them go before the restore. Defaults to rdb-DEVICE-UNIT-TIME.img in the current directory, with its sidecar beside it; an existing file is never overwritten.")
     sub.set_defaults(run=runrestore)
     sub = blockoptions(diskoptions(commands.add_parser("read", help="Read a partition, the whole disk or a block range of either into a file, resumable after GNU ddrescue: DESTINATION.json keeps a map of what has been read and what would not, so the same command again goes on from it. A chunk that fails is passed and split block by block later, a block that still fails retried with --retries, then left zeros and listed. DOS's mounts on the disk stay inhibited meanwhile.")))
     sub.add_argument("destination", metavar="DESTINATION", help="The image file; its sidecar is DESTINATION.json.")
@@ -410,7 +411,7 @@ def runrestore(args):
                     raise ValueError("not restored: " + "; ".join(made) + "; --force restores it all the same")
                 for problem in made:
                     print(f"WARNING: forced, restored all the same: {problem}.", file=sys.stderr)
-                (saved, written) = disk.restore(args.source, force=args.force, command=" ".join(sys.argv))
+                (saved, written) = disk.restore(args.source, force=args.force, backup=args.backup, command=" ".join(sys.argv))
                 print(f"backup of what the disk held: {saved}, and its sidecar {saved}.json")
                 print(f"written: blocks {', '.join(str(block) for block in written)}")
                 for line in disk.rebootnote(old):

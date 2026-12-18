@@ -506,8 +506,10 @@ class Disk(object):
         if problems:
             refusals.append("the table in it has problems: " + "; ".join(problems))
         return (old, plan, refusals)
-    def restore(self, path, force=False, command=None):
-        #A backup written back, after the checks restoreplan() makes, refused unless force, and after a backup of what the disk holds now. Returns (that backup, blocks written).
+    def restore(self, path, force=False, backup=None, command=None):
+        #A backup written back, after the checks restoreplan() makes, refused unless force, and after a backup of what the disk holds now, at backup or a name of its own that no file has yet. Returns (that backup, blocks written).
+        if backup and (os.path.exists(backup) or os.path.exists(backup + ".json")):
+            raise IOError(f"{backup} exists, and a backup never goes over another: --backup names another")
         (old, plan, refusals) = self.restoreplan(path)
         if refusals and not force:
             raise ValueError("not restored: " + "; ".join(refusals) + "; --force restores it all the same")
@@ -515,7 +517,7 @@ class Disk(object):
             print(f"WARNING: forced, restored all the same: {refusal}.", file=sys.stderr)
         table = self.rdb()
         top = max(os.path.getsize(path) // self.bd.blocksize - 1, max(list(table.inuse) + [table.rdsk.highrdskblock]) if table.rdsk else LOCATIONLIMIT - 1)
-        saved = self.backup(top=top, command=command)
+        saved = self.backup(backup, top=top, command=command)
         return (saved, restore(table.read, path, (self.device, self.unit)))
     def rebootnote(self, table):
         #After a table write: AmigaOS reads the table only at its boot, so whatever it holds now that the table no longer says, a line each.
