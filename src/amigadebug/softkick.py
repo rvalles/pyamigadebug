@@ -963,8 +963,15 @@ class SoftKick(object):
         #A 68010 stacks format $8 for a group 0 fault, so the word at +6 is $8 followed by the vector offset.
         #A 68000 stacks SSW, access address, INSTRUCTION, SR, PC, so its word at +6 is whatever it was executing. The top nibble tells them apart; the vector the word names is then a SEPARATE check, and it has to stay separate because that check is what caught the entry-stride bug.
         marker = struct.unpack_from(">H", frame, 6)[0]
-        longframe = vector in (2, 3) and marker >> 12 != 8
-        if not longframe:
+        #A 68020 or 68030 stacks format $A or $B, and no 68000 can be executing $A008, $A00C, $B008 or $B00C (line A, or CMP.B from an address register) when a group 0 fault is taken.
+        cycleframe = vector in (2, 3) and marker >> 12 in (0xA, 0xB) and (marker & 0xFFF) in (8, 12)
+        longframe = vector in (2, 3) and marker >> 12 != 8 and not cycleframe
+        if cycleframe:
+            #The record's 16 bytes end with the special status word and pipe stages C and B; the faulted address is at +$10, past them.
+            (sr, pc) = struct.unpack_from(">HI", frame, 0)
+            extra = {"frameshape": f"68020/68030 format {marker >> 12:X}", "format": marker, "vectoragrees": (marker & 0xFFF) // 4 == vector}
+            (extra["ssw"], extra["stagec"], extra["stageb"]) = struct.unpack_from(">HHH", frame, 10)
+        elif not longframe:
             (sr, pc) = struct.unpack_from(">HI", frame, 0)
             extra = {"frameshape": f"68010 format {marker >> 12}" if marker >> 12 or vector not in (2, 3) else "68000 short"}
             if self.execlib.cputype() != "68000" or marker >> 12 == 8:
