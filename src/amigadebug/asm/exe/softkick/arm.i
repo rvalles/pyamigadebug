@@ -393,6 +393,10 @@ installresident:
     bset.l #KICKRESIDENT_ACCEPT,d0
 .unplanted
     move.w d0,KICKRESIDENT_OFF_FLAGS(a1)
+    cmpi.l #36,k_version(a5)
+    bhs.b .ranked
+    move.b #KICKRESIDENT_PRI1X,KICKRESIDENT_OFF_ROMTAG+RT_PRI(a1)
+.ranked
     lea.l KICKRESIDENT_OFF_ROMTAG(a1),a0
     move.l a0,KICKRESIDENT_OFF_MATCHTAG(a1)
     lea.l KICKRESIDENT_STUBSIZE(a1),a0

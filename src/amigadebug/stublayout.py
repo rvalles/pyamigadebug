@@ -151,6 +151,8 @@ KICKMMU_TC = 0x82A08680
 KICKRESIDENTPRI = 109
 #The RTF_SINGLETASK RomTag both kickers write into the image, between expansion.library's 110 and exec.library's 105.
 KICKRESIDENTEARLYPRI = 109
+#A 1.x target's instead: its expansion.library calls each board's DiagPoint at 110, and one that sizes RAM no MemHeader covers writes over what the kick holds there.
+KICKRESIDENTPRI1X = 111
 (KICKRESIDENT_MAGIC, KICKRESIDENT_FLAGS, KICKRESIDENT_PROGRESS, KICKRESIDENT_ROMTAG, KICKRESIDENT_MATCHTAG, KICKRESIDENT_ENDSKIP, KICKRESIDENT_NAME, KICKRESIDENT_IDSTRING, KICKRESIDENT_INIT, KICKRESIDENT_ENTRY) = (0, 4, 6, 8, 10, 14, 22, 26, 30, 42)
 #The RTF_SINGLETASK entry a RomTag in the image names, and the check coldkick calls when the socket has placed the boards itself: each a jmp d16(pc) at a fixed offset.
 (KICKRESIDENT_EARLY, KICKRESIDENT_ACCEPT) = (34, 38)

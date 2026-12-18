@@ -264,6 +264,7 @@ KICKRESIDENT_OFF_EARLY equ 34 ;a jmp d16(pc) to the RTF_SINGLETASK entry, which 
 KICKRESIDENT_OFF_ACCEPT equ 38 ;a jmp d16(pc) to the check coldkick calls when the socket has placed the boards itself
 KICKRESIDENT_OFF_ENTRY equ 42 ;rt_Init, past the two
 KICKRESIDENT_PRI equ 109
+KICKRESIDENT_PRI1X equ 111 ;a 1.x target's instead: its expansion.library calls each board's DiagPoint at 110, and one that sizes RAM no MemHeader covers writes over what the kick holds there
 KICKRESIDENT_EARLYPRI equ 109 ;the RTF_SINGLETASK RomTag both kickers write into the image: between expansion.library's 110 and exec.library's 105
 KICKRESIDENT_NOADDMEM equ 0 ;bits in the flags word
 KICKRESIDENT_ONESHOT equ 1
