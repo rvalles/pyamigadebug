@@ -47,7 +47,7 @@ def register(subparsers):
     sub.add_argument("size", metavar="SIZE", nargs="?", help="Its new size, in bytes with K, M, G or T in 1024s, rounded down to whole cylinders of its own.")
     sub.add_argument("--cylinders", metavar="LO-HI", help="Its new first and last cylinder, of its own, instead of SIZE.")
     sub.set_defaults(run=runresize)
-    sub = editoptions(diskoptions(commands.add_parser("remove", help="Take a partition out of the table. Its PART block and its own blocks stay as they lie; nothing inside it is cleared.")))
+    sub = editoptions(diskoptions(commands.add_parser("remove", help="Take a partition out of the table, clearing its PART block once the table no longer leads to it. Its own blocks stay as they lie; nothing inside it is cleared.")))
     sub.add_argument("name", metavar="NAME", help="The partition, by its name in the RDB.")
     sub.set_defaults(run=runremove)
     sub = partoptions(editoptions(diskoptions(commands.add_parser("set", help="Change a partition's name, DosType, flags or vector values; its place is resize's."))))
@@ -90,7 +90,7 @@ def register(subparsers):
     sub.add_argument("--dostype", required=True, help="The DosType it serves: DOS\\3, DOS3, 0x444F5303, or four characters.")
     sub.add_argument("--version", metavar="V.R", help="Its version. Defaults to its $VER: string's.")
     sub.set_defaults(run=runhandleradd)
-    sub = editoptions(diskoptions(handlers.add_parser("remove", help="Take a handler out of the RDB, previewed unless --yes; its blocks stay as they lie.")))
+    sub = editoptions(diskoptions(handlers.add_parser("remove", help="Take a handler out of the RDB, previewed unless --yes, clearing its FSHD block and the LSEG blocks no other list holds once the table no longer leads to them.")))
     sub.add_argument("dostype", metavar="DOSTYPE", help="The DosType it serves.")
     sub.add_argument("--version", metavar="V.R", help="Which, where more than one serves the DosType.")
     sub.set_defaults(run=runhandlerremove)
@@ -348,7 +348,7 @@ def runremove(args):
     def edit(disk, table):
         part = findpart(table, args.name)
         table.removepartition(part)
-        return [f"partition {part.name} out of the table, blocks {part.first} to {part.first + part.count - 1}", "NOTE: only the table changes: its PART block and its own blocks stay as they lie, nothing inside it cleared"]
+        return [f"partition {part.name} out of the table, blocks {part.first} to {part.first + part.count - 1}", "NOTE: its PART block is cleared after the table is written; its own blocks stay as they lie, nothing inside it cleared"]
     return runedit(args, edit)
 def runset(args):
     def edit(disk, table):
@@ -556,7 +556,7 @@ def runhandlerremove(args):
         fs = findhandler(table, args.dostype, args.version)
         table.removefilesystem(fs)
         users = [part.name for part in table.partitions if part.env.get("DosType") == fs.dostype]
-        return [f"handler {dostypename(fs.dostype)} {fs.version >> 16}.{fs.version & 0xffff} out of the RDB, FSHD at block {fs.block}; its blocks stay as they lie"] + ([f"WARNING: {', '.join(users)} of DosType {dostypename(fs.dostype)} would be left to a handler from elsewhere, the ROM's or a mount's"] if users else [])
+        return [f"handler {dostypename(fs.dostype)} {fs.version >> 16}.{fs.version & 0xffff} out of the RDB, FSHD at block {fs.block}", "NOTE: its FSHD block and the LSEG blocks no other list holds are cleared after the table is written"] + ([f"WARNING: {', '.join(users)} of DosType {dostypename(fs.dostype)} would be left to a handler from elsewhere, the ROM's or a mount's"] if users else [])
     return runedit(args, edit)
 def runhandlerget(args):
     session = opensession(args)

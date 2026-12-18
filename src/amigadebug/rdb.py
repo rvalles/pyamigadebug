@@ -184,6 +184,8 @@ class RDB(object):
         (self.rdsk, self.partitions, self.filesystems, self.badblockblocks, self.driveinit) = (None, [], [], [], None)
         #Every block the lists reach, by its number: what an edit may rewrite, and what it must not take for free.
         self.inuse = {}
+        #Blocks an edit took out of every list, cleared once nothing on the disk leads to them.
+        self.freed = set()
         found = None
         for n in range(min(LOCATIONLIMIT, blocks)):
             data = readblock(n)
@@ -302,7 +304,7 @@ class RDB(object):
             raise ValueError("block 0 holds something that is no RDSK: replace=True writes over it")
         (self.partitions, self.filesystems, self.badblockblocks, self.driveinit, self.problems, self.warnings, self.faults) = ([], [], [], None, [], [], [])
         r = self.rdsk = RigidDisk.new(block, self.blocksize, 7)
-        self.inuse = {block: r}
+        (self.inuse, self.freed) = ({block: r}, set())
         (r.blockbytes, r.flags, r.badblocklist, r.partitionlist, r.filesyslist, r.driveinit, r.reserved1) = (self.blocksize, flags, END, END, END, END, (END,) * 6)
         (r.cylinders, r.sectors, r.heads, r.interleave, r.steprate, r.cylblocks) = (self.blocks // cylinder, sectors, heads, 1, 3, cylinder)
         (r.park, r.writeprecomp, r.reducedwrite) = (r.cylinders,) * 3
@@ -363,7 +365,7 @@ class RDB(object):
         self._place(part, [])
         return
     def removepartition(self, part):
-        #Out of the list; its PART block and the partition's own blocks stay as they lie.
+        #Out of the list, its PART block to be cleared, and HighRDSKBlock lowered where that block was it; the partition's own blocks stay as they lie.
         at = self.partitions.index(part)
         if at:
             self.partitions[at - 1].next = part.next
@@ -371,6 +373,9 @@ class RDB(object):
             self.rdsk.partitionlist = part.next
         del self.partitions[at]
         del self.inuse[part.block]
+        self.freed.add(part.block)
+        if self.rdsk.highrdskblock == part.block:
+            self.rdsk.highrdskblock = max(self.inuse)
         return
     def addfilesystem(self, dostype, version, data, filesysname=b"", patchflags=0x190, stacksize=2048, priority=0, globalvec=0xffffffff):
         #An FSHD at the list's end with the hunk file data in LSEGs behind it; version is the major in the high word. The other values are what 3.2's Prod_Prep gives a filesystem.
@@ -395,7 +400,7 @@ class RDB(object):
         self.inuse.update({block.block: block for block in [fs] + fs.segments})
         return fs
     def removefilesystem(self, fs):
-        #Out of the list, its LSEGs with it where no other list holds them; the blocks stay as they lie.
+        #Out of the list, its LSEGs with it where no other list holds them, those blocks to be cleared, and HighRDSKBlock lowered where one of them was it.
         at = self.filesystems.index(fs)
         if at:
             self.filesystems[at - 1].next = fs.next
@@ -403,8 +408,12 @@ class RDB(object):
             self.rdsk.filesyslist = fs.next
         del self.filesystems[at]
         kept = {id(seg) for other in self.filesystems for seg in other.segments} | {id(seg) for seg in self.driveinit or []}
-        for block in [fs] + [seg for seg in fs.segments if id(seg) not in kept]:
-            del self.inuse[block.block]
+        gone = [block.block for block in [fs] + [seg for seg in fs.segments if id(seg) not in kept]]
+        for n in gone:
+            del self.inuse[n]
+        self.freed.update(gone)
+        if self.rdsk.highrdskblock in gone:
+            self.rdsk.highrdskblock = max(self.inuse)
         return
     def free(self):
         #(first, last) cylinder pairs, in the RDSK's cylinders, that no partition touches within those it lets partitions have; past a disk's own end there are none, past what a driver only reaches there may be.
@@ -436,7 +445,7 @@ class RDB(object):
                 return (low * cylblocks, count * cylblocks)
         raise ValueError(f"no free stretch holds {count} cylinders; the free ones: " + ", ".join(f"{low} to {high}" for (low, high) in gaps))
     def changes(self):
-        #(block, bytes) for each block in use that the device does not hold as it now packs, in the order to write them: every block after the ones it points at, the RDSK last, so the disk never holds a list that leads to a block not yet written.
+        #(block, bytes) for each block in use that the device does not hold as it now packs, in the order to write them: every block after the ones it points at, the RDSK last, so the disk never holds a list that leads to a block not yet written; then zeros over each block an edit freed, which by then nothing leads to.
         order = [self.rdsk]
         for fs in self.filesystems:
             order += [fs] + fs.segments
@@ -446,12 +455,16 @@ class RDB(object):
             if block.block not in seen and (data := block.pack()) != self.read(block.block):
                 out.append((block.block, data))
             seen.add(block.block)
-        return out
+        empty = bytes(self.blocksize)
+        return out + [(n, empty) for n in sorted(self.freed - set(self.inuse)) if self.read(n) != empty]
     def planned(self):
         #changes() in words, a line a block, for whoever is asked before they are written.
         out = []
         for (block, data) in self.changes():
             was = self.read(block)
+            if not any(data):
+                out.append(f"block {block}: cleared, a {was[:4].decode('latin-1')} the table no longer reaches")
+                continue
             out.append(f"block {block}: {data[:4].decode()}, " + ("changed" if was[:4] == data[:4] else "new, in an empty block" if not any(was) else f"new, over {'a block some table left behind' if was[:4] in IDENTS else 'other data'}"))
         return out
     def lines(self):
