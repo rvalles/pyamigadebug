@@ -226,6 +226,8 @@ def runshow(args):
         session.close()
     print(left(session), file=sys.stderr)
     return 0
+def nblocks(count):
+    return f"{count} block" if count == 1 else f"{count} blocks"
 def parsesize(text):
     found = re.fullmatch(r"(\d+(?:\.\d+)?)([KMGT]?)i?B?", text.strip(), re.I)
     if not found:
@@ -438,7 +440,7 @@ def runread(args):
             began = time.time()
             def progress(blocks):
                 counts = blocks.counts()
-                print(f"read: {counts['+']} of {count} blocks done, {counts['*'] + counts['/']} to try again, {counts['-']} bad, {time.time() - began:.0f}s", file=sys.stderr)
+                print(f"read: {counts['+']} of {nblocks(count)} done, {counts['*'] + counts['/']} to try again, {counts['-']} bad, {time.time() - began:.0f}s", file=sys.stderr)
             try:
                 print(f"reading {name}'s blocks {args.first} to {args.first + count - 1} ({size(count, disk.bd.blocksize)}) into {args.destination}" + (f"; DOS's {', '.join(n + ':' for n in export.inhibited)} inhibited until it ends" if export.inhibited else ""))
                 blocks = readimage(disk, export, args.destination, args.first, count, disk.about(" ".join(sys.argv)), retries=args.retries, checkpoint=args.checkpoint, progress=progress)
@@ -447,7 +449,7 @@ def runread(args):
                 if os.path.exists(sidecar):
                     released(sidecar)
             counts = blocks.counts()
-            print(f"read: {counts['+']} of {count} blocks" + (f", {counts['-']} bad, left zeros in the image: " + ", ".join(f"{first + args.first}" + (f" to {first + args.first + length - 1}" if length > 1 else "") for (first, length) in blocks.of("-")) if counts["-"] else ""))
+            print(f"read: {counts['+']} of {nblocks(count)}" + (f", {counts['-']} bad, left zeros in the image: " + ", ".join(f"{first + args.first}" + (f" to {first + args.first + length - 1}" if length > 1 else "") for (first, length) in blocks.of("-")) if counts["-"] else ""))
             status = 1 if counts["-"] else 0
     except KeyboardInterrupt:
         print(f"interrupted: {sidecar} holds where it stopped, and the same command goes on from there")
@@ -482,7 +484,7 @@ def runwrite(args):
             if not args.yes:
                 (low, high) = (start * bs, (start + total) * bs)
                 mounted = [part["name"] + ":" for part in disk.nodes() if part["dos"] and (args.whole or args.gayle or (part["first"] < high and low < part["end"]))]
-                print(f"would write {count} blocks ({size(count, bs)}) of {args.source} onto {name}'s blocks {args.first} to {args.first + count - 1}, every chunk read back" + (f"; DOS's {', '.join(mounted)} inhibited meanwhile" if mounted else ""))
+                print(f"would write {nblocks(count)} ({size(count, bs)}) of {args.source} onto {name}'s blocks {args.first} to {args.first + count - 1}, every chunk read back" + (f"; DOS's {', '.join(mounted)} inhibited meanwhile" if mounted else ""))
                 if os.path.exists(statefile):
                     print(f"{statefile} is there: if it is of this write, it goes on after what it says was written")
                 print("nothing written: --yes writes it")
@@ -490,12 +492,12 @@ def runwrite(args):
             export = disk.export(partition=args.partition, whole=args.whole, end=(args.first + count) * bs)
             began = time.time()
             try:
-                done = writeimage(disk, export, args.source, args.first, disk.about(" ".join(sys.argv)), retries=args.retries, checkpoint=args.checkpoint, progress=lambda done, count: print(f"written: {done} of {count} blocks, {time.time() - began:.0f}s", file=sys.stderr))
+                done = writeimage(disk, export, args.source, args.first, disk.about(" ".join(sys.argv)), retries=args.retries, checkpoint=args.checkpoint, progress=lambda done, count: print(f"written: {done} of {nblocks(count)}, {time.time() - began:.0f}s", file=sys.stderr))
             finally:
                 export.close()
                 if os.path.exists(statefile):
                     released(statefile)
-            print(f"written: {done} blocks onto {name} from block {args.first}, every chunk read back")
+            print(f"written: {nblocks(done)} onto {name} from block {args.first}, every chunk read back")
     except KeyboardInterrupt:
         print(f"interrupted: {statefile} holds how far it got, and the same command goes on from there")
         return 130
