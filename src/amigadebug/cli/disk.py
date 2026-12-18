@@ -478,7 +478,8 @@ def runwrite(args):
             if args.whole and args.first <= ours and not args.force:
                 raise ValueError(f"blocks {args.first} to {args.first + count - 1} would go over the RDB's own, 0 to {ours}: restore is the way to put a table back, --force writes them all the same")
             if not args.yes:
-                mounted = [part["name"] + ":" for part in disk.nodes() if part["dos"]]
+                (low, high) = (start * bs, (start + total) * bs)
+                mounted = [part["name"] + ":" for part in disk.nodes() if part["dos"] and (args.whole or args.gayle or (part["first"] < high and low < part["end"]))]
                 print(f"would write {count} blocks ({size(count, bs)}) of {args.source} onto {name}'s blocks {args.first} to {args.first + count - 1}, every chunk read back" + (f"; DOS's {', '.join(mounted)} inhibited meanwhile" if mounted else ""))
                 if os.path.exists(statefile):
                     print(f"{statefile} is there: if it is of this write, it goes on after what it says was written")
