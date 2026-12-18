@@ -369,7 +369,7 @@ printregs:
     addq.l #4,sp
     rts
 ;a0 = a kickfault record; g_fsr and g_fpc from its frame, and g_fssw and g_faccess with g_fhas set when the frame names the access, as decodefault reads it.
-;Which shape a frame has is decided by the frame: a 68010 group 0 frame is format 8, where a 68000's word there is the faulting instruction.
+;Which shape a frame has is decided by the frame: a 68010 group 0 frame is format 8 and a 68020 or 68030 one $A or $B with the vector's offset below it, where a 68000's word there is the faulting instruction.
 decodefault:
     movem.l d2/a1,-(sp)
     clr.w g_fhas(a5)
@@ -385,6 +385,22 @@ decodefault:
     bhi.b .short
     cmpi.w #8,d1
     beq.b .format8
+    cmpi.w #$A,d1
+    blo.b .group0
+    cmpi.w #$B,d1
+    bhi.b .group0
+    move.w 6(a1),d2
+    andi.w #$0FFF,d2
+    cmpi.w #8,d2
+    beq.b .cycle
+    cmpi.w #12,d2
+    bne.b .group0
+.cycle
+    moveq.l #0,d2
+    move.w 10(a1),d2
+    move.l d2,g_fssw(a5)
+    bra.b .short
+.group0
     move.w 8(a1),g_fsr+2(a5)
     move.l 10(a1),g_fpc(a5)
     moveq.l #0,d2
