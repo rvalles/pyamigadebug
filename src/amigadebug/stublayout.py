@@ -191,9 +191,9 @@ KICKCLAIM_EARLY = 218
 KICKCLAIMDEBUG = 0
 (KICKCLAIMMARK, KICKCLAIMFAILMARK) = (0xD0, 0xD2)
 KICKCLAIMPROGRESS = {0: "never ran", 1: "entered", 2: "the target exec has no AllocAbs", 3: "every body claimed", 4: "a body was already owned, and its module was neutered"}
-#kickguard.S, the ColdCapture guard for modules registered against the ROM in the socket: an escape window, and a check of each body it was given. Either one clears the Kick triple before exec reads it; its resident re-arms ColdCapture, which exec clears before calling it.
+#kickguard.S, the ColdCapture guard for modules registered against the ROM in the socket: an escape window, and a check of each body it was given. Either one clears the Kick triple before exec reads it, breaks ExecBase and resets, so the next boot is a cold one; its resident re-arms ColdCapture, which exec clears before calling it.
 KICKGUARDMAGIC = 0x4B475244
-KICKGUARDSTUBSIZE = 1550
+KICKGUARDSTUBSIZE = 1574
 KICKGUARDPRI = 127
 (KICKGUARD_MAGIC, KICKGUARD_FLAGS, KICKGUARD_PROGRESS, KICKGUARD_COUNT, KICKGUARD_SERPER, KICKGUARD_FRAMES, KICKGUARD_ESCAPE, KICKGUARD_BOOTS, KICKGUARD_FAILED, KICKGUARD_FOUND, KICKGUARD_METHOD, KICKGUARD_TABLES, KICKGUARD_TABLE) = (0, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 26, 30)
 (KICKGUARDENTRIES, KICKGUARDENTRY) = (15, 16)

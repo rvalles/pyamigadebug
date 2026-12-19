@@ -15,6 +15,7 @@ KICKGUARD_BUTTONFRAMES equ 3
 RTF_COLDSTART equ 1
 NT_UNKNOWN equ 0
 LIB_VERSION equ 20
+ChkBase equ 38 ;the complement of ExecBase's address, which a reset checks before it keeps that ExecBase
 ColdCapture equ 42
 MaxLocMem equ 62
 KickMemPtr equ 546
@@ -133,11 +134,18 @@ escaped:
     moveq #KICKGUARD_ESCMARK,d1
 drop:
     bsr.b sendmark
-;All of it, ourselves included: the resident then never runs, ColdCapture stays clear, and every later boot is the plain ROM's.
-;Through a6, the ExecBase the ROM reads the triple back from: with ExecBase in fast RAM, 2.x has already pointed $4 at a new one in chip.
+;All of it, ourselves included, then ExecBase and a reset: a body a program wrote over without allocating it shares the boot with residents as damaged, not all of them ours, and only a cold start drops every one.
+;Through a6, the ExecBase the ROM reads the triple back from, and through $4, the one the next reset checks: with ExecBase in fast RAM, 2.x has already pointed $4 at a new one in chip.
     clr.l KickMemPtr(a6)
     clr.l KickTagPtr(a6)
     clr.l KickCheckSum(a6)
+    clr.l ChkBase(a6)
+    movea.l $4.w,a0
+    clr.l ChkBase(a0)
+;Into the bare reset just before the socket ROM's start, as the kick stub's escape goes: a restart without one leaves a configured board outside autoconfig space.
+    movea.l $f80004,a0 ;a 256K ROM mirrors here too
+    subq.l #2,a0
+    jmp (a0)
 out:
     movem.l (sp)+,d0-d7/a0-a6
     jmp (a5)

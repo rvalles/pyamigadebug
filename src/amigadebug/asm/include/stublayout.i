@@ -334,9 +334,9 @@ KICKCLAIM_NOLVO equ 2
 KICKCLAIM_DONE equ 3
 KICKCLAIM_REFUSED equ 4
 ;kickguard.S, the ColdCapture guard for modules registered against the ROM in the socket: an escape window, and a check of each body it was given.
-;Either one clears the Kick triple before exec reads it, so the boot goes on as the plain ROM's; its resident re-arms ColdCapture, which exec clears before calling it.
+;Either one clears the Kick triple before exec reads it, breaks ExecBase and resets, so the next boot is a cold one; its resident re-arms ColdCapture, which exec clears before calling it.
 KICKGUARD_MAGIC equ $4B475244 ;KGRD
-KICKGUARD_STUBSIZE equ 1550
+KICKGUARD_STUBSIZE equ 1574
 KICKGUARD_OFF_MAGIC equ 0
 KICKGUARD_OFF_FLAGS equ 4
 KICKGUARD_OFF_PROGRESS equ 6

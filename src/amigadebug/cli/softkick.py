@@ -376,7 +376,7 @@ def runloadmodule(args):
                     holder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + kicker.guardspace(method))
                     kicker.attachmodule(holder, kicker.MODULECHUNK_IMAGE + kicker.guardspace(method), kicker.installguard(holder + kicker.MODULECHUNK_IMAGE, RAWIOSERPER, ESCAPEFRAMES, ESCAPECHAR, method, stubdebug=args.stub_debug))
                     guard = kicker.guardinfo(holder + kicker.MODULECHUNK_IMAGE)
-                    print(f"  module guard installed at {guard['base']:#010x}: hold the left mouse button alone, or send {ESCAPECHAR:#04x}, in the first {ESCAPEFRAMES} frames of a boot to drop every module registered against the ROM")
+                    print(f"  module guard installed at {guard['base']:#010x}: hold the left mouse button alone, or send {ESCAPECHAR:#04x}, in the first {ESCAPEFRAMES} frames of a boot to drop every module registered against the ROM, as a body failing its check does; either way the guard resets into a cold start, ExecBase rebuilt")
                 kicker.armguard(guard["base"])
             for (tag, each, version, pri, kind, note) in settled:
                 print(f"{path}: {len(image)} bytes at {where:#010x}, RomTag {tag:#010x}{f' ({each})' if len(settled) > 1 else ''}, version {version} priority {pri} type {kind}")

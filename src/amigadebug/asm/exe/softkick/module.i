@@ -1612,7 +1612,7 @@ bodymsg:
     dc.b "  body in %s at $%08lx..$%08lx, deliberately named by nothing the incoming exec AllocAbs's",10
     dc.b "  its RomTag copied to $%08lx with its name, and the body is body %ld of the %ld the claimer can hold",10,0
 guardedmsg:
-    dc.b "  module guard installed at $%08lx: hold the left mouse button alone, or send $%02lx, in the first %ld frames of a boot to drop every module registered against the ROM",10,0
+    dc.b "  module guard installed at $%08lx: hold the left mouse button alone, or send $%02lx, in the first %ld frames of a boot to drop every module registered against the ROM, as a body failing its check does; either way the guard resets into a cold start, ExecBase rebuilt",10,0
 loadedmsg:
     dc.b "%s: %ld bytes at $%08lx, RomTag $%08lx, version %ld priority %ld type %ld",10,0
 notrunningmsg:
