@@ -1,5 +1,5 @@
 import sys
-import argparse, gzip, os, struct
+import argparse, gzip, os, struct, time
 from ..hunkfile import HUNK_BSS, HUNK_HEADER, MEMF_KICK, flatten, memflags, parse
 from ..kickfile import findtable, read, readtable, resolve
 from ..kickimage import EXTBASE, SUMOFFSET, execentry, imageversion, isaros, placeexec, relocate, relocatepair, storedsum, validate
@@ -7,9 +7,9 @@ from ..kickpatch import EXTROMBASE, mmuwrites, rebootpatches, rebootsites, WACKB
 from ..resources import asmdata
 from ..romutils import RomUtils, readrom, residents
 from ..softkick import ECSDENISEID, ESCAPECHAR, ESCAPEFRAMES, KICKWINDOW, LISAID, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, SETPATCHADVICE, Refused, SoftKick, earlyram, overlaid
-from ..stublayout import KICKMMU68030, KICKMMU_ENTRY, KICKMMU_HEADERSIZE, KICKMMU_ROOT, KICKMMU_SIZE, CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTEARLYPRI, KICKRESIDENTPROGRESS, MEMHEADERSIZE
+from ..stublayout import KICKMMU68030, KICKMMU68040, KICKMMU_ENTRY, KICKMMU_HEADERSIZE, KICKMMU_ROOT, KICKMMU_SIZE, CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTEARLYPRI, KICKRESIDENTPROGRESS, MEMHEADERSIZE
 from ._common import opensession
-from .info import AROSEXEC
+from .info import AROSEXEC, MMUREAD, MMUREGS
 #Big enough that the per-chunk CRC is not the cost, small enough that one bad chunk does not redo the whole image.
 BLOCKSIZE = 0x10000
 def register(subparsers):
@@ -52,6 +52,11 @@ def register(subparsers):
     kick.set_defaults(run=runkick, rom=None)
     fast = sub.add_parser("fastrom", parents=[common], help="Kick the socket ROM's own image from RAM, mapped by the MMU over itself, a 1 MB ROM's extended half at $E00000 included, where its code runs several times faster than from the ROM: a 68030 whose MMU translates.")
     fast.set_defaults(run=runfastrom)
+    maprom = sub.add_parser("maprom", help="Write a kickstart image over the RAM a Blizzard board's MapROM shows in the ROM window, and reset into it: no stub, relocation table or ColdCapture, and the image stays there through every reset until the machine is switched off or another image is written. Needs a 68020 or 68030 with its MMU off, and MapROM on.")
+    maprom.add_argument("image", help="Kickstart image: 256K or 512K, built for the ROM window, as it would be burnt into a ROM; a byte-swapped or word-swapped file is put back in the Amiga's order first. A 256K image fills the 512K window twice, as its ROM would.")
+    maprom.add_argument("--patch", action="append", default=[], help="A patch set for exactly this image, an SKick .PAT or an MKick .kshd or .kick, applied before the checksum is recomputed. Repeatable, and later sets win where they overlap.")
+    maprom.add_argument("--nofix", action="store_true", help="Leave out our in-image fixes for ROM faults, which a kickstart 33 to 40 image otherwise gets, as from softkick kick.")
+    maprom.set_defaults(run=runmaprom)
     load = sub.add_parser("loadmodule", help="Put an m68k resident module in the kick block and register it, so it runs on every kicked boot. Run it AFTER softkick kick: arming rewrites the block and drops whatever was loaded.")
     load.add_argument("modules", nargs="+", metavar="module", help="An Amiga executable, or a flat position-independent binary. Either way it must contain a Resident structure -- the $4AFC matchword with rt_MatchTag pointing at itself -- and it is placed in the block's free space and relocated to where it lands. Several are registered in order, and each is checked before any is registered.")
     load.add_argument("--pri", type=int, help="Override rt_Pri, for one module. The KickTag list is merged into ResModules and re-sorted by priority, so this decides when the module runs. expansion.library is 110 on every kickstart we have, and our memory resident sits at 109 just under it.")
@@ -1037,3 +1042,101 @@ def runkick(args):
     else:
         session.close()
     return 0
+#How long the routine takes to be back in the debugger where the window did not show its copy, with room to spare: a boot into the image says nothing for longer.
+MAPROMBACK = 1.5
+def _tc(session):
+    #The 68030's TC as it stands, read by info mmu's routine.
+    execlib = session.execlib
+    addr = execlib.AllocMem(len(MMUREAD) + MMUREGS, execlib.MEMF_PUBLIC)
+    try:
+        session.amiga.writemem(addr, MMUREAD)
+        if session.amiga.readmem(addr, len(MMUREAD)) != MMUREAD:
+            raise Refused(f"the MMU's reader did not land intact at {addr:#x}. Nothing on the Amiga was changed.")
+        execlib.ClearCacheU()
+        execlib.libcall(lvo=execlib.LVOSupervisor, a5=addr)
+        return session.amiga.peek32(addr + len(MMUREAD))
+    finally:
+        execlib.FreeMem(addr, len(MMUREAD) + MMUREGS)
+def _answers(serial, seconds):
+    #Whether the Amiga sends anything within the time, polled without reading or sending: a byte sent would land in a machine that may be booting.
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        if serial.in_waiting:
+            return True
+        time.sleep(0.02)
+    return False
+def runmaprom(args):
+    #The window is the kick: the image goes over the RAM MapROM shows there, and the machine resets into it with nothing of ours armed or left running.
+    image = open(args.image, "rb").read()
+    if image[:2] == b"\x1f\x8b":
+        image = gzip.decompress(image)
+    if image[:4] == struct.pack(">I", HUNK_HEADER):
+        raise SystemExit(f"{args.image} is a hunk ROM, which its own relocations place: softkick kick takes it, where maprom takes an image built for the ROM window.")
+    (image, found) = fromfile(readrom, image, name=args.image)
+    print(f"{args.image}: {found}")
+    if len(image) == 2 * RomUtils.EXTROMSIZE:
+        raise SystemExit(f"{args.image} is a 1 MB ROM, and MapROM holds 512K: the board copies and keeps the kickstart's window alone, and the RAM it shows at $E00000 is memory exec hands out, so the extended half would not stay there. softkick kick takes it.")
+    _refusearos(args.image, image)
+    (base, size, entry) = fromfile(validate, image)
+    if base + size != 0x1000000:
+        raise SystemExit(f"{args.image} is built for {base:#x}, and MapROM shows its RAM at {ROMBASE:#x}..$1000000: softkick kick takes it.")
+    print(f"{args.image}: {size // 1024}K for {base:#x}, entry {entry:#010x}, checksum {storedsum(image):#010x}")
+    keymap = keymapsites(image) if WACKBANNER in image else []
+    if WACKBANNER in image and len(keymap) != 1:
+        raise Refused(f"{args.image} carries ROM-Wack, but the end of its command keymap was found {len(keymap)} times rather than once, so it cannot be patched and would jump on control characters.")
+    session = opensession(args)
+    try:
+        kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+        _report(session, kicker)
+        (cpu, mmu) = (session.execlib.cputype(), kicker.mmukind())
+        if cpu in ("68000", "68010") or mmu == KICKMMU68040:
+            raise Refused(f"the CPU is a {'68040 or 68060' if mmu == KICKMMU68040 else cpu}, and maprom's routine clears and stops the caches as a 68020's or 68030's are. Nothing on the Amiga was changed.")
+        if mmu == KICKMMU68030 and kicker.translates() and (tc := _tc(session)) & 0x80000000:
+            raise Refused(f"the MMU translates (TC {tc:#010x}), as under 3.2's mmu.library, which maps the board's RAM away from where MapROM shows it: run maprom where the MMU is off, such as at a boot block park. Nothing on the Amiga was changed.")
+        ram = kicker.maprom()
+        print(f"  MapROM: the board's RAM at {ram:#010x}..{ram + KICKWINDOW:#010x} shows at {ROMBASE:#x}..$1000000, out of the memory list")
+        patched = image
+        if keymap:
+            patched = applypatches(patched, image, storedsum(image), keymappatches(keymap))
+            print(f"  keymap patch: ROM-Wack's command keymap now ends at its node at {keymap[0]:#08x}, so a control character it does not know falls through instead of jumping, checksum now {storedsum(patched):#010x}")
+        for path in args.patch:
+            patchset = fromfile(read, open(path, "rb").read(), path)
+            (patches, skipped) = resolve(patchset, kicker.runningkick() and session.execlib.version, base)
+            patched = fromfile(applypatches, patched, image, patchset.checksum, patches)
+            print(f"  patched from {path}: {len(patches)} write(s), checksum now {storedsum(patched):#010x}")
+            for (where, value, width) in patches:
+                print(f"    {where:#08x} <- {value:#0{width * 2 + 2}x}")
+            for what in skipped:
+                print(f"    not applied: {what}, which is for another host or for a kick to $C00000")
+        (fixes, odd) = ([], []) if args.nofix else romfixsites(patched)
+        if fixes:
+            patched = applypatches(patched, image, storedsum(image), romfixpatches(fixes))
+            print(f"  ROM fix patch: {len(fixes)} fix(es), checksum now {storedsum(patched):#010x}")
+            for (name, sites, old, new) in fixes:
+                print(f"    {', '.join(f'{site:#08x}' for site in sites)}: {name}")
+        for (name, count, wanted) in odd:
+            print(f"  ROM fix patch: {name} left alone, its faulty run being found {count} time(s) rather than {wanted}")
+        window = bytes(patched) * (KICKWINDOW // len(patched))
+        stage = session.execlib.AllocMem(KICKWINDOW, session.execlib.MEMF_FAST | session.execlib.MEMF_PUBLIC)
+        if not stage:
+            raise Refused("no 512K of fast memory is free to stage the image in. Nothing on the Amiga was changed.")
+        for offset in range(0, KICKWINDOW, BLOCKSIZE):
+            kicker.upload(window[offset:offset + BLOCKSIZE], stage + offset)
+        if session.snip.amigakeysum(stage, KICKWINDOW) != session.snip.keysum(window):
+            session.execlib.FreeMem(stage, KICKWINDOW)
+            raise Refused(f"the image staged at {stage:#x} does not read back as what was sent. Nothing on the Amiga was changed.")
+        routine = session.snip.getaddrasm("maprom.o")
+        print(f"  staged at {stage:#010x}; the routine at {routine:#010x} writes it over {ram:#010x}, reads it back through the window and resets into {entry:#010x}")
+        session.amiga.callargs(addr=routine, a0=stage, a1=ram, a2=ROMBASE, a3=entry, d0=KICKWINDOW, wait=False)
+        if not _answers(session.serial, MAPROMBACK):
+            #Not close(): writing a context back into a machine that is already resetting only stalls the link.
+            session.serial.close()
+            print(f"The machine is resetting into {args.image}, which stays in the window through every reset until the Amiga is switched off or another image is written over it.")
+            return 0
+        session.amiga.endcall()
+        differs = session.amiga.frameregs[0]
+        session.execlib.FreeMem(stage, KICKWINDOW)
+        raise Refused(f"the window read back unlike what was written, first at {differs:#x}, so the board does not show {ram:#x} there after all; nothing was kicked, and the ROM is as it was.")
+    except BaseException:
+        session.close()
+        raise

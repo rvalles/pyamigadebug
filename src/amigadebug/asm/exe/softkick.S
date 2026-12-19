@@ -145,6 +145,7 @@ cleanup:
     include "softkick/kick.i"
     include "softkick/prepare.i"
     include "softkick/module.i"
+    include "softkick/maprom.i"
     include "softkick/hunks.i"
     include "softkick/inflate.i"
     include "softkick/sums.i"
@@ -170,6 +171,10 @@ verbs:
     dc.l moduleopts
     dc.l o_pos
     dc.l runloadmodule
+    dc.l mapromname
+    dc.l mapromopts
+    dc.l o_pos
+    dc.l runmaprom
     dc.l preparename
     dc.l prepareopts
     dc.l -1
@@ -203,6 +208,8 @@ kickname:
     dc.b "KICK",0
 loadmodulename:
     dc.b "LOADMODULE",0
+mapromname:
+    dc.b "MAPROM",0
 preparename:
     dc.b "PREPARE",0
 statusname:
@@ -222,6 +229,7 @@ usagemsg:
     dc.b "         [INHEADER] [CRC32|FLETCHER] [STUBDEBUG] [COOLDEBUG] [RESET]",10
     dc.b "       softkick LOADMODULE <module> [PRI n] [TYPE n] [RESIDENT name] [MEMTYPE CHIP|SLOW|FAST|FAST32] [DOWNGRADE] [STUBDEBUG]",10
     dc.b "         [NOCHECK|CRC32|FLETCHER]",10
+    dc.b "       softkick MAPROM <image> [PATCH f]... [NOFIX]",10
     dc.b "       softkick FASTROM [DEST a] [BLOCK a] [MEMTYPE FAST32] [FRAMES n] [ESCAPE c] [SERPER n] [ONESHOT] [STUBDEBUG] [RESET]",10
     dc.b "       softkick PREPARE [CHIP] [BLOCK a] [FRAMES n] [ESCAPE c] [SERPER n] [STUBDEBUG]",10
     dc.b "       softkick STATUS | UNKICK | RESTOREMEM",10,0
@@ -236,6 +244,10 @@ kickmarkend:
 romfixstub:
     incbin "romfixmodule.o"
 romfixend:
+;MAPROM's routine, run where it lies: nothing it writes is in the memory list.
+    cnop 0,4
+maprommodule:
+    incbin "maprom.o"
     section globals,bss
 globals:
     ds.b g_size
