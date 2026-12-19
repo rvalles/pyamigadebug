@@ -113,6 +113,10 @@ kickopts:
     dc.w o_force
     dc.b "FORCE",0
     even
+    dc.b OPT_SWITCH,0
+    dc.w o_quiet
+    dc.b "QUIET",0
+    even
     dc.b 0
     even
 ;The escape window and the host's poke cadence are one parameter: 25 frames is half a second, which a boot will not miss. 372 is what RawIOInit sets, so the debug link's rate. $E7 is above the $7F and $ED poked at boot for other reasons.
@@ -2284,6 +2288,7 @@ samekick:
     bne.b .done
     lea.l samekickmsg(pc),a0
     bsr puts
+    move.w #1,g_idle(a5)
 ;Nothing was armed, so what the run reserved goes back as a refusal's does.
     movea.l g_failsp(a5),sp
     st.b g_failed(a5)

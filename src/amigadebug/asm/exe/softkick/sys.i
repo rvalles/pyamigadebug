@@ -175,6 +175,8 @@ HD_TYPE equ 23
 HD_SIZE equ 24
 STACKSIZE equ 8192
 LINESIZE equ 2048
+;QUIET holds a run's output until the run knows whether it had anything to do; a LOADMODULE of seven files with nothing to do prints about 1.3K.
+HOLDSIZE equ 8192
 ARGSIZE equ 1024
 ;A relocation table as tables.i reads it, from an .RTB or a .kick.
 TB_NAME equ 0
@@ -289,6 +291,9 @@ g_failsp rs.l 1
 g_splower rs.l 1
 g_spupper rs.l 1
 g_rc rs.l 1
+g_hold rs.w 1
+g_idle rs.w 1
+g_held rs.l 1
 g_failed rs.w 1
 g_argc rs.w 1
 g_nheads rs.w 1
@@ -341,6 +346,7 @@ o_noaddmem rs.w 1
 o_inheader rs.w 1
 o_nofix rs.w 1
 o_force rs.w 1
+o_quiet rs.w 1
 o_crc32 rs.w 1
 o_fletcher rs.w 1
 o_stubdebug rs.w 1
@@ -485,5 +491,6 @@ g_ndisks rs.w 1
 g_socket rs.b SOCKETSNAP_SIZE
 g_socketread rs.w 1
 g_argbuf rs.b ARGSIZE
+g_holdbuf rs.b HOLDSIZE
 g_line rs.b LINESIZE
 g_size rs.b 0

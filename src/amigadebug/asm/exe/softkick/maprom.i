@@ -13,6 +13,10 @@ mapromopts:
     dc.w o_force
     dc.b "FORCE",0
     even
+    dc.b OPT_SWITCH,0
+    dc.w o_quiet
+    dc.b "QUIET",0
+    even
     dc.b 0
     even
 runmaprom:
@@ -191,6 +195,7 @@ runmaprom:
     bne.b .same
     lea.l mapsamemsg(pc),a0
     bsr puts
+    move.w #1,g_idle(a5)
     movem.l (sp)+,d2-d7/a2-a4
     moveq.l #0,d0
     rts

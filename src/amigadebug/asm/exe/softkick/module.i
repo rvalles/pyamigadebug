@@ -28,6 +28,10 @@ moduleopts:
     dc.b "RESET",0
     even
     dc.b OPT_SWITCH,0
+    dc.w o_quiet
+    dc.b "QUIET",0
+    even
+    dc.b OPT_SWITCH,0
     dc.w o_stubdebug
     dc.b "STUBDEBUG",0
     even
@@ -92,15 +96,19 @@ runloadmodule:
 .modulein
     dbra d2,.module
 ;RESET only where a module named does not run yet, so the line that registered them finds them all running after the reset it made.
-    tst.w o_reset(a5)
-    beq.b .done
     move.w m_added(a5),d0
     add.w m_waiting(a5),d0
-    bne.b .reset
+    bne.b .pending
+;Every module named runs already, as a Startup-Sequence finds them at every boot but the first: what QUIET keeps silent, since a console opened before IPrefs holds up its screen.
+    move.w #1,g_idle(a5)
+    tst.w o_reset(a5)
+    beq.b .done
     lea.l allranmsg(pc),a0
     bsr puts
     bra.b .done
-.reset
+.pending
+    tst.w o_reset(a5)
+    beq.b .done
     bsr settle
     bne.b .notnow
     lea.l moduleresetmsg(pc),a0
@@ -1086,7 +1094,7 @@ allocmodule:
     move.l a2,d0
     bne.b .region
     move.l d6,d0
-    lea.l memtypenames(pc),a0
+    lea.l memtypenames,a0
     bsr pickname
     move.l a0,g_args(a5)
     lea.l noregionmsg(pc),a0

@@ -607,6 +607,7 @@ rebootnow:
 ;Before a reset made under DOS: each disk filesystem writes out its buffers, and one whose volume is validating gets VALIDROUNDS waits first, as a reset would start it over.
 ;d0 = 0 to reset now, or not 0 while one still validates or a handler never answered, each named in a line, so the caller leaves the reset to the next one.
 settle:
+    bsr release
     movem.l d2-d7/a2-a4,-(sp)
     moveq.l #0,d7
     clr.w g_ndisks(a5)

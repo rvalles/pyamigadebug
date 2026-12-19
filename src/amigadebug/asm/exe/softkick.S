@@ -69,6 +69,7 @@ start:
     movea.l 4(a2),a0
     move.l 8(a2),d0
     bsr parseopts
+    move.w o_quiet(a5),g_hold(a5)
     movea.l 12(a2),a0
     jsr (a0)
     bra.b exit
@@ -79,6 +80,14 @@ start:
 ;d0 = the return code. Closes what the run opened, a directory lock among them, and frees its temporary memory, and on a refusal the memory it had reserved too; then the CLI's own stack back.
 exit:
     move.l d0,g_rc(a5)
+;QUIET's hold ends here: dropped where the run had nothing to do, written where it did something or failed.
+    tst.l d0
+    bne.b .told
+    tst.w g_idle(a5)
+    beq.b .told
+    clr.w g_hold(a5)
+.told
+    bsr release
     movea.l $4.w,a6
     bsr cleanup
     movea.l g_task(a5),a0
@@ -224,12 +233,12 @@ usagemsg:
     dc.b "usage: softkick KICK <image> [TABLE f] [EXT f] [EXTTABLE f] [TABLES dir] [PATCH f]... [DEST a] [BLOCK a]",10
     dc.b "         [MEMTYPE CHIP|SLOW|FAST|FAST32]",10
     dc.b "         [FRAMES n] [ESCAPE c] [SERPER n] [RETRIES n] [RETRYFRAMES n] [ONESHOT] [NOADDMEM] [INHEADER] [NOFIX] [CRC32|FLETCHER]",10
-    dc.b "         [STUBDEBUG] [COOLDEBUG] [RELOCATE | NOMMU] [SAVE f | INPLACE] [EXEC f] [FORCE] [RESET]",10
+    dc.b "         [STUBDEBUG] [COOLDEBUG] [RELOCATE | NOMMU] [SAVE f | INPLACE] [EXEC f] [FORCE] [QUIET] [RESET]",10
     dc.b "       softkick KICK EXEC f [BLOCK a] [FRAMES n] [ESCAPE c] [SERPER n] [RETRIES n] [RETRYFRAMES n] [ONESHOT] [NOADDMEM]",10
     dc.b "         [INHEADER] [CRC32|FLETCHER] [STUBDEBUG] [COOLDEBUG] [RESET]",10
-    dc.b "       softkick LOADMODULE <module>... [PRI n] [TYPE n] [RESIDENT name] [MEMTYPE CHIP|SLOW|FAST|FAST32] [DOWNGRADE] [RESET] [STUBDEBUG]",10
+    dc.b "       softkick LOADMODULE <module>... [PRI n] [TYPE n] [RESIDENT name] [MEMTYPE CHIP|SLOW|FAST|FAST32] [DOWNGRADE] [RESET] [QUIET] [STUBDEBUG]",10
     dc.b "         [NOCHECK|CRC32|FLETCHER]",10
-    dc.b "       softkick MAPROM <image> [PATCH f]... [NOFIX] [FORCE]",10
+    dc.b "       softkick MAPROM <image> [PATCH f]... [NOFIX] [FORCE] [QUIET]",10
     dc.b "       softkick FASTROM [DEST a] [BLOCK a] [MEMTYPE FAST32] [FRAMES n] [ESCAPE c] [SERPER n] [ONESHOT] [STUBDEBUG] [RESET]",10
     dc.b "       softkick PREPARE [CHIP] [BLOCK a] [FRAMES n] [ESCAPE c] [SERPER n] [STUBDEBUG]",10
     dc.b "       softkick STATUS | UNKICK | RESTOREMEM",10,0
