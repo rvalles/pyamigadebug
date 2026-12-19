@@ -169,7 +169,7 @@ verbs:
     dc.l runkick
     dc.l loadmodulename
     dc.l moduleopts
-    dc.l o_pos
+    dc.l o_modules+POS_MANY
     dc.l runloadmodule
     dc.l mapromname
     dc.l mapromopts
@@ -227,7 +227,7 @@ usagemsg:
     dc.b "         [STUBDEBUG] [COOLDEBUG] [RELOCATE | NOMMU] [SAVE f | INPLACE] [EXEC f] [RESET]",10
     dc.b "       softkick KICK EXEC f [BLOCK a] [FRAMES n] [ESCAPE c] [SERPER n] [RETRIES n] [RETRYFRAMES n] [ONESHOT] [NOADDMEM]",10
     dc.b "         [INHEADER] [CRC32|FLETCHER] [STUBDEBUG] [COOLDEBUG] [RESET]",10
-    dc.b "       softkick LOADMODULE <module> [PRI n] [TYPE n] [RESIDENT name] [MEMTYPE CHIP|SLOW|FAST|FAST32] [DOWNGRADE] [STUBDEBUG]",10
+    dc.b "       softkick LOADMODULE <module>... [PRI n] [TYPE n] [RESIDENT name] [MEMTYPE CHIP|SLOW|FAST|FAST32] [DOWNGRADE] [RESET] [STUBDEBUG]",10
     dc.b "         [NOCHECK|CRC32|FLETCHER]",10
     dc.b "       softkick MAPROM <image> [PATCH f]... [NOFIX]",10
     dc.b "       softkick FASTROM [DEST a] [BLOCK a] [MEMTYPE FAST32] [FRAMES n] [ESCAPE c] [SERPER n] [ONESHOT] [STUBDEBUG] [RESET]",10

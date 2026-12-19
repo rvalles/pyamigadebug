@@ -213,6 +213,8 @@ CLAIMSIZE equ KICKCLAIM_STUBSIZE+claimnameend-claimname
 GUARDSIZE equ KICKGUARD_STUBSIZE+guardnameend-guardname
 ;Option kinds in the verbs' tables.
 OPT_SWITCH equ 1
+;Added to a verb's positional offset: the word may come several times, into a list as an OPT_MULTI fills one.
+POS_MANY equ $40000000
 ;k_mode: no MMU, the image relocated and write protected where it lies, or mapped over the ROM unrelocated.
 KMODE_PLAIN equ 0
 KMODE_PROTECT equ 1
@@ -258,6 +260,8 @@ o_memtype rs.l 1
 o_resident rs.l 1
 o_patch rs.l MAXPATCH
 o_npatch rs.w 1
+o_modules rs.l MAXPATCH
+o_nmodules rs.w 1
 o_dest rs.l 1
 o_destgiven rs.w 1
 o_block rs.l 1
@@ -289,6 +293,7 @@ o_reset rs.w 1
 o_chip rs.w 1
 o_nocheck rs.w 1
 o_downgrade rs.w 1
+o_allres rs.w 1
 o_relocate rs.w 1
 o_nommu rs.w 1
 g_lock rs.l 1
@@ -410,6 +415,10 @@ m_claimchunk rs.l 1
 m_tagchunk rs.l 1
 m_guardchunk rs.l 1
 m_guardsize rs.l 1
+m_holders rs.l 15
+m_found rs.l 16
+m_added rs.w 1
+m_waiting rs.w 1
 ;The socket ROM as the hardware holds it, taken once by socketrom: its top 32 bytes, then its first $400.
 g_socket rs.b SOCKETSNAP_SIZE
 g_socketread rs.w 1

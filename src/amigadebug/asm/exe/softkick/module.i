@@ -1,5 +1,7 @@
 ;LOADMODULE, cli/softkick.py's runloadmodule: a resident module registered to run on every kicked boot, or against the ROM in the socket on every boot behind the module guard.
 ;Three homes: the kick block's free space when a kick is armed, a chip chunk of its own carrying a MemList and tag array against the ROM, or with MEMTYPE a body apart, claimed at boot by kickclaim.
+;Several modules in one run, each registered as it would be alone; one whose name and IdString the tag array holds already is left as it is, so a Startup-Sequence can run the same line at every boot.
+;A file of several Residents registers them all, as a ROM update's does, unless RESIDENT names one; against the ROM each one after the first gets a chunk of its own naming it.
 moduleopts:
     dc.b OPT_NUMBER,0
     dc.w o_pri
@@ -22,6 +24,10 @@ moduleopts:
     dc.b "DOWNGRADE",0
     even
     dc.b OPT_SWITCH,0
+    dc.w o_reset
+    dc.b "RESET",0
+    even
+    dc.b OPT_SWITCH,0
     dc.w o_stubdebug
     dc.b "STUBDEBUG",0
     even
@@ -40,8 +46,8 @@ moduleopts:
     dc.b 0
     even
 runloadmodule:
-    movem.l d2-d7/a2-a4,-(sp)
-    tst.l o_pos(a5)
+    movem.l d2/a2,-(sp)
+    move.w o_nmodules(a5),d2
     bne.b .named
     lea.l nomodulemsg(pc),a0
     bra refuse0
@@ -55,8 +61,61 @@ runloadmodule:
     lea.l threechecksmsg(pc),a0
     bra refuse0
 .onecheck
+    tst.l o_resident(a5)
+    seq.b d0
+    ext.w d0
+    move.w d0,o_allres(a5)
+    cmpi.w #1,d2
+    beq.b .single
+    tst.w o_prigiven(a5)
+    bne.b .forone
+    tst.w o_typegiven(a5)
+    bne.b .forone
+    tst.l o_resident(a5)
+    beq.b .single
+.forone
+    moveq.l #0,d0
+    move.w d2,d0
+    move.l d0,g_args(a5)
+    lea.l foronemsg(pc),a0
+    bra refuseargs
+.single
     bsr memtypeoption
     move.l d0,k_want(a5)
+    clr.w m_added(a5)
+    clr.w m_waiting(a5)
+    lea.l o_modules(a5),a2
+    bra.b .modulein
+.module
+    move.l (a2)+,o_pos(a5)
+    bsr loadone
+.modulein
+    dbra d2,.module
+;RESET only where a module named does not run yet, so the line that registered them finds them all running after the reset it made.
+    tst.w o_reset(a5)
+    beq.b .done
+    move.w m_added(a5),d0
+    add.w m_waiting(a5),d0
+    bne.b .reset
+    lea.l allranmsg(pc),a0
+    bsr puts
+    bra.b .done
+.reset
+    lea.l moduleresetmsg(pc),a0
+    bsr puts
+    bsr rebootnow
+.done
+    movem.l (sp)+,d2/a2
+    moveq.l #0,d0
+    rts
+;o_pos's module, registered as LOADMODULE registers one.
+loadone:
+    movem.l d2-d7/a2-a4,-(sp)
+    lea.l m_block(a5),a0
+    moveq.l #(m_added-m_block)/2-1,d0
+.clear
+    clr.w (a0)+
+    dbra d0,.clear
     bsr snapheads
     bsr findstub
     move.l a0,m_block(a5)
@@ -172,20 +231,7 @@ runloadmodule:
     moveq.l #3,d1
     bsr allocmodule
     move.l d0,m_chunk(a5)
-    lea.l g_args(a5),a1
-    move.l d0,-(sp)
-    bsr runningkick
-    move.l d0,(a1)+
-    move.l m_size(a5),d0
     addi.l #MODULECHUNK_IMAGE,d0
-    move.l d0,(a1)+
-    move.l (sp)+,d0
-    move.l d0,(a1)+
-    addi.l #MODULECHUNK_IMAGE,d0
-    move.l d0,-(sp)
-    lea.l onrommsg(pc),a0
-    bsr printargs
-    move.l (sp)+,d0
     bra.b .placed
 .inblock
     bsr blockalloc
@@ -205,6 +251,82 @@ runloadmodule:
 .laid
     bsr findresidents
     bsr pickresident
+    bsr tagcount
+    move.l d0,d4
+    cmpi.l #1,d4
+    beq.b .onetag
+    tst.w o_prigiven(a5)
+    bne.b .several
+    tst.w o_typegiven(a5)
+    bne.b .several
+    tst.l k_want(a5)
+    bmi.b .onetag
+.several
+    lea.l g_args(a5),a1
+    move.l o_pos(a5),(a1)+
+    move.l d4,(a1)+
+    lea.l severalmsg(pc),a0
+    bra refuseargs
+;Left as it stands only where every Resident it would register is registered already.
+.onetag
+    moveq.l #0,d3
+.known
+    move.l d3,d0
+    bsr tagat
+    bsr registered
+    tst.l d0
+    beq.b .fresh
+    addq.l #1,d3
+    cmp.l d4,d3
+    blo.b .known
+    bsr unplace
+;It ran at this boot's cold start where exec's ResModules still holds any of its Residents: 3.2.2's own boot later replaces System-Startup's workbench.library and icon.library there.
+    moveq.l #0,d3
+.anyran
+    move.l d3,d0
+    bsr tagat
+    bsr registered
+    bsr active
+    bne.b .ran
+    addq.l #1,d3
+    cmp.l d4,d3
+    blo.b .anyran
+.ran
+    sne.b d5
+    moveq.l #0,d3
+.sayall
+    move.l d3,d0
+    bsr tagat
+    bsr registered
+    lea.l g_args(a5),a1
+    move.l o_pos(a5),(a1)+
+    movea.l d0,a0
+    move.l RT_NAME(a0),(a1)+
+    move.l d0,(a1)+
+    lea.l ranmsg(pc),a0
+    tst.b d5
+    bne.b .ranone
+    addq.w #1,m_waiting(a5)
+    lea.l waitsmsg(pc),a0
+.ranone
+    bsr printargs
+    addq.l #1,d3
+    cmp.l d4,d3
+    blo.b .sayall
+    bra .done
+.fresh
+    move.l m_chunk(a5),d0
+    beq.b .said
+    lea.l g_args(a5),a1
+    bsr runningkick
+    move.l d0,(a1)+
+    move.l m_size(a5),d0
+    addi.l #MODULECHUNK_IMAGE,d0
+    move.l d0,(a1)+
+    move.l m_chunk(a5),(a1)+
+    lea.l onrommsg(pc),a0
+    bsr printargs
+.said
     movea.l m_tag(a5),a2
     tst.w o_prigiven(a5)
     beq.b .pri
@@ -214,7 +336,7 @@ runloadmodule:
     beq.b .type
     move.b o_type+3(a5),RT_TYPE(a2)
 .type
-    bsr rival
+    bsr rivals
 ;The cost of the split: the body is free memory until the claimer has run, so a module above its priority would run on memory anything could still be handed.
     tst.l k_want(a5)
     bmi.b .register
@@ -265,6 +387,7 @@ runloadmodule:
     addi.l #MODULECHUNK_IMAGE,d1
     move.l m_tag(a5),d2
     bsr attachmodule
+    bsr holders
     bra.b .guard
 .blockmodule
     move.l m_where(a5),d0
@@ -272,6 +395,7 @@ runloadmodule:
     bsr addmodule
     move.l m_tag(a5),d0
     bsr addkicktag
+    bsr blocktags
 .guard
     tst.l m_block(a5)
     bne .summary
@@ -303,6 +427,9 @@ runloadmodule:
     bsr setsysvars
     jsr _LVOEnable(a6)
 .summary
+;What this run reserved for the module is the triple's now: a later module's refusal must not free it.
+    clr.w g_nundo(a5)
+    addq.w #1,m_added(a5)
     movea.l m_tag(a5),a2
     lea.l g_args(a5),a1
     move.l o_pos(a5),(a1)+
@@ -321,6 +448,7 @@ runloadmodule:
     move.l d0,(a1)+
     lea.l loadedmsg(pc),a0
     bsr printargs
+    bsr alsotags
     tst.w m_ishunk(a5)
     beq.b .nohunks
     lea.l g_args(a5),a1
@@ -406,7 +534,210 @@ runloadmodule:
     movem.l (sp)+,d2-d7/a2-a4
     moveq.l #0,d0
     rts
-;g_scratch and m_nfound = every Resident in the module as laid out at m_where, found as exec finds one: $4AFC whose rt_MatchTag names itself, on an even address; a BlizKick module's fields are biased to where it landed first.
+;d0 = a Resident of this registration; d0 = the one the tag array it joins holds already with the same name and IdString, an earlier run's, or 0.
+registered:
+    movem.l d1/a0-a3,-(sp)
+    movea.l d0,a2
+    movea.l m_tags(a5),a0
+.tag
+    bsr nexttag
+    beq.b .done
+    movea.l d0,a3
+    move.l RT_NAME(a3),d0
+    move.l RT_NAME(a2),d1
+    bsr samestring
+    bne.b .tag
+    move.l RT_IDSTRING(a3),d0
+    move.l RT_IDSTRING(a2),d1
+    bsr samestring
+    bne.b .tag
+    move.l a3,d0
+.done
+    movem.l (sp)+,d1/a0-a3
+    rts
+;d0 = how many Residents this registration takes: every one the module carries, or the one RESIDENT picked.
+tagcount:
+    moveq.l #1,d0
+    tst.w o_allres(a5)
+    beq.b .one
+    move.w m_nfound(a5),d0
+.one
+    rts
+;d0 = an index; d0 = that Resident of this registration, the one RESIDENT picked where it names one.
+tagat:
+    tst.w o_allres(a5)
+    bne.b .all
+    move.l m_tag(a5),d0
+    rts
+.all
+    move.l a0,-(sp)
+    lea.l m_found(a5),a0
+    lsl.l #2,d0
+    move.l 0(a0,d0.l),d0
+    movea.l (sp)+,a0
+    rts
+;rival for each Resident this registration takes.
+rivals:
+    movem.l d0-d3,-(sp)
+    move.l m_tag(a5),d2
+    bsr.b tagcount
+    move.l d0,d3
+    moveq.l #0,d1
+.each
+    move.l d1,d0
+    bsr.b tagat
+    move.l d0,m_tag(a5)
+    bsr rival
+    addq.l #1,d1
+    cmp.l d3,d1
+    blo.b .each
+    move.l d2,m_tag(a5)
+    movem.l (sp)+,d0-d3
+    rts
+;Each Resident of the body after the first, named by the holder preregister took for it.
+holders:
+    movem.l d0-d4/a0,-(sp)
+    bsr.b tagcount
+    move.l d0,d4
+    moveq.l #1,d3
+    lea.l m_holders(a5),a0
+    bra.b .in
+.each
+    move.l d3,d0
+    bsr.b tagat
+    move.l d0,d2
+    move.l (a0)+,d0
+    move.l #MODULECHUNK_IMAGE,d1
+    bsr attachmodule
+    addq.l #1,d3
+.in
+    cmp.l d4,d3
+    blo.b .each
+    movem.l (sp)+,d0-d4/a0
+    rts
+;Each Resident of the body after the first, in the block's KickTagPtr array.
+blocktags:
+    movem.l d0/d3-d4,-(sp)
+    bsr.b tagcount
+    move.l d0,d4
+    moveq.l #1,d3
+    bra.b .in
+.each
+    move.l d3,d0
+    bsr.b tagat
+    bsr addkicktag
+    addq.l #1,d3
+.in
+    cmp.l d4,d3
+    blo.b .each
+    movem.l (sp)+,d0/d3-d4
+    rts
+;A line for each Resident of the body after the first.
+alsotags:
+    movem.l d0-d4/a0-a2,-(sp)
+    bsr tagcount
+    move.l d0,d4
+    moveq.l #1,d3
+    bra.b .in
+.each
+    move.l d3,d0
+    bsr tagat
+    movea.l d0,a2
+    lea.l g_args(a5),a1
+    move.l d0,(a1)+
+    move.l RT_NAME(a2),(a1)+
+    moveq.l #0,d0
+    move.b RT_VERSION(a2),d0
+    move.l d0,(a1)+
+    move.b RT_PRI(a2),d0
+    ext.w d0
+    ext.l d0
+    move.l d0,(a1)+
+    moveq.l #0,d0
+    move.b RT_TYPE(a2),d0
+    move.l d0,(a1)+
+    lea.l alsotagmsg(pc),a0
+    bsr printargs
+    addq.l #1,d3
+.in
+    cmp.l d4,d3
+    blo.b .each
+    movem.l (sp)+,d0-d4/a0-a2
+    rts
+;Z set when d0 and d1 point at the same string, or are both 0.
+samestring:
+    movem.l d0-d1/a0-a1,-(sp)
+    cmp.l d0,d1
+    beq.b .same
+    tst.l d0
+    beq.b .differ
+    tst.l d1
+    beq.b .differ
+    movea.l d0,a0
+    movea.l d1,a1
+.char
+    cmpm.b (a0)+,(a1)+
+    bne.b .differ
+    tst.b -1(a0)
+    bne.b .char
+.same
+    moveq.l #0,d0
+    bra.b .done
+.differ
+    moveq.l #1,d0
+.done
+    movem.l (sp)+,d0-d1/a0-a1
+    rts
+;d0 = a Resident; Z clear when exec's ResModules holds it, so it ran at this boot's cold start.
+active:
+    movem.l d1/a0,-(sp)
+    movea.l ResModules(a6),a0
+.walk
+    move.l (a0)+,d1
+    beq.b .done
+    bclr.l #31,d1
+    bne.b .chain
+    cmp.l d0,d1
+    bne.b .walk
+    moveq.l #1,d1
+    bra.b .done
+.chain
+    movea.l d1,a0
+    bra.b .walk
+.done
+    movem.l (sp)+,d1/a0
+    rts
+;What .placed took for a module found registered already, handed back before anything names it: its chunk, or a MEMTYPE body; the kick block's room is taken only when written.
+unplace:
+    movem.l d0-d1/a0-a1,-(sp)
+    move.l m_chunk(a5),d0
+    beq.b .body
+    move.l m_size(a5),d1
+    addi.l #MODULECHUNK_IMAGE,d1
+    bra.b .free
+.body
+    tst.l k_want(a5)
+    bmi.b .done
+    move.l m_where(a5),d0
+    move.l m_size(a5),d1
+.free
+    movea.l d0,a1
+    move.l d0,-(sp)
+    move.l d1,d0
+    jsr _LVOFreeMem(a6)
+    move.l (sp)+,d1
+    move.w g_nundo(a5),d0
+    subq.w #1,d0
+    bmi.b .done
+    lsl.w #3,d0
+    lea.l g_undo(a5),a0
+    cmp.l 0(a0,d0.w),d1
+    bne.b .done
+    subq.w #1,g_nundo(a5)
+.done
+    movem.l (sp)+,d0-d1/a0-a1
+    rts
+;m_found and m_nfound = every Resident in the module as laid out at m_where, found as exec finds one: $4AFC whose rt_MatchTag names itself, on an even address; a BlizKick module's fields are biased to where it landed first.
 findresidents:
     movem.l d0-d3/a0-a2,-(sp)
     clr.w m_nfound(a5)
@@ -453,7 +784,7 @@ findresidents:
 .absent
     dbra d1,.pointer
 .plain
-    move.l a1,g_scratch(a5)
+    move.l a1,m_found(a5)
     move.w #1,m_nfound(a5)
     move.l d0,g_args(a5)
     lea.l blizkickmsg(pc),a0
@@ -462,7 +793,7 @@ findresidents:
 .scan
     subi.l #RT_SIZEOF,d3
     bmi.b .done
-    lea.l g_scratch(a5),a2
+    lea.l m_found(a5),a2
     moveq.l #0,d2
 .word
     cmpi.w #RTC_MATCHWORD,0(a0,d2.l)
@@ -481,7 +812,7 @@ findresidents:
 .done
     movem.l (sp)+,d0-d3/a0-a2
     rts
-;m_tag = the one Resident to register: the one RESIDENT names, or the only one there is.
+;m_tag = the Resident RESIDENT names, or the first of them all.
 pickresident:
     movem.l d0-d2/a0-a3,-(sp)
     move.w m_nfound(a5),d2
@@ -492,19 +823,9 @@ pickresident:
     lea.l noresidentmsg(pc),a0
     bra refuseargs
 .some
-    lea.l g_scratch(a5),a2
+    lea.l m_found(a5),a2
     move.l o_resident(a5),d0
-    bne.b .byname
-    cmpi.w #1,d2
     beq.b .picked
-    bsr.b .list
-    lea.l g_args(a5),a1
-    move.l o_pos(a5),(a1)+
-    moveq.l #0,d0
-    move.w m_nfound(a5),d0
-    move.l d0,(a1)+
-    lea.l manymsg(pc),a0
-    bra refuseargs
 .byname
     movea.l (a2),a3
     movea.l RT_NAME(a3),a0
@@ -530,7 +851,7 @@ pickresident:
     movem.l (sp)+,d0-d2/a0-a3
     rts
 .list
-    lea.l g_scratch(a5),a3
+    lea.l m_found(a5),a3
     move.w m_nfound(a5),d2
     bra.b .listin
 .line
@@ -637,7 +958,23 @@ splitmodule:
     rts
 ;Everything a registration can refuse, met before it writes anything: the guard's and the claimer's room, and every chunk allocated, since a refusal frees them and the triple must never be left naming freed memory.
 preregister:
-    movem.l d0-d1/a0,-(sp)
+    movem.l d0-d2/a0,-(sp)
+    tst.l m_block(a5)
+    bne.b .noholders
+    tst.l k_want(a5)
+    bpl.b .noholders
+    bsr tagcount
+    move.l d0,d2
+    subq.l #2,d2
+    bmi.b .noholders
+    lea.l m_holders(a5),a0
+.holder
+    move.l #MODULECHUNK_IMAGE,d0
+    moveq.l #3,d1
+    bsr allocmodule
+    move.l d0,(a0)+
+    dbra d2,.holder
+.noholders
     clr.l m_claim(a5)
     tst.l k_want(a5)
     bmi.b .guard
@@ -690,7 +1027,7 @@ preregister:
     lea.l guardfullmsg(pc),a0
     bra refuseargs
 .done
-    movem.l (sp)+,d0-d1/a0
+    movem.l (sp)+,d0-d2/a0
     rts
 ;The Resident and its name copied to m_tagat, memory exec has from the start of its cold start: its KickTag walk hands rt_Name to FindName before the claim has run. rt_IdString and rt_Init stay in the body.
 tagcopy:
@@ -1221,6 +1558,20 @@ guardid:
 guardnameend:
 nomodulemsg:
     dc.b "LOADMODULE needs the module's path",10,0
+foronemsg:
+    dc.b "PRI, TYPE and RESIDENT apply to one module: load these %ld files without them, or one at a time",10,0
+severalmsg:
+    dc.b "%s carries %ld Residents, registered together from one body in chip or a kick block, without PRI, TYPE or MEMTYPE: RESIDENT takes one alone",10,0
+alsotagmsg:
+    dc.b "  and RomTag $%08lx, %s, version %ld priority %ld type %ld",10,0
+ranmsg:
+    dc.b "%s: its %s, with this IdString, is registered already as the Resident at $%08lx and ran at this boot's cold start, so it is left as it is",10,0
+waitsmsg:
+    dc.b "%s: its %s, with this IdString, is registered already as the Resident at $%08lx, which runs from the next reset",10,0
+allranmsg:
+    dc.b "Every module named ran at this boot's cold start already, so no reset.",10,0
+moduleresetmsg:
+    dc.b "Resetting, so that the modules registered run.",10,0
 threechecksmsg:
     dc.b "NOCHECK, CRC32 and FLETCHER do not go together",10,0
 weakmsg:
@@ -1239,8 +1590,6 @@ noresidentmsg:
     dc.b "%s carries no Resident that names itself: no $4AFC whose rt_MatchTag points at its own address once placed at $%08lx",10,0
 residentlinemsg:
     dc.b "  Resident %s at $%08lx",10,0
-manymsg:
-    dc.b "%s carries %ld Residents, and which one to register is not ours to guess: name it with RESIDENT",10,0
 nonamedmsg:
     dc.b "%s carries no Resident named %s",10,0
 splitprimsg:

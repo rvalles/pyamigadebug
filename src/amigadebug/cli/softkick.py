@@ -61,8 +61,9 @@ def register(subparsers):
     load.add_argument("modules", nargs="+", metavar="module", help="An Amiga executable, or a flat position-independent binary. Either way it must contain a Resident structure -- the $4AFC matchword with rt_MatchTag pointing at itself -- and it is placed in the block's free space and relocated to where it lands. Several are registered in order, and each is checked before any is registered.")
     load.add_argument("--pri", type=int, help="Override rt_Pri, for one module. The KickTag list is merged into ResModules and re-sorted by priority, so this decides when the module runs. expansion.library is 110 on every kickstart we have, and our memory resident sits at 109 just under it.")
     load.add_argument("--type", dest="modtype", type=int, help="Override rt_Type, for one module. 0 is NT_UNKNOWN, matching the ROM residents that merely run code.")
-    load.add_argument("--resident", action="append", help="Register the Resident with this rt_Name, for one file that carries more than one. Given again, each named Resident is registered from the one body, which only a kick block takes. The others stay in the body, unregistered.")
+    load.add_argument("--resident", action="append", help="Register only the Resident with this rt_Name, for one file that carries more than one, all of which are registered without it. Given again, each named Resident is registered from the one body, which only a kick block takes. The others stay in the body, unregistered.")
     load.add_argument("--downgrade", action="store_true", help="Register a module the running kickstart's own Resident of that name would beat, which is refused without it: exec keeps a newcomer only with a higher rt_Version, or the same and an rt_Pri at least as high, so its rt_Version is raised to the ROM one's and its rt_Pri to at least the ROM one's.")
+    load.add_argument("--reset", action="store_true", help="Reset once the modules are registered, but only where one of them does not run yet. A module whose name and IdString the tag array holds already, from an earlier load, is left as it is, so the same command can be given on every boot.")
     load.add_argument("--memtype", choices=MEMTYPES, help=f"Put the module's BODY in this kind of memory, on its own and named by nothing the incoming exec AllocAbs's, with its RomTag split off into memory exec can read at cold start. That is the only way to reach FAST, which is in no MemHeader when exec walks KickMemPtr: naming a region there fails one AllocAbs and discards every kick tag, silently. It lifts the block's ceiling for the other kinds too, since the body no longer has to fit the free space. The body is claimed on the next boot by a resident of ours at priority {KICKCLAIMPRI} -- one below the 109 that re-adds the board, two below expansion.library's 110 -- which caps a module placed this way at rt_Pri {KICKCLAIMPRI - 1}, because below that priority its body is still free memory. Under a kick whose image carries our RTF_SINGLETASK RomTag it is claimed as soon as that tag has listed the boards, before exec's own init allocates from them. Omit it and the module goes where it always has: the kick block when a kick is armed, a chip chunk of its own against the ROM.")
     load.add_argument("--stub-debug", action="store_true", help=f"Make the claimer say what it did on the serial port, which at RTF_COLDSTART is the only witness there is: {KICKCLAIMMARK:#04x} on entry, and {KICKCLAIMFAILMARK:#04x} if a body was already owned and its module had to be neutered. Against the ROM it also makes the module guard it installs send its marks at ColdCapture: Q on entry, V when every check matched, Z on an escape, D when a body's check did not match.")
     check = load.add_mutually_exclusive_group()
@@ -205,9 +206,7 @@ def _identify(kicker, execlib, path, image, base, wanted):
         if missing := [name for name in wanted if name not in names]:
             raise Refused(f"{path} carries no Resident named {missing[0]}; it has {', '.join(map(repr, names))}.")
         return [(found[names.index(name)], name, biased is not None) for name in dict.fromkeys(wanted)]
-    if len(found) > 1:
-        raise Refused(f"{path} carries {len(found)} Residents ({', '.join(map(repr, names))}), and which to register is not ours to guess: name each with --resident.")
-    return [(found[0], names[0], biased is not None)]
+    return [(offset, name, biased is not None) for (offset, name) in zip(found, names)]
 def _settle(args, kicker, path, name, version, pri, checkable, rivals):
     #Exec keeps one Resident per name: a newcomer replaces the one already listed only with a higher rt_Version, or the same and an rt_Pri at least as high, both compared as SIGNED bytes ($FC09D4 in 34.5, $F80E90 in 40.63), so a version above 127 loses to every ROM module.
     #Answers the rt_Version and rt_Pri to register with and the line that says why; refuses a module that would be dropped, unless --downgrade.
@@ -249,6 +248,8 @@ def runloadmodule(args):
         #Whether the next reset boots the kickstart running now, whose Residents the newcomer is measured against: the image past the MMU area a mapped or protected kick's stub names.
         checkable = onrom or kicker.imageof((info["base"], info["span"]))[0] & KICKMASK == kicker.runningkick()
         rivals = {}
+        held = _held(session, kicker, kicker.triple()[1] if onrom else block + KICKBLOCK_TAGS)
+        waiting = 0
         #Every file read, laid out at 0 and measured before anything is placed, so a refusal leaves none of them registered. A flat binary that is not a BlizKick module names itself only at the address it was built for, and is identified once placed.
         modules = []
         for path in args.modules:
@@ -262,9 +263,17 @@ def runloadmodule(args):
             #The size has to be known before the module has an address, since the address is what it is relocated to. Laying it out at zero costs nothing and answers that.
             image = bytearray(fromfile(flatten, laid, 0, name=path)[0] if ishunk else raw)
             if (found := _identify(kicker, execlib, path, image, 0, args.resident)) is not None:
-                #A split body gets one RomTag copied out and one claimer entry, and a chunk against the ROM one tag array entry, so several Residents need the block.
-                if len(found) > 1 and (split or onrom or args.pri is not None or args.modtype is not None):
-                    raise Refused(f"{path}: several Residents from one body are registered only inside a kick block, without --memtype, --pri or --type.")
+                if all((name, _idstring(execlib, image, at, 0)) in held for (at, name, _) in found):
+                    tags = [held[(name, _idstring(execlib, image, at, 0))] for (at, name, _) in found]
+                    #It ran at this boot's cold start where exec's ResModules still holds any of its Residents: 3.2.2's own boot later replaces System-Startup's workbench.library and icon.library there.
+                    ran = any(_ran(session, tag) for tag in tags)
+                    for ((at, name, _), tag) in zip(found, tags):
+                        waiting += not ran
+                        print(f"{path}: its {name}, with this IdString, is registered already as the Resident at {tag:#010x}" + (" and ran at this boot's cold start, so it is left as it is" if ran else ", which runs from the next reset"))
+                    continue
+                #A split body gets one RomTag copied out and one claimer entry; against the ROM a chunk's tag array names one Resident, and each further one gets a chunk of its own.
+                if len(found) > 1 and (split or args.pri is not None or args.modtype is not None):
+                    raise Refused(f"{path}: its {len(found)} Residents are registered together from one body, without --memtype, --pri or --type: --resident takes one alone.")
                 for (at, name, _) in found:
                     version = image[at + execlib.rt_Version]
                     pri = args.pri if args.pri is not None else struct.unpack_from(">b", image, at + execlib.rt_Pri)[0]
@@ -347,6 +356,8 @@ def runloadmodule(args):
                 print(f"  its RomTag copied to {tagat:#010x} with its name, and the body is body {held} of the {KICKCLAIMENTRIES} the claimer can hold")
             elif onrom:
                 (memlist, tagptr, total) = kicker.attachmodule(chunk, kicker.MODULECHUNK_IMAGE + len(image), romtag)
+                for (tag, *_) in settled[1:]:
+                    (memlist, tagptr, total) = kicker.attachmodule(kicker.allocmodule(kicker.MODULECHUNK_IMAGE), kicker.MODULECHUNK_IMAGE, tag)
                 print(f"  triple now KickMemPtr {memlist:#010x} KickTagPtr {tagptr:#010x} KickCheckSum {total:#010x}")
             else:
                 kicker.writemodules(block, kicker.modules(block) + [(where, len(image))])
@@ -381,9 +392,43 @@ def runloadmodule(args):
             #Asked of the allocator rather than computed from this module, since with a split the body is not in the block at all and only the directory knows where the free mark ended up.
             print(f"  registered: {len(kicker.kicktags(block + KICKBLOCK_TAGS))} kick tag(s), and the block's free space now reaches {kicker.blockalloc(block, 0):#x} of {block + KICKBLOCKSIZE:#x}")
             print("  The stub recomputes KickCheckSum at handover, so this needs no further arming; it runs on the next reset.")
-    finally:
+    except BaseException:
         session.close()
+        raise
+    #Only where a module named does not run yet, so the command that registered them finds them all running after the reset it made.
+    if args.reset and (modules or waiting):
+        return _reboot(session)
+    if args.reset:
+        print("Every module named ran at this boot's cold start already, so no reset.")
+    session.close()
     return 0
+def _idstring(execlib, image, at, base):
+    #The IdString of the Resident at offset at of a module laid out at base, or None.
+    pointer = struct.unpack_from(">I", image, at + execlib.rt_IdString)[0]
+    return bytes(image[pointer - base:]).split(b"\0")[0].decode("latin-1") if base <= pointer < base + len(image) else None
+def _held(session, kicker, tags):
+    #The Residents a tag array holds, by name and IdString: an earlier load's, whoever made it.
+    (amiga, execlib) = (session.amiga, session.execlib)
+    held = {}
+    for tag in kicker.kicktags(tags) if tags else []:
+        idstring = amiga.peek32(tag + execlib.rt_IdString)
+        held[(amiga.readstr(amiga.peek32(tag + execlib.rt_Name)).decode("latin-1"), amiga.readstr(idstring).decode("latin-1") if idstring else None)] = tag
+    return held
+def _ran(session, tag):
+    #Whether exec's ResModules holds the Resident, so it ran at this boot's cold start; read 64 entries a call, a call costing what 256 bytes do.
+    (amiga, execlib) = (session.amiga, session.execlib)
+    at = amiga.peek32(execlib.base + execlib.ResModules)
+    while True:
+        for entry in struct.unpack(">64I", amiga.readmem(at, 256)):
+            if entry == 0:
+                return False
+            if entry & 0x80000000:
+                at = entry & 0x7FFFFFFF
+                break
+            if entry == tag:
+                return True
+        else:
+            at += 256
 def runstatus(args):
     session = opensession(args)
     try:

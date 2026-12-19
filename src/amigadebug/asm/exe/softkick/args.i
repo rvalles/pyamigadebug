@@ -229,9 +229,20 @@ parseopts:
 .positional
     tst.l d4
     bmi.b .unknown
+    btst.l #30,d4
+    bne.b .many
     tst.l 0(a5,d4.w)
     bne.b .unknown
     move.l a4,0(a5,d4.w)
+    bra .next
+.many
+    move.w MAXPATCH*4(a5,d4.w),d0
+    cmpi.w #MAXPATCH,d0
+    bhs.b .toomanynames
+    addq.w #1,MAXPATCH*4(a5,d4.w)
+    lsl.w #2,d0
+    add.w d4,d0
+    move.l a4,0(a5,d0.w)
     bra .next
 .parsed
     movem.l (sp)+,d2-d4/a2-a4
@@ -252,6 +263,12 @@ parseopts:
     lea.l notnumbermsg(pc),a0
     movea.l sp,a1
     bra refuse
+.toomanynames
+    pea.l MAXPATCH.w
+    move.l g_argv(a5),-(sp)
+    lea.l toomanynamesmsg(pc),a0
+    movea.l sp,a1
+    bra refuse
 .toomanyfiles
     pea.l MAXPATCH.w
     move.l a4,-(sp)
@@ -266,6 +283,8 @@ novaluemsg:
     dc.b "%s needs a value after it",10,0
 notnumbermsg:
     dc.b "%s takes a number, decimal, $hex or 0xhex, not %s",10,0
+toomanynamesmsg:
+    dc.b "%s takes at most %ld names in one run",10,0
 toomanyfilesmsg:
     dc.b "%s can be given at most %ld times",10,0
     even
