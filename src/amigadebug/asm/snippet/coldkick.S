@@ -109,6 +109,8 @@ kickaccept:
     dc.w 0 ;why the last entry with every board already placed took them or reset: the boot's low byte, then a KICKACCEPT code
 kickaccepts:
     dc.w 0 ;entries that took the boards as the socket placed them
+kickidentity:
+    dc.l 0 ;what was kicked, for the next KICK to compare: a CRC-32 of the image's 32 KB Fletcher-64W sums, its patch files and NOFIX, or zero
 begin:
 ;No stack of our own: the ROM's is valid here, $400 from 2.04 on and $40000 on 1.3, and it is the one every kick has run on.
     lea start(pc),a1

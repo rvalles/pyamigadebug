@@ -6,7 +6,7 @@ from ..kickimage import EXTBASE, SUMOFFSET, execentry, imageversion, isaros, pla
 from ..kickpatch import EXTROMBASE, mmuwrites, rebootpatches, rebootsites, WACKBANNER, applypatches, c0patches, c0sites, extrompatches, extromsites, insized, keymappatches, keymapsites, maskpatches, masksites, ovlpatches, wackmaskpatches, wackmasksites, ovlsites, resetpatches, resetsites, romfixpatches, romfixsites, warmgatepatches, warmgatesites
 from ..resources import asmdata
 from ..romutils import RomUtils, readrom, residents
-from ..softkick import ECSDENISEID, ESCAPECHAR, ESCAPEFRAMES, KICKWINDOW, LISAID, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, SETPATCHADVICE, Refused, SoftKick, earlyram, overlaid
+from ..softkick import ECSDENISEID, ESCAPECHAR, ESCAPEFRAMES, KICKWINDOW, LISAID, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, SETPATCHADVICE, Refused, SoftKick, earlyram, kickidentity, overlaid
 from ..stublayout import KICKMMU68030, KICKMMU68040, KICKMMU_ENTRY, KICKMMU_HEADERSIZE, KICKMMU_ROOT, KICKMMU_SIZE, CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTEARLYPRI, KICKRESIDENTPROGRESS, MEMHEADERSIZE
 from ..hdunit import beforereset
 from ._common import opensession
@@ -44,6 +44,7 @@ def register(subparsers):
     kick.add_argument("--tables", metavar="DIR", default=os.environ.get("AMIGADEBUG_TABLES"), help="A directory of relocation tables, SKick .RTB and MKick .kick files, to take the table from for each ROM given no --table or --ext-table: the one whose checksum is that ROM's, as C:softkick finds one in DEVS:Kickstarts. Defaults to $AMIGADEBUG_TABLES.")
     kick.add_argument("--patch", action="append", default=[], help="A patch set for exactly this image, an SKick .PAT or an MKick .kshd or .kick, applied after relocation and before the checksum is recomputed. Repeatable, and later sets win where they overlap. No kickstart needs one: the patches a kick depends on, 1.2's and 1.3's ExecBase gate among them, are found in the image and applied without a file. A .kshd's patch1 and patch2 are conditional on the HOST kickstart, not the image, so the running one decides.")
     kick.add_argument("--exec", metavar="FILE", help="BoingBag 2's exec 45.20, for a 3.1 IMAGE to run on in place of its own exec 40, every other module still the image's: this machine's build of it alone, or BoingBag 2's DEVS:AmigaOS ROM Update, whose entry holding that build is taken. A machine whose socket ROM tests the A3000/A4000 cold-boot flag takes the A4000 build where AGA's Lisa answers DENISEID, the A3000 build where ECS Denise does, and is refused where neither does; any other machine takes the A600 and A1200 build, which serves 3.1's 40.63, the A500's, A600's and A2000's, and 40.68, the A1200's. An A4000T is given the A4000 build, as BoingBag 2's own update does there. Untested though not refused: another kickstart 40, and an A3000 on a boot ROM without that test, 34.5, 36.16, 36.143 or 36.207, which is given the A600 and A1200 build. Its header's version.revision is set as BoingBag 2's SetPatch sets it, so Version says Kickstart 45.57. It goes in the highest-ranked memory the stub reaches at a reset, as --memtype ranks it, wherever the image goes; its range table names the image where it named the physical ROM and ends there, its alert.hook joins KickTagPtr's list, and at every reset the stub checks it after the image and enters it in the image's stead. The image itself is left as it is, so --save writes the same file with or without it. Without IMAGE it runs the physical ROM's own modules, where the stub checks the ROM's header too and softkick loadmodule adds modules on top. Another build, another machine's, a copy whose CRC-32 is not its build's file's, or an image or physical ROM other than a 512K kickstart 40, is refused before anything on the Amiga changes.")
+    kick.add_argument("--force", action="store_true", help="Kick even when the running kick holds this image already, with the same --patch files and --nofix, which otherwise leaves it running and resets nothing.")
     inflash = kick.add_mutually_exclusive_group()
     inflash.add_argument("--save", metavar="FILE", help="Write the image as this kick would place it at --dest, relocated and patched, to FILE and stop, changing nothing on the Amiga: for burning into flash that answers at --dest, then kicking with --inplace. Several patches depend on the host ROM, so save on the host that will run the kick.")
     inflash.add_argument("--inplace", action="store_true", help="The image is already at --dest, burnt there from --save: check on the Amiga that it is exactly the image this kick would place, then build the block and arm without uploading anything. A kick from flash costs no RAM but the block.")
@@ -57,6 +58,7 @@ def register(subparsers):
     maprom.add_argument("image", help="Kickstart image: 256K or 512K, built for the ROM window, as it would be burnt into a ROM; a byte-swapped or word-swapped file is put back in the Amiga's order first. A 256K image fills the 512K window twice, as its ROM would.")
     maprom.add_argument("--patch", action="append", default=[], help="A patch set for exactly this image, an SKick .PAT or an MKick .kshd or .kick, applied before the checksum is recomputed. Repeatable, and later sets win where they overlap.")
     maprom.add_argument("--nofix", action="store_true", help="Leave out our in-image fixes for ROM faults, which a kickstart 33 to 40 image otherwise gets, as from softkick kick.")
+    maprom.add_argument("--force", action="store_true", help="Write the image and reset even where the ROM window holds exactly this image already, which is otherwise left as it is with no reset.")
     maprom.set_defaults(run=runmaprom)
     load = sub.add_parser("loadmodule", help="Put an m68k resident module in the kick block and register it, so it runs on every kicked boot. Run it AFTER softkick kick: arming rewrites the block and drops whatever was loaded.")
     load.add_argument("modules", nargs="+", metavar="module", help="An Amiga executable, or a flat position-independent binary. Either way it must contain a Resident structure -- the $4AFC matchword with rt_MatchTag pointing at itself -- and it is placed in the block's free space and relocated to where it lands. Several are registered in order, and each is checked before any is registered.")
@@ -811,6 +813,8 @@ def runkick(args):
         exttable = fromfile(readtable, open(args.ext_table, "rb").read()) if args.ext_table else None
         print(f"{args.ext or args.image}: the extended ROM, {len(ext) // 1024}K for {EXTBASE:#x}, entry {struct.unpack('>I', ext[4:8])[0]:#010x}, checksum {storedsum(ext):#010x}; kicked as one {(size + len(ext)) // 1024}K image, this ROM first")
         (original, size) = (ext + image, size + len(ext))
+    #From the image as read, before anything patches it: what the stub records, and what a running kick is compared by.
+    identity = 0 if hunks or args.exec or args.save else kickidentity(ext, image, [open(path, "rb").read() for path in args.patch], args.nofix)
     #Before the machine is touched: kicked unpatched, ROM-Wack's line editor jumps on control characters, the host's own ^X included.
     keymap = keymapsites(image) if WACKBANNER in image else []
     if WACKBANNER in image and len(keymap) != 1:
@@ -825,6 +829,11 @@ def runkick(args):
     try:
         kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
         _report(session, kicker)
+        #The running kick's image, patch files and fixes would only reset into what runs, and a Startup-Sequence running the line at every boot would never get past it.
+        if identity and not args.force and (running := kicker.findstub(running=True)[1]) and running["identity"] == identity:
+            print("The running kick holds this image already, with the same --patch files and --nofix, so nothing was armed and there is no reset: --force kicks it again.")
+            session.close()
+            return 0
         chosen = _execbuild(kicker, builds, args.exec) if args.exec else None
         #Asked again at arm(), but a refusal there comes after the reservation and the upload, minutes at 9600 baud; --save arms nothing.
         if not args.save:
@@ -1063,7 +1072,7 @@ def runkick(args):
         for (base, span) in regions:
             print(f"  KickMemPtr reserves {base:#010x}..{base + span:#010x}, which the incoming exec AllocAbs's away before any KickTag runs")
         #The vector last, so a fault part way through cannot leave a reset pointing at a half-built stub.
-        stub = kicker.arm(block, dest, checked, args.kickserper, args.frames, args.escape_char, stubdebug=args.stub_debug, retries=retries, retryframes=args.retry_frames, memlist=memlist, cool=cool, method=method, check=check, aros=aros, span=size, zorro3=zorro3, zorro3block=zorro3block, execrange=execrange or (0, 0), execcheck=execcheck)
+        stub = kicker.arm(block, dest, checked, args.kickserper, args.frames, args.escape_char, stubdebug=args.stub_debug, retries=retries, retryframes=args.retry_frames, memlist=memlist, cool=cool, method=method, check=check, aros=aros, span=size, zorro3=zorro3, zorro3block=zorro3block, execrange=execrange or (0, 0), execcheck=execcheck, identity=identity)
         print(f"verified on the Amiga. ColdCapture armed at {stub:#x}, escape {args.escape_char:#04x} for {args.frames} frames at serper {args.kickserper}.")
         #SetPatch 1.x writes $F80000 on every run unless a SetPatch-01 port is up: romfix plants one and stands in for it on a 1.x image, and kickmark plants a marked one where nothing else has.
         if mode != "plain":
@@ -1166,6 +1175,11 @@ def runmaprom(args):
         for (name, count, wanted) in odd:
             print(f"  ROM fix patch: {name} left alone, its faulty run being found {count} time(s) rather than {wanted}")
         window = bytes(patched) * (KICKWINDOW // len(patched))
+        #A window that holds this image already gains nothing from a reset, and a line run at every boot would never get past it.
+        if not args.force and session.snip.amigakeysum(ROMBASE, KICKWINDOW) == session.snip.keysum(window):
+            print("The ROM window holds exactly this image already, so nothing was written and there is no reset: --force writes it again.")
+            session.close()
+            return 0
         if beforereset(session):
             print("Not rebooting: A volume is validating.")
             print("Nothing was written to the board's RAM.")

@@ -29,7 +29,7 @@ COLDKICKTRAILSIZE = 26
 COLDKICKSTEP = {0: "never ran", 1: "entered", 2: "past the escape window", 3: "image summed, handing over", 4: "configured a board"}
 #coldkick.S, the ColdCapture stub that hands a reset over to a kickstart image in RAM. Written verbatim then patched, so like arossad.S its offsets are checked against the artifact rather than a template.
 COLDKICKMAGIC = 0x434B4943
-COLDKICKSTUBSIZE = 2354
+COLDKICKSTUBSIZE = 2358
 (COLDKICK_MAGIC, COLDKICK_BASE, COLDKICK_SIZE, COLDKICK_SERPER, COLDKICK_FRAMES, COLDKICK_ESCAPE, COLDKICK_PROGRESS, COLDKICK_SYSBASE, COLDKICK_CHKBASE, COLDKICK_DEBUG, COLDKICK_BOOTS) = (4, 8, 12, 16, 18, 20, 22, 24, 28, 32, 34)
 #An image in fast RAM is not necessarily readable when ColdCapture runs, so a checksum failure is retried before the escape hatch is taken. COLDKICK_AUTOCFG says whether the reason is a board with no address yet, which retrying cannot reach.
 (COLDKICK_RETRIES, COLDKICK_RETRYFRAMES, COLDKICK_ATTEMPTS, COLDKICK_AUTOCFG, COLDKICK_MEMLIST, COLDKICK_ADKCON, COLDKICK_CONFIGURED) = (36, 38, 40, 42, 46, 50, 52)
@@ -52,6 +52,9 @@ COLDKICK_ZORRO3 = 82
 (COLDKICK_EXEC, COLDKICK_EXECSIZE, COLDKICK_EXECCHECK) = (88, 92, 96)
 #The resident's verdict on boards the socket had already placed when it called ColdCapture, the low byte of that boot's count first; and how many entries took them as they stood.
 (COLDKICK_ACCEPT, COLDKICK_ACCEPTS) = (104, 106)
+#What was kicked, which the next kick compares with what it is asked to kick, or zero for none: kickidentity()'s value.
+COLDKICK_IDENTITY = 108
+KICKIDENTITYSTRETCH = 0x8000
 COLDKICKACCEPTMARK = 0x41
 (KICKACCEPT_DISABLED, KICKACCEPT_EARLY, KICKACCEPT_NOEXPANSION, KICKACCEPT_FOREIGN, KICKACCEPT_MISSING, KICKACCEPT_TAKEN) = (1, 2, 3, 4, 5, 6)
 KICKACCEPTVERDICT = {0: "never asked", 1: "not asked for by the host", 2: "the cold start's own call, before any board had an address", 3: "no expansion.library in the socket's list", 4: "a placed board that is not a recorded Zorro II board at its recorded base and size", 5: "a recorded board the socket did not place", 6: "taken as placed"}

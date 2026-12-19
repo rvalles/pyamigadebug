@@ -340,6 +340,7 @@ o_oneshot rs.w 1
 o_noaddmem rs.w 1
 o_inheader rs.w 1
 o_nofix rs.w 1
+o_force rs.w 1
 o_crc32 rs.w 1
 o_fletcher rs.w 1
 o_stubdebug rs.w 1
@@ -428,6 +429,8 @@ k_xsize rs.l 1
 x_sum rs.l 1
 x_order rs.w 1
 k_total rs.l 1
+k_identity rs.l 1
+k_identified rs.w 1
 k_align rs.l 1
 k_flat rs.l 1
 k_want rs.l 1

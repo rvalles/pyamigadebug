@@ -9,6 +9,10 @@ mapromopts:
     dc.w o_nofix
     dc.b "NOFIX",0
     even
+    dc.b OPT_SWITCH,0
+    dc.w o_force
+    dc.b "FORCE",0
+    even
     dc.b 0
     even
 runmaprom:
@@ -174,6 +178,23 @@ runmaprom:
     move.l d6,d0
     jsr _LVOCopyMem(a6)
 .filled
+;A window that holds this image already gains nothing from a reset, and a Startup-Sequence running this line at every boot would never get past it.
+    tst.w o_force(a5)
+    bne.b .write
+    movea.l d4,a0
+    lea.l $1000000-KICKWINDOW,a1
+    move.l #KICKWINDOW/4,d0
+.same
+    cmpm.l (a0)+,(a1)+
+    bne.b .write
+    subq.l #1,d0
+    bne.b .same
+    lea.l mapsamemsg(pc),a0
+    bsr puts
+    movem.l (sp)+,d2-d7/a2-a4
+    moveq.l #0,d0
+    rts
+.write
     bsr settle
     beq.b .settled
     lea.l mapnotnowmsg(pc),a0
@@ -290,6 +311,8 @@ mapgoingmsg:
     dc.b "  staged at $%08lx; the routine at $%08lx writes it over $%08lx, reads it back through the window and resets into $%08lx, where it stays through every reset until the Amiga is switched off or another image is written over it",10,0
 mapbackmsg:
     dc.b "the window read back unlike what was written, first at $%08lx, so the board does not show $%08lx there after all: nothing was kicked, and the ROM is as it was",10,0
+mapsamemsg:
+    dc.b "The ROM window holds exactly this image already, so nothing was written and there is no reset: FORCE writes it again.",10,0
 mapnotnowmsg:
     dc.b "Nothing was written to the board's RAM.",10,0
     even

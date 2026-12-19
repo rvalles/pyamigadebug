@@ -109,6 +109,10 @@ kickopts:
     dc.w o_reset
     dc.b "RESET",0
     even
+    dc.b OPT_SWITCH,0
+    dc.w o_force
+    dc.b "FORCE",0
+    even
     dc.b 0
     even
 ;The escape window and the host's poke cadence are one parameter: 25 frames is half a second, which a boot will not miss. 372 is what RawIOInit sets, so the debug link's rate. $E7 is above the $7F and $ED poked at boot for other reasons.
@@ -383,6 +387,7 @@ kickrom:
     bsr loadpatch
 .patchin
     dbra d2,.patch
+    bsr samekick
     move.l k_size(a5),d0
     move.l d0,k_align(a5)
     move.l k_xsize(a5),d1
@@ -415,6 +420,7 @@ kickrom:
     bsr undoorder
     move.l k_sum(a5),d1
     bsr intact
+    bsr readsums
     tst.w k_mode(a5)
     beq.b .settled
     bsr kickentry
@@ -2216,6 +2222,170 @@ undo:
 .done
     movem.l (sp)+,d0-d1/a0
     rts
+;Z when this kick records no identity: FASTROM's image is the ROM it runs from, EXEC's exec lies outside the image, and SAVE arms nothing.
+wantsums:
+    tst.w g_fastrom(a5)
+    bne.b .none
+    tst.l o_exec(a5)
+    bne.b .none
+    tst.l o_save(a5)
+    bne.b .none
+    andi.b #$fb,ccr
+    rts
+.none
+    ori.b #4,ccr
+    rts
+;Before a slot is reserved, which a machine running a kick may have none of: the running kick's image, patch files and NOFIX would only reset into what runs, and a Startup-Sequence running the line at every boot would never get past it.
+samekick:
+    movem.l d0-d4/a0-a3,-(sp)
+    bsr.b wantsums
+    beq .done
+    tst.w o_force(a5)
+    bne .done
+    bsr findstub
+    beq .done
+    movea.l a0,a3
+    bsr kickblock
+    bne.b .running
+;findstub's last answer is ColdCapture's stub, which names a kick armed and not booted yet, so the image it names has to be the one running.
+    bsr runningkick
+    move.l COLDKICK_OFF_BASE(a3),d1
+    andi.l #KICKMASK,d1
+    cmp.l d1,d0
+    blo .done
+    move.l COLDKICK_OFF_BASE(a3),d1
+    add.l COLDKICK_OFF_SIZE(a3),d1
+    cmp.l d1,d0
+    bhs .done
+.running
+    move.l COLDKICK_OFF_IDENTITY(a3),d4
+    beq .done
+    move.l #KICKIDENTITY_STRETCH,d0
+    moveq.l #0,d1
+    bsr tempalloc
+    movea.l d0,a1
+    moveq.l #0,d3
+    move.l k_xsize(a5),d0
+    beq.b .kick
+    lea.l x_src(a5),a2
+    move.w x_order(a5),d1
+    bsr.b streamsums
+.kick
+    lea.l k_src(a5),a2
+    move.l k_size(a5),d0
+    move.w k_order(a5),d1
+    bsr.b streamsums
+    bsr tempfree
+    move.l d3,d1
+    bsr sumtail
+    move.l d1,k_identity(a5)
+    move.w #1,k_identified(a5)
+    cmp.l d1,d4
+    bne.b .done
+    lea.l samekickmsg(pc),a0
+    bsr puts
+;Nothing was armed, so what the run reserved goes back as a refusal's does.
+    movea.l g_failsp(a5),sp
+    st.b g_failed(a5)
+    moveq.l #0,d0
+    bra exit
+.done
+    movem.l (sp)+,d0-d4/a0-a3
+    rts
+;a2 = a source, d0 = its bytes, d1 = its order, a1 = an KICKIDENTITY_STRETCH buffer, d3 = the identity's CRC so far; d3 = it after the source's stretches, each in the Amiga's byte order.
+streamsums:
+    movem.l d0-d2/d4-d6/a0,-(sp)
+    move.l d0,d4
+    move.w d1,d5
+    moveq.l #0,d6
+.stretch
+    movea.l a1,a0
+    move.l d6,d1
+    move.l #KICKIDENTITY_STRETCH,d2
+    bsr fetch
+    move.l #KICKIDENTITY_STRETCH,d0
+    move.w d5,d1
+    bsr undo
+    move.l d3,d1
+    bsr.b stretchsums
+    move.l d1,d3
+    addi.l #KICKIDENTITY_STRETCH,d6
+    subi.l #KICKIDENTITY_STRETCH,d4
+    bhi.b .stretch
+    movem.l (sp)+,d0-d2/d4-d6/a0
+    rts
+;a0 = data in the Amiga's byte order, d0 = bytes in whole KICKIDENTITY_STRETCHes, d1 = the identity's CRC so far; d1 = it after each stretch's Fletcher-64W a and b, a third of what a CRC-32 of the stretch costs a 68000.
+stretchsums:
+    movem.l d0/d2-d3/a0-a2,-(sp)
+    movea.l a0,a2
+    move.l d0,d3
+    move.l d1,d2
+    bsr crcbuffer
+    movea.l a0,a1
+.stretch
+    movea.l a2,a0
+    move.l #KICKIDENTITY_STRETCH,d0
+    bsr fletcher64w
+    movea.l a0,a2
+    movem.l d0-d1,-(sp)
+    movea.l sp,a0
+    moveq.l #8,d0
+    move.l d2,d1
+    bsr crc32sliced_cpu
+    move.l d0,d2
+    addq.l #8,sp
+    subi.l #KICKIDENTITY_STRETCH,d3
+    bhi.b .stretch
+    move.l d2,d1
+    movem.l (sp)+,d0/d2-d3/a0-a2
+    rts
+;d1 = the identity's CRC so far; d1 = the identity, after every PATCH file's bytes and a longword holding 1 for NOFIX.
+sumtail:
+    movem.l d0/d2/a0-a2,-(sp)
+    bsr crcbuffer
+    movea.l a0,a1
+    lea.l g_patches(a5),a2
+    move.w g_npatches(a5),d2
+    bra.b .filein
+.file
+    movea.l (a2)+,a0
+    move.l (a2)+,d0
+    bsr crc32sliced_cpu
+    move.l d0,d1
+.filein
+    dbra d2,.file
+    moveq.l #0,d0
+    tst.w o_nofix(a5)
+    beq.b .fixed
+    moveq.l #1,d0
+.fixed
+    move.l d0,-(sp)
+    movea.l sp,a0
+    moveq.l #4,d0
+    bsr crc32sliced_cpu
+    addq.l #4,sp
+    move.l d0,d1
+    movem.l (sp)+,d0/d2/a0-a2
+    rts
+;The identity armkick records, taken from the image as read wherever samekick did not stream it already.
+readsums:
+    bsr wantsums
+    beq.b .done
+    tst.w k_identified(a5)
+    bne.b .done
+    movem.l d0-d1/a0,-(sp)
+    movea.l k_buf(a5),a0
+    move.l k_total(a5),d0
+    moveq.l #0,d1
+    bsr stretchsums
+    bsr.b sumtail
+    move.l d1,k_identity(a5)
+    movem.l (sp)+,d0-d1/a0
+.done
+    rts
+samekickmsg:
+    dc.b "The running kick holds this image already, with the same PATCH files and NOFIX, so nothing was armed and there is no reset: FORCE kicks it again.",10,0
+    even
 ;Checks the header g_head and g_tail hold, as kickimage.validate does without the whole sum; k_base, k_size and k_entry from it. AROS's flat ROM is refused, for its hunk ROM.
 validate:
     movem.l d0-d2/a0-a1,-(sp)

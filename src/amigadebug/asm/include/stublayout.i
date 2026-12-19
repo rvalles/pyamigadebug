@@ -58,7 +58,7 @@ KICKMASK equ $FFF80000 ;kickstart images are 512K and 512K-aligned, in ROM or so
 ;coldkick.S, the ColdCapture stub that hands a reset over to a kickstart image in RAM. Written verbatim then patched, so like arossad.S its offsets are checked against the artifact rather than a template.
 ;The data leads it, behind one jmp d16(pc), so editing the code cannot move a field the host patches.
 COLDKICK_MAGIC equ $434B4943 ;CKIC
-COLDKICK_STUBSIZE equ 2354 ;KICKBLOCK_BOARDS follows it, so growing it past that means moving the board table
+COLDKICK_STUBSIZE equ 2358 ;KICKBLOCK_BOARDS follows it, so growing it past that means moving the board table
 COLDKICK_OFF_MAGIC equ 4
 COLDKICK_OFF_BASE equ 8 ;where the relocated image was uploaded
 COLDKICK_OFF_SIZE equ 12
@@ -102,6 +102,8 @@ COLDKICK_OFF_EXECSIZE equ 92
 COLDKICK_OFF_EXECCHECK equ 96 ;the two longwords its check must come to, by the image's method
 COLDKICK_OFF_ACCEPT equ 104 ;the resident's last verdict on boards the socket had already placed: the low byte of that boot's count, then a KICKACCEPT code
 COLDKICK_OFF_ACCEPTS equ 106 ;entries that took the boards as the socket placed them, where they used to reset
+COLDKICK_OFF_IDENTITY equ 108 ;what was kicked, which the next kick compares with what it is asked to kick, or zero for none
+KICKIDENTITY_STRETCH equ $8000 ;the identity takes its image a stretch at a time, so C:softkick can stream it through this much before a slot is reserved
 KICKMMU_68030 equ 1 ;pmove to TC, TT0 and TT1
 KICKMMU_68040 equ 2 ;cpusha, then movec to CACR, TC and the four TT registers, a 68060's too
 ;The check coldkick makes of an image and kickguard of a body, the host's choice by AttnFlags: fletcher64w.i on a 68000 or 68010, crc32sliced_cpu.i on anything faster, which takes the 68020 loop wherever the CPU running it has one.

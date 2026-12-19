@@ -553,6 +553,7 @@ armstub:
     move.l e_size(a5),COLDKICK_OFF_EXECSIZE(a2)
     move.l k_execcheck(a5),COLDKICK_OFF_EXECCHECK(a2)
     move.l k_execcheck+4(a5),COLDKICK_OFF_EXECCHECK+4(a2)
+    move.l k_identity(a5),COLDKICK_OFF_IDENTITY(a2)
     moveq.l #0,d0
     tst.w k_method(a5)
     beq.b .tables
