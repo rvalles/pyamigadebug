@@ -19,6 +19,14 @@ _LVOOpenLibrary equ -552
 _LVOAddMemList equ -618
 _LVOCacheClearU equ -636
 _LVOColdReboot equ -726
+_LVOAllocSignal equ -330
+_LVOFreeSignal equ -336
+_LVOPutMsg equ -366
+_LVOTypeOfMem equ -534
+_LVODelay equ -198
+_LVOLockDosList equ -654
+_LVOUnLockDosList equ -660
+_LVONextDosEntry equ -690
 _LVOOpen equ -30
 _LVOClose equ -36
 _LVORead equ -42
@@ -92,6 +100,54 @@ FIB_SIZEOF equ 260
 RETURN_WARN equ 5
 RETURN_ERROR equ 10
 RETURN_FAIL equ 20
+;What settle sends a filesystem: a StandardPacket, its DosPacket after the message, and the InfoData ACTION_DISK_INFO fills.
+MN_REPLYPORT equ 14
+MN_SIZE equ 20
+DP_LINK equ 0
+DP_PORT equ 4
+DP_TYPE equ 8
+DP_RES1 equ 12
+DP_ARG1 equ 20
+SP_SIZE equ MN_SIZE+48
+MP_FLAGS equ 14
+MP_SIGBIT equ 15
+MP_SIGTASK equ 16
+MP_MSGLIST equ 20
+MP_SIZE equ 34
+NT_MSGPORT equ 4
+PA_IGNORE equ 2
+ID_DISKSTATE equ 8
+ID_SIZE equ 36
+ID_VALIDATING equ 81
+ACTION_DISK_INFO equ 25
+ACTION_FLUSH equ 27
+LDF_READ equ 1
+LDF_DEVICES equ 4
+DOL_TYPE equ 4
+DOL_TASK equ 8
+DOL_STARTUP equ 28
+DOL_NAME equ 40
+FSSM_DEVICE equ 4
+FSSM_ENVIRON equ 8
+DL_ROOT equ 34
+RN_INFO equ 24
+DI_DEVINFO equ 4
+;settle's record of a disk filesystem: its packet and InfoData, its handler's port, whether it stopped answering, validates or was flushed, and its name.
+DK_PACKET equ 0
+DK_INFO equ SP_SIZE
+DK_PORT equ DK_INFO+ID_SIZE
+DK_DEAD equ DK_PORT+4
+DK_VALIDATING equ DK_DEAD+1
+DK_SAID equ DK_VALIDATING+1
+DK_FLUSHED equ DK_SAID+1
+DK_NAME equ DK_FLUSHED+1
+DKNAMESIZE equ 32
+DK_SIZE equ DK_NAME+DKNAMESIZE
+MAXDISKS equ 32
+;A handler gets PACKETPOLLS looks two ticks apart to answer, and a validating volume VALIDROUNDS waits of VALIDTICKS: 10s each.
+PACKETPOLLS equ 250
+VALIDROUNDS equ 20
+VALIDTICKS equ 25
 ;The window a kickstart ROM answers in, 512K whatever the image size.
 KICKWINDOW equ $80000
 ;The first Residents, among which a kick block's own ranks by its pri.
@@ -419,6 +475,9 @@ m_holders rs.l 15
 m_found rs.l 16
 m_added rs.w 1
 m_waiting rs.w 1
+g_reply rs.l 1
+g_disks rs.l MAXDISKS
+g_ndisks rs.w 1
 ;The socket ROM as the hardware holds it, taken once by socketrom: its top 32 bytes, then its first $400.
 g_socket rs.b SOCKETSNAP_SIZE
 g_socketread rs.w 1

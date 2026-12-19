@@ -160,11 +160,16 @@ runprepare:
     lea.l lastsmsg(pc),a0
     bsr puts
 .reboot
+    bsr settle
+    bne.b .notnow
     lea.l resettingmsg(pc),a0
     bsr puts
     bsr rebootnow
+.notnow
+    lea.l notnowmsg,a0
+    bsr puts
     movem.l (sp)+,d2-d7/a2-a4
-    moveq.l #0,d0
+    moveq.l #RETURN_WARN,d0
     rts
 .nothingargs
     bsr printargs

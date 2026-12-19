@@ -260,9 +260,17 @@ runkick:
     bsr kickmodules
     tst.w o_reset(a5)
     beq.b .done
+    bsr settle
+    bne.b .notnow
     lea.l resettingmsg(pc),a0
     bsr puts
     bsr rebootnow
+.notnow
+    lea.l notnowmsg,a0
+    bsr puts
+    movem.l (sp)+,d2-d7/a2-a4
+    moveq.l #RETURN_WARN,d0
+    rts
 .done
     movem.l (sp)+,d2-d7/a2-a4
     moveq.l #0,d0
@@ -745,7 +753,7 @@ earlyreport:
     movem.l a2-a3/a6,-(sp)
     movea.l k_earlywhy(a5),a0
     lea.l k_earlyarg(a5),a1
-    lea.l putch(pc),a2
+    lea.l putch,a2
     lea.l 12(sp),a3
     movea.l $4.w,a6
     jsr _LVORawDoFmt(a6)

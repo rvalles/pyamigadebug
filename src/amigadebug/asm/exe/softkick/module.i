@@ -101,9 +101,17 @@ runloadmodule:
     bsr puts
     bra.b .done
 .reset
+    bsr settle
+    bne.b .notnow
     lea.l moduleresetmsg(pc),a0
     bsr puts
     bsr rebootnow
+.notnow
+    lea.l notnowmsg,a0
+    bsr puts
+    movem.l (sp)+,d2/a2
+    moveq.l #RETURN_WARN,d0
+    rts
 .done
     movem.l (sp)+,d2/a2
     moveq.l #0,d0

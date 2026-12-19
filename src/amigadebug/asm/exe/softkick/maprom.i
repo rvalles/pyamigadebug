@@ -174,6 +174,14 @@ runmaprom:
     move.l d6,d0
     jsr _LVOCopyMem(a6)
 .filled
+    bsr settle
+    beq.b .settled
+    lea.l mapnotnowmsg(pc),a0
+    bsr puts
+    movem.l (sp)+,d2-d7/a2-a4
+    moveq.l #RETURN_WARN,d0
+    rts
+.settled
     lea.l maprommodule,a4
     lea.l g_args(a5),a1
     move.l d4,(a1)+
@@ -282,4 +290,6 @@ mapgoingmsg:
     dc.b "  staged at $%08lx; the routine at $%08lx writes it over $%08lx, reads it back through the window and resets into $%08lx, where it stays through every reset until the Amiga is switched off or another image is written over it",10,0
 mapbackmsg:
     dc.b "the window read back unlike what was written, first at $%08lx, so the board does not show $%08lx there after all: nothing was kicked, and the ROM is as it was",10,0
+mapnotnowmsg:
+    dc.b "Nothing was written to the board's RAM.",10,0
     even

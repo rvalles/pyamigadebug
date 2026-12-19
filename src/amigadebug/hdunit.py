@@ -65,6 +65,60 @@ def disks(machine):
     for disk in found.values():
         disk["partitions"].sort(key=lambda part: part["first"])
     return found
+#A volume still validating gets VALIDROUNDS looks VALIDTICKS apart before a reset, 10s as C:softkick gives it.
+VALIDROUNDS = 20
+VALIDTICKS = 25
+def beforereset(machine):
+    #Before a reset made under DOS, as C:softkick's settle: each disk filesystem writes out its buffers, and one whose volume is validating gets 10s first, as a reset would start it over. Answers the names still validating.
+    (amiga, execlib, snip) = (machine.amiga, machine.execlib, machine.snip)
+    #Not before the strap has started DOS, as at a bootblock's Debug(): nothing is mounted then.
+    dosbase = execlib.OldOpenLibrary(snip.getaddrstr("dos.library"))
+    if not dosbase:
+        return []
+    try:
+        dosutil = DosUtils(debugger=amiga, execlib=execlib, doslib=DosLibrary(debugger=amiga, base=dosbase, execlib=execlib), snippets=snip)
+        doslib = dosutil.doslib
+        #A disk filesystem as C:softkick takes one: a DOS device whose handler runs and whose startup is a FileSysStartupMsg in memory, with its environment.
+        inmemory = lambda bptr: 0 < bptr < 1 << 30 and execlib.TypeOfMem(bptr << 2)
+        ports = []
+        for entry in dosutil.devicelist()[0]:
+            startup = amiga.peek32(entry["node"] + doslib.dn_Startup) if entry["type"] == doslib.DLT_DEVICE and entry["task"] else 0
+            if inmemory(startup) and (fssm := struct.unpack(">2I", amiga.readmem((startup << 2) + 4, 8)))[0] and inmemory(fssm[1]):
+                ports.append((entry["name"], entry["task"]))
+        if not ports:
+            return []
+        if not execlib.is_process():
+            print("ThisTask is not a Process, so no filesystem was asked to write out its buffers before the reset.", file=sys.stderr)
+            return []
+        (msgport, info) = (execlib.createmsgport(), execlib.AllocMem(doslib.id_sizeof, execlib.MEMF_PUBLIC | execlib.MEMF_CLEAR))
+        try:
+            #A filesystem holds a flush while its volume validates, so each round asks first and flushes only those it finds settled.
+            (flushed, said) = ([], set())
+            for round in range(VALIDROUNDS):
+                validating = []
+                for (name, port) in ports:
+                    if name in flushed:
+                        continue
+                    if dosutil.sendpacket(msgport, port, doslib.ACTION_DISK_INFO, info >> 2) and amiga.peek32(info + doslib.id_DiskState) == doslib.ID_VALIDATING:
+                        validating.append(name)
+                        if name not in said:
+                            print(f"  waiting for {name}: to finish validating, as a reset would start it over")
+                            said.add(name)
+                        continue
+                    dosutil.sendpacket(msgport, port, doslib.ACTION_FLUSH, 0)
+                    flushed.append(name)
+                if not validating or round == VALIDROUNDS - 1:
+                    break
+                doslib.Delay(VALIDTICKS)
+            for name in validating:
+                print(f"{name}: is still validating after 10s")
+            print(f"  disk filesystems that wrote out their buffers: {', '.join(name + ':' for name in flushed) or 'none'}")
+            return validating
+        finally:
+            execlib.FreeMem(info, doslib.id_sizeof)
+            execlib.deletemsgport(msgport)
+    finally:
+        execlib.CloseLibrary(dosbase)
 def fsentries(amiga, execlib, snip):
     #FileSystem.resource's entries as (DosType, version, seglist or 0); the ROM's own end after their PatchFlags, so a SegList is read only where PatchFlags has its bit.
     res = execlib.OpenResource(snip.getaddrstr("FileSystem.resource"))

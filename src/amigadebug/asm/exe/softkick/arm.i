@@ -603,6 +603,328 @@ rebootnow:
     cnop 0,4
     reset
     jmp (a0)
+;Before a reset made under DOS: each disk filesystem writes out its buffers, and one whose volume is validating gets VALIDROUNDS waits first, as a reset would start it over.
+;d0 = 0 to reset now, or not 0 while one still validates or a handler never answered, each named in a line, so the caller leaves the reset to the next one.
+settle:
+    movem.l d2-d7/a2-a4,-(sp)
+    moveq.l #0,d7
+    clr.w g_ndisks(a5)
+    moveq.l #MP_SIZE,d0
+    move.l #MEMF_PUBLIC|MEMF_CLEAR,d1
+    jsr _LVOAllocMem(a6)
+    move.l d0,g_reply(a5)
+    beq .out
+    moveq.l #-1,d0
+    jsr _LVOAllocSignal(a6)
+    movea.l g_reply(a5),a1
+    move.b d0,MP_SIGBIT(a1)
+    bpl.b .port
+    moveq.l #MP_SIZE,d0
+    jsr _LVOFreeMem(a6)
+    bra .out
+.port
+    move.b #NT_MSGPORT,LN_TYPE(a1)
+    move.l ThisTask(a6),MP_SIGTASK(a1)
+    lea.l MP_MSGLIST+4(a1),a0
+    move.l a0,MP_MSGLIST(a1)
+    lea.l MP_MSGLIST(a1),a0
+    move.l a0,MP_MSGLIST+8(a1)
+    bsr disks
+    moveq.l #0,d4
+    moveq.l #VALIDROUNDS,d5
+;A filesystem holds a flush while its volume validates, so each round asks first and flushes only those it finds settled.
+.round
+    moveq.l #0,d7
+    moveq.l #0,d6
+    bra.b .checkin
+.check
+    bsr .record
+    tst.b DK_DEAD(a3)
+    bne.b .checknext
+    tst.b DK_FLUSHED(a3)
+    bne.b .checknext
+    lea.l DK_INFO(a3),a0
+    move.l a0,d1
+    lsr.l #2,d1
+    moveq.l #ACTION_DISK_INFO,d0
+    bsr packet
+    bne.b .checknext
+    tst.l DK_PACKET+MN_SIZE+DP_RES1(a3)
+    beq.b .flushit
+    cmpi.l #ID_VALIDATING,DK_INFO+ID_DISKSTATE(a3)
+    bne.b .flushit
+    st.b DK_VALIDATING(a3)
+    addq.w #1,d7
+    tst.b DK_SAID(a3)
+    bne.b .checknext
+    st.b DK_SAID(a3)
+    lea.l waitingmsg(pc),a0
+    bsr .name
+    bra.b .checknext
+.flushit
+    clr.b DK_VALIDATING(a3)
+    moveq.l #ACTION_FLUSH,d0
+    moveq.l #0,d1
+    bsr packet
+    bne.b .checknext
+    st.b DK_FLUSHED(a3)
+    addq.l #1,d4
+.checknext
+    addq.w #1,d6
+.checkin
+    cmp.w g_ndisks(a5),d6
+    blo.b .check
+    tst.w d7
+    beq.b .settled
+    subq.w #1,d5
+    beq.b .stuck
+    movea.l g_dos(a5),a6
+    moveq.l #VALIDTICKS,d1
+    jsr _LVODelay(a6)
+    movea.l $4.w,a6
+    bra.b .round
+.stuck
+    moveq.l #0,d6
+    bra.b .stuckin
+.stuckone
+    bsr.b .record
+    tst.b DK_VALIDATING(a3)
+    beq.b .stucknext
+    lea.l stuckmsg(pc),a0
+    bsr.b .name
+.stucknext
+    addq.w #1,d6
+.stuckin
+    cmp.w g_ndisks(a5),d6
+    blo.b .stuckone
+.settled
+    move.l d4,g_args(a5)
+    lea.l flushedmsg(pc),a0
+    bsr printargs
+;A record whose handler never answered stays, and so does the port: the answer may still come.
+    moveq.l #0,d5
+    moveq.l #0,d6
+    bra.b .freein
+.freeone
+    bsr.b .record
+    tst.b DK_DEAD(a3)
+    bne.b .kept
+    movea.l a3,a1
+    move.l #DK_SIZE,d0
+    jsr _LVOFreeMem(a6)
+    bra.b .freenext
+.kept
+    addq.w #1,d5
+.freenext
+    addq.w #1,d6
+.freein
+    cmp.w g_ndisks(a5),d6
+    blo.b .freeone
+    lea.l validatingmsg(pc),a0
+    tst.w d7
+    bne.b .why
+    lea.l unansweredmsg(pc),a0
+    tst.w d5
+    beq.b .counted
+.why
+    bsr puts
+.counted
+;A handler that never answered may still be writing, so it holds the reset back as a validating volume does.
+    add.w d5,d7
+    movea.l g_reply(a5),a1
+    moveq.l #0,d0
+    move.b MP_SIGBIT(a1),d0
+    tst.w d5
+    beq.b .freeport
+;Its late answer then signals nobody, as the task that ran this may be gone by then.
+    move.b #PA_IGNORE,MP_FLAGS(a1)
+    jsr _LVOFreeSignal(a6)
+    bra.b .out
+.freeport
+    jsr _LVOFreeSignal(a6)
+    movea.l g_reply(a5),a1
+    moveq.l #MP_SIZE,d0
+    jsr _LVOFreeMem(a6)
+.out
+    move.l d7,d0
+    movem.l (sp)+,d2-d7/a2-a4
+    tst.l d0
+    rts
+;a3 = the record d6 counts to.
+.record
+    move.w d6,d0
+    lsl.w #2,d0
+    lea.l g_disks(a5),a3
+    movea.l 0(a3,d0.w),a3
+    rts
+;a0 = a format that names a3's disk.
+.name
+    lea.l DK_NAME(a3),a1
+    move.l a1,g_args(a5)
+    bra printargs
+;a3 = a disk's record, d0 = the action, d1 = its argument: d0 = 0 once the handler answers, or not 0 after PACKETPOLLS looks, the record then dead.
+packet:
+    movem.l d2-d3,-(sp)
+    lea.l DK_PACKET+MN_SIZE(a3),a0
+    move.l a3,DP_LINK(a0)
+    move.l g_reply(a5),d2
+    move.l d2,DP_PORT(a0)
+    move.l d0,DP_TYPE(a0)
+    move.l d1,DP_ARG1(a0)
+    move.l a0,LN_NAME(a3)
+    move.l d2,MN_REPLYPORT(a3)
+    movea.l a3,a1
+    movea.l DK_PORT(a3),a0
+    jsr _LVOPutMsg(a6)
+    move.w #PACKETPOLLS,d3
+.poll
+    movea.l g_reply(a5),a0
+    jsr _LVOGetMsg(a6)
+    cmp.l a3,d0
+    beq.b .answered
+;Another record's late answer: that one was left dead and stays as it is.
+    tst.l d0
+    bne.b .poll
+    subq.w #1,d3
+    beq.b .dead
+    movea.l g_dos(a5),a6
+    moveq.l #2,d1
+    jsr _LVODelay(a6)
+    movea.l $4.w,a6
+    bra.b .poll
+.dead
+    st.b DK_DEAD(a3)
+    lea.l DK_NAME(a3),a0
+    move.l a0,g_args(a5)
+    lea.l deadmsg(pc),a0
+    bsr printargs
+    moveq.l #-1,d0
+    bra.b .out
+.answered
+    moveq.l #0,d0
+.out
+    movem.l (sp)+,d2-d3
+    tst.l d0
+    rts
+;g_disks = a record for each DOS device whose handler runs and whose startup is a FileSysStartupMsg: the disk filesystems, with RAM: and the consoles left out.
+disks:
+    movem.l d2/a2/a6,-(sp)
+    movea.l g_dos(a5),a6
+    cmpi.w #36,LIB_VERSION(a6)
+    blo.b .old
+    moveq.l #LDF_DEVICES|LDF_READ,d1
+    jsr _LVOLockDosList(a6)
+    movea.l d0,a2
+.next
+    move.l a2,d1
+    moveq.l #LDF_DEVICES,d2
+    jsr _LVONextDosEntry(a6)
+    movea.l d0,a2
+    tst.l d0
+    beq.b .listed
+    bsr.b disk
+    bra.b .next
+.listed
+    moveq.l #LDF_DEVICES|LDF_READ,d1
+    jsr _LVOUnLockDosList(a6)
+    bra.b .done
+;1.x has no lock on the list: Forbid holds it still, as nothing here waits.
+.old
+    movea.l $4.w,a6
+    jsr _LVOForbid(a6)
+    movea.l g_dos(a5),a0
+    movea.l DL_ROOT(a0),a0
+    move.l RN_INFO(a0),d0
+    lsl.l #2,d0
+    movea.l d0,a0
+    move.l DI_DEVINFO(a0),d0
+.walk
+    lsl.l #2,d0
+    beq.b .walked
+    movea.l d0,a2
+    tst.l DOL_TYPE(a2)
+    bne.b .another
+    bsr.b disk
+.another
+    move.l (a2),d0
+    bra.b .walk
+.walked
+    jsr _LVOPermit(a6)
+.done
+    movem.l (sp)+,d2/a2/a6
+    rts
+;a2 = a DOS device: a record of it in g_disks when its handler runs and its startup is a FileSysStartupMsg in memory with its environment.
+disk:
+    movem.l d2/a2-a3/a6,-(sp)
+    movea.l $4.w,a6
+    move.l DOL_TASK(a2),d2
+    beq.b .no
+    move.l DOL_STARTUP(a2),d0
+    ble.b .no
+    lsl.l #2,d0
+    movea.l d0,a3
+    movea.l d0,a1
+    jsr _LVOTypeOfMem(a6)
+    tst.l d0
+    beq.b .no
+    tst.l FSSM_DEVICE(a3)
+    beq.b .no
+    move.l FSSM_ENVIRON(a3),d0
+    ble.b .no
+    lsl.l #2,d0
+    movea.l d0,a1
+    jsr _LVOTypeOfMem(a6)
+    tst.l d0
+    beq.b .no
+    cmpi.w #MAXDISKS,g_ndisks(a5)
+    bhs.b .no
+    move.l #DK_SIZE,d0
+    move.l #MEMF_PUBLIC|MEMF_CLEAR,d1
+    jsr _LVOAllocMem(a6)
+    tst.l d0
+    beq.b .no
+    movea.l d0,a3
+    move.l d2,DK_PORT(a3)
+    move.l DOL_NAME(a2),d0
+    lsl.l #2,d0
+    beq.b .named
+    movea.l d0,a0
+    moveq.l #0,d0
+    move.b (a0)+,d0
+    cmpi.w #DKNAMESIZE-1,d0
+    bls.b .length
+    moveq.l #DKNAMESIZE-1,d0
+.length
+    lea.l DK_NAME(a3),a1
+    bra.b .copyin
+.copy
+    move.b (a0)+,(a1)+
+.copyin
+    dbra d0,.copy
+.named
+    move.w g_ndisks(a5),d0
+    lsl.w #2,d0
+    lea.l g_disks(a5),a0
+    move.l a3,0(a0,d0.w)
+    addq.w #1,g_ndisks(a5)
+.no
+    movem.l (sp)+,d2/a2-a3/a6
+    rts
+flushedmsg:
+    dc.b "  disk filesystems that wrote out their buffers: %ld",10,0
+waitingmsg:
+    dc.b "  waiting for %s: to finish validating, as a reset would start it over",10,0
+stuckmsg:
+    dc.b "%s: is still validating after 10s",10,0
+deadmsg:
+    dc.b "%s: did not answer in 10s, so its buffers are not known to be written out",10,0
+validatingmsg:
+    dc.b "Not rebooting: A volume is validating.",10,0
+unansweredmsg:
+    dc.b "Not rebooting: A filesystem did not answer.",10,0
+notnowmsg:
+    dc.b "What this run armed or registered takes effect at the next reset.",10,0
+    even
 expansionname:
     dc.b "expansion.library",0
 recordedmsg:

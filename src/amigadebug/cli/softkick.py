@@ -8,6 +8,7 @@ from ..resources import asmdata
 from ..romutils import RomUtils, readrom, residents
 from ..softkick import ECSDENISEID, ESCAPECHAR, ESCAPEFRAMES, KICKWINDOW, LISAID, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, SETPATCHADVICE, Refused, SoftKick, earlyram, overlaid
 from ..stublayout import KICKMMU68030, KICKMMU68040, KICKMMU_ENTRY, KICKMMU_HEADERSIZE, KICKMMU_ROOT, KICKMMU_SIZE, CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTEARLYPRI, KICKRESIDENTPROGRESS, MEMHEADERSIZE
+from ..hdunit import beforereset
 from ._common import opensession
 from .info import AROSEXEC, MMUREAD, MMUREGS
 #Big enough that the per-chunk CRC is not the cost, small enough that one bad chunk does not redo the whole image.
@@ -34,7 +35,7 @@ def register(subparsers):
     method = common.add_mutually_exclusive_group()
     method.add_argument("--crc32", action="store_true", help="Check the image by CRC-32 at every reset, whatever the CPU. By default a 68000 or 68010 gets Fletcher-64W, about 1s per 512K at 7 MHz against CRC-32's 4s, and anything faster CRC-32.")
     method.add_argument("--fletcher", action="store_true", help="Check the image by Fletcher-64W at every reset, whatever the CPU.")
-    common.add_argument("--reset", action="store_true", help="Reboot through the debugger once armed. Without it the machine is left halted in the debugger, which is where softkick loadmodule has to run before that reset.")
+    common.add_argument("--reset", action="store_true", help="Reboot through the debugger once armed. Without it the machine is left halted in the debugger, which is where softkick loadmodule has to run before that reset. Under DOS each disk filesystem first writes out its buffers, and a volume still validating after 10s leaves the reset to the next one, with exit status 1.")
     kick = sub.add_parser("kick", parents=[common], help="Put a kickstart image in RAM, mapped by a 68030's MMU over the ROM or relocated, and arm ColdCapture so the next reset boots it.")
     kick.add_argument("image", nargs="?", help="Kickstart image: 256K or 512K as it would be burnt into a ROM, or 1 MB as emulators take it, the extended ROM first and the kickstart ROM second, kicked as IMAGE with --ext would be; a byte-swapped or word-swapped file is put back in the Amiga's order first. Or a hunk ROM such as AROS's aros.rom.gz, gzipped or not, which its own relocations place. AROS is kicked only in that form. Left out with --exec, the physical ROM's own modules run on exec 45.20 instead.")
     kick.add_argument("--table", help="Relocation table for exactly this image, an SKick .RTB or an MKick .kick. A ROM image needs one unless --tables holds one for it, and a hunk ROM refuses one. Its header names the image checksum it belongs to and a mismatch is refused.")
@@ -52,7 +53,7 @@ def register(subparsers):
     kick.set_defaults(run=runkick, rom=None)
     fast = sub.add_parser("fastrom", parents=[common], help="Kick the socket ROM's own image from RAM, mapped by the MMU over itself, a 1 MB ROM's extended half at $E00000 included, where its code runs several times faster than from the ROM: a 68030 whose MMU translates.")
     fast.set_defaults(run=runfastrom)
-    maprom = sub.add_parser("maprom", help="Write a kickstart image over the RAM a Blizzard board's MapROM shows in the ROM window, and reset into it: no stub, relocation table or ColdCapture, and the image stays there through every reset until the machine is switched off or another image is written. Needs a 68020 or 68030 with its MMU off, and MapROM on.")
+    maprom = sub.add_parser("maprom", help="Write a kickstart image over the RAM a Blizzard board's MapROM shows in the ROM window, and reset into it: no stub, relocation table or ColdCapture, and the image stays there through every reset until the machine is switched off or another image is written. Needs a 68020 or 68030 with its MMU off, and MapROM on. Under DOS each disk filesystem first writes out its buffers, and a volume still validating after 10s leaves the board's RAM unwritten, with exit status 1.")
     maprom.add_argument("image", help="Kickstart image: 256K or 512K, built for the ROM window, as it would be burnt into a ROM; a byte-swapped or word-swapped file is put back in the Amiga's order first. A 256K image fills the 512K window twice, as its ROM would.")
     maprom.add_argument("--patch", action="append", default=[], help="A patch set for exactly this image, an SKick .PAT or an MKick .kshd or .kick, applied before the checksum is recomputed. Repeatable, and later sets win where they overlap.")
     maprom.add_argument("--nofix", action="store_true", help="Leave out our in-image fixes for ROM faults, which a kickstart 33 to 40 image otherwise gets, as from softkick kick.")
@@ -63,7 +64,7 @@ def register(subparsers):
     load.add_argument("--type", dest="modtype", type=int, help="Override rt_Type, for one module. 0 is NT_UNKNOWN, matching the ROM residents that merely run code.")
     load.add_argument("--resident", action="append", help="Register only the Resident with this rt_Name, for one file that carries more than one, all of which are registered without it. Given again, each named Resident is registered from the one body, which only a kick block takes. The others stay in the body, unregistered.")
     load.add_argument("--downgrade", action="store_true", help="Register a module the running kickstart's own Resident of that name would beat, which is refused without it: exec keeps a newcomer only with a higher rt_Version, or the same and an rt_Pri at least as high, so its rt_Version is raised to the ROM one's and its rt_Pri to at least the ROM one's.")
-    load.add_argument("--reset", action="store_true", help="Reset once the modules are registered, but only where one of them does not run yet. A module whose name and IdString the tag array holds already, from an earlier load, is left as it is, so the same command can be given on every boot.")
+    load.add_argument("--reset", action="store_true", help="Reset once the modules are registered, but only where one of them does not run yet. A module whose name and IdString the tag array holds already, from an earlier load, is left as it is, so the same command can be given on every boot. Under DOS each disk filesystem first writes out its buffers, and a volume still validating after 10s leaves the reset to the next one, with exit status 1.")
     load.add_argument("--memtype", choices=MEMTYPES, help=f"Put the module's BODY in this kind of memory, on its own and named by nothing the incoming exec AllocAbs's, with its RomTag split off into memory exec can read at cold start. That is the only way to reach FAST, which is in no MemHeader when exec walks KickMemPtr: naming a region there fails one AllocAbs and discards every kick tag, silently. It lifts the block's ceiling for the other kinds too, since the body no longer has to fit the free space. The body is claimed on the next boot by a resident of ours at priority {KICKCLAIMPRI} -- one below the 109 that re-adds the board, two below expansion.library's 110 -- which caps a module placed this way at rt_Pri {KICKCLAIMPRI - 1}, because below that priority its body is still free memory. Under a kick whose image carries our RTF_SINGLETASK RomTag it is claimed as soon as that tag has listed the boards, before exec's own init allocates from them. Omit it and the module goes where it always has: the kick block when a kick is armed, a chip chunk of its own against the ROM.")
     load.add_argument("--stub-debug", action="store_true", help=f"Make the claimer say what it did on the serial port, which at RTF_COLDSTART is the only witness there is: {KICKCLAIMMARK:#04x} on entry, and {KICKCLAIMFAILMARK:#04x} if a body was already owned and its module had to be neutered. Against the ROM it also makes the module guard it installs send its marks at ColdCapture: Q on entry, V when every check matched, Z on an escape, D when a body's check did not match.")
     check = load.add_mutually_exclusive_group()
@@ -181,10 +182,16 @@ def _faultaccess(fault):
     return None
 def _reboot(session):
     #The reset `amigadebug reboot` makes: an armed ColdCapture is read only by the next reset, so resuming would change nothing.
+    if beforereset(session):
+        print("Not rebooting: A volume is validating.")
+        print("What this run armed or registered takes effect at the next reset.")
+        session.close()
+        return 1
     session.amiga.coldreboot()
     #Not close(): writing a context back into a machine that is already resetting only stalls the link.
     session.serial.close()
     print("Reboot command sent.")
+    return 0
 def checkmethod(args, kicker):
     return CHECKCRC32 if args.crc32 else CHECKFLETCHER if args.fletcher else kicker.checkmethod()
 def fromfile(reader, *args, name=None):
@@ -543,8 +550,7 @@ def runprepare(args):
         session.close()
         raise
     #Always: a prepare does nothing until the reset, and nothing is meant to happen before it.
-    _reboot(session)
-    return 0
+    return _reboot(session)
 def rununkick(args):
     session = opensession(args)
     try:
@@ -743,9 +749,8 @@ def runkickrom(args):
         session.close()
         raise
     if args.reset:
-        _reboot(session)
-    else:
-        session.close()
+        return _reboot(session)
+    session.close()
     return 0
 def _earlygate(args, session, kicker, ext, hunks, aros, targetversion, walk):
     #Why no RomTag goes in the image, or None. A 1.x socket validates ExecBase before any board has an address, so one on a board loses the kick at the next reset: MEASURED under 34.5 (#504).
@@ -1083,9 +1088,8 @@ def runkick(args):
         session.close()
         raise
     if args.reset:
-        _reboot(session)
-    else:
-        session.close()
+        return _reboot(session)
+    session.close()
     return 0
 #How long the routine takes to be back in the debugger where the window did not show its copy, with room to spare: a boot into the image says nothing for longer.
 MAPROMBACK = 1.5
@@ -1162,6 +1166,11 @@ def runmaprom(args):
         for (name, count, wanted) in odd:
             print(f"  ROM fix patch: {name} left alone, its faulty run being found {count} time(s) rather than {wanted}")
         window = bytes(patched) * (KICKWINDOW // len(patched))
+        if beforereset(session):
+            print("Not rebooting: A volume is validating.")
+            print("Nothing was written to the board's RAM.")
+            session.close()
+            return 1
         stage = session.execlib.AllocMem(KICKWINDOW, session.execlib.MEMF_FAST | session.execlib.MEMF_PUBLIC)
         if not stage:
             raise Refused("no 512K of fast memory is free to stage the image in. Nothing on the Amiga was changed.")
