@@ -181,6 +181,16 @@ def _report(session, kicker):
     return window
 def _faultaccess(fault):
     #What a group 0 frame says was accessed, as one line, or None where the frame names nothing.
+    if "oddfetch" in fault:
+        return f"    {fault['frameshape']}: an instruction fetch from the odd address {fault['accessed']:#010x}, which the frame holds with bit 0 cleared"
+    if "fslw" in fault:
+        fslw = fault["fslw"]
+        how = "an instruction fetch from" if fslw & 0x8000 else ("an access to", "a write to", "a read from", "a read-modify-write of")[fslw >> 23 & 3]
+        return f"    {fault['frameshape']}, fault status {fslw:#010x}: {how} {fault['accessed']:#010x} in transfer modifier {fslw >> 16 & 7}"
+    if fault.get("frameshape") == "68040 format 7":
+        ssw = fault["ssw"]
+        how = "an instruction fetch from" if ssw & 7 in (2, 6) else "a read from" if ssw & 0x100 else "a write to"
+        return f"    {fault['frameshape']}, special status {ssw:#06x}: {how} {fault['accessed']:#010x} in transfer modifier {ssw & 7}, " + ("an ATC fault" if ssw & 0x400 else "a bus error")
     if "stagec" in fault:
         ssw = fault["ssw"]
         return f"    {fault['frameshape']}, special status {ssw:#06x}: " + (f"a data {'read from' if ssw & 0x40 else 'write to'} {fault['accessed']:#010x} in function code {ssw & 7}" if "accessed" in fault else "an instruction fetch") + f", pipe stages C {fault['stagec']:#06x} B {fault['stageb']:#06x}"

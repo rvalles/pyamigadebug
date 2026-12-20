@@ -1062,8 +1062,22 @@ class SoftKick(object):
         marker = struct.unpack_from(">H", frame, 6)[0]
         formatted = marker >> 12 in (8, 0xA, 0xB) and (marker & 0xFFF) in (8, 12)
         cycleframe = vector in (2, 3) and formatted and marker >> 12 != 8
-        longframe = vector in (2, 3) and not formatted
-        if cycleframe:
+        #A 68060 stacks format 4 for an access error, a 68040 format 7, and both format 2 for an address error. $4008 and $400C are NEGX.B on an address register, which no 68000 can be executing, but $7008 is MOVEQ #8,D0 and $200C MOVE.L A4,D0, so those two take the CPU to decide: exec calling it a 68010 or later, none of which stacks a 68000's frame, and fs-uae's 68010, which does for an address error, cannot have either word as the instruction, since neither touches memory.
+        lateframe = vector in (2, 3) and (marker & 0xFFF) in (8, 12) and (marker >> 12 == 4 or marker >> 12 in (2, 7) and self.execlib.cputype() != "68000")
+        longframe = vector in (2, 3) and not formatted and not lateframe
+        if lateframe:
+            (sr, pc) = struct.unpack_from(">HI", frame, 0)
+            extra = {"format": marker, "vectoragrees": (marker & 0xFFF) // 4 == vector}
+            if marker >> 12 == 7:
+                #The special status word at +$0C and the faulted access's address at +$14.
+                (extra["frameshape"], extra["ssw"], extra["accessed"]) = ("68040 format 7", struct.unpack_from(">H", frame, 12)[0], struct.unpack_from(">I", frame, 20)[0])
+            elif marker >> 12 == 4:
+                #The faulted access's address at +$08 and the fault status long word at +$0C.
+                (extra["frameshape"], extra["accessed"], extra["fslw"]) = ("68060 format 4", *struct.unpack_from(">II", frame, 8))
+            else:
+                #The fetch's address at +$08 with bit 0 cleared, and only an odd one raises this, so the bit goes back.
+                (extra["frameshape"], extra["accessed"], extra["oddfetch"]) = ("68040/68060 format 2", struct.unpack_from(">I", frame, 8)[0] | 1, True)
+        elif cycleframe:
             #The special status word and pipe stages C and B at +$0A, and the data access's address at +$10 where the word's DF bit says a data access faulted.
             (sr, pc) = struct.unpack_from(">HI", frame, 0)
             extra = {"frameshape": f"68020/68030 format {marker >> 12:X}", "format": marker, "vectoragrees": (marker & 0xFFF) // 4 == vector}

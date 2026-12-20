@@ -346,18 +346,13 @@ printtags:
     bsr puts
     movem.l (sp)+,d2/a2
     rts
-;What decodefault last found accessed, as one line, where the frame names a data access.
+;What decodefault last found accessed, as one line, where the frame names an access.
 accessline:
-    tst.w g_fhas(a5)
+    move.l g_fline(a5),d0
     beq.b .none
-    lea.l g_args(a5),a1
-    move.l g_faccess(a5),(a1)+
-    move.l g_fssw(a5),d0
-    move.l d0,(a1)+
-    andi.l #7,d0
-    move.l d0,(a1)+
-    lea.l accessedmsg(pc),a0
-    bra printargs
+    movea.l d0,a0
+    lea.l g_fargs(a5),a1
+    bra print
 .none
     rts
 ;a0 = a kickfault record; prints its d and a registers.
@@ -372,62 +367,148 @@ printregs:
     bsr print
     addq.l #4,sp
     rts
-;a0 = a kickfault record; g_fsr and g_fpc from its frame, and g_fssw and g_faccess with g_fhas set when the frame names a data access, as decodefault reads it.
+;a0 = a kickfault record; g_fsr and g_fpc from its frame, and g_fline with g_fargs where the frame names an access, as decodefault reads it.
 ;A 68010 stacks format $8 and a 68020 or 68030 $A or $B, with the vector's offset $008 or $00C below it; a 68000 stacks there the instruction it was executing, which none of those six words can be.
+;A 68060 stacks format 4 for an access error, a 68040 format 7, and both format 2 for an address error. $4008 and $400C are NEGX.B on an address register, but $7008 is MOVEQ #8,D0 and $200C MOVE.L A4,D0, so those two take exec calling the CPU a 68010 or later, none of which stacks a 68000's frame, and fs-uae's 68010, which does for an address error, cannot have either word as the instruction, since neither touches memory.
 decodefault:
-    movem.l d2/a1,-(sp)
-    clr.w g_fhas(a5)
+    movem.l d2-d3/a0-a2,-(sp)
+    clr.l g_fline(a5)
     clr.l g_fsr(a5)
     lea.l KICKFAULT_OFF_FRAME(a0),a1
+    lea.l g_fargs(a5),a2
     move.w KICKFAULT_OFF_VECTOR(a0),d0
     cmpi.w #2,d0
-    blo.b .short
+    blo .short
     cmpi.w #3,d0
-    bhi.b .short
+    bhi .short
     move.w 6(a1),d1
     move.w d1,d2
     andi.w #$0FFF,d2
     cmpi.w #8,d2
     beq.b .offset
     cmpi.w #12,d2
-    bne.b .group0
+    bne .group0
 .offset
     moveq.l #12,d2
     lsr.w d2,d1
     cmpi.w #8,d1
-    beq.b .format8
+    beq .format8
+    cmpi.w #4,d1
+    beq .format4
+    cmpi.w #7,d1
+    beq.b .tie
+    cmpi.w #2,d1
+    beq.b .tie
     cmpi.w #$A,d1
-    blo.b .group0
+    blo .group0
     cmpi.w #$B,d1
-    bhi.b .group0
+    bhi .group0
     moveq.l #0,d2
     move.w 10(a1),d2
-    move.l d2,g_fssw(a5)
     btst.l #8,d2
-    beq.b .short
-    move.l 16(a1),g_faccess(a5)
-    st.b g_fhas(a5)
+    beq .short
+    move.l 16(a1),(a2)+
+    move.l d2,(a2)+
+    andi.l #7,d2
+    move.l d2,(a2)
+    bra .accessed
+.tie
+    movea.l $4.w,a0
+    move.b AttnFlags+1(a0),d3
+    andi.b #AFF_68010|AFF_68020|AFF_68030|AFF_68040|AFF_68060,d3
+    beq .group0
+    cmpi.w #2,d1
+    beq.b .format2
+    moveq.l #0,d2
+    move.w 12(a1),d2
+    move.l d2,(a2)+
+    moveq.l #7,d3
+    and.l d2,d3
+    lea.l fetchword(pc),a0
+    cmpi.w #2,d3
+    beq.b .how7
+    cmpi.w #6,d3
+    beq.b .how7
+    lea.l readword(pc),a0
+    btst.l #8,d2
+    bne.b .how7
+    lea.l writeword(pc),a0
+.how7
+    move.l a0,(a2)+
+    move.l 20(a1),(a2)+
+    move.l d3,(a2)+
+    lea.l atcword(pc),a0
+    btst.l #10,d2
+    bne.b .atc
+    lea.l buserrword(pc),a0
+.atc
+    move.l a0,(a2)
+    lea.l format7msg(pc),a0
+    move.l a0,g_fline(a5)
+    bra.b .short
+.format2
+    move.l 8(a1),d2
+    bset.l #0,d2
+    move.l d2,(a2)
+    lea.l format2msg(pc),a0
+    move.l a0,g_fline(a5)
+    bra.b .short
+.format4
+    move.l 12(a1),d2
+    move.l d2,(a2)+
+    lea.l fetchword(pc),a0
+    tst.w d2
+    bmi.b .how4
+;RW, bits 23 and 24: 01 a write, 10 a read, 11 a read-modify-write.
+    move.l d2,d3
+    swap d3
+    lsr.w #7,d3
+    andi.w #3,d3
+    lea.l accessword(pc),a0
+    subq.w #1,d3
+    bmi.b .how4
+    lea.l writeword(pc),a0
+    beq.b .how4
+    lea.l readword(pc),a0
+    subq.w #1,d3
+    beq.b .how4
+    lea.l rmwword(pc),a0
+.how4
+    move.l a0,(a2)+
+    move.l 8(a1),(a2)+
+    swap d2
+    andi.l #7,d2
+    move.l d2,(a2)
+    lea.l format4msg(pc),a0
+    move.l a0,g_fline(a5)
     bra.b .short
 .group0
     move.w 8(a1),g_fsr+2(a5)
     move.l 10(a1),g_fpc(a5)
+    move.l 2(a1),(a2)+
     moveq.l #0,d2
     move.w (a1),d2
-    move.l d2,g_fssw(a5)
-    move.l 2(a1),g_faccess(a5)
-    st.b g_fhas(a5)
+    move.l d2,(a2)+
+    andi.l #7,d2
+    move.l d2,(a2)
+    lea.l accessedmsg(pc),a0
+    move.l a0,g_fline(a5)
     bra.b .done
 .format8
+    move.l 10(a1),(a2)+
     moveq.l #0,d2
     move.w 8(a1),d2
-    move.l d2,g_fssw(a5)
-    move.l 10(a1),g_faccess(a5)
-    st.b g_fhas(a5)
+    move.l d2,(a2)+
+    andi.l #7,d2
+    move.l d2,(a2)
+.accessed
+    lea.l accessedmsg(pc),a0
+    move.l a0,g_fline(a5)
 .short
     move.w (a1),g_fsr+2(a5)
     move.l 2(a1),g_fpc(a5)
 .done
-    movem.l (sp)+,d2/a1
+    movem.l (sp)+,d2-d3/a0-a2
     rts
 ;Every board the running block recorded, its identity, and who put it in the memory list now.
 boardsinfo:
@@ -858,6 +939,26 @@ caughtmsg:
     dc.b "  A FAULT WAS CAUGHT: %s (vector %ld) at PC $%08lx, SR $%04lx, SSP $%08lx, %ld in all",10,0
 accessedmsg:
     dc.b "    dereferencing $%08lx, special status $%04lx, function code %ld",10,0
+format7msg:
+    dc.b "    68040 format 7, special status $%04lx: %s $%08lx in transfer modifier %ld, %s",10,0
+format4msg:
+    dc.b "    68060 format 4, fault status $%08lx: %s $%08lx in transfer modifier %ld",10,0
+format2msg:
+    dc.b "    68040/68060 format 2: an instruction fetch from the odd address $%08lx, which the frame holds with bit 0 cleared",10,0
+fetchword:
+    dc.b "an instruction fetch from",0
+readword:
+    dc.b "a read from",0
+writeword:
+    dc.b "a write to",0
+rmwword:
+    dc.b "a read-modify-write of",0
+accessword:
+    dc.b "an access to",0
+atcword:
+    dc.b "an ATC fault",0
+buserrword:
+    dc.b "a bus error",0
 dregsmsg:
     dc.b "    d %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx",10,0
 aregsmsg:

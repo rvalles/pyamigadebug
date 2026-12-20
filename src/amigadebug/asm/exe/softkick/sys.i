@@ -54,6 +54,11 @@ MaxExtMem equ 78
 ChkSum equ 82
 ThisTask equ 276
 AttnFlags equ 296
+AFF_68010 equ 1
+AFF_68020 equ 2
+AFF_68030 equ 4
+AFF_68040 equ 8
+AFF_68060 equ $80
 ResModules equ 300
 LastAlert equ 514
 KickMemPtr equ 546
@@ -312,9 +317,8 @@ g_heads rs.b MAXHEADS*HD_SIZE
 g_args rs.l 16
 g_fsr rs.l 1
 g_fpc rs.l 1
-g_fssw rs.l 1
-g_faccess rs.l 1
-g_fhas rs.w 1
+g_fline rs.l 1
+g_fargs rs.l 5
 g_argv rs.l MAXARGS
 g_files rs.l MAXTRACK
 g_temps rs.l 2*MAXTRACK
