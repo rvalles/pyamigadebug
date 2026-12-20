@@ -870,7 +870,9 @@ def runkick(args):
     identity = 0 if hunks or args.exec or args.save or args.rom is not None else kickidentity(ext, image, [open(path, "rb").read() for path in args.patch], args.nofix)
     #Before the machine is touched: kicked unpatched, ROM-Wack's line editor jumps on control characters, the host's own ^X included.
     keymap = keymapsites(image) if WACKBANNER in image else []
-    if WACKBANNER in image and len(keymap) != 1:
+    #An image read back from a window we patched, or saved from one, carries the patch already, and is kicked as it is.
+    ended = keymapsites(image, ended=True) if WACKBANNER in image and not keymap else []
+    if WACKBANNER in image and len(keymap) != 1 and len(ended) != 1:
         raise Refused(f"{args.image} carries ROM-Wack, but the end of its command keymap was found {len(keymap)} times rather than once, so it cannot be patched and would jump on control characters once kicked.")
     if args.exec:
         if hunks or ext:
@@ -978,6 +980,8 @@ def runkick(args):
         if keymap:
             relocated = applypatches(relocated, image, storedsum(image), keymappatches(keymap))
             print(f"  keymap patch: ROM-Wack's command keymap now ends at its node at {keymap[0]:#08x}, so a control character it does not know falls through instead of jumping, checksum now {storedsum(relocated):#010x}")
+        elif ended:
+            print(f"  keymap patch: in the image already, ROM-Wack's command keymap ending at its node at {ended[0]:#08x}")
         #A pre-v36 target throws the handed-over ExecBase away, and the Kick triple with it, unless its own gate accepts both the version and the chip size -- MEASURED, fast RAM stayed out of the free list and the resident never ran until this was patched.
         if (gates := warmgatesites(relocated)):
             maxlocmem = session.amiga.peek32(session.execlib.base + session.execlib.MaxLocMem)
@@ -1204,7 +1208,8 @@ def runmaprom(args):
         raise SystemExit(f"{args.image} is built for {base:#x}, and MapROM shows its RAM at {ROMBASE:#x}..$1000000: softkick kick takes it.")
     print(f"{args.image}: {size // 1024}K for {base:#x}, entry {entry:#010x}, checksum {storedsum(image):#010x}")
     keymap = keymapsites(image) if WACKBANNER in image else []
-    if WACKBANNER in image and len(keymap) != 1:
+    ended = keymapsites(image, ended=True) if WACKBANNER in image and not keymap else []
+    if WACKBANNER in image and len(keymap) != 1 and len(ended) != 1:
         raise Refused(f"{args.image} carries ROM-Wack, but the end of its command keymap was found {len(keymap)} times rather than once, so it cannot be patched and would jump on control characters.")
     session = opensession(args)
     try:
@@ -1222,6 +1227,8 @@ def runmaprom(args):
         if keymap:
             patched = applypatches(patched, image, storedsum(image), keymappatches(keymap))
             print(f"  keymap patch: ROM-Wack's command keymap now ends at its node at {keymap[0]:#08x}, so a control character it does not know falls through instead of jumping, checksum now {storedsum(patched):#010x}")
+        elif ended:
+            print(f"  keymap patch: in the image already, ROM-Wack's command keymap ending at its node at {ended[0]:#08x}")
         for path in args.patch:
             patchset = fromfile(read, open(path, "rb").read(), path)
             (patches, skipped) = resolve(patchset, kicker.runningkick() and session.execlib.version, base)

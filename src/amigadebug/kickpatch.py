@@ -169,17 +169,18 @@ def warmgatepatches(sites, maxlocmem):
 WACKBANNER = b"\nrom-wack\0"
 #A keymap node is next.l, first.b, last.b, handler.l, and ROM-Wack lays each list out contiguously, so a node's next is its own address plus its size.
 KEYNODE = 10
-def keymapsites(image):
+def keymapsites(image, ended=False):
     #ROM-Wack's command keymap ends in a four-byte node whose range and handler fields are really the first bytes of the next list. On the ROM that range claims only NUL (#80); relocated below $800000 it claims every control character up to the destination's bits 16-23, and its handler is a wild jump.
     #Scanned on the ORIGINAL image, since relocated pointers name the destination. The end is the node whose successor is a zero longword followed directly by another node: one site in each ROM-Wack image on hand, none in any SAD one.
     (base, size) = layout(image)
-    def isnode(off):
+    def isnode(off, last=False):
         if off + KEYNODE > len(image):
             return False
         (link, handler) = (struct.unpack_from(">I", image, off)[0], struct.unpack_from(">I", image, off + 6)[0])
-        return link == base + off + KEYNODE and not handler & 1 and base <= handler < base + size
+        return link == (0 if last else base + off + KEYNODE) and not handler & 1 and base <= handler < base + size
+    #ended: the same site with our patch in it already, its link zero; in none of the ROM-Wack dumps on hand does an unpatched image hold one.
     return [off for off in range(0, len(image) - 2 * KEYNODE, 2)
-            if isnode(off) and not struct.unpack_from(">I", image, off + KEYNODE)[0] and isnode(off + KEYNODE + 4)]
+            if isnode(off, ended) and not struct.unpack_from(">I", image, off + KEYNODE)[0] and isnode(off + KEYNODE + 4)]
 def keymappatches(sites):
     #Ending the list at its last real node makes a character it does not claim fall through, which is what a lone ^X already does on the ROM.
     return [(site, 0, 4) for site in sites]

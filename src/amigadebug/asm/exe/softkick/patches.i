@@ -1,6 +1,6 @@
 ;The patches a kick applies, found in the image by decode as kickpatch.py finds them, and those of PATCH files, resolved as kickfile.resolve does.
 ;Every pattern holds no ROM address, so relocation does not move what they match; only the keymap's nodes are pointers, and it is found before relocation.
-;a0 = the image as built, d0 = its size, d1 = its base; g_keymap and g_nkeymap = the end of ROM-Wack's command keymap and how many ends were found, -1 when there is no ROM-Wack.
+;a0 = the image as built, d0 = its size, d1 = its base; g_keymap and g_nkeymap = the end of ROM-Wack's command keymap and how many ends were found, -1 when there is no ROM-Wack, -2 when our patch is in it already.
 keymapsites:
     movem.l d0-d7/a0-a2,-(sp)
     move.w #-1,g_nkeymap(a5)
@@ -27,7 +27,22 @@ keymapsites:
     bpl.b .banner
     bra .done
 .wack
-    clr.w g_nkeymap(a5)
+    moveq.l #0,d3
+    bsr.b .scan
+    move.w d2,g_nkeymap(a5)
+    bne.b .done
+;An image read back from a window we patched, or saved from one, carries the patch already, and is kicked as it is.
+    moveq.l #1,d3
+    bsr.b .scan
+    subq.w #1,d2
+    bne.b .done
+    move.w #-2,g_nkeymap(a5)
+    lea.l keymapdonemsg(pc),a0
+    bsr puts
+    bra.b .done
+;d3 = 0 for the site as the ROM has it, or 1 for it with our patch in, its link zero; d2 = how many, g_keymap = the last.
+.scan
+    moveq.l #0,d2
     movea.l a0,a1
     move.l d1,d4
     addi.l #KEYNODE,d4
@@ -37,8 +52,15 @@ keymapsites:
     subi.l #KEYNODE*2+4,d6
     lsr.l #1,d6
 .node
+    tst.w d3
+    bne.b .ended
     cmp.l (a1),d4
     bne.b .notnode
+    bra.b .linked
+.ended
+    tst.l (a1)
+    bne.b .notnode
+.linked
     move.l 6(a1),d0
     btst.l #0,d0
     bne.b .notnode
@@ -59,7 +81,7 @@ keymapsites:
     blo.b .notnode
     cmp.l d5,d0
     bhs.b .notnode
-    addq.w #1,g_nkeymap(a5)
+    addq.w #1,d2
     move.l a1,d0
     sub.l a0,d0
     move.l d0,g_keymap(a5)
@@ -68,6 +90,7 @@ keymapsites:
     addq.l #2,d4
     subq.l #1,d6
     bpl.b .node
+    rts
 .done
     movem.l (sp)+,d0-d7/a0-a2
     rts
@@ -917,4 +940,6 @@ patchsummsg:
     dc.b "PATCH %s is for the image whose checksum is $%08lx, and this one's is $%08lx",10,0
 patchpastmsg:
     dc.b "a patch at $%lx is past the end of a %ld byte image",10,0
+keymapdonemsg:
+    dc.b "  keymap patch: in the image already",10,0
     even
