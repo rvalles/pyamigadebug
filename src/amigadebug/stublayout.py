@@ -179,23 +179,26 @@ KICKGARYPRI = 9
 #Priority 108 puts it below the memory resident's 109, so the board is in the list whichever of the two added it, and above every module it protects, since exec reads a module's rt_Init only when it runs it.
 #Against the ROM a second RomTag at 104 tries again what 108 found missing: every 2.0+ ROM runs diag init at 105, where a board's own code may list its RAM, as the Blizzard 1230-IV's does.
 KICKCLAIMMAGIC = 0x4B434C4D
-KICKCLAIMSTUBSIZE = 514
+KICKCLAIMSTUBSIZE = 996
 (KICKCLAIMPRI, KICKCLAIMLATEPRI) = (108, 104)
-(KICKCLAIM_MAGIC, KICKCLAIM_FLAGS, KICKCLAIM_PROGRESS, KICKCLAIM_COUNT, KICKCLAIM_SERPER, KICKCLAIM_TABLE) = (0, 4, 6, 8, 10, 12)
-(KICKCLAIMENTRIES, KICKCLAIMENTRY) = (15, 12)
-(KICKCLAIM_ENTRY_BASE, KICKCLAIM_ENTRY_SIZE, KICKCLAIM_ENTRY_TAG) = (0, 4, 8)
-(KICKCLAIM_ROMTAG, KICKCLAIM_MATCHTAG, KICKCLAIM_ENDSKIP, KICKCLAIM_NAME, KICKCLAIM_IDSTRING, KICKCLAIM_INIT, KICKCLAIM_ENTRY) = (192, 194, 198, 206, 210, 214, 252)
+(KICKCLAIM_MAGIC, KICKCLAIM_FLAGS, KICKCLAIM_PROGRESS, KICKCLAIM_COUNT, KICKCLAIM_SERPER, KICKCLAIM_TABLE) = (0, 4, 6, 8, 10, 18)
+#Words with a bit an entry: a body not to check, as --nocheck asked; one that did not check out this boot; one missing at the first pass this boot and left to the second.
+(KICKCLAIM_UNCHECKED, KICKCLAIM_BAD, KICKCLAIM_LEFT) = (12, 14, 16)
+(KICKCLAIMENTRIES, KICKCLAIMENTRY) = (15, 20)
+#The body, its size, its tag copy, and fletcher64w.i's a and b over it as registered.
+(KICKCLAIM_ENTRY_BASE, KICKCLAIM_ENTRY_SIZE, KICKCLAIM_ENTRY_TAG, KICKCLAIM_ENTRY_CHECK0, KICKCLAIM_ENTRY_CHECK1) = (0, 4, 8, 12, 16)
+(KICKCLAIM_ROMTAG, KICKCLAIM_MATCHTAG, KICKCLAIM_ENDSKIP, KICKCLAIM_NAME, KICKCLAIM_IDSTRING, KICKCLAIM_INIT, KICKCLAIM_ENTRY) = (318, 320, 324, 332, 336, 340, 378)
 #The second pass's RomTag, whose fields sit at exec's rt_ offsets from it, and the jmp d16(pc) its rt_Init names.
-(KICKCLAIM_LATETAG, KICKCLAIM_LATE) = (222, 248)
+(KICKCLAIM_LATETAG, KICKCLAIM_LATE) = (348, 374)
 #A jmp d16(pc) to the RTF_SINGLETASK claim, which the resident's early entry calls once it has listed the boards.
-KICKCLAIM_EARLY = 218
+KICKCLAIM_EARLY = 344
 #The progress word's top bits: the early pass claimed this boot, and the RTF_COLDSTART entry then stood aside, leaving the early pass's code below them.
 (KICKCLAIMEARLYBIT, KICKCLAIMASIDEBIT) = (15, 14)
 #Bit 13: the second pass ran for a body left to it, which the flags word's bit 1 allows against the ROM alone.
 (KICKCLAIMLATEBIT, KICKCLAIMLATEFLAG) = (13, 1)
 KICKCLAIMDEBUG = 0
 (KICKCLAIMMARK, KICKCLAIMFAILMARK) = (0xD0, 0xD2)
-KICKCLAIMPROGRESS = {0: "never ran", 1: "entered", 2: "the target exec has no AllocAbs", 3: "every body claimed", 4: "a body was already owned, and its module was neutered", 5: "a body was missing at priority 108, and the pass at 104 that tries it again has not run"}
+KICKCLAIMPROGRESS = {0: "never ran", 1: "entered", 2: "the target exec has no AllocAbs", 3: "every body claimed", 4: "a body was already owned, and its module was neutered", 5: "a body was missing at priority 108, and the pass at 104 that tries it again has not run", 6: "a body did not check out after the reset, and its module was neutered"}
 #kickguard.S, the ColdCapture guard for modules registered against the ROM in the socket: an escape window, and a check of each body it was given. Either one clears the Kick triple before exec reads it, breaks ExecBase and resets, so the next boot is a cold one; its resident re-arms ColdCapture, which exec clears before calling it.
 KICKGUARDMAGIC = 0x4B475244
 KICKGUARDSTUBSIZE = 1574

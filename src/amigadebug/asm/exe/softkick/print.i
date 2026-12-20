@@ -156,6 +156,7 @@ drywords:
     dc.l moduleresetmsg,drymoduleresetmsg
     dc.l mapgoingmsg,drymapgoingmsg
     dc.l claimermsg,dryclaimermsg
+    dc.l blockclaimermsg,dryblockclaimermsg
     dc.l savedmsg,drysavedmsg
     dc.l cutmsg,drycutmsg
     dc.l hidrecordedmsg,dryhidrecordedmsg
@@ -207,6 +208,8 @@ dryromnotesmsg:
 drymoduleresetmsg:
     dc.b "A real run would reset here, so that the modules registered run.",10,0
 dryclaimermsg:
+    dc.b "  claimer would be installed at $%08lx at priority %ld, and again at %ld for a body whose memory is listed later, registered as kick tags of their own",10,0
+dryblockclaimermsg:
     dc.b "  claimer would be installed at $%08lx at priority %ld, registered as a kick tag of its own",10,0
 drysavedmsg:
     dc.b "  a real run would save it to %s for $%08lx, checksum $%08lx; nothing on the Amiga would be changed",10,0

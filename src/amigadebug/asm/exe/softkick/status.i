@@ -665,6 +665,9 @@ tripleinfo:
     lea.l claimmsg(pc),a0
     bsr printargs
     move.w KICKCLAIM_OFF_COUNT(a3),d3
+    move.w KICKCLAIM_OFF_UNCHECKED(a3),d6
+    move.w KICKCLAIM_OFF_BAD(a3),d7
+    moveq.l #0,d4
     lea.l KICKCLAIM_OFF_TABLE(a3),a3
     bra.b .claimin
 .claimed
@@ -675,15 +678,27 @@ tripleinfo:
     move.l d0,(a1)+
     movea.l KICKCLAIM_ENTRY_TAG(a3),a0
     move.l a0,(a1)+
-    lea.l claimbodymsg(pc),a1
+;A zero rt_Flags is the claimer saying it could not have the memory, or that what was there did not check out.
     tst.b RT_FLAGS(a0)
+    lea.l claimbodymsg(pc),a0
     bne.b .live
-    lea.l neuteredmsg(pc),a1
+    lea.l neuteredmsg(pc),a0
+    btst.l d4,d7
+    beq.b .live
+    lea.l badbodymsg(pc),a0
 .live
-    move.l a1,g_args+12(a5)
+    move.l a0,d5
+    lea.l uncheckedbodyfmt(pc),a0
+    btst.l d4,d6
+    bne.b .bodyfmt
+    move.l KICKCLAIM_ENTRY_CHECK0(a3),(a1)+
+    move.l KICKCLAIM_ENTRY_CHECK1(a3),(a1)+
     lea.l claimbodyfmt(pc),a0
+.bodyfmt
+    move.l d5,(a1)
     bsr printargs
     lea.l KICKCLAIM_ENTRY(a3),a3
+    addq.w #1,d4
 .claimin
     dbra d3,.claimed
     bra .tag
@@ -870,7 +885,11 @@ earlypassmsg:
 latepassmsg:
     dc.b ", after a second try at priority 104 for a body missing at 108",0
 claimbodyfmt:
-    dc.b "      body $%08lx..$%08lx, RomTag copy $%08lx%s",10,0
+    dc.b "      body $%08lx..$%08lx, RomTag copy $%08lx, Fletcher-64W $%08lx $%08lx%s",10,0
+uncheckedbodyfmt:
+    dc.b "      body $%08lx..$%08lx, RomTag copy $%08lx, not checked, as NOCHECK asked%s",10,0
+badbodymsg:
+    dc.b " -- NEUTERED: it did not check out after the reset, so this boot skipped the module rather than run what was there",0
 claimbodymsg:
     dc.b 0
 neuteredmsg:
@@ -972,6 +991,7 @@ claimprogress:
     dc.w .c3-*
     dc.w .c4-*
     dc.w .c5-*
+    dc.w .c6-*
     dc.w -1
 .c0
     dc.b "never ran",0
@@ -985,6 +1005,8 @@ claimprogress:
     dc.b "a body was already owned, and its module was neutered",0
 .c5
     dc.b "a body was missing at priority 108, and the pass at 104 that tries it again has not run",0
+.c6
+    dc.b "a body did not check out after the reset, and its module was neutered",0
     even
 guardprogress:
     dc.w .g0-*

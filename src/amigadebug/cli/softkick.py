@@ -398,7 +398,8 @@ def runloadmodule(args):
                     tagat = kicker.blockalloc(block, len(copy))
                     kicker.writemodules(block, kicker.modules(block) + [(tagat, len(copy))])
                 session.snip.verifiedwritemem(tagat, kicker.tagcopy(tagat, bytes(image), offset, where))
-                held = kicker.claimentry(claim["base"], where, len(image), tagat)
+                check = None if args.nocheck else kicker.check(bytes(image), CHECKFLETCHER)
+                held = kicker.claimentry(claim["base"], where, len(image), tagat, check)
             if guardholder is not None:
                 guardtag = kicker.installguard(guardholder + kicker.MODULECHUNK_IMAGE, RAWIOSERPER, ESCAPEFRAMES, ESCAPECHAR, method, stubdebug=args.stub_debug)
                 guard = kicker.guardinfo(guardholder + kicker.MODULECHUNK_IMAGE)
@@ -440,7 +441,7 @@ def runloadmodule(args):
                 if args.nocheck:
                     print("  --nocheck: its body is not checked at boot, and only the guard's escape covers it")
                 elif split:
-                    print(f"  its body is in {args.memtype}, outside the chunks the triple names, so the guard does not check it")
+                    print(f"  its body is in {args.memtype}, outside the chunks the triple names, so the claimer checks it by {kicker.checkname(CHECKFLETCHER)} {check[0]:#010x} {check[1]:#010x} when it claims it, rather than the guard")
                 else:
                     print(f"  its {kicker.checkname(guard['method'])} {check[0]:#010x} {check[1]:#010x} {'would be checked' if args.dry_run else 'is checked'} at every boot before exec reads the triple, entry {entry} of the guard's {KICKGUARDENTRIES}")
         if onrom:
@@ -520,10 +521,10 @@ def runstatus(args):
                     (code, early, aside, late) = (claim["progress"] & ~(1 << KICKCLAIMEARLYBIT | 1 << KICKCLAIMASIDEBIT | 1 << KICKCLAIMLATEBIT), claim["progress"] >> KICKCLAIMEARLYBIT & 1, claim["progress"] >> KICKCLAIMASIDEBIT & 1, claim["progress"] >> KICKCLAIMLATEBIT & 1)
                     when = " in the RTF_SINGLETASK pass, so its RTF_COLDSTART entry stood aside" if aside else " in the RTF_SINGLETASK pass, and its RTF_COLDSTART entry has not run since" if early else f", after a second try at priority {KICKCLAIMLATEPRI} for a body missing at {KICKCLAIMPRI}" if late else ""
                     print(f"    the body claimer: {KICKCLAIMPROGRESS.get(code, code)}{when}, holding {claim['count']} of {KICKCLAIMENTRIES}")
-                    for (body, size, copy) in kicker.claimed(claim["base"]):
-                        #A zero rt_Flags is the claimer saying it could not have the memory, since InitCode masks that byte before it will run a module.
-                        print(f"      body {body:#010x}..{body + size:#010x}, RomTag copy {copy:#010x}"
-                              + ("" if session.amiga.peek8(copy + session.execlib.rt_Flags) else " -- NEUTERED: its rt_Flags is zero, so this boot skipped the module rather than run it on memory it does not own"))
+                    for (n, (body, size, copy, first, second)) in enumerate(kicker.claimed(claim["base"])):
+                        #A zero rt_Flags is the claimer saying it could not have the memory, or that what was there did not check out, since InitCode masks that byte before it will run a module.
+                        said = (" -- NEUTERED: it did not check out after the reset, so this boot skipped the module rather than run what was there" if claim["bad"] >> n & 1 else " -- NEUTERED: its rt_Flags is zero, so this boot skipped the module rather than run it on memory it does not own") if not session.amiga.peek8(copy + session.execlib.rt_Flags) else ""
+                        print(f"      body {body:#010x}..{body + size:#010x}, RomTag copy {copy:#010x}, " + ("not checked, as --nocheck asked" if claim["unchecked"] >> n & 1 else f"{kicker.checkname(CHECKFLETCHER)} {first:#010x} {second:#010x}") + said)
             if (record := kicker.faultmodule(tagptr)) is not None or (record := kicker.findfault()) is not None:
                 fault = kicker.decodefault(record)
                 print(f"  kickfault record at {record:#010x}: " + (f"{fault['what']} (vector {fault['vector']}) pc {fault['pc']:#010x} sr {fault['sr']:#06x}, {fault['count']} fault(s), SysBase was {fault['sysbase']:#010x}" if fault else "armed, nothing caught"))

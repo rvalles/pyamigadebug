@@ -518,8 +518,11 @@ loadone:
     bmi.b .guardcheck
     lea.l memtypenames(pc),a0
     bsr pickname
-    move.l a0,g_args(a5)
-    lea.l splitnocheckmsg(pc),a0
+    lea.l g_args(a5),a1
+    move.l a0,(a1)+
+    move.l m_check0(a5),(a1)+
+    move.l m_check1(a5),(a1)+
+    lea.l splitcheckmsg(pc),a0
     bsr printargs
     bra.b .romnotes
 .guardcheck
@@ -955,6 +958,16 @@ splitmodule:
     bsr addmodule
     bsr tagcopy
 .entry
+;The body as it stands, which the claimer reads back after claiming it, unless NOCHECK; summed before a dry run turns aside, so it prints the same.
+    tst.w o_nocheck(a5)
+    bne.b .nosum
+    movea.l m_where(a5),a0
+    move.l m_size(a5),d0
+    moveq.l #CHECK_FLETCHER,d1
+    bsr check
+    move.l d0,m_check0(a5)
+    move.l d1,m_check1(a5)
+.nosum
     movea.l m_claim(a5),a0
     moveq.l #0,d4
     move.w KICKCLAIM_OFF_COUNT(a0),d4
@@ -973,7 +986,16 @@ splitmodule:
     lea.l KICKCLAIM_OFF_TABLE(a0,d0.l),a1
     move.l m_where(a5),(a1)+
     move.l m_size(a5),(a1)+
-    move.l m_tagat(a5),(a1)
+    move.l m_tagat(a5),(a1)+
+    move.l m_check0(a5),(a1)+
+    move.l m_check1(a5),(a1)
+    move.w KICKCLAIM_OFF_UNCHECKED(a0),d1
+    bclr.l d4,d1
+    tst.w o_nocheck(a5)
+    beq.b .checked
+    bset.l d4,d1
+.checked
+    move.w d1,KICKCLAIM_OFF_UNCHECKED(a0)
     addq.w #1,KICKCLAIM_OFF_COUNT(a0)
     move.w KICKCLAIM_OFF_COUNT(a0),d4
 .counted
@@ -1809,8 +1831,8 @@ hunksmsg:
     dc.b "  %ld hunk(s) laid out contiguously from $%08lx",10,0
 nocheckmsg:
     dc.b "  NOCHECK: its body is not checked at boot, and only the guard's escape covers it",10,0
-splitnocheckmsg:
-    dc.b "  its body is in %s, outside the chunks the triple names, so the guard does not check it",10,0
+splitcheckmsg:
+    dc.b "  its body is in %s, outside the chunks the triple names, so the claimer checks it by Fletcher-64W $%08lx $%08lx when it claims it, rather than the guard",10,0
 checkedmsg:
     dc.b "  its %s $%08lx $%08lx is checked at every boot before exec reads the triple, entry %ld of the guard's %ld",10,0
 guardfullmsg:

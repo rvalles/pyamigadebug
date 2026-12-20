@@ -17,6 +17,9 @@ start:
     dc.w 0 ;how far we got, so a boot whose bodies were taken can say so
     dc.w 0 ;entries in use, patched at install
     dc.w 0 ;SERPER, patched: this may run with no kick block to read one from
+    dc.w 0 ;the entries not to check, a bit each, as NOCHECK asked
+    dc.w 0 ;the entries whose body did not check out this boot
+    dc.w 0 ;the entries missing at the first pass this boot, left to the second
 table:
     dcb.b KICKCLAIM_ENTRIES*KICKCLAIM_ENTRY,0
 romtag:
@@ -67,7 +70,7 @@ earlyclaim:
 lateclaim:
     movem.l d2-d5/a2-a4,-(sp)
     lea start(pc),a2
-    move.w left-start(a2),d2
+    move.w KICKCLAIM_OFF_LEFT(a2),d2
     beq.b out
     moveq #0,d3
     bsr.b walk
@@ -80,7 +83,7 @@ out:
 ;The entries' first pass, with a2 = this module.
 claim:
     move.w #KICKCLAIM_ENTERED,KICKCLAIM_OFF_PROGRESS(a2)
-    clr.w left-start(a2)
+    clr.l KICKCLAIM_OFF_BAD(a2)
     moveq #KICKCLAIM_MARK-256,d1 ;208
     bsr.b sendmark
 ;AllocAbs is in every kickstart this can run under, but the jump table is what says so rather than faith.
@@ -93,7 +96,7 @@ claim:
     moveq #0,d0
     tst.w d3
     beq.b ended
-    move.w d4,left-start(a2)
+    move.w d4,KICKCLAIM_OFF_LEFT(a2)
     beq.b ended
     move.w #KICKCLAIM_DEFERRED,KICKCLAIM_OFF_PROGRESS(a2)
     rts
@@ -113,11 +116,29 @@ walk:
     movea.l KICKCLAIM_ENTRY_BASE(a4),a1
     jsr _LVOAllocAbs(a6)
     tst.l d0
-    bne.b .next
+    bne.b .claimed
     bset d5,d4
     tst.w d3
     bne.b .next
-;The body belongs to something else now, so the module must not run on it. Clearing the tag copy's flags is what stops it, and it stops it whatever the module is: InitCode reads rt_Flags and ANDs it with the pass's mask before calling InitResident, so a zero there is skipped on this pass and every later one -- disassembled at FC0B12 in 34.5. Pointing rt_Init at an rts would not do: a module with RTF_AUTOINIT set has that field read as a MakeLibrary parameter block rather than called, at FC0B28.
+    bra.b .neuter
+;Read back once it is ours, and so listed memory that answers: what a reset or a board's own code left there is no module to run.
+.claimed
+    move.w KICKCLAIM_OFF_UNCHECKED(a2),d0
+    btst d5,d0
+    bne.b .next
+    movea.l KICKCLAIM_ENTRY_BASE(a4),a0
+    move.l KICKCLAIM_ENTRY_SIZE(a4),d0
+    bsr fletcher64w
+    cmp.l KICKCLAIM_ENTRY_CHECK0(a4),d0
+    bne.b .bad
+    cmp.l KICKCLAIM_ENTRY_CHECK1(a4),d1
+    beq.b .next
+.bad
+    move.w KICKCLAIM_OFF_BAD(a2),d0
+    bset d5,d0
+    move.w d0,KICKCLAIM_OFF_BAD(a2)
+.neuter
+;The body is not ours, or not what was registered, so the module must not run on it. Clearing the tag copy's flags is what stops it, and it stops it whatever the module is: InitCode reads rt_Flags and ANDs it with the pass's mask before calling InitResident, so a zero there is skipped on this pass and every later one -- disassembled at FC0B12 in 34.5. Pointing rt_Init at an rts would not do: a module with RTF_AUTOINIT set has that field read as a MakeLibrary parameter block rather than called, at FC0B28.
 ;We may do this because we own the copy, it is in memory that answers, and the module's priority is below ours, so exec reads the field only after this has run.
     movea.l KICKCLAIM_ENTRY_TAG(a4),a0
     clr.b rt_Flags(a0)
@@ -128,15 +149,21 @@ walk:
     cmp.w KICKCLAIM_OFF_COUNT(a2),d5
     blo.b .entry
     rts
-;d4 = the entries not claimed, d0 = the pass's bit in the progress word.
+;d4 = the entries not claimed, d0 = the pass's bit in the progress word; a body that did not check out outranks one not claimed.
 ended:
+    tst.w KICKCLAIM_OFF_BAD(a2)
+    bne.b .bad
     tst.w d4
     bne.b .refused
     ori.w #KICKCLAIM_DONE,d0
     move.w d0,KICKCLAIM_OFF_PROGRESS(a2)
     rts
+.bad
+    ori.w #KICKCLAIM_MISMATCH,d0
+    bra.b .said
 .refused
     ori.w #KICKCLAIM_REFUSED,d0
+.said
     move.w d0,KICKCLAIM_OFF_PROGRESS(a2)
     moveq #KICKCLAIM_FAILMARK-256,d1 ;210
 ;The same trick the stub and the resident use and for the same reason: at RTF_COLDSTART nothing owns the serial port yet, and SERPER is taken from what the host recorded since RawIOInit may not have run.
@@ -153,6 +180,4 @@ sendmark:
     move.w d1,SERDAT
 .done
     rts
-;Bit n: entry n was missing at the first pass and left to the second.
-left:
-    dc.w 0
+    include "fletcher64w.i"
