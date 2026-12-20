@@ -361,51 +361,71 @@ def runloadmodule(args):
             kicker.upload(bytes(image), where)
             if session.snip.amigakeysum(where, len(image)) != session.snip.keysum(bytes(image)):
                 raise Refused(f"the module at {where:#x} does not read back as what was sent; nothing has been registered.")
+            #Every refusal before anything the next reset reads is written: the triple's own checks, the claimer's and the guard's room, every chunk.
+            if onrom:
+                kicker.triplecheck()
+            fresh = []
             if split:
                 #One claimer serves every body, so a second fast module extends the table in the one already registered rather than installing another.
                 claim = kicker.findclaim(tags) if tags else None
-                fresh = []
+                if claim is not None:
+                    kicker.claimroom(claim["base"])
+                claimholder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + kicker.CLAIMSIZE) if onrom and claim is None else None
+                tagholder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + len(copy)) if onrom else None
+            extras = [kicker.allocmodule(kicker.MODULECHUNK_IMAGE) for _ in settled[1:]] if onrom and not split else []
+            guardholder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + kicker.guardspace(method)) if onrom and guard is None else None
+            checked = onrom and not split and not args.nocheck
+            if checked and guard is not None:
+                kicker.guardroom(guard["base"])
+            #Then what the triple will name, set up in full: the claimer and the body's entry in it, the guard and the body's entry in it.
+            if split:
                 if claim is None:
                     if onrom:
-                        holder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + kicker.CLAIMSIZE)
-                        claimtag = kicker.installclaim(holder + kicker.MODULECHUNK_IMAGE, RAWIOSERPER, stubdebug=args.stub_debug)
-                        kicker.attachmodule(holder, kicker.MODULECHUNK_IMAGE + kicker.CLAIMSIZE, claimtag)
+                        claimtag = kicker.installclaim(claimholder + kicker.MODULECHUNK_IMAGE, RAWIOSERPER, stubdebug=args.stub_debug)
                     else:
                         holder = kicker.blockalloc(block, kicker.CLAIMSIZE)
                         kicker.writemodules(block, kicker.modules(block) + [(holder, kicker.CLAIMSIZE)])
                         claimtag = kicker.installclaim(holder, RAWIOSERPER, stubdebug=args.stub_debug)
-                        fresh.append(claimtag)
+                    fresh.append(claimtag)
                     claim = kicker.claiminfo(claimtag)
                     print(f"  claimer {'would be installed' if args.dry_run else 'installed'} at {claim['base']:#010x} at priority {KICKCLAIMPRI}, registered as a kick tag of its own")
                 if onrom:
-                    holder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + len(copy))
-                    tagat = holder + kicker.MODULECHUNK_IMAGE
-                    session.snip.verifiedwritemem(tagat, kicker.tagcopy(tagat, bytes(image), offset, where))
-                    (memlist, tagptr, total) = kicker.attachmodule(holder, kicker.MODULECHUNK_IMAGE + len(copy), tagat)
-                    print(f"  triple {'would be' if args.dry_run else 'now'} KickMemPtr {memlist:#010x} KickTagPtr {tagptr:#010x} KickCheckSum {total:#010x}")
+                    tagat = tagholder + kicker.MODULECHUNK_IMAGE
                 else:
                     tagat = kicker.blockalloc(block, len(copy))
                     kicker.writemodules(block, kicker.modules(block) + [(tagat, len(copy))])
-                    session.snip.verifiedwritemem(tagat, kicker.tagcopy(tagat, bytes(image), offset, where))
-                    kicker.writekicktags(block, kicker.kicktags(tags) + fresh + [tagat])
+                session.snip.verifiedwritemem(tagat, kicker.tagcopy(tagat, bytes(image), offset, where))
                 held = kicker.claimentry(claim["base"], where, len(image), tagat)
-                print(f"  body in {args.memtype} at {where:#010x}..{where + len(image):#010x}, deliberately named by nothing the incoming exec AllocAbs's")
-                print(f"  its RomTag copied to {tagat:#010x} with its name, and the body is body {held} of the {KICKCLAIMENTRIES} the claimer can hold")
-            elif onrom:
-                (memlist, tagptr, total) = kicker.attachmodule(chunk, kicker.MODULECHUNK_IMAGE + len(image), romtag)
-                for (tag, *_) in settled[1:]:
-                    (memlist, tagptr, total) = kicker.attachmodule(kicker.allocmodule(kicker.MODULECHUNK_IMAGE), kicker.MODULECHUNK_IMAGE, tag)
-                print(f"  triple {'would be' if args.dry_run else 'now'} KickMemPtr {memlist:#010x} KickTagPtr {tagptr:#010x} KickCheckSum {total:#010x}")
-            else:
-                kicker.writemodules(block, kicker.modules(block) + [(where, len(image))])
-                kicker.writekicktags(block, kicker.kicktags(block + KICKBLOCK_TAGS) + [tag for (tag, *_) in settled])
+            if guardholder is not None:
+                guardtag = kicker.installguard(guardholder + kicker.MODULECHUNK_IMAGE, RAWIOSERPER, ESCAPEFRAMES, ESCAPECHAR, method, stubdebug=args.stub_debug)
+                guard = kicker.guardinfo(guardholder + kicker.MODULECHUNK_IMAGE)
+            if checked:
+                check = kicker.check(bytes(image), guard["method"])
+                entry = kicker.guardentry(guard["base"], where, len(image), check)
+            #Last, what the next reset reads: against the ROM ColdCapture, then the triple; in a kick's block, its tags.
             if onrom:
-                if guard is None:
-                    holder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + kicker.guardspace(method))
-                    kicker.attachmodule(holder, kicker.MODULECHUNK_IMAGE + kicker.guardspace(method), kicker.installguard(holder + kicker.MODULECHUNK_IMAGE, RAWIOSERPER, ESCAPEFRAMES, ESCAPECHAR, method, stubdebug=args.stub_debug))
-                    guard = kicker.guardinfo(holder + kicker.MODULECHUNK_IMAGE)
+                if split:
+                    if fresh:
+                        kicker.attachmodule(claimholder, kicker.MODULECHUNK_IMAGE + kicker.CLAIMSIZE, fresh[0])
+                    kicker.attachmodule(tagholder, kicker.MODULECHUNK_IMAGE + len(copy), tagat)
+                else:
+                    kicker.attachmodule(chunk, kicker.MODULECHUNK_IMAGE + len(image), romtag)
+                    for (holder, (tag, *_)) in zip(extras, settled[1:]):
+                        kicker.attachmodule(holder, kicker.MODULECHUNK_IMAGE, tag)
+                if guardholder is not None:
+                    kicker.attachmodule(guardholder, kicker.MODULECHUNK_IMAGE + kicker.guardspace(method), guardtag)
                     print(f"  module guard {'would be installed' if args.dry_run else 'installed'} at {guard['base']:#010x}: hold the left mouse button alone, or send {ESCAPECHAR:#04x}, in the first {ESCAPEFRAMES} frames of a boot to drop every module registered against the ROM, as a body failing its check does; either way the guard resets into a cold start, ExecBase rebuilt")
                 kicker.armguard(guard["base"])
+                (memlist, tagptr, total) = kicker.writetriple()
+                print(f"  triple {'would be' if args.dry_run else 'now'} KickMemPtr {memlist:#010x} KickTagPtr {tagptr:#010x} KickCheckSum {total:#010x}")
+            else:
+                if not split:
+                    kicker.writemodules(block, kicker.modules(block) + [(where, len(image))])
+                kicker.writekicktags(block, kicker.kicktags(tags) + fresh + [tagat] if split else kicker.kicktags(block + KICKBLOCK_TAGS) + [tag for (tag, *_) in settled])
+                kicker.commit()
+            if split:
+                print(f"  body in {args.memtype} at {where:#010x}..{where + len(image):#010x}, deliberately named by nothing the incoming exec AllocAbs's")
+                print(f"  its RomTag copied to {tagat:#010x} with its name, and the body is body {held} of the {KICKCLAIMENTRIES} the claimer can hold")
             for (tag, each, version, pri, kind, note) in settled:
                 print(f"{path}: {len(image)} bytes at {where:#010x}, RomTag {tag:#010x}{f' ({each})' if len(settled) > 1 else ''}, version {version} priority {pri} type {kind}")
                 print(note)
@@ -418,9 +438,7 @@ def runloadmodule(args):
                 elif split:
                     print(f"  its body is in {args.memtype}, outside the chunks the triple names, so the guard does not check it")
                 else:
-                    check = kicker.check(bytes(image), guard["method"])
-                    held = kicker.guardentry(guard["base"], where, len(image), check)
-                    print(f"  its {kicker.checkname(guard['method'])} {check[0]:#010x} {check[1]:#010x} {'would be checked' if args.dry_run else 'is checked'} at every boot before exec reads the triple, entry {held} of the guard's {KICKGUARDENTRIES}")
+                    print(f"  its {kicker.checkname(guard['method'])} {check[0]:#010x} {check[1]:#010x} {'would be checked' if args.dry_run else 'is checked'} at every boot before exec reads the triple, entry {entry} of the guard's {KICKGUARDENTRIES}")
         if onrom:
             print(f"  {'would register' if args.dry_run else 'registered'}: {len(kicker.kicktags(kicker.triple()[1]))} kick tag(s) reachable from KickTagPtr")
             print(f"  The ROM processes the triple on its own cold start, so this {'would run' if args.dry_run else 'runs'} on the next reset with nothing else armed.")

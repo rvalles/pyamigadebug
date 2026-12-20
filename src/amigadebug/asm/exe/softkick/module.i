@@ -411,15 +411,7 @@ loadone:
 .register
     bsr preregister
     tst.l m_block(a5)
-    bne.b .blockmodule
-    move.l m_chunk(a5),d0
-    move.l m_size(a5),d1
-    addi.l #MODULECHUNK_IMAGE,d1
-    move.l m_tag(a5),d2
-    bsr attachmodule
-    bsr holders
-    bra.b .guard
-.blockmodule
+    beq.b .guard
     move.l m_where(a5),d0
     move.l m_size(a5),d1
     bsr addmodule
@@ -429,18 +421,31 @@ loadone:
 .guard
     tst.l m_block(a5)
     bne .summary
+;The triple is written last, once what it names is set up in full: the guard and the body's entry in it, then the chunks, then ColdCapture.
     tst.l m_guard(a5)
-    bne.b .guarded
-    move.l m_guardsize(a5),d4
-    move.l m_guardchunk(a5),d5
-    move.l d5,d0
+    bne.b .bodyentry
+    move.l m_guardchunk(a5),d0
     addi.l #MODULECHUNK_IMAGE,d0
     move.l d0,m_guard(a5)
     movea.l d0,a0
     bsr installguard
-    move.l d0,d2
-    move.l d5,d0
-    move.l d4,d1
+    move.l d0,m_guardtag(a5)
+    move.l m_guard(a5),g_newguard(a5)
+.bodyentry
+    bsr guardbody
+    tst.l k_want(a5)
+    bpl.b .attached
+    move.l m_chunk(a5),d0
+    move.l m_size(a5),d1
+    addi.l #MODULECHUNK_IMAGE,d1
+    move.l m_tag(a5),d2
+    bsr attachmodule
+    bsr holders
+.attached
+    move.l m_guardtag(a5),d2
+    beq.b .guarded
+    move.l m_guardchunk(a5),d0
+    move.l m_guardsize(a5),d1
     bsr attachmodule
     lea.l g_args(a5),a1
     move.l m_guard(a5),(a1)+
@@ -448,7 +453,6 @@ loadone:
     move.l #ESCAPEFRAMES,(a1)+
     lea.l guardedmsg(pc),a0
     bsr printargs
-    move.l m_guard(a5),g_newguard(a5)
 .guarded
 ;A dry run leaves ColdCapture as it is, and the next module finds the guard through the triple it would have set.
     tst.w o_dryrun(a5)
@@ -460,6 +464,7 @@ loadone:
     move.l a1,ColdCapture(a6)
     bsr setsysvars
     jsr _LVOEnable(a6)
+    bsr writetriple
 .summary
 ;What this run reserved for the module is the triple's now: a later module's refusal must not free it, though a dry run gives it all back.
     tst.w o_dryrun(a5)
@@ -514,24 +519,13 @@ loadone:
     bra.b .romnotes
 .guardcheck
     movea.l m_guard(a5),a2
-    movea.l m_where(a5),a0
-    move.l m_size(a5),d0
-    move.w KICKGUARD_OFF_METHOD(a2),d1
-    movea.l KICKGUARD_OFF_TABLES(a2),a1
-    bsr check
-    move.l d0,d2
-    move.l d1,d3
-    move.l m_where(a5),d0
-    move.l m_size(a5),d1
-    bsr guardentry
-    move.l d0,d4
     move.w KICKGUARD_OFF_METHOD(a2),d0
     bsr checkname
     lea.l g_args(a5),a1
     move.l a0,(a1)+
-    move.l d2,(a1)+
-    move.l d3,(a1)+
-    move.l d4,(a1)+
+    move.l m_check0(a5),(a1)+
+    move.l m_check1(a5),(a1)+
+    move.l m_entry(a5),(a1)+
     move.l #KICKGUARD_ENTRIES,(a1)+
     lea.l checkedmsg(pc),a0
     bsr printargs
@@ -909,16 +903,12 @@ splitmodule:
     bne .claimer
     tst.l m_block(a5)
     bne.b .blockclaim
-    move.l #MODULECHUNK_IMAGE+CLAIMSIZE,d4
-    move.l m_claimchunk(a5),d3
-    move.l d3,d0
+    move.l m_claimchunk(a5),d0
     addi.l #MODULECHUNK_IMAGE,d0
     movea.l d0,a0
     bsr installclaim
+    move.l d0,m_fresh(a5)
     move.l d0,d2
-    move.l d3,d0
-    move.l d4,d1
-    bsr attachmodule
     bra.b .claimed
 .blockclaim
     move.l #CLAIMSIZE,d0
@@ -942,17 +932,10 @@ splitmodule:
 .claimer
     tst.l m_block(a5)
     bne.b .blocktag
-    move.l m_copy(a5),d4
-    addi.l #MODULECHUNK_IMAGE,d4
-    move.l m_tagchunk(a5),d3
-    move.l d3,d0
+    move.l m_tagchunk(a5),d0
     addi.l #MODULECHUNK_IMAGE,d0
     move.l d0,m_tagat(a5)
     bsr tagcopy
-    move.l d3,d0
-    move.l d4,d1
-    move.l m_tagat(a5),d2
-    bsr attachmodule
     bra.b .entry
 .blocktag
     move.l m_copy(a5),d0
@@ -961,12 +944,6 @@ splitmodule:
     move.l m_copy(a5),d1
     bsr addmodule
     bsr tagcopy
-    move.l m_fresh(a5),d0
-    beq.b .nofresh
-    bsr addkicktag
-.nofresh
-    move.l m_tagat(a5),d0
-    bsr addkicktag
 .entry
     movea.l m_claim(a5),a0
     moveq.l #0,d4
@@ -990,6 +967,29 @@ splitmodule:
     addq.w #1,KICKCLAIM_OFF_COUNT(a0)
     move.w KICKCLAIM_OFF_COUNT(a0),d4
 .counted
+;Registered only once the entry that claims the body is in place: the chunks join the run's triple, or the block's tags take them.
+    tst.l m_block(a5)
+    bne.b .blocktags
+    move.l m_fresh(a5),d2
+    beq.b .oldclaim
+    move.l m_claimchunk(a5),d0
+    move.l #MODULECHUNK_IMAGE+CLAIMSIZE,d1
+    bsr attachmodule
+.oldclaim
+    move.l m_tagchunk(a5),d0
+    move.l m_copy(a5),d1
+    addi.l #MODULECHUNK_IMAGE,d1
+    move.l m_tagat(a5),d2
+    bsr attachmodule
+    bra.b .registered
+.blocktags
+    move.l m_fresh(a5),d0
+    beq.b .nofresh
+    bsr addkicktag
+.nofresh
+    move.l m_tagat(a5),d0
+    bsr addkicktag
+.registered
     move.l k_want(a5),d0
     lea.l memtypenames,a0
     bsr pickname
@@ -1011,6 +1011,7 @@ preregister:
     movem.l d0-d2/a0,-(sp)
     tst.l m_block(a5)
     bne.b .noholders
+    bsr triplecheck
     tst.l k_want(a5)
     bpl.b .noholders
     bsr tagcount
@@ -1347,31 +1348,7 @@ attachmodule:
     move.l d0,d3
     move.l d1,d4
     move.l d2,d5
-    bsr sysvarsum
-    cmp.w ChkSum(a6),d0
-    beq.b .valid
-    lea.l g_args(a5),a1
-    moveq.l #0,d1
-    move.w ChkSum(a6),d1
-    move.l d1,(a1)+
-    andi.l #$FFFF,d0
-    move.l d0,(a1)+
-    lea.l sysvarsmsg(pc),a0
-    bra refuseargs
-.valid
-    movea.l g_ktags(a5),a0
-    move.l a0,d0
-    beq.b .fresh
-    movea.l g_kmem(a5),a1
-    bsr sumkick
-    cmp.l g_ksum(a5),d0
-    beq.b .fresh
-    lea.l g_args(a5),a1
-    move.l d0,(a1)+
-    move.l g_ksum(a5),(a1)+
-    lea.l chaintriplemsg(pc),a0
-    bra refuseargs
-.fresh
+    bsr triplecheck
     movea.l d3,a1
     addq.l #MODULECHUNK_MEMLIST,a1
     move.l g_kmem(a5),(a1)+
@@ -1399,17 +1376,71 @@ attachmodule:
     move.l a1,g_args(a5)
     move.l a0,g_args+4(a5)
     move.l d0,g_args+8(a5)
-    tst.w o_dryrun(a5)
-    bne.b .said
-    jsr _LVODisable(a6)
-    move.l a1,KickMemPtr(a6)
-    move.l a0,KickTagPtr(a6)
-    move.l d0,KickCheckSum(a6)
-    jsr _LVOEnable(a6)
-.said
     lea.l triplemsg,a0 ;in status.i, past a word's reach from here
     bsr printargs
     movem.l (sp)+,d0-d5/a0-a1
+    rts
+;The ROM rebuilds ExecBase at the next reset unless its sysvars sum, and drops a triple that does not check out: both met before anything is written.
+triplecheck:
+    movem.l d0-d1/a0-a1,-(sp)
+    bsr sysvarsum
+    cmp.w ChkSum(a6),d0
+    beq.b .valid
+    lea.l g_args(a5),a1
+    moveq.l #0,d1
+    move.w ChkSum(a6),d1
+    move.l d1,(a1)+
+    andi.l #$FFFF,d0
+    move.l d0,(a1)+
+    lea.l sysvarsmsg(pc),a0
+    bra refuseargs
+.valid
+    movea.l g_ktags(a5),a0
+    move.l a0,d0
+    beq.b .fresh
+    movea.l g_kmem(a5),a1
+    bsr sumkick
+    cmp.l g_ksum(a5),d0
+    beq.b .fresh
+    lea.l g_args(a5),a1
+    move.l d0,(a1)+
+    move.l g_ksum(a5),(a1)+
+    lea.l chaintriplemsg(pc),a0
+    bra refuseargs
+.fresh
+    movem.l (sp)+,d0-d1/a0-a1
+    rts
+;The run's triple into ExecBase as a module's last write, KickCheckSum last: a reset between the three leaves a sum exec rejects, never half a registration.
+writetriple:
+    jsr _LVODisable(a6)
+    move.l g_kmem(a5),KickMemPtr(a6)
+    move.l g_ktags(a5),KickTagPtr(a6)
+    move.l g_ksum(a5),KickCheckSum(a6)
+    jsr _LVOEnable(a6)
+    rts
+;A chip body's entry in the guard, written before the triple names the body, unless NOCHECK; the check and the entry are kept for its line.
+guardbody:
+    movem.l d0-d3/a0-a2,-(sp)
+    tst.w o_nocheck(a5)
+    bne.b .done
+    tst.l k_want(a5)
+    bpl.b .done
+    movea.l m_guard(a5),a2
+    movea.l m_where(a5),a0
+    move.l m_size(a5),d0
+    move.w KICKGUARD_OFF_METHOD(a2),d1
+    movea.l KICKGUARD_OFF_TABLES(a2),a1
+    bsr check
+    move.l d0,m_check0(a5)
+    move.l d1,m_check1(a5)
+    move.l d0,d2
+    move.l d1,d3
+    move.l m_where(a5),d0
+    move.l m_size(a5),d1
+    bsr guardentry
+    move.l d0,m_entry(a5)
+.done
+    movem.l (sp)+,d0-d3/a0-a2
     rts
 ;a0 = the module guard, from ColdCapture while it is armed, else through the triple, which still names it on a boot whose ColdCapture exec has cleared; 0 when there is none.
 findguard:

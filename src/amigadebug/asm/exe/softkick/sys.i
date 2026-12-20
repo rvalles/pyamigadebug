@@ -492,6 +492,10 @@ m_claimchunk rs.l 1
 m_tagchunk rs.l 1
 m_guardchunk rs.l 1
 m_guardsize rs.l 1
+m_guardtag rs.l 1
+m_check0 rs.l 1
+m_check1 rs.l 1
+m_entry rs.l 1
 m_holders rs.l 15
 m_found rs.l 16
 m_added rs.w 1

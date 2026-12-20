@@ -68,8 +68,8 @@ class SoftKick(object):
         (self.running, self.execat, self.mapped, self.area) = (None, None, None, None)
         #The socket ROM's top 32 bytes and first $400, read once by socket().
         self.socketrom = None
-        #What this run took and has not handed over, to give back on a refusal; a dry run's triple, the guard or claimer it laid out, the entries it numbered in one already in place, and its copy of a kick block's directory, tags and free space.
-        (self.dry, self.taken, self.drytriple, self.laid, self.skips) = (False, [], None, set(), {})
+        #What this run took and has not handed over, to give back on a refusal; the triple it builds, which a real run writes once a module is set up; the guard or claimer a dry run laid out, the entries it numbered in one already in place, and its copy of a kick block's directory, tags and free space.
+        (self.dry, self.taken, self.pending, self.laid, self.skips) = (False, [], None, set(), {})
         (self.dryblock, self.drymodules, self.drytags, self.savedfrom, self.savedfree) = (None, None, None, None, None)
         return
     def readmem(self, addr, size):
@@ -709,8 +709,8 @@ class SoftKick(object):
     #THE FIRST 8 BYTES OF A KickMem REGION ARE EXEC'S: an AllocAbs that leaves free memory above what it took writes a MemChunk header, mc_Next then mc_Bytes, at the end of the block, which is the start of the region above, and first links that remainder through the old header, which is the block's own start when the block began the chunk ($F81DAA-$F81DB2 in 37.175, $F81FBA in 40.63, $FC18E0 in 34.5). The cold start sums the nodes BEFORE that walk and never again, so with the node at offset 0 the boot after refused the whole triple. MEASURED 2026-09-22: the crasher's chunk directly below kickfault's put 0x2f8, the free bytes above it, into ln_Pred; on 40.63 kickfault's own AllocAbs put 0x1fe800 into ln_Succ as well.
     (MODULECHUNK_MEMLIST, MODULECHUNK_TAGS, MODULECHUNK_IMAGE) = (8, 8 + MEMLISTENTRY, 8 + MEMLISTENTRY + 8)
     def triple(self):
-        if self.drytriple:
-            return self.drytriple
+        if self.pending:
+            return self.pending
         return tuple(self.amiga.peek32(self.execlib.base + off) for off in (self.execlib.KickMemPtr, self.execlib.KickTagPtr, self.execlib.KickCheckSum))
     def allocmodule(self, size, want="chip", align=8):
         #Chip by default, because the incoming exec AllocAbs's a KickMem region before expansion.library has given any board an address -- the same reason the kick block is never on one. A body claimed by kickclaim instead is not in that list at all, which is what lets it name a board here. Never freed: a reboot is the only way the memory comes back, which is what LoadModule's own docs say of its own allocations too.
@@ -740,26 +740,31 @@ class SoftKick(object):
         #Gate 1, read-only. The ROM harvests the triple out of the outgoing ExecBase only if this checksum still matches what it covers, so a module registered into an ExecBase that fails it is silently dropped at the reset. softkick unkick INVALIDATES it deliberately, which makes "unkick then loadmodule" a trap worth naming rather than discovering.
         stored = self.amiga.peek16(self.execlib.base + self.execlib.ChkSum)
         return (stored, self.execlib.execchksum(self.amiga.readmem(self.execlib.base + self.execlib.SoftVer, 48)))
-    def attachmodule(self, chunk, size, romtag):
-        #Chained onto whatever the triple already names rather than replacing it, so a second module does not evict the first: the MemList links through ln_Succ, and the tag array through the bit-31 continuation the 1.3 autodocs document under SumKickData.
+    def triplecheck(self):
+        #The ROM rebuilds ExecBase at the next reset unless its sysvars sum, and drops a triple that does not check out: both met before anything is written.
         (stored, wanted) = self.sysvarsvalid()
         if stored != wanted:
             raise Refused(f"the running ExecBase's sysvars checksum is {stored:#06x} where its contents sum to {wanted:#06x}, so the ROM will rebuild ExecBase at the next reset and discard the triple with it. A softkick unkick does this on purpose; reset once and try again.")
         (oldmem, oldtags, oldsum) = self.triple()
         if oldtags and self.sumkickdata(oldtags, oldmem) != oldsum:
             raise Refused(f"the triple already in ExecBase does not check out ({self.sumkickdata(oldtags, oldmem):#010x} against {oldsum:#010x}), so adding to it would only make a bad list longer.")
+        return (oldmem, oldtags, oldsum)
+    def attachmodule(self, chunk, size, romtag):
+        #Chained onto whatever the triple already names rather than replacing it, so a second module does not evict the first: the MemList links through ln_Succ, and the tag array through the bit-31 continuation the 1.3 autodocs document under SumKickData.
+        (oldmem, oldtags, oldsum) = self.triplecheck()
         (memlist, tags) = (chunk + self.MODULECHUNK_MEMLIST, chunk + self.MODULECHUNK_TAGS)
         self.snip.verifiedwritemem(memlist, struct.pack(">IIBBIHII", oldmem, 0, NT_MEMORY, 0, 0, 1, chunk, size))
         self.snip.verifiedwritemem(tags, struct.pack(">II", romtag, (0x80000000 | oldtags) if oldtags else 0))
         total = self.sumkickdata(tags, memlist)
-        if self.dry:
-            self.drytriple = (memlist, tags, total)
-            return (memlist, tags, total)
-        for (offset, value) in ((self.execlib.KickMemPtr, memlist), (self.execlib.KickTagPtr, tags), (self.execlib.KickCheckSum, total)):
-            self.amiga.poke32(self.execlib.base + offset, value)
-        self.commit(chunk)
-        #No sysvars checksum work: 546, 550 and 554 are outside the words it covers, which is why this needs nothing else done to a running machine.
-        return (memlist, tags, total)
+        self.pending = (memlist, tags, total)
+        return self.pending
+    def writetriple(self):
+        #A module's last write, KickCheckSum last: a reset between the three leaves a sum exec rejects, never half a registration. 546, 550 and 554 are outside the sysvars checksum's words.
+        if not self.dry:
+            for (offset, value) in zip((self.execlib.KickMemPtr, self.execlib.KickTagPtr, self.execlib.KickCheckSum), self.pending):
+                self.amiga.poke32(self.execlib.base + offset, value)
+            self.commit()
+        return self.pending
     #libraries/configregs: only one nibble per 16-bit word carries information, and it sits in D15-D12. So the longword the stub reads at $E80000 holds er_Type's high nibble in its top word and the low nibble in its bottom word, which is the whole safety gate for configuring a board -- type, and the size it is asking for.
     (ERT_TYPEMASK, ERT_NEWBOARD, ERT_ZORROIII, ERTF_MEMLIST, ERT_MEMMASK) = (0xC0, 0xC0, 0x80, 0x20, 0x07)
     #er_Type's low three bits, as the sizes they mean. Zero is the largest, which is the one place this encoding is not the obvious one.
@@ -936,19 +941,19 @@ class SoftKick(object):
         return [struct.unpack(">III", self.readmem(base + KICKCLAIM_TABLE + n * KICKCLAIMENTRY, 12)) for n in range(self.amiga.peek16(base + KICKCLAIM_COUNT))]
     def claimentry(self, base, body, size, romtag):
         #Appended rather than rewritten, so a second fast module joins the first instead of evicting it, and the count is raised LAST so a reset mid-write never leaves the claimer walking an entry that is not there.
-        count = self.amiga.peek16(base + KICKCLAIM_COUNT)
-        #A dry run leaves a claimer already in place as it is, and numbers its entries past the ones it would have added.
-        aside = self.dry and base not in self.laid
-        count += self.skips.get(base, 0) if aside else 0
-        if count >= KICKCLAIMENTRIES:
-            raise Refused(f"the claimer already holds {count} bodies, which is all its table has room for.")
-        if aside:
+        count = self.claimroom(base)
+        if self.dry and base not in self.laid:
             self.skips[base] = self.skips.get(base, 0) + 1
             return count + 1
         self.snip.verifiedwritemem(base + KICKCLAIM_TABLE + count * KICKCLAIMENTRY, struct.pack(">III", body, size, romtag))
         self.amiga.poke16(base + KICKCLAIM_COUNT, count + 1)
-        self.commit(body)
         return count + 1
+    def claimroom(self, base):
+        #A dry run leaves a claimer already in place as it is, and numbers its entries past the ones it would have added.
+        count = self.amiga.peek16(base + KICKCLAIM_COUNT) + (self.skips.get(base, 0) if self.dry and base not in self.laid else 0)
+        if count >= KICKCLAIMENTRIES:
+            raise Refused(f"the claimer already holds {count} bodies, which is all its table has room for.")
+        return count
     #The guard's strings ride after its stub for the claimer's reason: there is no block to put them in.
     (GUARDNAME, GUARDID) = (b"softkick.guard\0", b"softkick.guard 1.0\r\n\0")
     GUARDSIZE = KICKGUARDSTUBSIZE + len(GUARDNAME) + len(GUARDID)
@@ -999,15 +1004,16 @@ class SoftKick(object):
         self.execlib.sysvarschksum()
     def guarded(self, base):
         return [struct.unpack(">IIII", self.readmem(base + KICKGUARD_TABLE + n * KICKGUARDENTRY, KICKGUARDENTRY)) for n in range(self.amiga.peek16(base + KICKGUARD_COUNT))]
-    def guardentry(self, base, body, size, check):
-        #The count is raised last, as the claimer's is, so a reset mid-write never has the guard sum an entry that is not there.
-        count = self.amiga.peek16(base + KICKGUARD_COUNT)
+    def guardroom(self, base):
         #A dry run leaves a guard already in place as it is, and numbers its entries past the ones it would have added.
-        aside = self.dry and base not in self.laid
-        count += self.skips.get(base, 0) if aside else 0
+        count = self.amiga.peek16(base + KICKGUARD_COUNT) + (self.skips.get(base, 0) if self.dry and base not in self.laid else 0)
         if count >= KICKGUARDENTRIES:
             raise Refused(f"the guard already checks {count} bodies, which is all its table has room for; load this one with --nocheck.")
-        if aside:
+        return count
+    def guardentry(self, base, body, size, check):
+        #The count is raised last, as the claimer's is, so a reset mid-write never has the guard sum an entry that is not there.
+        count = self.guardroom(base)
+        if self.dry and base not in self.laid:
             self.skips[base] = self.skips.get(base, 0) + 1
             return count + 1
         self.snip.verifiedwritemem(base + KICKGUARD_TABLE + count * KICKGUARDENTRY, struct.pack(">IIII", body, size, *check))
