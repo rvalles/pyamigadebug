@@ -612,6 +612,9 @@ def rununkick(args):
     finally:
         session.close()
     return 0
+def _foreign(args, kicker):
+    if (guard := kicker.refuseforeign()) is not None:
+        print(f"  ColdCapture holds our module guard at {guard['base']:#010x}: the kick {'would take' if args.dry_run else 'takes'} it over, and the kicked image {'would boot' if args.dry_run else 'boots'} with its block's own modules, not the ones LOADMODULE registered against the running ROM")
 def _refusearos(path, image):
     #Neither of its ROMs carries relocations, and tables for them can only be guessed, build by build.
     if isaros(image):
@@ -748,7 +751,7 @@ def runkickrom(args):
         kicker.dry = args.dry_run
         _report(session, kicker)
         chosen = _execbuild(kicker, builds, args.exec)
-        kicker.refuseforeign()
+        _foreign(args, kicker)
         #Its header and the size below its top name a kickstart's version and size as an image's do.
         (head, size) = (kicker.socket()[32:32 + 0x18], 0x1000000 - kicker.socketbase())
         if head[:4] != bytes.fromhex("11144EF9") or size != KICKWINDOW or imageversion(head) != 40:
@@ -893,7 +896,7 @@ def runkick(args):
         chosen = _execbuild(kicker, builds, args.exec) if args.exec else None
         #Asked again at arm(), but a refusal there comes after the reservation and the upload, minutes at 9600 baud; --save arms nothing.
         if not args.save:
-            kicker.refuseforeign()
+            _foreign(args, kicker)
         #The TARGET's version, not the host's: below v36 it is what carves its stack off the top of chip or slow over our placements.
         targetversion = imageversion(image)
         #AROS calls itself 46 there, and differs from Commodore's ROMs in its stack and in how it sums the triple.

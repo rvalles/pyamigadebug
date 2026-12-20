@@ -604,8 +604,12 @@ class SoftKick(object):
         return f" It holds exec {self.execlib.version}.{self.execlib.revision}, the exec update AmigaOS 3.9's SetPatch installs: a warm reboot keeps it, and SetPatch puts it back over a kick's own. {SETPATCHADVICE}"
     def refuseforeign(self):
         (vector, mine) = self.armed()
-        if vector and not mine:
-            raise Refused(f"ColdCapture already points at {vector:#x}, which is not one of our stubs. Refusing to overwrite it.{self.setpatchexec()}")
+        if not vector or mine:
+            return None
+        #Our own module guard holds it for modules registered against the running ROM, which a kick's stub replaces with its block's own at handover anyway.
+        if (guard := self.guardinfo(vector - KICKGUARD_CAPTURE)):
+            return guard
+        raise Refused(f"ColdCapture already points at {vector:#x}, which is not one of our stubs. Refusing to overwrite it.{self.setpatchexec()}")
     def writekicktags(self, block, tags):
         #The array KickTagPtr names: Resident pointers, null terminated. Written whole rather than appended to, so the terminator is never momentarily missing on a machine that could reset mid-write.
         room = (KICKBLOCK_RESIDENT - KICKBLOCK_TAGS) // 4 - 1

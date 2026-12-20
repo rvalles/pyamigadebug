@@ -166,6 +166,7 @@ drywords:
     dc.l replacesmsg,dryreplacesmsg
     dc.l downgrademsg,drydowngrademsg
     dc.l blocknotesmsg,dryblocknotesmsg
+    dc.l guardovermsg,dryguardovermsg
     dc.l 0
 dryrunmsg:
     dc.b "DRYRUN: what follows is what this run would do, worked out in full; it writes nothing the next reset reads, does not reset, and gives back what it reserves.",10,0
@@ -219,6 +220,8 @@ dryreplacesmsg:
     dc.b "  would replace the running kickstart's %s at the next reset: version %ld priority %ld outranks its %ld and %ld",10,0
 drydowngrademsg:
     dc.b "  DOWNGRADE: %s's version %ld priority %ld would be raised to %ld and %ld, so it would replace the running kickstart's at the next reset",10,0
+dryguardovermsg:
+    dc.b "  ColdCapture holds our module guard at $%08lx: the kick would take it over, and the kicked image would boot with its block's own modules, not the ones LOADMODULE registered against the running ROM",10,0
 dryblocknotesmsg:
     dc.b "  would register: %ld kick tag(s), and the block's free space would reach $%lx of $%lx",10
     dc.b "  The stub recomputes KickCheckSum at handover, so this would need no further arming; it would run on the next reset.",10,0

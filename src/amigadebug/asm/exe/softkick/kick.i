@@ -181,10 +181,19 @@ runkick:
     tst.l d1
     bne.b .notarmed
     move.l d0,g_args(a5)
+;Our own module guard holds it for modules registered against the running ROM, which the kick's stub replaces with its block's own at handover anyway.
+    movea.l d0,a0
+    suba.w #KICKGUARD_OFF_CAPTURE,a0
+    bsr guardinfo
+    bne.b .ourguard
     lea.l notoursvectormsg(pc),a0
     bsr printargs
     bsr setpatchnote
     bra giveup
+.ourguard
+    move.l a0,g_args(a5)
+    lea.l guardovermsg(pc),a0
+    bsr printargs
 .notarmed
     bsr snapheads
     clr.l k_xsize(a5)
@@ -2607,6 +2616,8 @@ saveinplacemsg:
     dc.b "SAVE and INPLACE do not go together",10,0
 twochecksmsg:
     dc.b "CRC32 and FLETCHER do not go together",10,0
+guardovermsg:
+    dc.b "  ColdCapture holds our module guard at $%08lx: the kick takes it over, and the kicked image boots with its block's own modules, not the ones LOADMODULE registered against the running ROM",10,0
 notoursvectormsg:
     dc.b "ColdCapture already points at $%08lx, which is not one of our stubs; refusing to overwrite it",10,0
 notromsizemsg:
