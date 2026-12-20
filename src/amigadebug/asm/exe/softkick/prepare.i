@@ -133,6 +133,36 @@ runprepare:
     lea.l nochipmsg(pc),a0
     bra .nothingargs
 .above
+;The next boot AllocAbs's every KickMem region, and one in the chip cut away is then in no MemHeader, so what it holds is lost: a kick's block, or a module
+    cmpi.w #33,LIB_VERSION(a6)
+    blo.b .kept
+    movea.l KickMemPtr(a6),a0
+.list
+    move.l a0,d0
+    beq.b .kept
+    move.w MEMLIST_NUMENTRIES(a0),d2
+    lea.l MEMLIST_ME(a0),a1
+    bra.b .in
+.entry
+    move.l (a1)+,d0
+    move.l (a1)+,d1
+    add.l d0,d1
+    cmp.l d7,d0
+    bhs.b .in
+    cmp.l d6,d1
+    bhi.b .lost
+.in
+    dbra d2,.entry
+    movea.l (a0),a0
+    bra.b .list
+.lost
+    lea.l g_args(a5),a1
+    move.l d0,(a1)+
+    move.l d1,(a1)+
+    move.l d6,(a1)+
+    lea.l kickmemcutmsg(pc),a0
+    bra refuseargs
+.kept
     move.l d7,d0
     bsr markhiddenchip
     move.l d0,d5
@@ -239,6 +269,8 @@ preparedmsg:
     dc.b "  ONE BOOT ONLY: the ROM clears ColdCapture before calling the stub, so the boot after that is an ordinary one and the memory comes back",10,0
 sizesitselfmsg:
     dc.b "exec is v%ld, which sizes chip itself on every boot whatever MaxLocMem it is handed, so CHIP would change nothing; a 512K image goes at $80000 here without a prepare",10,0
+kickmemcutmsg:
+    dc.b "the kick memory $%lx..$%lx lies in the chip above $%lx that CHIP would hide, so the next boot could not keep it and would lose the kick or module it holds: UNKICK first.",10,0
 nochipmsg:
     dc.b "MaxLocMem is $%lx: there is no chip above %ldK to cut, so CHIP would change nothing",10,0
 cutmsg:

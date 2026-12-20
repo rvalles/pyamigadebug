@@ -586,6 +586,10 @@ def runprepare(args):
                 print(f"MaxLocMem is {maxlocmem:#x}: there is no chip above {cut // 1024}K to cut, so --chip would change nothing.")
                 session.close()
                 return 1
+            #The next boot AllocAbs's every KickMem region, and one in the chip cut away is then in no MemHeader, so what it holds is lost: a kick's block, or a module.
+            for (where, size) in (kicker.livekickmem() if session.execlib.version >= 33 else []):
+                if where < maxlocmem and where + size > cut:
+                    raise Refused(f"the kick memory {where:#x}..{where + size:#x} lies in the chip above {cut:#x} that --chip would hide, so the next boot could not keep it and would lose the kick or module it holds: softkick unkick first.")
             record = kicker.markhiddenchip(maxlocmem)
             #No stub: on a chip-only machine ExecBase is already in chip, and 1.x keeps one whose MaxLocMem is $40000 to $80000 ($FC019A, $FC01A2), building its lists and its 6K stack from it.
             if args.dry_run:
