@@ -489,6 +489,7 @@ m_method rs.w 1
 m_ishunk rs.w 1
 m_blizkick rs.w 1
 m_claimchunk rs.l 1
+m_latechunk rs.l 1
 m_tagchunk rs.l 1
 m_guardchunk rs.l 1
 m_guardsize rs.l 1

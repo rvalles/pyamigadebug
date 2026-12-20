@@ -367,17 +367,22 @@ loadone:
     move.b o_type+3(a5),RT_TYPE(a2)
 .type
     bsr rivals
-;The cost of the split: the body is free memory until the claimer has run, so a module above its priority would run on memory anything could still be handed.
+;The cost of the split: the body is free memory until the claimer has run, against the ROM its second pass, so a module above that priority would run on memory anything could still be handed.
     tst.l k_want(a5)
     bmi.b .register
     move.b RT_PRI(a2),d0
     ext.w d0
-    cmpi.w #KICKCLAIM_PRI,d0
+    moveq.l #KICKCLAIM_PRI,d1
+    tst.l m_block(a5)
+    bne.b .limit
+    moveq.l #KICKCLAIM_LATEPRI,d1
+.limit
+    cmp.w d1,d0
     blt.b .claimable
     ext.l d0
     lea.l g_args(a5),a1
     move.l d0,(a1)+
-    move.l #KICKCLAIM_PRI,(a1)+
+    move.l d1,(a1)+
     lea.l splitprimsg(pc),a0
     bra refuseargs
 .claimable
@@ -927,7 +932,12 @@ splitmodule:
     lea.l g_args(a5),a1
     move.l d2,(a1)+
     move.l #KICKCLAIM_PRI,(a1)+
+    move.l #KICKCLAIM_LATEPRI,(a1)+
+    lea.l blockclaimermsg(pc),a0
+    tst.l m_block(a5)
+    bne.b .said
     lea.l claimermsg(pc),a0
+.said
     bsr printargs
 .claimer
     tst.l m_block(a5)
@@ -974,6 +984,10 @@ splitmodule:
     beq.b .oldclaim
     move.l m_claimchunk(a5),d0
     move.l #MODULECHUNK_IMAGE+CLAIMSIZE,d1
+    bsr attachmodule
+    move.l m_latechunk(a5),d0
+    moveq.l #MODULECHUNK_IMAGE,d1
+    addi.l #KICKCLAIM_OFF_LATETAG-KICKCLAIM_OFF_ROMTAG,d2
     bsr attachmodule
 .oldclaim
     move.l m_tagchunk(a5),d0
@@ -1050,6 +1064,11 @@ preregister:
     moveq.l #3,d1
     bsr allocmodule
     move.l d0,m_claimchunk(a5)
+;Its second pass's RomTag joins the triple in a chunk of its own, as a file's further Residents do.
+    moveq.l #MODULECHUNK_IMAGE,d0
+    moveq.l #3,d1
+    bsr allocmodule
+    move.l d0,m_latechunk(a5)
 .guard
     tst.l m_block(a5)
     bne.b .done
@@ -1509,18 +1528,31 @@ installclaim:
     beq.b .quiet
     bset.l #KICKCLAIM_DEBUG,d0
 .quiet
+;Only against the ROM is its second pass registered, so only there may the first leave a body to it.
+    tst.l m_block(a5)
+    bne.b .inblock
+    bset.l #KICKCLAIM_LATEFLAG,d0
+.inblock
     move.w d0,KICKCLAIM_OFF_FLAGS(a2)
     move.w #RAWIOSERPER,KICKCLAIM_OFF_SERPER(a2)
     lea.l KICKCLAIM_OFF_ROMTAG(a2),a0
     move.l a0,KICKCLAIM_OFF_MATCHTAG(a2)
     lea.l CLAIMSIZE(a2),a0
     move.l a0,KICKCLAIM_OFF_ENDSKIP(a2)
+    move.l a0,KICKCLAIM_OFF_LATETAG+RT_ENDSKIP(a2)
     lea.l KICKCLAIM_STUBSIZE(a2),a0
     move.l a0,KICKCLAIM_OFF_NAME(a2)
+    lea.l latename-claimname(a0),a1
+    move.l a1,KICKCLAIM_OFF_LATETAG+RT_NAME(a2)
     lea.l claimid-claimname(a0),a0
     move.l a0,KICKCLAIM_OFF_IDSTRING(a2)
+    move.l a0,KICKCLAIM_OFF_LATETAG+RT_IDSTRING(a2)
     lea.l KICKCLAIM_OFF_ENTRY(a2),a0
     move.l a0,KICKCLAIM_OFF_INIT(a2)
+    lea.l KICKCLAIM_OFF_LATETAG(a2),a0
+    move.l a0,KICKCLAIM_OFF_LATETAG+RT_MATCHTAG(a2)
+    lea.l KICKCLAIM_OFF_LATE(a2),a0
+    move.l a0,KICKCLAIM_OFF_LATETAG+RT_INIT(a2)
     lea.l KICKCLAIM_OFF_ROMTAG(a2),a0
     move.l a0,d0
     movem.l (sp)+,d1/a0-a2
@@ -1702,6 +1734,8 @@ claimname:
     dc.b "softkick.claim",0
 claimid:
     dc.b "softkick.claim 1.0",13,10,0
+latename:
+    dc.b "softkick.lateclaim",0
 claimnameend:
 guardname:
     dc.b "softkick.guard",0
@@ -1745,10 +1779,12 @@ residentlinemsg:
 nonamedmsg:
     dc.b "%s carries no Resident named %s",10,0
 splitprimsg:
-    dc.b "this module's rt_Pri is %ld, and a body outside the block is not claimed until priority %ld: it would still be free memory when the module ran; lower it with PRI, or drop MEMTYPE",10,0
+    dc.b "this module's rt_Pri is %ld, and a body outside the block may not be claimed until priority %ld: it would still be free memory when the module ran; lower it with PRI, or drop MEMTYPE",10,0
 nameoutmsg:
     dc.b "this module's rt_Name points at $%08lx, outside the %ld bytes placed at $%08lx, so its name cannot travel with its tag into memory exec can read at cold start",10,0
 claimermsg:
+    dc.b "  claimer installed at $%08lx at priority %ld, and again at %ld for a body whose memory is listed later, registered as kick tags of their own",10,0
+blockclaimermsg:
     dc.b "  claimer installed at $%08lx at priority %ld, registered as a kick tag of its own",10,0
 claimfullmsg:
     dc.b "the claimer already holds %ld bodies, which is all its table has room for",10,0

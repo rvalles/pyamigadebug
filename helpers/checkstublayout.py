@@ -85,9 +85,9 @@ PAIRS = {"NMI_MAGIC": "NMIMAGIC", "NMI_STUBSIZE": "NMISTUBSIZE", "NMI_OFF_COUNTO
          "KICKCLAIM_ENTRY_TAG": "KICKCLAIM_ENTRY_TAG", "KICKCLAIM_OFF_ROMTAG": "KICKCLAIM_ROMTAG",
          "KICKCLAIM_OFF_MATCHTAG": "KICKCLAIM_MATCHTAG", "KICKCLAIM_OFF_ENDSKIP": "KICKCLAIM_ENDSKIP",
          "KICKCLAIM_OFF_NAME": "KICKCLAIM_NAME", "KICKCLAIM_OFF_IDSTRING": "KICKCLAIM_IDSTRING",
-         "KICKCLAIM_OFF_INIT": "KICKCLAIM_INIT", "KICKCLAIM_OFF_ENTRY": "KICKCLAIM_ENTRY", "KICKCLAIM_OFF_EARLY": "KICKCLAIM_EARLY", "KICKCLAIM_EARLYBIT": "KICKCLAIMEARLYBIT", "KICKCLAIM_ASIDEBIT": "KICKCLAIMASIDEBIT",
+         "KICKCLAIM_OFF_INIT": "KICKCLAIM_INIT", "KICKCLAIM_OFF_ENTRY": "KICKCLAIM_ENTRY", "KICKCLAIM_OFF_EARLY": "KICKCLAIM_EARLY", "KICKCLAIM_OFF_LATETAG": "KICKCLAIM_LATETAG", "KICKCLAIM_OFF_LATE": "KICKCLAIM_LATE", "KICKCLAIM_LATEPRI": "KICKCLAIMLATEPRI", "KICKCLAIM_LATEFLAG": "KICKCLAIMLATEFLAG", "KICKCLAIM_LATEBIT": "KICKCLAIMLATEBIT", "KICKCLAIM_EARLYBIT": "KICKCLAIMEARLYBIT", "KICKCLAIM_ASIDEBIT": "KICKCLAIMASIDEBIT",
          "KICKCLAIM_ENTERED": None, "KICKCLAIM_NOLVO": None, "KICKCLAIM_DONE": None,
-         "KICKCLAIM_REFUSED": None,
+         "KICKCLAIM_REFUSED": None, "KICKCLAIM_DEFERRED": None,
          "KICKGUARD_MAGIC": "KICKGUARDMAGIC", "KICKGUARD_STUBSIZE": "KICKGUARDSTUBSIZE", "KICKGUARD_PRI": "KICKGUARDPRI",
          "KICKGUARD_DEBUG": "KICKGUARDDEBUG", "KICKGUARD_ENTRIES": "KICKGUARDENTRIES", "KICKGUARD_ENTRY": "KICKGUARDENTRY",
          "KICKGUARD_OFF_MAGIC": "KICKGUARD_MAGIC", "KICKGUARD_OFF_FLAGS": "KICKGUARD_FLAGS", "KICKGUARD_OFF_PROGRESS": "KICKGUARD_PROGRESS",
@@ -300,6 +300,15 @@ for (name, width) in (("KICKCLAIM_FLAGS", 2), ("KICKCLAIM_PROGRESS", 2), ("KICKC
         failures.append(f"{args.kickclaim} offset {host[name]} is not the zeroed {name} field")
 if claim[host["KICKCLAIM_EARLY"]:host["KICKCLAIM_EARLY"] + 2] != bytes.fromhex("4EFA"):
     failures.append(f"{args.kickclaim} offset {host['KICKCLAIM_EARLY']} is not the jmp d16(pc) KICKCLAIM_EARLY names, which the resident's early entry calls")
+#The second pass's RomTag, which the host patches by exec's rt_ offsets from it: MatchTag 2, EndSkip 6, Pri 13, Name 14, IdString 18, Init 22.
+late = host["KICKCLAIM_LATETAG"]
+if claim[late:late + 2] != bytes.fromhex("4AFC") or claim[late + 13] != host["KICKCLAIMLATEPRI"]:
+    failures.append(f"{args.kickclaim} offset {late} is not the second pass's RomTag at KICKCLAIMLATEPRI {host['KICKCLAIMLATEPRI']}")
+for field in (2, 6, 14, 18, 22):
+    if claim[late + field:late + field + 4] != bytes(4):
+        failures.append(f"{args.kickclaim} offset {late + field} is not a zeroed field of the second pass's RomTag")
+if claim[host["KICKCLAIM_LATE"]:host["KICKCLAIM_LATE"] + 2] != bytes.fromhex("4EFA"):
+    failures.append(f"{args.kickclaim} offset {host['KICKCLAIM_LATE']} is not the jmp d16(pc) KICKCLAIM_LATE names, which the second pass's rt_Init points at")
 if claim[host["KICKCLAIM_ENTRY"]:host["KICKCLAIM_ENTRY"] + 2] != bytes.fromhex("48E7"):
     failures.append(f"{args.kickclaim} offset {host['KICKCLAIM_ENTRY']} is not the movem the code starts with, so the table has moved")
 #The guard is laid out as the claimer is, plus a second entry for ColdCapture, which is where a stale offset would send the cold start.

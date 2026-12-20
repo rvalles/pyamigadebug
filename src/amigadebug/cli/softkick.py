@@ -7,7 +7,7 @@ from ..kickpatch import EXTROMBASE, mmuwrites, rebootpatches, rebootsites, WACKB
 from ..resources import asmdata
 from ..romutils import RomUtils, readrom, residents
 from ..softkick import ECSDENISEID, ESCAPECHAR, ESCAPEFRAMES, KICKWINDOW, LISAID, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, SETPATCHADVICE, Refused, SoftKick, earlyram, kickidentity, overlaid
-from ..stublayout import KICKMMU68030, KICKMMU68040, KICKMMU_ENTRY, KICKMMU_HEADERSIZE, KICKMMU_ROOT, KICKMMU_SIZE, CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTEARLYPRI, KICKRESIDENTPROGRESS, MEMHEADERSIZE
+from ..stublayout import KICKMMU68030, KICKMMU68040, KICKMMU_ENTRY, KICKMMU_HEADERSIZE, KICKMMU_ROOT, KICKMMU_SIZE, CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTEARLYPRI, KICKRESIDENTPROGRESS, MEMHEADERSIZE, KICKCLAIMLATEPRI, KICKCLAIMLATEBIT, KICKCLAIM_LATETAG
 from ..hdunit import beforereset
 from ._common import opensession
 from .info import AROSEXEC, MMUREAD, MMUREGS
@@ -70,7 +70,7 @@ def register(subparsers):
     load.add_argument("--resident", action="append", help="Register only the Resident with this rt_Name, for one file that carries more than one, all of which are registered without it. Given again, each named Resident is registered from the one body, which only a kick block takes. The others stay in the body, unregistered.")
     load.add_argument("--downgrade", action="store_true", help="Register a module the running kickstart's own Resident of that name would beat, which is refused without it: exec keeps a newcomer only with a higher rt_Version, or the same and an rt_Pri at least as high, so its rt_Version is raised to the ROM one's and its rt_Pri to at least the ROM one's.")
     load.add_argument("--reset", action="store_true", help="Reset once the modules are registered, but only where one of them does not run yet. A module whose name and IdString the tag array holds already, from an earlier load, is left as it is, so the same command can be given on every boot. Under DOS each disk filesystem first writes out its buffers, and a volume still validating after 10s leaves the reset to the next one, with exit status 1.")
-    load.add_argument("--memtype", choices=MEMTYPES, help=f"Put the module's BODY in this kind of memory, on its own and named by nothing the incoming exec AllocAbs's, with its RomTag split off into memory exec can read at cold start. That is the only way to reach FAST, which is in no MemHeader when exec walks KickMemPtr: naming a region there fails one AllocAbs and discards every kick tag, silently. It lifts the block's ceiling for the other kinds too, since the body no longer has to fit the free space. The body is claimed on the next boot by a resident of ours at priority {KICKCLAIMPRI} -- one below the 109 that re-adds the board, two below expansion.library's 110 -- which caps a module placed this way at rt_Pri {KICKCLAIMPRI - 1}, because below that priority its body is still free memory. Under a kick whose image carries our RTF_SINGLETASK RomTag it is claimed as soon as that tag has listed the boards, before exec's own init allocates from them. Omit it and the module goes where it always has: the kick block when a kick is armed, a chip chunk of its own against the ROM.")
+    load.add_argument("--memtype", choices=MEMTYPES, help=f"Put the module's BODY in this kind of memory, on its own and named by nothing the incoming exec AllocAbs's, with its RomTag split off into memory exec can read at cold start. That is the only way to reach FAST, which is in no MemHeader when exec walks KickMemPtr: naming a region there fails one AllocAbs and discards every kick tag, silently. It lifts the block's ceiling for the other kinds too, since the body no longer has to fit the free space. The body is claimed on the next boot by a resident of ours at priority {KICKCLAIMPRI} -- one below the 109 that re-adds the board, two below expansion.library's 110 -- and against the ROM tried again at {KICKCLAIMLATEPRI} when its memory was not listed yet, as a board whose own code lists its RAM at diag init's 105 leaves it. That caps a module placed this way at rt_Pri {KICKCLAIMPRI - 1} in a kick block and {KICKCLAIMLATEPRI - 1} against the ROM, because until then its body may still be free memory. Under a kick whose image carries our RTF_SINGLETASK RomTag it is claimed as soon as that tag has listed the boards, before exec's own init allocates from them. Omit it and the module goes where it always has: the kick block when a kick is armed, a chip chunk of its own against the ROM.")
     load.add_argument("--stub-debug", action="store_true", help=f"Make the claimer say what it did on the serial port, which at RTF_COLDSTART is the only witness there is: {KICKCLAIMMARK:#04x} on entry, and {KICKCLAIMFAILMARK:#04x} if a body was already owned and its module had to be neutered. Against the ROM it also makes the module guard it installs send its marks at ColdCapture: Q on entry, V when every check matched, Z on an escape, D when a body's check did not match.")
     check = load.add_mutually_exclusive_group()
     check.add_argument("--nocheck", action="store_true", help="Against the ROM, leave this module's body out of the guard's check (Fletcher-64W on a 68000 or 68010, CRC-32 on anything faster), for a module that changes its own body, as kickfault and the faulty crashers do. The guard's escape still covers it. Ignored under a kick, which has no guard.")
@@ -241,7 +241,7 @@ def _identify(kicker, execlib, path, image, base, wanted):
             raise Refused(f"{path} carries no Resident named {missing[0]}; it has {', '.join(map(repr, names))}.")
         return [(found[names.index(name)], name, biased is not None) for name in dict.fromkeys(wanted)]
     return [(offset, name, biased is not None) for (offset, name) in zip(found, names)]
-def _settle(args, kicker, path, name, version, pri, checkable, rivals):
+def _settle(args, kicker, path, name, version, pri, checkable, rivals, onrom):
     #Exec keeps one Resident per name: a newcomer replaces the one already listed only with a higher rt_Version, or the same and an rt_Pri at least as high, both compared as SIGNED bytes ($FC09D4 in 34.5, $F80E90 in 40.63), so a version above 127 loses to every ROM module.
     #Answers the rt_Version and rt_Pri to register with and the line that says why; refuses a module that would be dropped, unless --downgrade.
     signed = lambda byte: byte - 256 if byte > 127 else byte
@@ -263,9 +263,10 @@ def _settle(args, kicker, path, name, version, pri, checkable, rivals):
         else:
             note = f"  --downgrade: {name}'s version {version} priority {pri} {'would be raised' if args.dry_run else 'raised'} to {rival['version']} and {max(pri, rival['pri'])}, so it {'would replace' if args.dry_run else 'replaces'} the running kickstart's at the next reset"
             (version, pri) = (rival["version"], max(pri, rival["pri"]))
-    #The whole cost of the split, and it is a hard one: the body is free memory until the claimer has run, so a module above that priority would execute on memory anything could still be handed.
-    if args.memtype is not None and pri >= KICKCLAIMPRI:
-        raise Refused(f"{path}: this module's rt_Pri is {pri}, and a body outside the block is not claimed until priority {KICKCLAIMPRI}: it would still be free memory when the module ran. Lower it with --pri, or drop --memtype and let it go where a kick already protects it.")
+    #The whole cost of the split, and it is a hard one: the body is free memory until the claimer has run, against the ROM its second pass, so a module above that priority would execute on memory anything could still be handed.
+    limit = KICKCLAIMLATEPRI if onrom else KICKCLAIMPRI
+    if args.memtype is not None and pri >= limit:
+        raise Refused(f"{path}: this module's rt_Pri is {pri}, and a body outside the block may not be claimed until priority {limit}: it would still be free memory when the module ran. Lower it with --pri, or drop --memtype and let it go where a kick already protects it.")
     return (version, pri, note)
 def runloadmodule(args):
     if len(args.modules) > 1 and (given := [option for (option, value) in (("--pri", args.pri), ("--type", args.modtype), ("--resident", args.resident)) if value is not None]):
@@ -314,7 +315,7 @@ def runloadmodule(args):
                 for (at, name, _) in found:
                     version = image[at + execlib.rt_Version]
                     pri = args.pri if args.pri is not None else struct.unpack_from(">b", image, at + execlib.rt_Pri)[0]
-                    _settle(args, kicker, path, name, version, pri, checkable, rivals)
+                    _settle(args, kicker, path, name, version, pri, checkable, rivals, onrom)
             modules.append((path, raw, ishunk, laid, len(image)))
         #The triple lives in ExecBase, and a 1.x cold start keeps ExecBase only while MaxLocMem is at most $80000 ($FC019A in 34.5); the guard steps past that test as SetPatch r's ColdCapture does, but only 1.2's and 1.3's cold start has the place it rejoins.
         if onrom and execlib.version < 33 and (maxloc := session.amiga.peek32(execlib.base + execlib.MaxLocMem)) > 0x80000:
@@ -351,7 +352,7 @@ def runloadmodule(args):
                     struct.pack_into(">b" if label == "rt_Pri" else ">B", image, offset + field, option)
             settled = []
             for (at, each, _) in found:
-                (version, pri, note) = _settle(args, kicker, path, each, image[at + execlib.rt_Version], struct.unpack_from(">b", image, at + execlib.rt_Pri)[0], checkable, rivals)
+                (version, pri, note) = _settle(args, kicker, path, each, image[at + execlib.rt_Version], struct.unpack_from(">b", image, at + execlib.rt_Pri)[0], checkable, rivals, onrom)
                 image[at + execlib.rt_Version] = version
                 struct.pack_into(">b", image, at + execlib.rt_Pri, pri)
                 settled.append((where + at, each, version, pri, image[at + execlib.rt_Type], note))
@@ -371,6 +372,8 @@ def runloadmodule(args):
                 if claim is not None:
                     kicker.claimroom(claim["base"])
                 claimholder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + kicker.CLAIMSIZE) if onrom and claim is None else None
+                #Its second pass's RomTag joins the triple in a chunk of its own, as a file's further Residents do.
+                lateholder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE) if onrom and claim is None else None
                 tagholder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + len(copy)) if onrom else None
             extras = [kicker.allocmodule(kicker.MODULECHUNK_IMAGE) for _ in settled[1:]] if onrom and not split else []
             guardholder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + kicker.guardspace(method)) if onrom and guard is None else None
@@ -381,14 +384,14 @@ def runloadmodule(args):
             if split:
                 if claim is None:
                     if onrom:
-                        claimtag = kicker.installclaim(claimholder + kicker.MODULECHUNK_IMAGE, RAWIOSERPER, stubdebug=args.stub_debug)
+                        claimtag = kicker.installclaim(claimholder + kicker.MODULECHUNK_IMAGE, RAWIOSERPER, stubdebug=args.stub_debug, late=True)
                     else:
                         holder = kicker.blockalloc(block, kicker.CLAIMSIZE)
                         kicker.writemodules(block, kicker.modules(block) + [(holder, kicker.CLAIMSIZE)])
                         claimtag = kicker.installclaim(holder, RAWIOSERPER, stubdebug=args.stub_debug)
                     fresh.append(claimtag)
                     claim = kicker.claiminfo(claimtag)
-                    print(f"  claimer {'would be installed' if args.dry_run else 'installed'} at {claim['base']:#010x} at priority {KICKCLAIMPRI}, registered as a kick tag of its own")
+                    print(f"  claimer {'would be installed' if args.dry_run else 'installed'} at {claim['base']:#010x} at priority {KICKCLAIMPRI}" + (f", and again at {KICKCLAIMLATEPRI} for a body whose memory is listed later, registered as kick tags of their own" if onrom else ", registered as a kick tag of its own"))
                 if onrom:
                     tagat = tagholder + kicker.MODULECHUNK_IMAGE
                 else:
@@ -407,6 +410,7 @@ def runloadmodule(args):
                 if split:
                     if fresh:
                         kicker.attachmodule(claimholder, kicker.MODULECHUNK_IMAGE + kicker.CLAIMSIZE, fresh[0])
+                        kicker.attachmodule(lateholder, kicker.MODULECHUNK_IMAGE, claim["base"] + KICKCLAIM_LATETAG)
                     kicker.attachmodule(tagholder, kicker.MODULECHUNK_IMAGE + len(copy), tagat)
                 else:
                     kicker.attachmodule(chunk, kicker.MODULECHUNK_IMAGE + len(image), romtag)
@@ -513,8 +517,8 @@ def runstatus(args):
                     for (body, size, first, second) in kicker.guarded(guard["base"]):
                         print(f"      body {body:#010x}..{body + size:#010x}, {kicker.checkname(guard['method'])} {first:#010x} {second:#010x}")
                 if (claim := kicker.claiminfo(tag)):
-                    (code, early, aside) = (claim["progress"] & ~(1 << KICKCLAIMEARLYBIT | 1 << KICKCLAIMASIDEBIT), claim["progress"] >> KICKCLAIMEARLYBIT & 1, claim["progress"] >> KICKCLAIMASIDEBIT & 1)
-                    when = " in the RTF_SINGLETASK pass, so its RTF_COLDSTART entry stood aside" if aside else " in the RTF_SINGLETASK pass, and its RTF_COLDSTART entry has not run since" if early else ""
+                    (code, early, aside, late) = (claim["progress"] & ~(1 << KICKCLAIMEARLYBIT | 1 << KICKCLAIMASIDEBIT | 1 << KICKCLAIMLATEBIT), claim["progress"] >> KICKCLAIMEARLYBIT & 1, claim["progress"] >> KICKCLAIMASIDEBIT & 1, claim["progress"] >> KICKCLAIMLATEBIT & 1)
+                    when = " in the RTF_SINGLETASK pass, so its RTF_COLDSTART entry stood aside" if aside else " in the RTF_SINGLETASK pass, and its RTF_COLDSTART entry has not run since" if early else f", after a second try at priority {KICKCLAIMLATEPRI} for a body missing at {KICKCLAIMPRI}" if late else ""
                     print(f"    the body claimer: {KICKCLAIMPROGRESS.get(code, code)}{when}, holding {claim['count']} of {KICKCLAIMENTRIES}")
                     for (body, size, copy) in kicker.claimed(claim["base"]):
                         #A zero rt_Flags is the claimer saying it could not have the memory, since InitCode masks that byte before it will run a module.

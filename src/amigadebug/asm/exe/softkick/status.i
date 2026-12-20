@@ -641,7 +641,7 @@ tripleinfo:
     moveq.l #0,d0
     move.w KICKCLAIM_OFF_PROGRESS(a3),d0
 ;The code alone here; which pass claimed rides in the word's top bits, said after it.
-    andi.w #$ffff-(1<<KICKCLAIM_EARLYBIT)-(1<<KICKCLAIM_ASIDEBIT),d0
+    andi.w #$ffff-(1<<KICKCLAIM_EARLYBIT)-(1<<KICKCLAIM_ASIDEBIT)-(1<<KICKCLAIM_LATEBIT),d0
     lea.l claimprogress(pc),a0
     bsr pickname
     lea.l g_args(a5),a1
@@ -651,6 +651,9 @@ tripleinfo:
     bne.b .pass
     lea.l earlypassmsg(pc),a0
     btst.b #KICKCLAIM_EARLYBIT-8,KICKCLAIM_OFF_PROGRESS(a3)
+    bne.b .pass
+    lea.l latepassmsg(pc),a0
+    btst.b #KICKCLAIM_LATEBIT-8,KICKCLAIM_OFF_PROGRESS(a3)
     bne.b .pass
     lea.l claimbodymsg(pc),a0
 .pass
@@ -864,6 +867,8 @@ asidepassmsg:
     dc.b " in the RTF_SINGLETASK pass, so its RTF_COLDSTART entry stood aside",0
 earlypassmsg:
     dc.b " in the RTF_SINGLETASK pass, and its RTF_COLDSTART entry has not run since",0
+latepassmsg:
+    dc.b ", after a second try at priority 104 for a body missing at 108",0
 claimbodyfmt:
     dc.b "      body $%08lx..$%08lx, RomTag copy $%08lx%s",10,0
 claimbodymsg:
@@ -966,6 +971,7 @@ claimprogress:
     dc.w .c2-*
     dc.w .c3-*
     dc.w .c4-*
+    dc.w .c5-*
     dc.w -1
 .c0
     dc.b "never ran",0
@@ -977,6 +983,8 @@ claimprogress:
     dc.b "every body claimed",0
 .c4
     dc.b "a body was already owned, and its module was neutered",0
+.c5
+    dc.b "a body was missing at priority 108, and the pass at 104 that tries it again has not run",0
     even
 guardprogress:
     dc.w .g0-*

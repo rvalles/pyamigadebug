@@ -303,7 +303,7 @@ KICKGARY_PRI equ 9 ;below scsi.device's 10, whose probe is the last one in 40.63
 ;Priority 108 puts it below the memory resident's 109, so the board is in the list whichever of the two added it, and above every module it protects, since exec reads a module's rt_Init only when it runs it.
 ;The table leads the code so editing the body cannot move it, and the host writes it from outside.
 KICKCLAIM_MAGIC equ $4B434C4D ;KCLM
-KICKCLAIM_STUBSIZE equ 410
+KICKCLAIM_STUBSIZE equ 514
 KICKCLAIM_OFF_MAGIC equ 0
 KICKCLAIM_OFF_FLAGS equ 4
 KICKCLAIM_OFF_PROGRESS equ 6
@@ -322,7 +322,9 @@ KICKCLAIM_OFF_NAME equ 206
 KICKCLAIM_OFF_IDSTRING equ 210
 KICKCLAIM_OFF_INIT equ 214
 KICKCLAIM_OFF_EARLY equ 218 ;a jmp d16(pc) to the RTF_SINGLETASK claim, which the resident's early entry calls once it has listed the boards
-KICKCLAIM_OFF_ENTRY equ 222
+KICKCLAIM_OFF_LATETAG equ 222 ;the second pass's RomTag, registered against the ROM alone
+KICKCLAIM_OFF_LATE equ 248 ;a jmp d16(pc) to the second pass, which the late tag's rt_Init names
+KICKCLAIM_OFF_ENTRY equ 252
 KICKCLAIM_PRI equ 108
 KICKCLAIM_DEBUG equ 0 ;bit in the flags word
 KICKCLAIM_EARLYBIT equ 15 ;in the progress word: the early pass claimed this boot, so the RTF_COLDSTART entry stands aside
@@ -333,6 +335,10 @@ KICKCLAIM_ENTERED equ 1
 KICKCLAIM_NOLVO equ 2
 KICKCLAIM_DONE equ 3
 KICKCLAIM_REFUSED equ 4
+KICKCLAIM_DEFERRED equ 5 ;a body was missing at the first pass, and the second has not run
+KICKCLAIM_LATEPRI equ 104 ;just below diag init's 105, where a board's own code may list its RAM
+KICKCLAIM_LATEFLAG equ 1 ;bit in the flags word, set against the ROM: a body missing at the first pass is left to the second
+KICKCLAIM_LATEBIT equ 13 ;in the progress word: the second pass ran for a body left to it
 ;kickguard.S, the ColdCapture guard for modules registered against the ROM in the socket: an escape window, and a check of each body it was given.
 ;Either one clears the Kick triple before exec reads it, breaks ExecBase and resets, so the next boot is a cold one; its resident re-arms ColdCapture, which exec clears before calling it.
 KICKGUARD_MAGIC equ $4B475244 ;KGRD

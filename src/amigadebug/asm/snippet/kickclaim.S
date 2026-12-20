@@ -33,8 +33,22 @@ romtag:
 ;The RTF_SINGLETASK claim, at a fixed offset as a jmp d16(pc) that vasm cannot shorten: the resident's early entry calls it once the boards are listed, before exec's init allocates from them.
 early:
     jmp earlyclaim(pc)
+;The second pass, registered against the ROM alone: every 2.0+ ROM runs diag init at 105, where a board's own code may list RAM the pass at 108 found missing, as the Blizzard 1230-IV's does, and utility.library at 103.
+latetag:
+    dc.w RTC_MATCHWORD
+    dc.l 0 ;rt_MatchTag, patched
+    dc.l 0 ;rt_EndSkip, patched
+    dc.b RTF_COLDSTART
+    dc.b 1 ;rt_Version
+    dc.b NT_UNKNOWN
+    dc.b KICKCLAIM_LATEPRI
+    dc.l 0 ;rt_Name, patched: one of its own, since exec keeps one Resident a name
+    dc.l 0 ;rt_IdString, patched
+    dc.l 0 ;rt_Init, patched to the jmp after it
+late:
+    jmp lateclaim(pc)
 init:
-    movem.l d2-d4/a2-a4,-(sp)
+    movem.l d2-d5/a2-a4,-(sp)
     lea start(pc),a2
 ;Once a boot: a second AllocAbs of a body the early pass took would fail and switch its module off. A bit operation on memory takes a byte, so bit 15 of the word is bit 7 of its first.
     bclr #KICKCLAIM_EARLYBIT-8,KICKCLAIM_OFF_PROGRESS(a2)
@@ -45,54 +59,86 @@ init:
     bsr.b claim
     bra.b out
 earlyclaim:
-    movem.l d2-d4/a2-a4,-(sp)
+    movem.l d2-d5/a2-a4,-(sp)
     lea start(pc),a2
     bsr.b claim
     bset #KICKCLAIM_EARLYBIT-8,KICKCLAIM_OFF_PROGRESS(a2)
+    bra.b out
+lateclaim:
+    movem.l d2-d5/a2-a4,-(sp)
+    lea start(pc),a2
+    move.w left-start(a2),d2
+    beq.b out
+    moveq #0,d3
+    bsr.b walk
+    move.w #1<<KICKCLAIM_LATEBIT,d0
+    bsr.b ended
 out:
-    movem.l (sp)+,d2-d4/a2-a4
+    movem.l (sp)+,d2-d5/a2-a4
     moveq #0,d0
     rts
-;Both entries' work, with a2 = this module.
+;The entries' first pass, with a2 = this module.
 claim:
     move.w #KICKCLAIM_ENTERED,KICKCLAIM_OFF_PROGRESS(a2)
+    clr.w left-start(a2)
     moveq #KICKCLAIM_MARK-256,d1 ;208
     bsr.b sendmark
 ;AllocAbs is in every kickstart this can run under, but the jump table is what says so rather than faith.
     cmp.w #-_LVOAllocAbs,LIB_NEGSIZE(a6)
     blo.b .nolvo
-    moveq #0,d3
-    move.w KICKCLAIM_OFF_COUNT(a2),d3
-    beq.b .done
-    lea KICKCLAIM_OFF_TABLE(a2),a4
+    moveq #-1,d2
+    moveq #1<<KICKCLAIM_LATEFLAG,d3
+    and.w KICKCLAIM_OFF_FLAGS(a2),d3
+    bsr.b walk
+    moveq #0,d0
+    tst.w d3
+    beq.b ended
+    move.w d4,left-start(a2)
+    beq.b ended
+    move.w #KICKCLAIM_DEFERRED,KICKCLAIM_OFF_PROGRESS(a2)
+    rts
+.nolvo
+    move.w #KICKCLAIM_NOLVO,KICKCLAIM_OFF_PROGRESS(a2)
+    rts
+;d2 = the entries to claim, a bit each, and d3 nonzero to leave a body it cannot claim to the second pass rather than neuter its module; d4 = the entries it could not claim.
+walk:
     moveq #0,d4
+    moveq #0,d5
+    lea KICKCLAIM_OFF_TABLE(a2),a4
+    bra.b .in
 .entry
+    btst d5,d2
+    beq.b .next
     move.l KICKCLAIM_ENTRY_SIZE(a4),d0
     movea.l KICKCLAIM_ENTRY_BASE(a4),a1
     jsr _LVOAllocAbs(a6)
     tst.l d0
     bne.b .next
+    bset d5,d4
+    tst.w d3
+    bne.b .next
 ;The body belongs to something else now, so the module must not run on it. Clearing the tag copy's flags is what stops it, and it stops it whatever the module is: InitCode reads rt_Flags and ANDs it with the pass's mask before calling InitResident, so a zero there is skipped on this pass and every later one -- disassembled at FC0B12 in 34.5. Pointing rt_Init at an rts would not do: a module with RTF_AUTOINIT set has that field read as a MakeLibrary parameter block rather than called, at FC0B28.
 ;We may do this because we own the copy, it is in memory that answers, and the module's priority is below ours, so exec reads the field only after this has run.
     movea.l KICKCLAIM_ENTRY_TAG(a4),a0
     clr.b rt_Flags(a0)
-    addq.w #1,d4
 .next
     lea KICKCLAIM_ENTRY(a4),a4
-    subq.w #1,d3
-    bne.b .entry
+    addq.w #1,d5
+.in
+    cmp.w KICKCLAIM_OFF_COUNT(a2),d5
+    blo.b .entry
+    rts
+;d4 = the entries not claimed, d0 = the pass's bit in the progress word.
+ended:
     tst.w d4
     bne.b .refused
-.done
-    move.w #KICKCLAIM_DONE,KICKCLAIM_OFF_PROGRESS(a2)
+    ori.w #KICKCLAIM_DONE,d0
+    move.w d0,KICKCLAIM_OFF_PROGRESS(a2)
     rts
 .refused
-    move.w #KICKCLAIM_REFUSED,KICKCLAIM_OFF_PROGRESS(a2)
+    ori.w #KICKCLAIM_REFUSED,d0
+    move.w d0,KICKCLAIM_OFF_PROGRESS(a2)
     moveq #KICKCLAIM_FAILMARK-256,d1 ;210
-    bra.b sendmark
-.nolvo
-    move.w #KICKCLAIM_NOLVO,KICKCLAIM_OFF_PROGRESS(a2)
-    rts
 ;The same trick the stub and the resident use and for the same reason: at RTF_COLDSTART nothing owns the serial port yet, and SERPER is taken from what the host recorded since RawIOInit may not have run.
 sendmark:
     move.w KICKCLAIM_OFF_FLAGS(a2),d0
@@ -107,3 +153,6 @@ sendmark:
     move.w d1,SERDAT
 .done
     rts
+;Bit n: entry n was missing at the first pass and left to the second.
+left:
+    dc.w 0
