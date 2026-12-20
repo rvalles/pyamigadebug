@@ -2,7 +2,8 @@ import struct
 import sys
 from ..executils import ExecUtils
 from ..resources import asmdata
-from ..stublayout import KICKMMU68030, MMUTEST_SIZE
+from ..softkick import SoftKick
+from ..stublayout import COLDKICKPROGRESS, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMLATEBIT, KICKCLAIMPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ESCAPE, KICKGUARD_FRAMES, KICKGUARD_ROMTAG, KICKGUARD_SERPER, KICKGUARDPROGRESS, KICKMMU68030, MEMLIST_ME, MEMLIST_NUMENTRIES, MMUTEST_SIZE
 from ..romutils import RomUtils
 from ._common import left, opensession
 #misc.resource arbitrates the serial and parallel hardware and is only a name table: four owner-name pointers, one per unit, which is what a failed AllocMiscResource hands back.
@@ -32,6 +33,8 @@ def register(subparsers):
     memory.set_defaults(run=runmemory)
     mmu = sub.add_parser("mmu", help="Print a 68030's MMU registers: TC, the two transparent translation registers and the two root pointers, with what the first three enable. This runs code on the machine: one routine in memory it allocates and frees.")
     mmu.set_defaults(run=runmmu)
+    execbase = sub.add_parser("execbase", help="Print what ExecBase hands the next reset: ChkBase and ChkSum, which decide whether it is kept, the three capture vectors and what ColdCapture runs, MaxLocMem, MaxExtMem, LastAlert, and the Kick triple with its sum, tags and memory. Peeks only.")
+    execbase.set_defaults(run=runexecbase)
     return parser
 def run(args):
     #No snippets: everything here is a handful of peeks, bar one routine the video line may run under 1.0 and 1.1, and bootstrapping the transport would allocate memory for nothing. Attaching disables interrupts either way, which the wire needs.
@@ -143,6 +146,74 @@ def uploaded(amiga, execlib, code, room, **regs):
         return amiga.callargs(addr=addr, a0=addr + len(code), result="d0", **regs)
     finally:
         execlib.FreeMem(addr, len(code) + room)
+def runexecbase(args):
+    session = opensession(args, snippets=False)
+    try:
+        printexecbase(session.amiga, session.execlib)
+    finally:
+        session.close()
+    print(left(session), file=sys.stderr)
+    return 0
+def whereis(executil, addr):
+    if 0x00F80000 <= addr < 0x01000000 or 0x00E00000 <= addr < 0x00E80000:
+        return "in the ROM"
+    for head in executil.memheaders():
+        if head["lower"] <= addr < head["upper"]:
+            return f"in {head['type']} RAM"
+    return "in no memory exec lists"
+def printexecbase(amiga, execlib):
+    base = execlib.base
+    kicker = SoftKick(debugger=amiga, execlib=execlib, snippets=None)
+    chkbase = amiga.peek32(base + execlib.ChkBase)
+    (stored, wanted) = kicker.sysvarsvalid()
+    kept = chkbase == ~base & 0xFFFFFFFF and stored == wanted
+    print(f"ExecBase:     {base:#010x}")
+    print(f"ChkBase:      {chkbase:#010x}" + ("" if chkbase == ~base & 0xFFFFFFFF else f", NOT ExecBase's complement {~base & 0xFFFFFFFF:#010x}"))
+    print(f"ChkSum:       {stored:#06x}" + ("" if stored == wanted else f", NOT the {wanted:#06x} its words need"))
+    print("  so a warm reset is likely to keep this ExecBase and what it holds" if kept else "  so the next reset builds a new ExecBase, and nothing below survives it")
+    (vector, mine) = kicker.armed()
+    guard = kicker.guardinfo(vector - KICKGUARD_CAPTURE) if vector else None
+    #1.x drops an ExecBase whose MaxLocMem is above $80000 once ColdCapture returns; a kicked image's gate is patched open, and the guard steps past it.
+    if kept and execlib.version < 36 and amiga.peek32(base + execlib.MaxLocMem) > 0x80000 and not mine and not guard:
+        print("  if ColdCapture steps past 1.x's gate, as SetPatch R's does; else MaxLocMem above $80000 makes 1.x drop it" if vector else "  except that MaxLocMem is above $80000, so 1.x drops it anyway: the triple, CoolCapture and WarmCapture are lost")
+    what = "" if not vector else f", the module guard at {guard['base']:#010x}" if guard else f", a kick stub armed for {(mine['span'] if mine['exec'] else mine['size']) // 1024}K at {mine['base']:#x}" if mine else f", not one of ours, {whereis(kicker.executil, vector)}"
+    print(f"ColdCapture:  {vector:#010x}{what}")
+    if guard:
+        (serper, counts, escape) = (amiga.peek16(guard["base"] + offset) for offset in (KICKGUARD_SERPER, KICKGUARD_FRAMES, KICKGUARD_ESCAPE))
+        print(f"  its window: {counts} counts at two a frame ({counts / 100:.2f}s at 50 Hz), escape character {escape:#04x} at SERPER {serper}")
+        print(f"  its record: {KICKGUARDPROGRESS.get(guard['progress'], guard['progress'])}, on boot {guard['boots']}, checking {guard['count']} body(s)")
+    elif mine:
+        print(f"  its window: {mine['frames']} counts at two a frame ({mine['frames'] / 100:.2f}s at 50 Hz), escape character {mine['escape']:#04x} at SERPER {mine['serper']}")
+        print(f"  its record: {COLDKICKPROGRESS.get(mine['progress'], mine['progress'])}, on entry {mine['boots']}")
+    for (name, offset) in (("CoolCapture", execlib.CoolCapture), ("WarmCapture", execlib.WarmCapture)):
+        value = amiga.peek32(base + offset)
+        print(f"{name + ':':<13} {value:#010x}" + (f", {whereis(kicker.executil, value)}" if value else ""))
+    print(f"MaxLocMem:    {amiga.peek32(base + execlib.MaxLocMem):#010x}")
+    print(f"MaxExtMem:    {amiga.peek32(base + execlib.MaxExtMem):#010x}")
+    alert = struct.unpack(">2I", amiga.readmem(base + execlib.LastAlert, 8))
+    print(f"LastAlert:    {alert[0]:#010x} {alert[1]:#010x}" + (", none" if alert[0] == 0xFFFFFFFF else ""))
+    #KickMemPtr, KickTagPtr and KickCheckSum came with 1.2.
+    if execlib.version < 33:
+        return
+    (memptr, tagptr, ksum) = kicker.triple()
+    total = kicker.sumkickdata(tagptr, memptr, aros=execlib.version >= AROSEXEC) if memptr or tagptr else ksum
+    print(f"KickMemPtr:   {memptr:#010x}")
+    print(f"KickTagPtr:   {tagptr:#010x}")
+    print(f"KickCheckSum: {ksum:#010x}" + ("" if total == ksum else f", NOT the {total:#010x} they sum to, so the next reset takes none of them"))
+    for tag in kicker.kicktags(tagptr):
+        print(f"  tag {tag:#010x} pri {amiga.speek8(tag + execlib.rt_Pri)} version {amiga.peek8(tag + execlib.rt_Version)} {ownername(amiga, amiga.peek32(tag + execlib.rt_Name))}")
+        if (held := kicker.guardinfo(tag - KICKGUARD_ROMTAG)) and not (guard and held["base"] == guard["base"]):
+            print(f"    the module guard: {KICKGUARDPROGRESS.get(held['progress'], held['progress'])}, on boot {held['boots']}, checking {held['count']} body(s)")
+        if (claim := kicker.claiminfo(tag)):
+            code = claim["progress"] & ~(1 << KICKCLAIMEARLYBIT | 1 << KICKCLAIMASIDEBIT | 1 << KICKCLAIMLATEBIT)
+            print(f"    the body claimer: {KICKCLAIMPROGRESS.get(code, code)}, holding {claim['count']} body(s)")
+    node = memptr
+    while node:
+        for n in range(amiga.peek16(node + MEMLIST_NUMENTRIES)):
+            (where, size) = struct.unpack(">II", amiga.readmem(node + MEMLIST_ME + n * 8, 8))
+            print(f"  memory {where:#010x}..{where + size:#010x}")
+        node = amiga.peek32(node)
+    return
 def findresource(execlib, wanted):
     for (node, header) in execlib.nodeheaders(execlib.base + execlib.ResourceList):
         (lnsucc, lnpred, lntype, lnpri, nameptr, name) = execlib.nodeheaderwithname(header)

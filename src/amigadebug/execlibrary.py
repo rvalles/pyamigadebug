@@ -105,6 +105,7 @@ class ExecLibrary(Library):
     TaskReady = 406
     TaskWait = 420
     #globals
+    LastAlert = 514
     VBlankFrequency = 530
     PowerSupplyFrequency = 531
     KickMemPtr = 546
