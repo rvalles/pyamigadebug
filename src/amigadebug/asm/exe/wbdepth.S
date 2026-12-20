@@ -18,6 +18,7 @@ _LVORemakeDisplay equ -384
 _LVOOutput equ -60
 _LVOWrite equ -48
 LIB_VERSION equ 20
+AROSEXEC equ 50 ;no Commodore exec reaches it, and on a 68k nothing else does either
 ib_FirstScreen equ 60
 sc_Flags equ 20
 sc_RastPortBitMap equ 88
@@ -77,6 +78,14 @@ start:
 .parsed
     endc
     movea.l $4.w,a6
+;AROS never returns from the change, so it is refused there, as dshell's wbdepth is
+    cmpi.w #AROSEXEC,LIB_VERSION(a6)
+    ifd mono
+    bhs.w .close
+    endc
+    ifnd mono
+    bhs.w .aros
+    endc
     jsr _LVOForbid(a6)
     move.l ib_FirstScreen(a4),d0
 .next
@@ -311,6 +320,10 @@ start:
     beq.b .close
     lea.l msgnochip(pc),a0
     bra.b .say
+.aros
+    moveq.l #10,d3
+    lea.l msgaros(pc),a0
+    bra.b .say
 .usage
     moveq.l #10,d3
     lea.l msgusage(pc),a0
@@ -409,6 +422,8 @@ dosname:
     dc.b "dos.library",0
 msgusage:
     dc.b "wbdepth: a depth from 1 to 4",10,0
+msgaros:
+    dc.b "wbdepth: not on AROS yet",10,0
 msgnochip:
     dc.b "wbdepth: not enough chip memory",10,0
 msgnotchip:
