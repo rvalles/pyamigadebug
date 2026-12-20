@@ -478,7 +478,7 @@ installcool:
 .done
     movem.l (sp)+,d0-d1/a0-a1
     rts
-;d0 = the SERPER, d1 = the escape window's frames, d2 = the escape character, d3 = the retries, d4 = the frames between them, d5 = non-zero for a prepare.
+;d0 = the SERPER, d1 = the escape window's counts, two a frame, d2 = the escape character, d3 = the retries, d4 = the counts between them, d5 = non-zero for a prepare.
 ;Writes coldkick into the block with every field the host patches, the copper stop list and a cleared trail, and only then the vectors, under Disable, so a reset never meets a half-built stub.
 armstub:
     movem.l d0-d7/a0-a2,-(sp)

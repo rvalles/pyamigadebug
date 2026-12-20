@@ -234,7 +234,7 @@ latermsg:
 prepblockmsg:
     dc.b "  kick block at $%08lx, in chip because slow is what is being taken away",10,0
 preparedmsg:
-    dc.b "armed: ColdCapture $%08lx, escape $%02lx for %ld frames at serper %ld",10
+    dc.b "armed: ColdCapture $%08lx, escape $%02lx for %ld counts, two a frame, at serper %ld",10
     dc.b "  the next reset moves ExecBase into chip and zeroes MaxExtMem, which is $%lx now, and hands the machine straight back to the ROM",10
     dc.b "  ONE BOOT ONLY: the ROM clears ColdCapture before calling the stub, so the boot after that is an ordinary one and the memory comes back",10,0
 sizesitselfmsg:

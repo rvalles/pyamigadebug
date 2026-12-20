@@ -21,14 +21,14 @@ def register(subparsers):
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--dest", type=lambda text: int(text, 0), help="Where to put it. Defaults to the top of the memory chosen by --memtype, aligned to the image size, with the kick block below it, and under a 68030's MMU its 4K area between the two.")
     common.add_argument("--memtype", choices=MEMTYPES, help=f"Force which kind of memory the image goes in. Automatic otherwise, preferring {' > '.join(MEMTYPES)}, and passing over memory on a board the kick stub cannot give its address at the reset, since the image would then be nowhere in the address space when the stub looks for it. Forcing a kind that has only such memory is refused.")
-    common.add_argument("--frames", type=int, default=ESCAPEFRAMES, help=f"Vblanks the stub holds its escape window open for. Defaults to {ESCAPEFRAMES}.")
+    common.add_argument("--frames", type=int, default=ESCAPEFRAMES, help=f"The escape window's length in counts of the beam reaching line 0 or line 256, two a frame. Defaults to {ESCAPEFRAMES}, {ESCAPEFRAMES / 100:.2f}s at 50 Hz.")
     common.add_argument("--escape-char", type=lambda t: int(t, 0), default=ESCAPECHAR, help=f"The character that makes the stub stand aside. Defaults to {ESCAPECHAR:#04x}, chosen above 0x80 because 0x7f and 0xed are poked at boot for other reasons.")
     common.add_argument("--serper", dest="kickserper", type=int, default=RAWIOSERPER, help=f"SERPER the stub sets before its escape window. Defaults to {RAWIOSERPER}, which is what RawIOInit sets and therefore what the debug link is using.")
     common.add_argument("--block", type=lambda t: int(t, 0), help="Put the kick block at this address instead of directly below the image. Chip RAM answers from reset, where autoconfig fast RAM only exists once expansion.library has configured it, so a block there is readable when ColdCapture runs whatever the expansion bus is doing.")
     common.add_argument("--stub-debug", action="store_true", help="Make the stub and the resident name every step of themselves on the serial port, since a boot that goes wrong afterwards leaves no other witness. Stub: K entered, R a check attempt failed, S the retries are spent, X stood aside, E handing back to the ROM, H jumping into the image. Resident: M the KickTag hook ran, A re-armed, N stood aside. Not Debug(): there is no task or stack for it that early, and calling it kills the machine.")
     common.add_argument("--cool-debug", action="store_true", help="Point CoolCapture at a Debug() in the kick block, so the KICKED kickstart drops into the debugger partway through its own startup: with exec up, the serial initialised, and before the resident walk. That is the window a kicked boot dies in, and ColdCapture is too early for Debug() to survive. Registers are preserved and the return taken properly, so resuming carries the boot on. NOTE it also fires on an ordinary ROM boot if the kick is escaped or refused, until softkick unkick.")
     common.add_argument("--retries", type=int, help=f"Check attempts beyond the first, when the image is somewhere that may not answer yet. A failure at ColdCapture usually means the memory is not there rather than that the image is bad. Defaults to {RETRIES} for an image in fast RAM and to 0 for one in chip or slow, which answer immediately.")
-    common.add_argument("--retry-frames", type=int, default=RETRYFRAMES, help=f"Vblanks between check attempts. Defaults to {RETRYFRAMES}. The escape character, ESC and the left button are polled throughout, so retrying never makes the machine harder to reach.")
+    common.add_argument("--retry-frames", type=int, default=RETRYFRAMES, help=f"Counts between check attempts, two a frame. Defaults to {RETRYFRAMES}, {RETRYFRAMES / 100:.2f}s at 50 Hz. The escape character, ESC and the left button are polled throughout, so retrying never makes the machine harder to reach.")
     common.add_argument("--one-shot", action="store_true", help="Boot the image once and then go back to the ROM. By default the kick is PERSISTENT: the resident puts the stub back in ColdCapture on every boot, so the machine keeps coming up on the image until it is unkicked, escaped or powered off. One-shot also clears the Kick triple, which persistence deliberately leaves in place.")
     common.add_argument("--noaddmem", action="store_true", help="Do not have the resident re-add the autoconfig memory. A kick then comes up with chip RAM only, as it did before the resident existed, and softkick restoremem is the way back.")
     common.add_argument("--inheader", action="store_true", help="End the header of a board the kick's resident re-adds at the board's top, with what the kick holds there inside it and out of its free list, as an MMU setup that maps RAM by the memory list needs: taken unasked for a 3.2 image, whose mmu.library does, and for AROS. Otherwise that header ends below what the kick holds, which is then in no header, as a ROM is, and out of the way of an old program that takes the top of a header without allocating.")
@@ -82,7 +82,7 @@ def register(subparsers):
     prep.add_argument("--chip", action="store_true", help="Cut chip instead, for a 1.x host with chip and nothing else: 1 MB or 2 MB to 512K, so a 512K image fits above, or 512K to 256K for a 256K one. 1.x keeps a MaxLocMem of $80000 or $40000, so the host comes back with its stack at $7E800 or $3E800 instead of on top of the only place the image fits, and the chip above in no MemHeader. The chip it hides is recorded under its old top, and kick puts the image at the top of it, with the block below when it fits there. No stub is armed, and the cut lasts until unkick or a hard reboot. A 2.x or 3.x host sizes chip itself on every boot and would not keep it, so it is refused there; it needs no prepare for this anyway.")
     prep.add_argument("--block", type=lambda t: int(t, 0), help="Put the kick block here instead of at the top of chip. It cannot go in slow: that is the memory being taken away.")
     prep.add_argument("--stub-debug", action="store_true", help="Make the stub name its steps on the serial port. A prepare boot sends K then P.")
-    prep.add_argument("--frames", type=int, default=ESCAPEFRAMES, help=f"Vblanks the escape window stays open. Defaults to {ESCAPEFRAMES}; holding the left button alone, pressing ESC or sending the escape character during it stands the prepare aside.")
+    prep.add_argument("--frames", type=int, default=ESCAPEFRAMES, help=f"The escape window's length in counts, two a frame. Defaults to {ESCAPEFRAMES}, {ESCAPEFRAMES / 100:.2f}s at 50 Hz; holding the left button alone, tapping ESC or sending the escape character during it stands the prepare aside.")
     prep.add_argument("--escape-char", type=lambda t: int(t, 0), default=ESCAPECHAR)
     prep.add_argument("--serper", dest="kickserper", type=int, default=RAWIOSERPER)
     prep.add_argument("--dry-run", action="store_true", help=DRYRUNHELP)
@@ -132,7 +132,7 @@ def _report(session, kicker):
     elif not mine:
         print(f"ColdCapture: {vector:#x}, which is NOT one of our stubs.{kicker.setpatchexec()}")
     else:
-        print(f"ColdCapture: {vector:#x}, armed for {(mine['span'] if mine['exec'] else mine['size']) // 1024}K at {mine['base']:#x}, escape {mine['escape']:#04x} for {mine['frames']} frames at serper {mine['serper']}")
+        print(f"ColdCapture: {vector:#x}, armed for {(mine['span'] if mine['exec'] else mine['size']) // 1024}K at {mine['base']:#x}, escape {mine['escape']:#04x} for {mine['frames']} counts ({mine['frames'] / 100:.2f}s at 50 Hz) at serper {mine['serper']}")
     if kicker.execlib.version < 45 and kicker.romupdate():
         print(f"AmigaOS 3.9's ROM update is installed, and the SetPatch that installed it will install it again on a kicked system, which can leave it rebooting over and over. {SETPATCHADVICE}")
     #A boot that did not kick leaves its reason in the stub, which outlives ColdCapture because the reset clears the vector but not the block below the image.
@@ -429,7 +429,7 @@ def runloadmodule(args):
                         kicker.attachmodule(holder, kicker.MODULECHUNK_IMAGE, tag)
                 if guardholder is not None:
                     kicker.attachmodule(guardholder, kicker.MODULECHUNK_IMAGE + kicker.guardspace(method), guardtag)
-                    print(f"  module guard {'would be installed' if args.dry_run else 'installed'} at {guard['base']:#010x}: hold the left mouse button alone, press ESC, or send {ESCAPECHAR:#04x}, in the first {ESCAPEFRAMES} frames of a boot to drop every module registered against the ROM, as a body failing its check does; either way the guard resets into a cold start, ExecBase rebuilt")
+                    print(f"  module guard {'would be installed' if args.dry_run else 'installed'} at {guard['base']:#010x}: hold the left mouse button alone, tap ESC, or send {ESCAPECHAR:#04x}, in the first {ESCAPEFRAMES / 100:.2f}s of a boot ({ESCAPEFRAMES} counts at 50 Hz) to drop every module registered against the ROM, as a body failing its check does; either way the guard resets into a cold start, ExecBase rebuilt")
                 kicker.armguard(guard["base"])
                 (memlist, tagptr, total) = kicker.writetriple()
                 print(f"  triple {'would be' if args.dry_run else 'now'} KickMemPtr {memlist:#010x} KickTagPtr {tagptr:#010x} KickCheckSum {total:#010x}")
@@ -618,7 +618,7 @@ def runprepare(args):
             kicker.took(block, KICKBLOCKSIZE)
             print(f"  kick block at {block:#010x}, in chip because slow is what is being taken away")
             kicker.arm(block, 0, 0, serper=args.kickserper, frames=args.frames, escape=args.escape_char, stubdebug=args.stub_debug, retries=0, retryframes=1, prepare=True)
-            print(f"verified on the Amiga. ColdCapture {'would be armed' if args.dry_run else 'armed'} at {block:#x}, escape {args.escape_char:#x} for {args.frames} frames at serper {args.kickserper}.")
+            print(f"verified on the Amiga. ColdCapture {'would be armed' if args.dry_run else 'armed'} at {block:#x}, escape {args.escape_char:#x} for {args.frames} counts ({args.frames / 100:.2f}s at 50 Hz) at serper {args.kickserper}.")
             print(f"  the next reset would move ExecBase into chip and zero MaxExtMem, which is {maxextmem:#x} now, and hand the machine straight back to the ROM" if args.dry_run else f"  the next reset moves ExecBase into chip and zeroes MaxExtMem, which is {maxextmem:#x} now, and hands the machine straight back to the ROM")
             print(("  it would come back" if args.dry_run else "  it comes back") + " with external memory neither sized nor added, so the external bank is free, unknown and unwritten, and nothing of exec's is left in it")
             print("  ONE BOOT ONLY: the ROM clears ColdCapture before calling the stub, so the boot after that is an ordinary one and the memory comes back")
@@ -818,9 +818,9 @@ def runkickrom(args):
         for (base, span) in regions:
             print(f"  KickMemPtr {'would reserve' if args.dry_run else 'reserves'} {base:#010x}..{base + span:#010x}, which the incoming exec AllocAbs's away before any KickTag runs")
         stub = kicker.arm(block, ROMBASE, ROMCHECKED, args.kickserper, args.frames, args.escape_char, stubdebug=args.stub_debug, retries=retries, retryframes=args.retry_frames, memlist=memlist, cool=cool, method=method, check=check, span=KICKWINDOW, execrange=execrange, execcheck=execcheck)
-        print(f"verified on the Amiga. ColdCapture {'would be armed' if args.dry_run else 'armed'} at {stub:#x}, escape {args.escape_char:#04x} for {args.frames} frames at serper {args.kickserper}.")
+        print(f"verified on the Amiga. ColdCapture {'would be armed' if args.dry_run else 'armed'} at {stub:#x}, escape {args.escape_char:#04x} for {args.frames} counts ({args.frames / 100:.2f}s at 50 Hz) at serper {args.kickserper}.")
         print(f"  every reset checks the physical ROM's header by {kicker.checkname(method)}, which must come to {check[0]:#010x} {check[1]:#010x}, and then exec 45.20, which must come to {execcheck[0]:#010x} {execcheck[1]:#010x} before the stub enters it")
-        print(f"  {retries} check retries {args.retry_frames} frames apart" + (", since exec 45.20 is in memory that may not have woken up when ColdCapture runs" if retries else ", since what it checks is in memory that answers from reset"))
+        print(f"  {retries} check retries {args.retry_frames / 100:.2f}s apart ({args.retry_frames} counts at 50 Hz)" + (", since exec 45.20 is in memory that may not have woken up when ColdCapture runs" if retries else ", since what it checks is in memory that answers from reset"))
         print("  --noaddmem: the kick will come up with chip RAM only" if args.noaddmem else "  the memory the board lost to autoconfig comes back by itself, " + ("its header over what the kick holds there (--inheader)" if args.inheader else "its header ending below what the kick holds there"))
         if args.stub_debug:
             print("  --stub-debug: the stub sends 0x4b out of the serial port the moment it is entered")
@@ -829,9 +829,9 @@ def runkickrom(args):
         print("  --one-shot: the next reset after that returns to the plain ROM" if args.one_shot else "  PERSISTENT: every reset comes up on exec 45.20 until you unkick, escape or power off")
         print("WARNING: if the kicked system's startup runs AmigaOS 3.9's SetPatch with its ROM update in DEVS:, give that SetPatch NOROMUPDATE before the reset, or it installs its own exec update over this kick, takes ColdCapture and reboots into the physical ROM's modules.")
         if args.dry_run:
-            print(f"After a real run the next reset would boot the physical ROM's own modules on exec 45.20 at {execat:#x}; the left mouse button held alone, ESC pressed, or {args.escape_char:#04x} sent, during the window would boot the plain ROM instead.")
+            print(f"After a real run the next reset would boot the physical ROM's own modules on exec 45.20 at {execat:#x}; the left mouse button held alone, ESC tapped, or {args.escape_char:#04x} sent, during the window would boot the plain ROM instead.")
         else:
-            print(f"The next reset boots the physical ROM's own modules on exec 45.20 at {execat:#x}. Hold the left mouse button alone, press ESC, or send {args.escape_char:#04x}, during the window to boot the plain ROM instead.")
+            print(f"The next reset boots the physical ROM's own modules on exec 45.20 at {execat:#x}. Hold the left mouse button alone, tap ESC, or send {args.escape_char:#04x}, during the window to boot the plain ROM instead.")
     except BaseException as error:
         if isinstance(error, Refused):
             kicker.giveback()
@@ -1170,7 +1170,7 @@ def runkick(args):
             print(f"  KickMemPtr {'would reserve' if args.dry_run else 'reserves'} {base:#010x}..{base + span:#010x}, which the incoming exec AllocAbs's away before any KickTag runs")
         #The vector last, so a fault part way through cannot leave a reset pointing at a half-built stub.
         stub = kicker.arm(block, dest, checked, args.kickserper, args.frames, args.escape_char, stubdebug=args.stub_debug, retries=retries, retryframes=args.retry_frames, memlist=memlist, cool=cool, method=method, check=check, aros=aros, span=size, zorro3=zorro3, zorro3block=zorro3block, execrange=execrange or (0, 0), execcheck=execcheck, identity=identity)
-        print(f"verified on the Amiga. ColdCapture {'would be armed' if args.dry_run else 'armed'} at {stub:#x}, escape {args.escape_char:#04x} for {args.frames} frames at serper {args.kickserper}.")
+        print(f"verified on the Amiga. ColdCapture {'would be armed' if args.dry_run else 'armed'} at {stub:#x}, escape {args.escape_char:#04x} for {args.frames} counts ({args.frames / 100:.2f}s at 50 Hz) at serper {args.kickserper}.")
         #SetPatch 1.x writes $F80000 on every run unless a SetPatch-01 port is up: romfix plants one and stands in for it on a 1.x image, and kickmark plants a marked one where nothing else has.
         if mode != "plain":
             for name in (["romfixmodule.o"] if targetversion < 36 else []) + ["kickmark.o"]:
@@ -1178,7 +1178,7 @@ def runkick(args):
         print(f"  every reset checks the image by {kicker.checkname(method)}, which must come to {check[0]:#010x} {check[1]:#010x}" + (f", up to {dest + checked:#x}, where its BSS begins" if checked != size else ""))
         if args.exec:
             print(f"  and then exec 45.20, which must come to {execcheck[0]:#010x} {execcheck[1]:#010x} before the stub enters it")
-        print(f"  {retries} check retries {args.retry_frames} frames apart" + (", since what it checks is in memory that may not have woken up when ColdCapture runs" if retries else ", since what it checks is in memory that answers from reset"))
+        print(f"  {retries} check retries {args.retry_frames / 100:.2f}s apart ({args.retry_frames} counts at 50 Hz)" + (", since what it checks is in memory that may not have woken up when ColdCapture runs" if retries else ", since what it checks is in memory that answers from reset"))
         print("  --noaddmem: the kick will come up with chip RAM only" if args.noaddmem else "  the memory the board lost to autoconfig comes back by itself, " + (f"its header over what the kick holds there ({inheader})" if inheader else "its header ending below what the kick holds there"))
         if args.stub_debug:
             print("  --stub-debug: the stub sends 0x4b out of the serial port the moment it is entered")
@@ -1190,9 +1190,9 @@ def runkick(args):
         elif kicker.romupdate():
             print(f"WARNING: AmigaOS 3.9's ROM update is installed, and the SetPatch that installed it will install it again on the kicked system, which can leave it rebooting over and over. {SETPATCHADVICE}")
         if args.dry_run:
-            print(f"After a real run the next reset would boot {args.image} from {dest:#x}; the left mouse button held alone, ESC pressed, or {args.escape_char:#04x} sent, during the window would boot the ROM instead.")
+            print(f"After a real run the next reset would boot {args.image} from {dest:#x}; the left mouse button held alone, ESC tapped, or {args.escape_char:#04x} sent, during the window would boot the ROM instead.")
         else:
-            print(f"The next reset boots {args.image} from {dest:#x}. Hold the left mouse button alone, press ESC, or send {args.escape_char:#04x}, during the window to boot the ROM instead.")
+            print(f"The next reset boots {args.image} from {dest:#x}. Hold the left mouse button alone, tap ESC, or send {args.escape_char:#04x}, during the window to boot the ROM instead.")
     except BaseException as error:
         if isinstance(error, Refused):
             kicker.giveback()

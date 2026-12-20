@@ -63,7 +63,7 @@ COLDKICK_OFF_MAGIC equ 4
 COLDKICK_OFF_BASE equ 8 ;where the relocated image was uploaded
 COLDKICK_OFF_SIZE equ 12
 COLDKICK_OFF_SERPER equ 16 ;set before the escape window, since the ROM's value cannot be relied on
-COLDKICK_OFF_FRAMES equ 18 ;vblanks the escape window stays open, and never zero
+COLDKICK_OFF_FRAMES equ 18 ;counts, two a frame, the escape window stays open, and never zero
 COLDKICK_OFF_ESCAPE equ 20 ;the one character that means stand aside, in the low byte of the word
 COLDKICK_OFF_PROGRESS equ 22 ;how far the stub got, left behind so a boot that did not kick can say why
 COLDKICK_OFF_SYSBASE equ 24 ;the ExecBase the handover actually found at $4, which is not knowable from the host
@@ -78,7 +78,7 @@ COLDKICK_UNDOMARK equ $45 ;'E', sent from the escape hatch itself: the kick is t
 COLDKICK_OFF_BOOTS equ 34 ;entries counted, so a breadcrumb says WHICH boot wrote it
 ;An image in fast RAM is not necessarily readable when ColdCapture runs, so a checksum failure is retried before the escape hatch is taken. On this rig the cause turned out not to be a slow board but an UNCONFIGURED one, which no amount of retrying reaches -- see COLDKICK_OFF_AUTOCFG -- but a board that is merely slow is the ordinary case the retries exist for.
 COLDKICK_OFF_RETRIES equ 36 ;extra attempts allowed, zero for an image the host put in chip or slow RAM
-COLDKICK_OFF_RETRYFRAMES equ 38 ;vblanks between attempts, and never zero: the counter is decrement-then-test
+COLDKICK_OFF_RETRYFRAMES equ 38 ;counts between attempts, and never zero: the counter is decrement-then-test
 COLDKICK_OFF_ATTEMPTS equ 40 ;how many it actually took, which is the measurement
 COLDKICK_OFF_AUTOCFG equ 42 ;the first longword of the autoconfig space, which says whether a board is sitting there waiting to be given an address
 COLDKICK_OFF_MEMLIST equ 46 ;what to plant in KickMemPtr, or zero for none: the host decides, since only it knows whether anything needs AllocAbs protection

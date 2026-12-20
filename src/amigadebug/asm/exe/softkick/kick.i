@@ -123,7 +123,7 @@ kickopts:
     even
     dc.b 0
     even
-;The escape window and the host's poke cadence are one parameter: 25 frames is half a second, which a boot will not miss. 372 is what RawIOInit sets, so the debug link's rate. $E7 is above the $7F and $ED poked at boot for other reasons.
+;The window counts the beam reaching line 0 or 256, twice a frame: 25 are 0.25s at 50 Hz, which every boot waits, so a host sending the escape character must send it more often than that. 372 is what RawIOInit sets, so the debug link's rate. $E7 is above the $7F and $ED poked at boot for other reasons.
 ESCAPEFRAMES equ 25
 RAWIOSERPER equ 372
 ESCAPECHAR equ $E7
@@ -2715,17 +2715,17 @@ notinplacemsg:
 regionmsg:
     dc.b "  KickMemPtr reserves $%08lx..$%08lx, which the incoming exec AllocAbs's before any KickTag runs",10,0
 armedkickmsg:
-    dc.b "armed: ColdCapture $%08lx, escape $%02lx for %ld frames at serper %ld; every reset checks the image by %s, which must come to $%08lx $%08lx, %ld retries %ld frames apart",10,0
+    dc.b "armed: ColdCapture $%08lx, escape $%02lx for %ld counts, two a frame, at serper %ld; every reset checks the image by %s, which must come to $%08lx $%08lx, %ld retries %ld counts apart",10,0
 persistentmsg:
     dc.b "  PERSISTENT: every reset comes up on the image until UNKICK, an escape or a power-off",10,0
 oneshotmsg:
     dc.b "  ONESHOT: the reset after that returns to the ROM",10,0
 armedromexecmsg:
-    dc.b "armed: ColdCapture $%08lx, escape $%02lx for %ld frames at serper %ld; every reset checks the physical ROM's header by %s, which must come to $%08lx $%08lx, %ld retries %ld frames apart",10,0
+    dc.b "armed: ColdCapture $%08lx, escape $%02lx for %ld counts, two a frame, at serper %ld; every reset checks the physical ROM's header by %s, which must come to $%08lx $%08lx, %ld retries %ld counts apart",10,0
 persistentromexecmsg:
     dc.b "  PERSISTENT: every reset comes up on exec 45.20 until UNKICK, an escape or a power-off",10,0
 nextromexecmsg:
-    dc.b "The next reset boots the physical ROM's own modules on exec 45.20 at $%08lx. Hold the left mouse button alone, press ESC, or send $%02lx, during the window to boot the plain ROM instead.",10,0
+    dc.b "The next reset boots the physical ROM's own modules on exec 45.20 at $%08lx. Hold the left mouse button alone, tap ESC, or send $%02lx, during the window to boot the plain ROM instead.",10,0
 romoptionsmsg:
     dc.b "TABLE, EXT, EXTTABLE, PATCH, DEST, MEMTYPE, SAVE, INPLACE and NOFIX go with an image, and EXEC without one runs the physical ROM's own modules",10,0
 romexecmsg:
@@ -2735,7 +2735,7 @@ romownmsg:
 romblockmsg:
     dc.b "  kick block at $%08lx",10,0
 nextresetmsg:
-    dc.b "The next reset boots %s from $%08lx. Hold the left mouse button alone, press ESC, or send $%02lx, during the window to boot the ROM instead.",10,0
+    dc.b "The next reset boots %s from $%08lx. Hold the left mouse button alone, tap ESC, or send $%02lx, during the window to boot the ROM instead.",10,0
 kicktagsmsg:
     dc.b "  %ld RomTags of its MEMF_KICK hunks given to KickTagPtr, which is how the image gets them without AROSBootstrap",10,0
 resettingmsg:

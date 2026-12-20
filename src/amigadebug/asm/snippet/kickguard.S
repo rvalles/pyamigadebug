@@ -12,7 +12,7 @@ POTINP equ $dff016
 CIAAPRA equ $bfe001
 CIAASDR equ $bfec01
 ESCAPEKEY equ $75 ;ESC pressed: its raw $45 as CIA-A's SDR holds it, rotated left a bit and inverted
-;Frames in a row the left button must be held alone, so two buttons pressed together are never taken for one
+;Counts in a row, two a frame, that the left button must be held alone, so two buttons pressed together are never taken for one
 KICKGUARD_BUTTONFRAMES equ 3
 RTF_COLDSTART equ 1
 NT_UNKNOWN equ 0
@@ -35,7 +35,7 @@ start:
     dc.w 0 ;how the last ColdCapture pass ended
     dc.w 0 ;entries in use, patched at install
     dc.w 0 ;SERPER, patched
-    dc.w 0 ;vblanks the escape window stays open, and never zero
+    dc.w 0 ;counts, two a frame, the escape window stays open, and never zero
     dc.w 0 ;the escape character, in the low byte
     dc.w 0 ;ColdCapture entries, so an outcome can be attributed to a boot
     dc.w 0 ;the entry whose check failed, counted from 1, or 0
@@ -166,7 +166,7 @@ sendmark:
     move.w d1,SERDAT
 .done
     rts
-;The kick stub's window: d2 = frames in, d0 = 0 out when it expired, or the progress code of what stood us aside.
+;The kick stub's window: d2 = counts in, two a frame, d0 = 0 out when it expired, or the progress code of what stood us aside.
 ;Only the escape character counts; any other byte is cleared and ignored, as the kick stub does.
 ;The left button counts only with the right one up: both held through a reset is how 3.x's early startup menu is asked for.
 ;ESC counts as the press CIA-A's SDR still holds, with no ICR read and no handshake, so a window nobody uses leaves the keyboard and the CIA as it found them.

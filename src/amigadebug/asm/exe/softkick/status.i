@@ -894,7 +894,7 @@ guardvectormsg:
 notoursmsg:
     dc.b "ColdCapture: $%08lx, which is NOT one of our stubs",10,0
 armedmsg:
-    dc.b "ColdCapture: $%08lx, armed for %ldK at $%08lx, escape $%02lx for %ld frames at serper %ld",10,0
+    dc.b "ColdCapture: $%08lx, armed for %ldK at $%08lx, escape $%02lx for %ld counts, two a frame, at serper %ld",10,0
 attemptmsg:
     dc.b "last kick attempt, from the stub at $%08lx: %s on entry %ld after %ld %s attempt(s) of %ld, ExecBase at handover $%08lx, its ChkBase $%08lx (%s)",10,0
 chkrightmsg:

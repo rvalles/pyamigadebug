@@ -17,7 +17,7 @@ POTINP equ $dff016
 CIAAPRA equ $bfe001
 CIAASDR equ $bfec01
 ESCAPEKEY equ $75 ;ESC pressed: its raw $45 as CIA-A's SDR holds it, rotated left a bit and inverted
-;Frames in a row the left button must be held alone, so two buttons pressed together are never taken for one
+;Counts in a row, two a frame, that the left button must be held alone, so two buttons pressed together are never taken for one
 COLDKICK_BUTTONFRAMES equ 3
 ColdCapture equ 42
 KickMemPtr equ 546
@@ -52,7 +52,7 @@ kicksize:
 kickserper:
     dc.w 0 ;read off the running machine rather than computed, so it is whatever the debug link is using
 kickframes:
-    dc.w 0 ;vblanks to hold the window open, and it must not be zero: the counter is decrement-then-test
+    dc.w 0 ;counts, two a frame, to hold the window open, and it must not be zero: the counter is decrement-then-test
 kickescape:
     dc.w 0 ;the one character that means stand aside, in the low byte
 kickprogress:
@@ -68,7 +68,7 @@ kickboots:
 kickretries:
     dc.w 0 ;checksum attempts beyond the first, patched at install
 kickretryframes:
-    dc.w 0 ;vblanks between them, and never zero for the same reason kickframes is not
+    dc.w 0 ;counts between them, and never zero for the same reason kickframes is not
 kickattempts:
     dc.w 0 ;attempts this boot took, which is how late the memory woke measured in half-seconds
 kickautocfg:
@@ -619,7 +619,7 @@ sendmark:
     beq.b .drain
 .done
     rts
-;One frame-counting wait, shared by the opening escape window and the delay between checksum retries, so a machine that is still retrying is exactly as reachable as one that has not started. d2 = frames in, d0 = 0 out for a window that simply expired, or the progress code of whichever escape fired.
+;One wait counting the beam reaching line 0 or 256, twice a frame, shared by the opening escape window and the delay between checksum retries, so a machine that is still retrying is exactly as reachable as one that has not started. d2 = counts in, d0 = 0 out for a window that simply expired, or the progress code of whichever escape fired.
 ;The left button counts only with the right one up: both held through a reset is how 3.x's early startup menu is asked for.
 ;ESC counts as the press CIA-A's SDR still holds, with no ICR read and no handshake, so a window nobody uses leaves the keyboard and the CIA as it found them.
 waitframes:
@@ -639,10 +639,10 @@ waitframes:
     beq.b .key
 ;The line's low eight bits alone, read as the register's high byte, which costs no mask: the stub must end before the board table.
     tst.b VHPOSR
-    bne.b .frame ;wait for the beam to reach line 0
+    bne.b .frame ;wait for the beam to reach line 0 or 256, both of which VHPOSR shows as 0
 .online
     tst.b VHPOSR
-    beq.b .online ;and to leave it again, so the next pass counts a whole frame rather than spinning on one
+    beq.b .online ;and to leave it again, so each such line counts once
     addq.w #1,d1
     btst #6,CIAAPRA
     bne.b .noleft ;left button up, active low, the same test bootblock_optdebug makes
