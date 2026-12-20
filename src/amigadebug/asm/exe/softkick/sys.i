@@ -294,6 +294,17 @@ g_rc rs.l 1
 g_hold rs.w 1
 g_idle rs.w 1
 g_held rs.l 1
+g_kmem rs.l 1
+g_ktags rs.l 1
+g_ksum rs.l 1
+g_hdr rs.l 1
+g_savefree rs.l 1
+g_savedfrom rs.l 1
+g_savesize rs.l 1
+g_newguard rs.l 1
+g_newclaim rs.l 1
+g_guardskips rs.w 1
+g_claimskips rs.w 1
 g_failed rs.w 1
 g_argc rs.w 1
 g_nheads rs.w 1
@@ -347,6 +358,7 @@ o_inheader rs.w 1
 o_nofix rs.w 1
 o_force rs.w 1
 o_quiet rs.w 1
+o_dryrun rs.w 1
 o_crc32 rs.w 1
 o_fletcher rs.w 1
 o_stubdebug rs.w 1

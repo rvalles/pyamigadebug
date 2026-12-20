@@ -70,6 +70,13 @@ start:
     move.l 8(a2),d0
     bsr parseopts
     move.w o_quiet(a5),g_hold(a5)
+    tst.w o_dryrun(a5)
+    beq.b .wet
+;A dry run shows everything, so QUIET holds nothing back.
+    clr.w g_hold(a5)
+    lea.l dryrunmsg,a0
+    bsr puts
+.wet
     movea.l 12(a2),a0
     jsr (a0)
     bra.b exit
@@ -88,7 +95,24 @@ exit:
     clr.w g_hold(a5)
 .told
     bsr release
+;A dry run keeps nothing: what it reserved goes back as a refusal's does.
+    tst.w o_dryrun(a5)
+    beq.b .keep
+    st.b g_failed(a5)
+    cmpi.l #RETURN_ERROR,g_rc(a5)
+    bhs.b .keep
+    lea.l drydonemsg,a0
+    bsr puts
+.keep
     movea.l $4.w,a6
+    move.l g_savefree(a5),d0
+    beq.b .restored
+;A dry run puts the kick block's free space above the mark back as it found it, over the modules it laid there.
+    movea.l d0,a0
+    movea.l g_savedfrom(a5),a1
+    move.l g_savesize(a5),d0
+    jsr _LVOCopyMem(a6)
+.restored
     bsr cleanup
     movea.l g_task(a5),a0
     movea.l g_oldsp(a5),sp
@@ -233,14 +257,14 @@ usagemsg:
     dc.b "usage: softkick KICK <image> [TABLE f] [EXT f] [EXTTABLE f] [TABLES dir] [PATCH f]... [DEST a] [BLOCK a]",10
     dc.b "         [MEMTYPE CHIP|SLOW|FAST|FAST32]",10
     dc.b "         [FRAMES n] [ESCAPE c] [SERPER n] [RETRIES n] [RETRYFRAMES n] [ONESHOT] [NOADDMEM] [INHEADER] [NOFIX] [CRC32|FLETCHER]",10
-    dc.b "         [STUBDEBUG] [COOLDEBUG] [RELOCATE | NOMMU] [SAVE f | INPLACE] [EXEC f] [FORCE] [QUIET] [RESET]",10
+    dc.b "         [STUBDEBUG] [COOLDEBUG] [RELOCATE | NOMMU] [SAVE f | INPLACE] [EXEC f] [FORCE] [QUIET] [DRYRUN] [RESET]",10
     dc.b "       softkick KICK EXEC f [BLOCK a] [FRAMES n] [ESCAPE c] [SERPER n] [RETRIES n] [RETRYFRAMES n] [ONESHOT] [NOADDMEM]",10
-    dc.b "         [INHEADER] [CRC32|FLETCHER] [STUBDEBUG] [COOLDEBUG] [RESET]",10
-    dc.b "       softkick LOADMODULE <module>... [PRI n] [TYPE n] [RESIDENT name] [MEMTYPE CHIP|SLOW|FAST|FAST32] [DOWNGRADE] [RESET] [QUIET] [STUBDEBUG]",10
+    dc.b "         [INHEADER] [CRC32|FLETCHER] [STUBDEBUG] [COOLDEBUG] [DRYRUN] [RESET]",10
+    dc.b "       softkick LOADMODULE <module>... [PRI n] [TYPE n] [RESIDENT name] [MEMTYPE CHIP|SLOW|FAST|FAST32] [DOWNGRADE] [RESET] [QUIET] [DRYRUN] [STUBDEBUG]",10
     dc.b "         [NOCHECK|CRC32|FLETCHER]",10
-    dc.b "       softkick MAPROM <image> [PATCH f]... [NOFIX] [FORCE] [QUIET]",10
-    dc.b "       softkick FASTROM [DEST a] [BLOCK a] [MEMTYPE FAST32] [FRAMES n] [ESCAPE c] [SERPER n] [ONESHOT] [STUBDEBUG] [RESET]",10
-    dc.b "       softkick PREPARE [CHIP] [BLOCK a] [FRAMES n] [ESCAPE c] [SERPER n] [STUBDEBUG]",10
+    dc.b "       softkick MAPROM <image> [PATCH f]... [NOFIX] [FORCE] [QUIET] [DRYRUN]",10
+    dc.b "       softkick FASTROM [DEST a] [BLOCK a] [MEMTYPE FAST32] [FRAMES n] [ESCAPE c] [SERPER n] [ONESHOT] [STUBDEBUG] [DRYRUN] [RESET]",10
+    dc.b "       softkick PREPARE [CHIP] [BLOCK a] [FRAMES n] [ESCAPE c] [SERPER n] [STUBDEBUG] [DRYRUN]",10
     dc.b "       softkick STATUS | UNKICK | RESTOREMEM",10,0
     even
 ;The modules a kick under the MMU puts in its block, carried whole and out of the code, which they would push beyond its 16-bit reach.

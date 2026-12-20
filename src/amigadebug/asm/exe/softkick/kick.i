@@ -117,6 +117,10 @@ kickopts:
     dc.w o_quiet
     dc.b "QUIET",0
     even
+    dc.b OPT_SWITCH,0
+    dc.w o_dryrun
+    dc.b "DRYRUN",0
+    even
     dc.b 0
     even
 ;The escape window and the host's poke cadence are one parameter: 25 frames is half a second, which a boot will not miss. 372 is what RawIOInit sets, so the debug link's rate. $E7 is above the $7F and $ED poked at boot for other reasons.
@@ -225,10 +229,13 @@ runkick:
     bsr kickreport
     tst.l o_save(a5)
     beq.b .notsave
+    tst.w o_dryrun(a5)
+    bne.b .saysave
     movea.l o_save(a5),a0
     movea.l k_buf(a5),a1
     move.l k_total(a5),d0
     bsr writefile
+.saysave
     lea.l g_args(a5),a1
     move.l o_save(a5),(a1)+
     move.l k_dest(a5),(a1)+

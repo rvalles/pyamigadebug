@@ -68,6 +68,9 @@ class SoftKick(object):
         (self.running, self.execat, self.mapped, self.area) = (None, None, None, None)
         #The socket ROM's top 32 bytes and first $400, read once by socket().
         self.socketrom = None
+        #What this run took and has not handed over, to give back on a refusal; a dry run's triple, the guard or claimer it laid out, the entries it numbered in one already in place, and its copy of a kick block's directory, tags and free space.
+        (self.dry, self.taken, self.drytriple, self.laid, self.skips) = (False, [], None, set(), {})
+        (self.dryblock, self.drymodules, self.drytags, self.savedfrom, self.savedfree) = (None, None, None, None, None)
         return
     def readmem(self, addr, size):
         #The record and the recorded tables must be readable with NO snippet transport, because that transport is the thing under test whenever a kicked boot is being diagnosed: bringing it up to read the evidence can be killed by the very crash it exists to measure, and was. MEASURED 2026-09-16.
@@ -230,6 +233,10 @@ class SoftKick(object):
         where = top - self.STACKMARGIN
         if top not in HIDDENCHIPCUTS or self.execlib.AllocAbs(16, where) != where:
             return None
+        #A dry run takes the record's room only to see that it is free: a record left in memory it gives back would mislead a later kick.
+        if self.dry:
+            self.took(where, 16)
+            return where
         self.snip.verifiedwritemem(where, struct.pack(">IIII", HIDDENCHIPMAGIC, top, ~top & 0xFFFFFFFF, 0))
         return where
     def hiddenchip(self):
@@ -389,6 +396,8 @@ class SoftKick(object):
         live = self.livekickmem()
         for (addr, span, what) in ((dest, size, "the image"), (block, KICKBLOCKSIZE, "the kick block")) + ((execrange + ("kick --exec's exec",),) if execrange else ()):
             if any(base <= addr and addr + span <= base + length for (base, length) in live):
+                if self.dry:
+                    raise Refused(f"{what} at {addr:#x} would go in memory the running kick holds, which a real run writes over in place and --dry-run does not touch.")
                 continue
             #Memory in no MemHeader cannot be handed out, so there is nothing to take it out of, and AllocAbs there fails on memory that is perfectly good.
             if not self.covered(addr, span):
@@ -396,7 +405,30 @@ class SoftKick(object):
             got = self.execlib.AllocAbs(span, addr)
             if got != addr:
                 raise Refused(f"AllocAbs of {span:#x} at {addr:#x} for {what} answered {got:#x}: something already owns that memory.")
+            self.took(addr, span)
         return block
+    def took(self, addr, span):
+        self.taken.append((addr, span))
+    def commit(self, addr=None):
+        #Handed over to what the next reset reads, so a later refusal leaves it: one region, or with no address everything this run took. A dry run hands nothing over.
+        if self.dry:
+            return
+        self.taken = [] if addr is None else [(base, span) for (base, span) in self.taken if base != addr]
+    def giveback(self):
+        while self.taken:
+            (addr, span) = self.taken.pop()
+            self.execlib.FreeMem(addr, span)
+        if self.savedfree:
+            self.snip.verifiedwritemem(self.savedfrom, self.savedfree)
+        (self.dryblock, self.drymodules, self.drytags, self.savedfrom, self.savedfree) = (None, None, None, None, None)
+    def dryblockinit(self, block):
+        #A dry run into a kick's block reads and writes a copy of its directory and tag array, and puts its free space back at the end over the modules it laid there.
+        if self.dryblock is None:
+            (self.drymodules, self.drytags) = (self.modules(block), self.kicktags(block + KICKBLOCK_TAGS))
+            #From the free mark up, where this run lays its modules: the modules below it may be running, and their data stays theirs.
+            self.savedfrom = self.blockalloc(block, 0)
+            self.savedfree = self.snip.verifiedreadmem(self.savedfrom, block + KICKBLOCK_TABLES - self.savedfrom) if self.savedfrom < block + KICKBLOCK_TABLES else b""
+            self.dryblock = block
     def configdevs(self):
         #The identity cannot be read off the bus here: a board that has been given an address stops answering at $E80000, and by the time a kick is armed every board has one. expansion.library kept a decoded copy of what it read at configuration time, and that is the only surviving source.
         base = self.execlib.OldOpenLibrary(self.snip.getaddrstr("expansion.library"))
@@ -579,12 +611,19 @@ class SoftKick(object):
         room = (KICKBLOCK_RESIDENT - KICKBLOCK_TAGS) // 4 - 1
         if len(tags) > room:
             raise Refused(f"{len(tags)} kick tags will not fit: the block has room for {room}.")
+        if block == self.dryblock:
+            self.drytags = list(tags)
+            return tags
         self.snip.verifiedwritemem(block + KICKBLOCK_TAGS, struct.pack(f">{len(tags) + 1}I", *tags, 0))
         return tags
     def kicktags(self, tags):
+        if self.dryblock is not None and tags == self.dryblock + KICKBLOCK_TAGS:
+            return list(self.drytags)
         return [romtag for (slot, romtag) in self.executil.romtags(tags)]
     def modules(self, block):
         #The directory loadmodule keeps: (address, size) per entry, ended by a zero address. It is what the bump allocator counts from, so a module placed by an earlier run is never handed out twice.
+        if block == self.dryblock:
+            return list(self.drymodules)
         (found, addr) = ([], block + KICKBLOCK_MODULES)
         while addr < block + KICKBLOCK_FREE and (where := self.amiga.peek32(addr)):
             found.append((where, self.amiga.peek32(addr + 4)))
@@ -594,6 +633,9 @@ class SoftKick(object):
         room = (KICKBLOCK_FREE - KICKBLOCK_MODULES) // KICKMODULEENTRY - 1
         if len(entries) > room:
             raise Refused(f"{len(entries)} loaded modules will not fit the directory: it has room for {room}.")
+        if block == self.dryblock:
+            self.drymodules = list(entries)
+            return
         packed = b"".join(struct.pack(">II", where, size) for (where, size) in entries)
         self.snip.verifiedwritemem(block + KICKBLOCK_MODULES, packed + bytes(KICKMODULEENTRY))
     def blockalloc(self, block, size, align=4):
@@ -663,6 +705,8 @@ class SoftKick(object):
     #THE FIRST 8 BYTES OF A KickMem REGION ARE EXEC'S: an AllocAbs that leaves free memory above what it took writes a MemChunk header, mc_Next then mc_Bytes, at the end of the block, which is the start of the region above, and first links that remainder through the old header, which is the block's own start when the block began the chunk ($F81DAA-$F81DB2 in 37.175, $F81FBA in 40.63, $FC18E0 in 34.5). The cold start sums the nodes BEFORE that walk and never again, so with the node at offset 0 the boot after refused the whole triple. MEASURED 2026-09-22: the crasher's chunk directly below kickfault's put 0x2f8, the free bytes above it, into ln_Pred; on 40.63 kickfault's own AllocAbs put 0x1fe800 into ln_Succ as well.
     (MODULECHUNK_MEMLIST, MODULECHUNK_TAGS, MODULECHUNK_IMAGE) = (8, 8 + MEMLISTENTRY, 8 + MEMLISTENTRY + 8)
     def triple(self):
+        if self.drytriple:
+            return self.drytriple
         return tuple(self.amiga.peek32(self.execlib.base + off) for off in (self.execlib.KickMemPtr, self.execlib.KickTagPtr, self.execlib.KickCheckSum))
     def allocmodule(self, size, want="chip", align=8):
         #Chip by default, because the incoming exec AllocAbs's a KickMem region before expansion.library has given any board an address -- the same reason the kick block is never on one. A body claimed by kickclaim instead is not in that list at all, which is what lets it name a board here. Never freed: a reboot is the only way the memory comes back, which is what LoadModule's own docs say of its own allocations too.
@@ -686,6 +730,7 @@ class SoftKick(object):
         where = (top - size) & ~(align - 1)
         if (got := self.execlib.AllocAbs(size, where)) != where:
             raise Refused(f"AllocAbs of {size} at {where:#x}, the top of the highest free {want} run, answered {got:#x}.")
+        self.took(where, size)
         return where
     def sysvarsvalid(self):
         #Gate 1, read-only. The ROM harvests the triple out of the outgoing ExecBase only if this checksum still matches what it covers, so a module registered into an ExecBase that fails it is silently dropped at the reset. softkick unkick INVALIDATES it deliberately, which makes "unkick then loadmodule" a trap worth naming rather than discovering.
@@ -703,8 +748,12 @@ class SoftKick(object):
         self.snip.verifiedwritemem(memlist, struct.pack(">IIBBIHII", oldmem, 0, NT_MEMORY, 0, 0, 1, chunk, size))
         self.snip.verifiedwritemem(tags, struct.pack(">II", romtag, (0x80000000 | oldtags) if oldtags else 0))
         total = self.sumkickdata(tags, memlist)
+        if self.dry:
+            self.drytriple = (memlist, tags, total)
+            return (memlist, tags, total)
         for (offset, value) in ((self.execlib.KickMemPtr, memlist), (self.execlib.KickTagPtr, tags), (self.execlib.KickCheckSum, total)):
             self.amiga.poke32(self.execlib.base + offset, value)
+        self.commit(chunk)
         #No sysvars checksum work: 546, 550 and 554 are outside the words it covers, which is why this needs nothing else done to a running machine.
         return (memlist, tags, total)
     #libraries/configregs: only one nibble per 16-bit word carries information, and it sits in D15-D12. So the longword the stub reads at $E80000 holds er_Type's high nibble in its top word and the low nibble in its bottom word, which is the whole safety gate for configuring a board -- type, and the size it is asking for.
@@ -876,6 +925,7 @@ class SoftKick(object):
         struct.pack_into(">I", claim, KICKCLAIM_IDSTRING, strings + len(self.CLAIMNAME))
         struct.pack_into(">I", claim, KICKCLAIM_INIT, where + KICKCLAIM_ENTRY)
         self.snip.verifiedwritemem(where, bytes(claim) + self.CLAIMNAME + self.CLAIMID)
+        self.laid.add(where)
         return where + KICKCLAIM_ROMTAG
     def claimed(self, base):
         #What the claimer will AllocAbs on the next boot, and what it already did on this one, read back the same way the module directory is.
@@ -883,10 +933,17 @@ class SoftKick(object):
     def claimentry(self, base, body, size, romtag):
         #Appended rather than rewritten, so a second fast module joins the first instead of evicting it, and the count is raised LAST so a reset mid-write never leaves the claimer walking an entry that is not there.
         count = self.amiga.peek16(base + KICKCLAIM_COUNT)
+        #A dry run leaves a claimer already in place as it is, and numbers its entries past the ones it would have added.
+        aside = self.dry and base not in self.laid
+        count += self.skips.get(base, 0) if aside else 0
         if count >= KICKCLAIMENTRIES:
             raise Refused(f"the claimer already holds {count} bodies, which is all its table has room for.")
+        if aside:
+            self.skips[base] = self.skips.get(base, 0) + 1
+            return count + 1
         self.snip.verifiedwritemem(base + KICKCLAIM_TABLE + count * KICKCLAIMENTRY, struct.pack(">III", body, size, romtag))
         self.amiga.poke16(base + KICKCLAIM_COUNT, count + 1)
+        self.commit(body)
         return count + 1
     #The guard's strings ride after its stub for the claimer's reason: there is no block to put them in.
     (GUARDNAME, GUARDID) = (b"softkick.guard\0", b"softkick.guard 1.0\r\n\0")
@@ -926,8 +983,11 @@ class SoftKick(object):
         struct.pack_into(">I", guard, KICKGUARD_IDSTRING, strings + len(self.GUARDNAME))
         struct.pack_into(">I", guard, KICKGUARD_INIT, where + KICKGUARD_ENTRY)
         self.snip.verifiedwritemem(where, bytes(guard) + self.GUARDNAME + self.GUARDID)
+        self.laid.add(where)
         return where + KICKGUARD_ROMTAG
     def armguard(self, base):
+        if self.dry:
+            return
         #For the first reset only; from then on the guard's own resident puts it back on every boot.
         self.amiga.poke32(self.execlib.base + self.execlib.ColdCapture, base + KICKGUARD_CAPTURE)
         #An unkick leaves the cold-boot flag set, over which the socket would drop this ExecBase and the vector with it.
@@ -938,8 +998,14 @@ class SoftKick(object):
     def guardentry(self, base, body, size, check):
         #The count is raised last, as the claimer's is, so a reset mid-write never has the guard sum an entry that is not there.
         count = self.amiga.peek16(base + KICKGUARD_COUNT)
+        #A dry run leaves a guard already in place as it is, and numbers its entries past the ones it would have added.
+        aside = self.dry and base not in self.laid
+        count += self.skips.get(base, 0) if aside else 0
         if count >= KICKGUARDENTRIES:
             raise Refused(f"the guard already checks {count} bodies, which is all its table has room for; load this one with --nocheck.")
+        if aside:
+            self.skips[base] = self.skips.get(base, 0) + 1
+            return count + 1
         self.snip.verifiedwritemem(base + KICKGUARD_TABLE + count * KICKGUARDENTRY, struct.pack(">IIII", body, size, *check))
         self.amiga.poke16(base + KICKGUARD_COUNT, count + 1)
         return count + 1
@@ -1071,9 +1137,13 @@ class SoftKick(object):
         self.snip.verifiedwritemem(addr, bytes(stub))
         #The safe copper list the stub points COP1LC at, written before the vector is armed so it can never be reached half-built.
         self.snip.verifiedwritemem(block + KICKBLOCK_COPPER, struct.pack(">II", COPPERSTOP, COPPERSTOP))
+        #A dry run writes nothing the next reset reads: no trail cleared, no vector, no sum, no cold-boot flag.
+        if self.dry:
+            return addr
         #Cleared here so the trail's own counter starts from zero and cannot be read as an earlier run's.
         self.snip.verifiedwritemem(COLDKICKTRAIL, bytes(COLDKICKTRAILSIZE))
         self.amiga.poke32(self.execlib.base + self.execlib.ColdCapture, addr)
+        self.commit()
         #An unkick leaves the cold-boot flag set, over which the socket would drop this ExecBase and the vector with it.
         self.coldboot(False)
         #Both vectors go in together, since one sysvarschksum covers them and CoolCapture is inside the same 24 words.

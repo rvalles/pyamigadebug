@@ -571,11 +571,20 @@ reserve:
     move.l d3,d0
     add.l d4,d0
     cmp.l d1,d0
-    bls.b .done
+    bls.b .live
 .entryin
     dbra d2,.entry
     movea.l (a0),a0
     bra.b .list
+;A real run writes over what the running kick holds there, so a dry run cannot lay it out.
+.live
+    tst.w o_dryrun(a5)
+    beq.b .done
+    lea.l g_args(a5),a1
+    move.l a2,(a1)+
+    move.l d3,(a1)+
+    lea.l drylivemsg,a0
+    bra refuseargs
 .notlive
     move.l d3,d0
     move.l d4,d1

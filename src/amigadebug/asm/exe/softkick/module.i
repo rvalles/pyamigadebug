@@ -32,6 +32,10 @@ moduleopts:
     dc.b "QUIET",0
     even
     dc.b OPT_SWITCH,0
+    dc.w o_dryrun
+    dc.b "DRYRUN",0
+    even
+    dc.b OPT_SWITCH,0
     dc.w o_stubdebug
     dc.b "STUBDEBUG",0
     even
@@ -88,6 +92,10 @@ runloadmodule:
     move.l d0,k_want(a5)
     clr.w m_added(a5)
     clr.w m_waiting(a5)
+;The triple as this run leaves it, which a dry run keeps only here: each module chains onto the one before it.
+    move.l KickMemPtr(a6),g_kmem(a5)
+    move.l KickTagPtr(a6),g_ktags(a5)
+    move.l KickCheckSum(a6),g_ksum(a5)
     lea.l o_modules(a5),a2
     bra.b .modulein
 .module
@@ -135,6 +143,11 @@ loadone:
     bsr snapheads
     bsr findstub
     move.l a0,m_block(a5)
+    beq.b .wet
+    tst.w o_dryrun(a5)
+    beq.b .wet
+    bsr dryblock
+.wet
     movea.l o_pos(a5),a0
     bsr loadfile
     move.l a0,m_file(a5)
@@ -228,11 +241,12 @@ loadone:
     bsr setpatchnote
     bra giveup
 .vector
-    move.l KickTagPtr(a6),d0
-    move.l m_block(a5),d1
+    move.l g_ktags(a5),d0
+    tst.l m_block(a5)
     beq.b .tags
-    addi.l #KICKBLOCK_TAGS,d1
-    move.l d1,d0
+    bsr hdr
+    lea.l KICKBLOCK_TAGS(a1),a1
+    move.l a1,d0
 .tags
     move.l d0,m_tags(a5)
     move.l m_size(a5),d0
@@ -434,7 +448,11 @@ loadone:
     move.l #ESCAPEFRAMES,(a1)+
     lea.l guardedmsg(pc),a0
     bsr printargs
+    move.l m_guard(a5),g_newguard(a5)
 .guarded
+;A dry run leaves ColdCapture as it is, and the next module finds the guard through the triple it would have set.
+    tst.w o_dryrun(a5)
+    bne.b .summary
     bsr warmboot
     movea.l m_guard(a5),a0
     jsr _LVODisable(a6)
@@ -443,8 +461,11 @@ loadone:
     bsr setsysvars
     jsr _LVOEnable(a6)
 .summary
-;What this run reserved for the module is the triple's now: a later module's refusal must not free it.
+;What this run reserved for the module is the triple's now: a later module's refusal must not free it, though a dry run gives it all back.
+    tst.w o_dryrun(a5)
+    bne.b .kept
     clr.w g_nundo(a5)
+.kept
     addq.w #1,m_added(a5)
     movea.l m_tag(a5),a2
     lea.l g_args(a5),a1
@@ -515,7 +536,7 @@ loadone:
     lea.l checkedmsg(pc),a0
     bsr printargs
 .romnotes
-    movea.l KickTagPtr(a6),a0
+    movea.l g_ktags(a5),a0
     moveq.l #0,d2
 .count
     bsr nexttag
@@ -912,6 +933,7 @@ splitmodule:
 .claimed
     subi.l #KICKCLAIM_OFF_ROMTAG,d2
     move.l d2,m_claim(a5)
+    move.l d2,g_newclaim(a5)
     lea.l g_args(a5),a1
     move.l d2,(a1)+
     move.l #KICKCLAIM_PRI,(a1)+
@@ -947,15 +969,27 @@ splitmodule:
     bsr addkicktag
 .entry
     movea.l m_claim(a5),a0
-    move.w KICKCLAIM_OFF_COUNT(a0),d0
+    moveq.l #0,d4
+    move.w KICKCLAIM_OFF_COUNT(a0),d4
+    tst.w o_dryrun(a5)
+    beq.b .write
+    cmpa.l g_newclaim(a5),a0
+    beq.b .write
+;A dry run leaves a claimer already in place as it is, and numbers its entries past the ones it would have added.
+    add.w g_claimskips(a5),d4
+    addq.w #1,g_claimskips(a5)
+    addq.l #1,d4
+    bra.b .counted
+.write
+    move.w d4,d0
     mulu.w #KICKCLAIM_ENTRY,d0
     lea.l KICKCLAIM_OFF_TABLE(a0,d0.l),a1
     move.l m_where(a5),(a1)+
     move.l m_size(a5),(a1)+
     move.l m_tagat(a5),(a1)
     addq.w #1,KICKCLAIM_OFF_COUNT(a0)
-    moveq.l #0,d4
     move.w KICKCLAIM_OFF_COUNT(a0),d4
+.counted
     move.l k_want(a5),d0
     lea.l memtypenames(pc),a0
     bsr pickname
@@ -998,7 +1032,12 @@ preregister:
     bsr findclaim
     move.l a0,m_claim(a5)
     beq.b .noclaim
-    cmpi.w #KICKCLAIM_ENTRIES,KICKCLAIM_OFF_COUNT(a0)
+    move.w KICKCLAIM_OFF_COUNT(a0),d1
+    cmpa.l g_newclaim(a5),a0
+    beq.b .claims
+    add.w g_claimskips(a5),d1
+.claims
+    cmpi.w #KICKCLAIM_ENTRIES,d1
     blo.b .guard
     move.l #KICKCLAIM_ENTRIES,g_args(a5)
     lea.l claimfullmsg(pc),a0
@@ -1037,7 +1076,12 @@ preregister:
     tst.l k_want(a5)
     bpl.b .done
     movea.l d0,a0
-    cmpi.w #KICKGUARD_ENTRIES,KICKGUARD_OFF_COUNT(a0)
+    move.w KICKGUARD_OFF_COUNT(a0),d1
+    cmpa.l g_newguard(a5),a0
+    beq.b .counted
+    add.w g_guardskips(a5),d1
+.counted
+    cmpi.w #KICKGUARD_ENTRIES,d1
     blo.b .done
     move.l #KICKGUARD_ENTRIES,g_args(a5)
     lea.l guardfullmsg(pc),a0
@@ -1178,8 +1222,10 @@ blockalloc:
     movea.l m_block(a5),a0
     move.l a0,d1
     addi.l #KICKBLOCK_FREE,d1
-    move.l d1,d3
-    lea.l KICKBLOCK_MODULES(a0),a1
+    bsr hdr
+    move.l a1,d3
+    addi.l #KICKBLOCK_FREE,d3
+    lea.l KICKBLOCK_MODULES(a1),a1
 .entry
     cmpa.l d3,a1
     bhs.b .top
@@ -1211,9 +1257,9 @@ blockalloc:
     rts
 ;d0 = an address, d1 = bytes; the kick block's module directory names them too, the terminator written first so a reset mid-write never walks an entry that is not there.
 addmodule:
-    movem.l d2/a0,-(sp)
-    movea.l m_block(a5),a0
-    lea.l KICKBLOCK_MODULES(a0),a0
+    movem.l d2/a0-a1,-(sp)
+    bsr hdr
+    lea.l KICKBLOCK_MODULES(a1),a0
     moveq.l #(KICKBLOCK_FREE-KICKBLOCK_MODULES)/KICKMODULE_ENTRY-2,d2
 .entry
     tst.l (a0)
@@ -1230,13 +1276,13 @@ addmodule:
     clr.l KICKMODULE_ENTRY+4(a0)
     move.l d1,4(a0)
     move.l d0,(a0)
-    movem.l (sp)+,d2/a0
+    movem.l (sp)+,d2/a0-a1
     rts
 ;d0 = a Resident; the kick block's KickTagPtr array names it after the rest, its terminator written first.
 addkicktag:
-    movem.l d2/a0,-(sp)
-    movea.l m_block(a5),a0
-    lea.l KICKBLOCK_TAGS(a0),a0
+    movem.l d2/a0-a1,-(sp)
+    bsr hdr
+    lea.l KICKBLOCK_TAGS(a1),a0
     moveq.l #(KICKBLOCK_RESIDENT-KICKBLOCK_TAGS)/4-2,d2
 .tag
     tst.l (a0)
@@ -1251,7 +1297,49 @@ addkicktag:
 .end
     clr.l 4(a0)
     move.l d0,(a0)
-    movem.l (sp)+,d2/a0
+    movem.l (sp)+,d2/a0-a1
+    rts
+;a1 = the kick block's module directory and tag array as this run reads and writes them: a dry run's copy, else the block's own.
+hdr:
+    movea.l m_block(a5),a1
+    tst.l g_hdr(a5)
+    beq.b .own
+    movea.l g_hdr(a5),a1
+.own
+    rts
+;A dry run into a kick's block: its directory and tag array copied, to stand in for them, and its free space kept, which exit puts back over the modules this run laid there.
+dryblock:
+    movem.l d0-d3/a0-a1,-(sp)
+    tst.l g_hdr(a5)
+    bne.b .done
+    move.l #KICKBLOCK_FREE,d0
+    moveq.l #0,d1
+    bsr tempalloc
+    move.l d0,g_hdr(a5)
+    movea.l d0,a1
+    movea.l m_block(a5),a0
+    move.l #KICKBLOCK_FREE,d0
+    jsr _LVOCopyMem(a6)
+;Kept from the free mark up, where this run lays its modules: the modules below it may be running, and their data stays theirs.
+    moveq.l #0,d0
+    bsr blockalloc
+    move.l d0,d3
+    move.l m_block(a5),d0
+    addi.l #KICKBLOCK_TABLES,d0
+    sub.l d3,d0
+    beq.b .done
+    move.l d0,g_savesize(a5)
+    moveq.l #0,d1
+    bsr tempalloc
+    move.l d0,d2
+    movea.l d0,a1
+    movea.l d3,a0
+    move.l d3,g_savedfrom(a5)
+    move.l g_savesize(a5),d0
+    jsr _LVOCopyMem(a6)
+    move.l d2,g_savefree(a5)
+.done
+    movem.l (sp)+,d0-d3/a0-a1
     rts
 ;d0 = a chunk allocmodule gave, d1 = its bytes, d2 = the Resident in it; the triple chained onto rather than replaced: the MemList through ln_Succ, the tag array through the bit-31 continuation.
 attachmodule:
@@ -1271,22 +1359,22 @@ attachmodule:
     lea.l sysvarsmsg(pc),a0
     bra refuseargs
 .valid
-    movea.l KickTagPtr(a6),a0
+    movea.l g_ktags(a5),a0
     move.l a0,d0
     beq.b .fresh
-    movea.l KickMemPtr(a6),a1
+    movea.l g_kmem(a5),a1
     bsr sumkick
-    cmp.l KickCheckSum(a6),d0
+    cmp.l g_ksum(a5),d0
     beq.b .fresh
     lea.l g_args(a5),a1
     move.l d0,(a1)+
-    move.l KickCheckSum(a6),(a1)+
+    move.l g_ksum(a5),(a1)+
     lea.l chaintriplemsg(pc),a0
     bra refuseargs
 .fresh
     movea.l d3,a1
     addq.l #MODULECHUNK_MEMLIST,a1
-    move.l KickMemPtr(a6),(a1)+
+    move.l g_kmem(a5),(a1)+
     clr.l (a1)+
     move.b #NT_MEMORY,(a1)+
     clr.b (a1)+
@@ -1295,7 +1383,7 @@ attachmodule:
     move.l d3,(a1)+
     move.l d4,(a1)+
     move.l d5,(a1)+
-    move.l KickTagPtr(a6),d0
+    move.l g_ktags(a5),d0
     beq.b .last
     bset.l #31,d0
 .last
@@ -1305,15 +1393,20 @@ attachmodule:
     movea.l d3,a1
     addq.l #MODULECHUNK_MEMLIST,a1
     bsr sumkick
+    move.l a1,g_kmem(a5)
+    move.l a0,g_ktags(a5)
+    move.l d0,g_ksum(a5)
+    move.l a1,g_args(a5)
+    move.l a0,g_args+4(a5)
+    move.l d0,g_args+8(a5)
+    tst.w o_dryrun(a5)
+    bne.b .said
     jsr _LVODisable(a6)
     move.l a1,KickMemPtr(a6)
     move.l a0,KickTagPtr(a6)
     move.l d0,KickCheckSum(a6)
     jsr _LVOEnable(a6)
-    lea.l g_args(a5),a1
-    move.l KickMemPtr(a6),(a1)+
-    move.l KickTagPtr(a6),(a1)+
-    move.l d0,(a1)+
+.said
     lea.l triplemsg,a0 ;in status.i, past a word's reach from here
     bsr printargs
     movem.l (sp)+,d0-d5/a0-a1
@@ -1328,7 +1421,7 @@ findguard:
     bsr guardinfo
     bne.b .done
 .tags
-    movea.l KickTagPtr(a6),a0
+    movea.l g_ktags(a5),a0
 .tag
     bsr nexttag
     beq.b .none
@@ -1463,6 +1556,17 @@ guardentry:
     movea.l m_guard(a5),a0
     moveq.l #0,d4
     move.w KICKGUARD_OFF_COUNT(a0),d4
+    tst.w o_dryrun(a5)
+    beq.b .write
+    cmpa.l g_newguard(a5),a0
+    beq.b .write
+;A dry run leaves a guard already in place as it is, and numbers its entries past the ones it would have added.
+    add.w g_guardskips(a5),d4
+    addq.w #1,g_guardskips(a5)
+    move.l d4,d0
+    addq.l #1,d0
+    bra.b .done
+.write
     move.l d4,-(sp)
     lsl.l #4,d4
     lea.l KICKGUARD_OFF_TABLE(a0,d4.l),a1
@@ -1473,6 +1577,7 @@ guardentry:
     move.l (sp)+,d0
     addq.l #1,d0
     move.w d0,KICKGUARD_OFF_COUNT(a0)
+.done
     movem.l (sp)+,d4/a0-a1
     rts
 ;Whether the running kickstart keeps its own Resident of this name: exec keeps one per name, and a newcomer wins with a higher rt_Version, or the same and an rt_Pri at least as high, both signed bytes.

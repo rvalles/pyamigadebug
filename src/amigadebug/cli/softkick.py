@@ -13,6 +13,7 @@ from ._common import opensession
 from .info import AROSEXEC, MMUREAD, MMUREGS
 #Big enough that the per-chunk CRC is not the cost, small enough that one bad chunk does not redo the whole image.
 BLOCKSIZE = 0x10000
+DRYRUNHELP = "Go through every check and computation and print what a real run would do, stopping short of anything the next reset reads: nothing is armed, registered or written over the board, there is no reset, and what the run reserved is given back."
 def register(subparsers):
     parser = subparsers.add_parser("softkick", help="Boot the Amiga from a kickstart image in RAM instead of from its ROM.")
     sub = parser.add_subparsers(dest="softkickcommand", required=True)
@@ -36,6 +37,7 @@ def register(subparsers):
     method.add_argument("--crc32", action="store_true", help="Check the image by CRC-32 at every reset, whatever the CPU. By default a 68000 or 68010 gets Fletcher-64W, about 1s per 512K at 7 MHz against CRC-32's 4s, and anything faster CRC-32.")
     method.add_argument("--fletcher", action="store_true", help="Check the image by Fletcher-64W at every reset, whatever the CPU.")
     common.add_argument("--reset", action="store_true", help="Reboot through the debugger once armed. Without it the machine is left halted in the debugger, which is where softkick loadmodule has to run before that reset. Under DOS each disk filesystem first writes out its buffers, and a volume still validating after 10s leaves the reset to the next one, with exit status 1.")
+    common.add_argument("--dry-run", action="store_true", help=DRYRUNHELP)
     kick = sub.add_parser("kick", parents=[common], help="Put a kickstart image in RAM, mapped by a 68030's MMU over the ROM or relocated, and arm ColdCapture so the next reset boots it.")
     kick.add_argument("image", nargs="?", help="Kickstart image: 256K or 512K as it would be burnt into a ROM, or 1 MB as emulators take it, the extended ROM first and the kickstart ROM second, kicked as IMAGE with --ext would be; a byte-swapped or word-swapped file is put back in the Amiga's order first. Or a hunk ROM such as AROS's aros.rom.gz, gzipped or not, which its own relocations place. AROS is kicked only in that form. Left out with --exec, the physical ROM's own modules run on exec 45.20 instead.")
     kick.add_argument("--table", help="Relocation table for exactly this image, an SKick .RTB or an MKick .kick. A ROM image needs one unless --tables holds one for it, and a hunk ROM refuses one. Its header names the image checksum it belongs to and a mismatch is refused.")
@@ -51,15 +53,16 @@ def register(subparsers):
     mmu = kick.add_mutually_exclusive_group()
     mmu.add_argument("--relocate", action="store_true", help="On a 68030 whose MMU translates, relocate the image as on any other CPU, with the MMU write protecting it where it lies, rather than map it over the ROM unrelocated.")
     mmu.add_argument("--no-mmu", dest="nommu", action="store_true", help="Leave the MMU alone: the image relocated and unprotected, as on any other CPU.")
-    kick.set_defaults(run=runkick, rom=None)
+    kick.set_defaults(run=_dryable(runkick), rom=None)
     fast = sub.add_parser("fastrom", parents=[common], help="Kick the socket ROM's own image from RAM, mapped by the MMU over itself, a 1 MB ROM's extended half at $E00000 included, where its code runs several times faster than from the ROM: a 68030 whose MMU translates.")
-    fast.set_defaults(run=runfastrom)
+    fast.set_defaults(run=_dryable(runfastrom))
     maprom = sub.add_parser("maprom", help="Write a kickstart image over the RAM a Blizzard board's MapROM shows in the ROM window, and reset into it: no stub, relocation table or ColdCapture, and the image stays there through every reset until the machine is switched off or another image is written. Needs a 68020 or 68030 with its MMU off, and MapROM on. Under DOS each disk filesystem first writes out its buffers, and a volume still validating after 10s leaves the board's RAM unwritten, with exit status 1.")
     maprom.add_argument("image", help="Kickstart image: 256K or 512K, built for the ROM window, as it would be burnt into a ROM; a byte-swapped or word-swapped file is put back in the Amiga's order first. A 256K image fills the 512K window twice, as its ROM would.")
     maprom.add_argument("--patch", action="append", default=[], help="A patch set for exactly this image, an SKick .PAT or an MKick .kshd or .kick, applied before the checksum is recomputed. Repeatable, and later sets win where they overlap.")
     maprom.add_argument("--nofix", action="store_true", help="Leave out our in-image fixes for ROM faults, which a kickstart 33 to 40 image otherwise gets, as from softkick kick.")
     maprom.add_argument("--force", action="store_true", help="Write the image and reset even where the ROM window holds exactly this image already, which is otherwise left as it is with no reset.")
-    maprom.set_defaults(run=runmaprom)
+    maprom.add_argument("--dry-run", action="store_true", help=DRYRUNHELP)
+    maprom.set_defaults(run=_dryable(runmaprom))
     load = sub.add_parser("loadmodule", help="Put an m68k resident module in the kick block and register it, so it runs on every kicked boot. Run it AFTER softkick kick: arming rewrites the block and drops whatever was loaded.")
     load.add_argument("modules", nargs="+", metavar="module", help="An Amiga executable, or a flat position-independent binary. Either way it must contain a Resident structure -- the $4AFC matchword with rt_MatchTag pointing at itself -- and it is placed in the block's free space and relocated to where it lands. Several are registered in order, and each is checked before any is registered.")
     load.add_argument("--pri", type=int, help="Override rt_Pri, for one module. The KickTag list is merged into ResModules and re-sorted by priority, so this decides when the module runs. expansion.library is 110 on every kickstart we have, and our memory resident sits at 109 just under it.")
@@ -73,7 +76,8 @@ def register(subparsers):
     check.add_argument("--nocheck", action="store_true", help="Against the ROM, leave this module's body out of the guard's check (Fletcher-64W on a 68000 or 68010, CRC-32 on anything faster), for a module that changes its own body, as kickfault and the faulty crashers do. The guard's escape still covers it. Ignored under a kick, which has no guard.")
     check.add_argument("--crc32", action="store_true", help="Against the ROM, check bodies by CRC-32 whatever the CPU. It is the method of a guard this load installs; a guard already there checks every body its own way, and asking it for another is refused. Ignored under a kick, which has no guard.")
     check.add_argument("--fletcher", action="store_true", help="Against the ROM, check bodies by Fletcher-64W whatever the CPU, as --crc32 does for CRC-32.")
-    load.set_defaults(run=runloadmodule)
+    load.add_argument("--dry-run", action="store_true", help=DRYRUNHELP)
+    load.set_defaults(run=_dryable(runloadmodule))
     prep = sub.add_parser("prepare", help="Reboot once with ExecBase moved into chip and MaxExtMem zeroed, so the machine comes back with NO external memory and the whole slow bank is free for an image to occupy outright. A 512K bank is exactly a 512K image, and only exec's own structures were ever in the way. It reboots through the debugger as soon as it is armed, since nothing else is meant to happen first. Only a 1.x socket ROM running a 1.x exec keeps the change: under 2.x or later it refuses and does not reboot.")
     prep.add_argument("--chip", action="store_true", help="Cut chip instead, for a 1.x host with chip and nothing else: 1 MB or 2 MB to 512K, so a 512K image fits above, or 512K to 256K for a 256K one. 1.x keeps a MaxLocMem of $80000 or $40000, so the host comes back with its stack at $7E800 or $3E800 instead of on top of the only place the image fits, and the chip above in no MemHeader. The chip it hides is recorded under its old top, and kick puts the image at the top of it, with the block below when it fits there. No stub is armed, and the cut lasts until unkick or a hard reboot. A 2.x or 3.x host sizes chip itself on every boot and would not keep it, so it is refused there; it needs no prepare for this anyway.")
     prep.add_argument("--block", type=lambda t: int(t, 0), help="Put the kick block here instead of at the top of chip. It cannot go in slow: that is the memory being taken away.")
@@ -81,7 +85,8 @@ def register(subparsers):
     prep.add_argument("--frames", type=int, default=ESCAPEFRAMES, help=f"Vblanks the escape window stays open. Defaults to {ESCAPEFRAMES}; holding the left button alone or sending the escape character during it stands the prepare aside.")
     prep.add_argument("--escape-char", type=lambda t: int(t, 0), default=ESCAPECHAR)
     prep.add_argument("--serper", dest="kickserper", type=int, default=RAWIOSERPER)
-    prep.set_defaults(run=runprepare)
+    prep.add_argument("--dry-run", action="store_true", help=DRYRUNHELP)
+    prep.set_defaults(run=_dryable(runprepare))
     unkick = sub.add_parser("unkick", help="Clear ColdCapture so the next reset boots the ROM again.")
     unkick.set_defaults(run=rununkick)
     status = sub.add_parser("status", help="Report where the running kickstart lives and whether a kick is armed.")
@@ -194,6 +199,26 @@ def _reboot(session):
     session.serial.close()
     print("Reboot command sent.")
     return 0
+def _dryable(run):
+    #A --dry-run says so before the verb's first line and after its last, as C:softkick's DRYRUN does.
+    def dryrun(args):
+        if not args.dry_run:
+            return run(args)
+        print("--dry-run: what follows is what this run would do, worked out in full; it writes nothing the next reset reads, does not reset, and gives back what it reserves.")
+        rc = run(args)
+        print("--dry-run: nothing was armed, registered or written for the next reset, and there was no reset; what this run reserved is given back.")
+        return rc
+    return dryrun
+def _dryend(session, kicker, reset):
+    #Where a real run goes on to reset, what its flush would find first; then what this one reserved, given back.
+    try:
+        if reset:
+            beforereset(session, dry=True)
+            print(reset)
+        kicker.giveback()
+    finally:
+        session.close()
+    return 0
 def checkmethod(args, kicker):
     return CHECKCRC32 if args.crc32 else CHECKFLETCHER if args.fletcher else kicker.checkmethod()
 def fromfile(reader, *args, name=None):
@@ -230,13 +255,13 @@ def _settle(args, kicker, path, name, version, pri, checkable, rivals):
                 rivals[name] = None
         rival = rivals[name]
         if rival is None:
-            note = f"  the running kickstart has no {name}, so this adds a Resident rather than replacing one"
+            note = f"  the running kickstart has no {name}, so this would add a Resident rather than replace one" if args.dry_run else f"  the running kickstart has no {name}, so this adds a Resident rather than replacing one"
         elif (signed(version), pri) >= (signed(rival["version"]), rival["pri"]):
-            note = f"  replaces the running kickstart's {name} at the next reset: version {version} priority {pri} outranks its {rival['version']} and {rival['pri']}"
+            note = f"  {'would replace' if args.dry_run else 'replaces'} the running kickstart's {name} at the next reset: version {version} priority {pri} outranks its {rival['version']} and {rival['pri']}"
         elif not args.downgrade:
             raise Refused(f"{path}: the running kickstart's {name} is version {rival['version']} priority {rival['pri']}, which exec keeps over this one's {version} and {pri}, so the next reset would drop it. --downgrade registers it with its version and priority raised to win.")
         else:
-            note = f"  --downgrade: {name}'s version {version} priority {pri} raised to {rival['version']} and {max(pri, rival['pri'])}, so it replaces the running kickstart's at the next reset"
+            note = f"  --downgrade: {name}'s version {version} priority {pri} {'would be raised' if args.dry_run else 'raised'} to {rival['version']} and {max(pri, rival['pri'])}, so it {'would replace' if args.dry_run else 'replaces'} the running kickstart's at the next reset"
             (version, pri) = (rival["version"], max(pri, rival["pri"]))
     #The whole cost of the split, and it is a hard one: the body is free memory until the claimer has run, so a module above that priority would execute on memory anything could still be handed.
     if args.memtype is not None and pri >= KICKCLAIMPRI:
@@ -248,11 +273,14 @@ def runloadmodule(args):
     session = opensession(args)
     try:
         kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+        kicker.dry = args.dry_run
         execlib = session.execlib
         (block, info) = kicker.findstub()
         #Two homes, and which one is decided by whether a kick is armed rather than by an option. Inside a kick block the module is covered by the reservation the kick already makes; against the ROM in the socket there is no block, so the module gets a chip chunk of its own carrying the MemList and tag array that name it.
         #A --memtype is the third: the body goes in that memory on its own, outside everything KickMemPtr names, and the RomTag is split away from it. That is the only way to reach fast RAM, which is in no MemHeader when exec walks KickMemPtr, and it lifts the block's ceiling for the other kinds too.
         onrom = info is None
+        if args.dry_run and not onrom:
+            kicker.dryblockinit(block)
         split = args.memtype is not None
         #Whether the next reset boots the kickstart running now, whose Residents the newcomer is measured against: the image past the MMU area a mapped or protected kick's stub names.
         checkable = onrom or kicker.imageof((info["base"], info["span"]))[0] & KICKMASK == kicker.runningkick()
@@ -306,7 +334,7 @@ def runloadmodule(args):
             elif onrom:
                 chunk = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + bare)
                 where = chunk + kicker.MODULECHUNK_IMAGE
-                print(f"no kick is armed, so this registers against the ROM at {kicker.runningkick():#x}: {kicker.MODULECHUNK_IMAGE + bare} bytes of chip at {chunk:#010x}")
+                print(f"no kick is armed, so this {'would register' if args.dry_run else 'registers'} against the ROM at {kicker.runningkick():#x}: {kicker.MODULECHUNK_IMAGE + bare} bytes of chip at {chunk:#010x}")
             else:
                 where = kicker.blockalloc(block, bare)
             (image, addresses) = flatten(laid, where) if ishunk else (raw, [where])
@@ -348,13 +376,13 @@ def runloadmodule(args):
                         claimtag = kicker.installclaim(holder, RAWIOSERPER, stubdebug=args.stub_debug)
                         fresh.append(claimtag)
                     claim = kicker.claiminfo(claimtag)
-                    print(f"  claimer installed at {claim['base']:#010x} at priority {KICKCLAIMPRI}, registered as a kick tag of its own")
+                    print(f"  claimer {'would be installed' if args.dry_run else 'installed'} at {claim['base']:#010x} at priority {KICKCLAIMPRI}, registered as a kick tag of its own")
                 if onrom:
                     holder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + len(copy))
                     tagat = holder + kicker.MODULECHUNK_IMAGE
                     session.snip.verifiedwritemem(tagat, kicker.tagcopy(tagat, bytes(image), offset, where))
                     (memlist, tagptr, total) = kicker.attachmodule(holder, kicker.MODULECHUNK_IMAGE + len(copy), tagat)
-                    print(f"  triple now KickMemPtr {memlist:#010x} KickTagPtr {tagptr:#010x} KickCheckSum {total:#010x}")
+                    print(f"  triple {'would be' if args.dry_run else 'now'} KickMemPtr {memlist:#010x} KickTagPtr {tagptr:#010x} KickCheckSum {total:#010x}")
                 else:
                     tagat = kicker.blockalloc(block, len(copy))
                     kicker.writemodules(block, kicker.modules(block) + [(tagat, len(copy))])
@@ -367,7 +395,7 @@ def runloadmodule(args):
                 (memlist, tagptr, total) = kicker.attachmodule(chunk, kicker.MODULECHUNK_IMAGE + len(image), romtag)
                 for (tag, *_) in settled[1:]:
                     (memlist, tagptr, total) = kicker.attachmodule(kicker.allocmodule(kicker.MODULECHUNK_IMAGE), kicker.MODULECHUNK_IMAGE, tag)
-                print(f"  triple now KickMemPtr {memlist:#010x} KickTagPtr {tagptr:#010x} KickCheckSum {total:#010x}")
+                print(f"  triple {'would be' if args.dry_run else 'now'} KickMemPtr {memlist:#010x} KickTagPtr {tagptr:#010x} KickCheckSum {total:#010x}")
             else:
                 kicker.writemodules(block, kicker.modules(block) + [(where, len(image))])
                 kicker.writekicktags(block, kicker.kicktags(block + KICKBLOCK_TAGS) + [tag for (tag, *_) in settled])
@@ -376,7 +404,7 @@ def runloadmodule(args):
                     holder = kicker.allocmodule(kicker.MODULECHUNK_IMAGE + kicker.guardspace(method))
                     kicker.attachmodule(holder, kicker.MODULECHUNK_IMAGE + kicker.guardspace(method), kicker.installguard(holder + kicker.MODULECHUNK_IMAGE, RAWIOSERPER, ESCAPEFRAMES, ESCAPECHAR, method, stubdebug=args.stub_debug))
                     guard = kicker.guardinfo(holder + kicker.MODULECHUNK_IMAGE)
-                    print(f"  module guard installed at {guard['base']:#010x}: hold the left mouse button alone, or send {ESCAPECHAR:#04x}, in the first {ESCAPEFRAMES} frames of a boot to drop every module registered against the ROM, as a body failing its check does; either way the guard resets into a cold start, ExecBase rebuilt")
+                    print(f"  module guard {'would be installed' if args.dry_run else 'installed'} at {guard['base']:#010x}: hold the left mouse button alone, or send {ESCAPECHAR:#04x}, in the first {ESCAPEFRAMES} frames of a boot to drop every module registered against the ROM, as a body failing its check does; either way the guard resets into a cold start, ExecBase rebuilt")
                 kicker.armguard(guard["base"])
             for (tag, each, version, pri, kind, note) in settled:
                 print(f"{path}: {len(image)} bytes at {where:#010x}, RomTag {tag:#010x}{f' ({each})' if len(settled) > 1 else ''}, version {version} priority {pri} type {kind}")
@@ -392,18 +420,24 @@ def runloadmodule(args):
                 else:
                     check = kicker.check(bytes(image), guard["method"])
                     held = kicker.guardentry(guard["base"], where, len(image), check)
-                    print(f"  its {kicker.checkname(guard['method'])} {check[0]:#010x} {check[1]:#010x} is checked at every boot before exec reads the triple, entry {held} of the guard's {KICKGUARDENTRIES}")
+                    print(f"  its {kicker.checkname(guard['method'])} {check[0]:#010x} {check[1]:#010x} {'would be checked' if args.dry_run else 'is checked'} at every boot before exec reads the triple, entry {held} of the guard's {KICKGUARDENTRIES}")
         if onrom:
-            print(f"  registered: {len(kicker.kicktags(kicker.triple()[1]))} kick tag(s) reachable from KickTagPtr")
-            print("  The ROM processes the triple on its own cold start, so this runs on the next reset with nothing else armed.")
-            print("  NOTE this chip stays taken until a reboot, and softkick unkick clears the triple and with it every module registered this way.", file=sys.stderr)
+            print(f"  {'would register' if args.dry_run else 'registered'}: {len(kicker.kicktags(kicker.triple()[1]))} kick tag(s) reachable from KickTagPtr")
+            print(f"  The ROM processes the triple on its own cold start, so this {'would run' if args.dry_run else 'runs'} on the next reset with nothing else armed.")
+            print(("  NOTE after a real run" if args.dry_run else "  NOTE") + " this chip stays taken until a reboot, and softkick unkick clears the triple and with it every module registered this way.", file=sys.stderr)
         else:
             #Asked of the allocator rather than computed from this module, since with a split the body is not in the block at all and only the directory knows where the free mark ended up.
-            print(f"  registered: {len(kicker.kicktags(block + KICKBLOCK_TAGS))} kick tag(s), and the block's free space now reaches {kicker.blockalloc(block, 0):#x} of {block + KICKBLOCKSIZE:#x}")
-            print("  The stub recomputes KickCheckSum at handover, so this needs no further arming; it runs on the next reset.")
-    except BaseException:
+            print(f"  {'would register' if args.dry_run else 'registered'}: {len(kicker.kicktags(block + KICKBLOCK_TAGS))} kick tag(s), and the block's free space {'would reach' if args.dry_run else 'now reaches'} {kicker.blockalloc(block, 0):#x} of {block + KICKBLOCKSIZE:#x}")
+            print("  The stub recomputes KickCheckSum at handover, so this would need no further arming; it would run on the next reset." if args.dry_run else "  The stub recomputes KickCheckSum at handover, so this needs no further arming; it runs on the next reset.")
+    except BaseException as error:
+        if isinstance(error, Refused):
+            kicker.giveback()
         session.close()
         raise
+    if args.dry_run:
+        if args.reset and not (modules or waiting):
+            print("Every module named ran at this boot's cold start already, so no reset.")
+        return _dryend(session, kicker, "A real run would reset here, so that the modules registered run." if args.reset and (modules or waiting) else None)
     #Only where a module named does not run yet, so the command that registered them finds them all running after the reset it made.
     if args.reset and (modules or waiting):
         return _reboot(session)
@@ -504,6 +538,7 @@ def runprepare(args):
     session = opensession(args)
     try:
         kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+        kicker.dry = args.dry_run
         _report(session, kicker)
         maxextmem = session.amiga.peek32(session.execlib.base + session.execlib.MaxExtMem)
         if args.chip:
@@ -520,11 +555,16 @@ def runprepare(args):
                 return 1
             record = kicker.markhiddenchip(maxlocmem)
             #No stub: on a chip-only machine ExecBase is already in chip, and 1.x keeps one whose MaxLocMem is $40000 to $80000 ($FC019A, $FC01A2), building its lists and its 6K stack from it.
-            session.amiga.poke32(session.execlib.base + session.execlib.MaxLocMem, cut)
-            session.execlib.sysvarschksum()
-            print(f"MaxLocMem cut from {maxlocmem:#x} to {cut:#x} and ExecBase's checksum refitted.")
-            print(f"  the host comes back with {cut // 1024}K of chip, its stack at {cut - 0x1800:#x}, and {cut:#x}..{maxlocmem:#x} in no MemHeader")
-            print(f"  recorded at {record:#x}, so kick finds that chip and puts the image at its top" if record else f"  NOT recorded (no record for a top of {maxlocmem:#x}, or that memory is taken), so kick needs --dest and --block by hand")
+            if args.dry_run:
+                print(f"MaxLocMem would be cut from {maxlocmem:#x} to {cut:#x} and ExecBase's checksum refitted.")
+                print(f"  the host would come back with {cut // 1024}K of chip, its stack at {cut - 0x1800:#x}, and {cut:#x}..{maxlocmem:#x} in no MemHeader")
+                print(f"  it would be recorded at {record:#x}, so kick would find that chip and put the image at its top" if record else f"  it would NOT be recorded (no record for a top of {maxlocmem:#x}, or that memory is taken), so kick would need --dest and --block by hand")
+            else:
+                session.amiga.poke32(session.execlib.base + session.execlib.MaxLocMem, cut)
+                session.execlib.sysvarschksum()
+                print(f"MaxLocMem cut from {maxlocmem:#x} to {cut:#x} and ExecBase's checksum refitted.")
+                print(f"  the host comes back with {cut // 1024}K of chip, its stack at {cut - 0x1800:#x}, and {cut:#x}..{maxlocmem:#x} in no MemHeader")
+                print(f"  recorded at {record:#x}, so kick finds that chip and puts the image at its top" if record else f"  NOT recorded (no record for a top of {maxlocmem:#x}, or that memory is taken), so kick needs --dest and --block by hand")
             print("  it lasts as long as this ExecBase does: softkick unkick, a hard reboot or a power-off gives the chip back")
         else:
             #The socket ROM's cold start runs the stub: 2.x and later rebuild ExecBase and size slow again once it returns, and 1.x rejects a 2.x ExecBase.
@@ -542,15 +582,20 @@ def runprepare(args):
             got = session.execlib.AllocAbs(KICKBLOCKSIZE, block)
             if got != block:
                 raise Refused(f"AllocAbs of {KICKBLOCKSIZE:#x} at {block:#x} for the kick block answered {got:#x}: something already owns that memory.")
+            kicker.took(block, KICKBLOCKSIZE)
             print(f"  kick block at {block:#010x}, in chip because slow is what is being taken away")
             kicker.arm(block, 0, 0, serper=args.kickserper, frames=args.frames, escape=args.escape_char, stubdebug=args.stub_debug, retries=0, retryframes=1, prepare=True)
-            print(f"verified on the Amiga. ColdCapture armed at {block:#x}, escape {args.escape_char:#x} for {args.frames} frames at serper {args.kickserper}.")
-            print(f"  the next reset moves ExecBase into chip and zeroes MaxExtMem, which is {maxextmem:#x} now, and hands the machine straight back to the ROM")
-            print("  it comes back with external memory neither sized nor added, so the external bank is free, unknown and unwritten, and nothing of exec's is left in it")
+            print(f"verified on the Amiga. ColdCapture {'would be armed' if args.dry_run else 'armed'} at {block:#x}, escape {args.escape_char:#x} for {args.frames} frames at serper {args.kickserper}.")
+            print(f"  the next reset would move ExecBase into chip and zero MaxExtMem, which is {maxextmem:#x} now, and hand the machine straight back to the ROM" if args.dry_run else f"  the next reset moves ExecBase into chip and zeroes MaxExtMem, which is {maxextmem:#x} now, and hands the machine straight back to the ROM")
+            print(("  it would come back" if args.dry_run else "  it comes back") + " with external memory neither sized nor added, so the external bank is free, unknown and unwritten, and nothing of exec's is left in it")
             print("  ONE BOOT ONLY: the ROM clears ColdCapture before calling the stub, so the boot after that is an ordinary one and the memory comes back")
-    except BaseException:
+    except BaseException as error:
+        if isinstance(error, Refused):
+            kicker.giveback()
         session.close()
         raise
+    if args.dry_run:
+        return _dryend(session, kicker, "A real run would reset here.")
     #Always: a prepare does nothing until the reset, and nothing is meant to happen before it.
     return _reboot(session)
 def rununkick(args):
@@ -700,6 +745,7 @@ def runkickrom(args):
     session = opensession(args)
     try:
         kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+        kicker.dry = args.dry_run
         _report(session, kicker)
         chosen = _execbuild(kicker, builds, args.exec)
         kicker.refuseforeign()
@@ -734,9 +780,9 @@ def runkickrom(args):
         print(f"  exec 45.20 uploaded to {execat:#010x}, its alert.hook {execat + chosen[0][6]:#010x} a kick tag")
         print(f"  kick block {block:#010x}..{block + KICKBLOCKSIZE:#010x}, resident at {resident:#010x}, tags {[hex(tag) for tag in kicker.kicktags(block + KICKBLOCK_TAGS)]}, KickCheckSum {kicker.sumkickdata(block + KICKBLOCK_TAGS, memlist):#010x}")
         for (base, span) in regions:
-            print(f"  KickMemPtr reserves {base:#010x}..{base + span:#010x}, which the incoming exec AllocAbs's away before any KickTag runs")
+            print(f"  KickMemPtr {'would reserve' if args.dry_run else 'reserves'} {base:#010x}..{base + span:#010x}, which the incoming exec AllocAbs's away before any KickTag runs")
         stub = kicker.arm(block, ROMBASE, ROMCHECKED, args.kickserper, args.frames, args.escape_char, stubdebug=args.stub_debug, retries=retries, retryframes=args.retry_frames, memlist=memlist, cool=cool, method=method, check=check, span=KICKWINDOW, execrange=execrange, execcheck=execcheck)
-        print(f"verified on the Amiga. ColdCapture armed at {stub:#x}, escape {args.escape_char:#04x} for {args.frames} frames at serper {args.kickserper}.")
+        print(f"verified on the Amiga. ColdCapture {'would be armed' if args.dry_run else 'armed'} at {stub:#x}, escape {args.escape_char:#04x} for {args.frames} frames at serper {args.kickserper}.")
         print(f"  every reset checks the physical ROM's header by {kicker.checkname(method)}, which must come to {check[0]:#010x} {check[1]:#010x}, and then exec 45.20, which must come to {execcheck[0]:#010x} {execcheck[1]:#010x} before the stub enters it")
         print(f"  {retries} check retries {args.retry_frames} frames apart" + (", since exec 45.20 is in memory that may not have woken up when ColdCapture runs" if retries else ", since what it checks is in memory that answers from reset"))
         print("  --noaddmem: the kick will come up with chip RAM only" if args.noaddmem else "  the memory the board lost to autoconfig comes back by itself, " + ("its header over what the kick holds there (--inheader)" if args.inheader else "its header ending below what the kick holds there"))
@@ -746,10 +792,17 @@ def runkickrom(args):
             print(f"  --cool-debug: CoolCapture points at {cool:#x}, so the kicked system enters the debugger during its own startup, before the resident walk")
         print("  --one-shot: the next reset after that returns to the plain ROM" if args.one_shot else "  PERSISTENT: every reset comes up on exec 45.20 until you unkick, escape or power off")
         print("WARNING: if the kicked system's startup runs AmigaOS 3.9's SetPatch with its ROM update in DEVS:, give that SetPatch NOROMUPDATE before the reset, or it installs its own exec update over this kick, takes ColdCapture and reboots into the physical ROM's modules.")
-        print(f"The next reset boots the physical ROM's own modules on exec 45.20 at {execat:#x}. Hold the left mouse button alone, or send {args.escape_char:#04x}, during the window to boot the plain ROM instead.")
-    except BaseException:
+        if args.dry_run:
+            print(f"After a real run the next reset would boot the physical ROM's own modules on exec 45.20 at {execat:#x}; the left mouse button held alone, or {args.escape_char:#04x} sent, during the window would boot the plain ROM instead.")
+        else:
+            print(f"The next reset boots the physical ROM's own modules on exec 45.20 at {execat:#x}. Hold the left mouse button alone, or send {args.escape_char:#04x}, during the window to boot the plain ROM instead.")
+    except BaseException as error:
+        if isinstance(error, Refused):
+            kicker.giveback()
         session.close()
         raise
+    if args.dry_run:
+        return _dryend(session, kicker, "A real run would reset here." if args.reset else None)
     if args.reset:
         return _reboot(session)
     session.close()
@@ -828,6 +881,7 @@ def runkick(args):
     session = opensession(args)
     try:
         kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+        kicker.dry = args.dry_run
         _report(session, kicker)
         #The running kick's image, patch files and fixes would only reset into what runs, and a Startup-Sequence running the line at every boot would never get past it.
         if identity and not args.force and (running := kicker.findstub(running=True)[1]) and running["identity"] == identity:
@@ -1004,6 +1058,9 @@ def runkick(args):
             relocated = kicker.mmuarea(relocated[:KICKMMU_HEADERSIZE], area, block, socketreset, goes, stack, windows, [(dest, size)]) + relocated
             (dest, size, checked) = (area, size + KICKMMU_SIZE, checked + KICKMMU_SIZE)
             print(f"  MMU area at {area:#010x}: the routine, then mmu.library's own layout of tables (TC $82A08680), walked here before arming; the stub checks and enters it with the image")
+        if args.save and args.dry_run:
+            print(f"  a real run would save it to {args.save} for {dest:#010x}, checksum {storedsum(relocated):#010x}; nothing on the Amiga would be changed")
+            return _dryend(session, kicker, None)
         if args.save:
             open(args.save, "wb").write(relocated)
             print(f"  saved to {args.save} for {dest:#010x}, checksum {storedsum(relocated):#010x}; nothing on the Amiga was changed")
@@ -1070,10 +1127,10 @@ def runkick(args):
             print(f"  exec 45.20 uploaded to {execat:#010x}, its alert.hook {execat + chosen[0][6]:#010x} a kick tag")
         print(f"  kick block {block:#010x}..{block + KICKBLOCKSIZE:#010x}, resident at {resident:#010x}, tags {[hex(tag) for tag in kicker.kicktags(block + KICKBLOCK_TAGS)]}, KickCheckSum {kicker.sumkickdata(block + KICKBLOCK_TAGS, memlist, aros):#010x}")
         for (base, span) in regions:
-            print(f"  KickMemPtr reserves {base:#010x}..{base + span:#010x}, which the incoming exec AllocAbs's away before any KickTag runs")
+            print(f"  KickMemPtr {'would reserve' if args.dry_run else 'reserves'} {base:#010x}..{base + span:#010x}, which the incoming exec AllocAbs's away before any KickTag runs")
         #The vector last, so a fault part way through cannot leave a reset pointing at a half-built stub.
         stub = kicker.arm(block, dest, checked, args.kickserper, args.frames, args.escape_char, stubdebug=args.stub_debug, retries=retries, retryframes=args.retry_frames, memlist=memlist, cool=cool, method=method, check=check, aros=aros, span=size, zorro3=zorro3, zorro3block=zorro3block, execrange=execrange or (0, 0), execcheck=execcheck, identity=identity)
-        print(f"verified on the Amiga. ColdCapture armed at {stub:#x}, escape {args.escape_char:#04x} for {args.frames} frames at serper {args.kickserper}.")
+        print(f"verified on the Amiga. ColdCapture {'would be armed' if args.dry_run else 'armed'} at {stub:#x}, escape {args.escape_char:#04x} for {args.frames} frames at serper {args.kickserper}.")
         #SetPatch 1.x writes $F80000 on every run unless a SetPatch-01 port is up: romfix plants one and stands in for it on a 1.x image, and kickmark plants a marked one where nothing else has.
         if mode != "plain":
             for name in (["romfixmodule.o"] if targetversion < 36 else []) + ["kickmark.o"]:
@@ -1092,10 +1149,17 @@ def runkick(args):
             print("WARNING: if the kicked system's startup runs AmigaOS 3.9's SetPatch with its ROM update in DEVS:, give that SetPatch NOROMUPDATE before the reset, or it installs its own exec update over this kick, takes ColdCapture and reboots into the physical ROM's modules.")
         elif kicker.romupdate():
             print(f"WARNING: AmigaOS 3.9's ROM update is installed, and the SetPatch that installed it will install it again on the kicked system, which can leave it rebooting over and over. {SETPATCHADVICE}")
-        print(f"The next reset boots {args.image} from {dest:#x}. Hold the left mouse button alone, or send {args.escape_char:#04x}, during the window to boot the ROM instead.")
-    except BaseException:
+        if args.dry_run:
+            print(f"After a real run the next reset would boot {args.image} from {dest:#x}; the left mouse button held alone, or {args.escape_char:#04x} sent, during the window would boot the ROM instead.")
+        else:
+            print(f"The next reset boots {args.image} from {dest:#x}. Hold the left mouse button alone, or send {args.escape_char:#04x}, during the window to boot the ROM instead.")
+    except BaseException as error:
+        if isinstance(error, Refused):
+            kicker.giveback()
         session.close()
         raise
+    if args.dry_run:
+        return _dryend(session, kicker, "A real run would reset here." if args.reset else None)
     if args.reset:
         return _reboot(session)
     session.close()
@@ -1145,6 +1209,7 @@ def runmaprom(args):
     session = opensession(args)
     try:
         kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
+        kicker.dry = args.dry_run
         _report(session, kicker)
         (cpu, mmu) = (session.execlib.cputype(), kicker.mmukind())
         if cpu in ("68000", "68010") or mmu == KICKMMU68040:
@@ -1180,7 +1245,7 @@ def runmaprom(args):
             print("The ROM window holds exactly this image already, so nothing was written and there is no reset: --force writes it again.")
             session.close()
             return 0
-        if beforereset(session):
+        if beforereset(session, dry=args.dry_run):
             print("Not rebooting: A volume is validating.")
             print("Nothing was written to the board's RAM.")
             session.close()
@@ -1194,6 +1259,11 @@ def runmaprom(args):
             session.execlib.FreeMem(stage, KICKWINDOW)
             raise Refused(f"the image staged at {stage:#x} does not read back as what was sent. Nothing on the Amiga was changed.")
         routine = session.snip.getaddrasm("maprom.o")
+        if args.dry_run:
+            print(f"  a real run would stage it at {stage:#010x}, and the routine at {routine:#010x} would write it over {ram:#010x}, read it back through the window and reset into {entry:#010x}")
+            print("A real run would reset here.")
+            session.execlib.FreeMem(stage, KICKWINDOW)
+            return _dryend(session, kicker, None)
         print(f"  staged at {stage:#010x}; the routine at {routine:#010x} writes it over {ram:#010x}, reads it back through the window and resets into {entry:#010x}")
         session.amiga.callargs(addr=routine, a0=stage, a1=ram, a2=ROMBASE, a3=entry, d0=KICKWINDOW, wait=False)
         if not _answers(session.serial, MAPROMBACK):

@@ -17,6 +17,10 @@ mapromopts:
     dc.w o_quiet
     dc.b "QUIET",0
     even
+    dc.b OPT_SWITCH,0
+    dc.w o_dryrun
+    dc.b "DRYRUN",0
+    even
     dc.b 0
     even
 runmaprom:
@@ -216,6 +220,10 @@ runmaprom:
     move.l k_entry(a5),(a1)+
     lea.l mapgoingmsg(pc),a0
     bsr printargs
+    tst.w o_dryrun(a5)
+    beq.b .go
+    jmp dryend
+.go
     movea.l d4,a0
     movea.l d5,a1
     lea.l $1000000-KICKWINDOW,a2

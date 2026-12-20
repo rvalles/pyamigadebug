@@ -68,7 +68,7 @@ def disks(machine):
 #A volume still validating gets VALIDROUNDS looks VALIDTICKS apart before a reset, 10s as C:softkick gives it.
 VALIDROUNDS = 20
 VALIDTICKS = 25
-def beforereset(machine):
+def beforereset(machine, dry=False):
     #Before a reset made under DOS, as C:softkick's settle: each disk filesystem writes out its buffers, and one whose volume is validating gets 10s first, as a reset would start it over. Answers the names still validating.
     (amiga, execlib, snip) = (machine.amiga, machine.execlib, machine.snip)
     #Not before the strap has started DOS, as at a bootblock's Debug(): nothing is mounted then.
@@ -102,14 +102,19 @@ def beforereset(machine):
                     if dosutil.sendpacket(msgport, port, doslib.ACTION_DISK_INFO, info >> 2) and amiga.peek32(info + doslib.id_DiskState) == doslib.ID_VALIDATING:
                         validating.append(name)
                         if name not in said:
-                            print(f"  waiting for {name}: to finish validating, as a reset would start it over")
+                            print(f"  {name}: is validating now, so a real run would first wait up to 10s for it to finish, as a reset would start it over" if dry else f"  waiting for {name}: to finish validating, as a reset would start it over")
                             said.add(name)
                         continue
-                    dosutil.sendpacket(msgport, port, doslib.ACTION_FLUSH, 0)
+                    #A dry run asks each filesystem how its volume stands, once, and flushes none.
+                    if not dry:
+                        dosutil.sendpacket(msgport, port, doslib.ACTION_FLUSH, 0)
                     flushed.append(name)
-                if not validating or round == VALIDROUNDS - 1:
+                if not validating or round == VALIDROUNDS - 1 or dry:
                     break
                 doslib.Delay(VALIDTICKS)
+            if dry:
+                print(f"  disk filesystems a real run would ask to write out their buffers before the reset: {', '.join(name + ':' for name in flushed) or 'none'}")
+                return []
             for name in validating:
                 print(f"{name}: is still validating after 10s")
             print(f"  disk filesystems that wrote out their buffers: {', '.join(name + ':' for name in flushed) or 'none'}")

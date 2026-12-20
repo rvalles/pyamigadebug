@@ -24,6 +24,10 @@ prepareopts:
     dc.w o_stubdebug
     dc.b "STUBDEBUG",0
     even
+    dc.b OPT_SWITCH,0
+    dc.w o_dryrun
+    dc.b "DRYRUN",0
+    even
     dc.b 0
     even
 runprepare:
@@ -132,10 +136,13 @@ runprepare:
     move.l d7,d0
     bsr markhiddenchip
     move.l d0,d5
+    tst.w o_dryrun(a5)
+    bne.b .unwritten
     jsr _LVODisable(a6)
     move.l d6,MaxLocMem(a6)
     bsr setsysvars
     jsr _LVOEnable(a6)
+.unwritten
     lea.l g_args(a5),a1
     move.l d7,(a1)+
     move.l d6,(a1)+
@@ -201,6 +208,13 @@ markhiddenchip:
     cmp.l d1,d0
     bne.b .none
     movea.l d0,a1
+    tst.w o_dryrun(a5)
+    beq.b .write
+;A dry run takes the record's room only to see that it is free: a record left in memory it gives back would mislead a later KICK.
+    moveq.l #16,d1
+    bsr reserved
+    bra.b .done
+.write
     move.l #HIDDENCHIPMAGIC,(a1)+
     move.l d2,(a1)+
     move.l d2,d1

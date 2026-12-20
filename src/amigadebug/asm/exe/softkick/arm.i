@@ -563,6 +563,9 @@ armstub:
     move.l d0,COLDKICK_OFF_TABLES(a2)
     move.l #COPPERSTOP,KICKBLOCK_COPPER(a2)
     move.l #COPPERSTOP,KICKBLOCK_COPPER+4(a2)
+;A dry run writes nothing the next reset reads: no trail cleared, no vector, no sum, no cold-boot flag.
+    tst.w o_dryrun(a5)
+    bne.b .dry
     lea.l COLDKICK_TRAIL.w,a0
     moveq.l #COLDKICK_TRAILSIZE/2-1,d0
 .trail
@@ -576,8 +579,14 @@ armstub:
     bsr setsysvars
     clr.l 0.w
     jsr _LVOEnable(a6)
+.dry
     movem.l (sp)+,d0-d7/a0-a2
     rts
+;A dry run ends where the real one resets: rc 0, and exit gives back what it reserved.
+dryend:
+    movea.l g_failsp(a5),sp
+    moveq.l #0,d0
+    bra exit
 ;Makes everything written reach memory, which a 68040's copyback data cache would otherwise hold across the reset; CacheClearU is exec 37's.
 flushcache:
     movem.l d0-d1/a0-a1,-(sp)
@@ -589,6 +598,8 @@ flushcache:
     rts
 ;Reboots now: ColdReboot from 36 on, and below it the socket ROM's own entry behind an aligned reset, whose jmp is already prefetched when the reset fires, as softreset.S does.
 rebootnow:
+    tst.w o_dryrun(a5)
+    bne.b dryend
     cmpi.w #36,LIB_VERSION(a6)
     blo.b .old
     jsr _LVOColdReboot(a6)
@@ -665,10 +676,14 @@ settle:
     bra.b .checknext
 .flushit
     clr.b DK_VALIDATING(a3)
+;A dry run asks each filesystem how its volume stands, once, and flushes none.
+    tst.w o_dryrun(a5)
+    bne.b .flushed
     moveq.l #ACTION_FLUSH,d0
     moveq.l #0,d1
     bsr packet
     bne.b .checknext
+.flushed
     st.b DK_FLUSHED(a3)
     addq.l #1,d4
 .checknext
@@ -678,6 +693,8 @@ settle:
     blo.b .check
     tst.w d7
     beq.b .settled
+    tst.w o_dryrun(a5)
+    bne.b .settled
     subq.w #1,d5
     beq.b .stuck
     movea.l g_dos(a5),a6
@@ -722,6 +739,11 @@ settle:
 .freein
     cmp.w g_ndisks(a5),d6
     blo.b .freeone
+;A real run waits for a validating volume, so in a dry run only a filesystem that never answered holds the reset back.
+    tst.w o_dryrun(a5)
+    beq.b .wet
+    moveq.l #0,d7
+.wet
     lea.l validatingmsg(pc),a0
     tst.w d7
     bne.b .why
