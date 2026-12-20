@@ -4,7 +4,7 @@ import re
 import time
 import threading
 from ..doslibrary import DosLibrary
-from ..dosutils import DosUtils
+from ..dosutils import DosUtils, norequesters
 class DosFrame(wx.Frame):
     def __init__(self):
         self.endcallback = None
@@ -188,16 +188,18 @@ class DosFrame(wx.Frame):
             self._toamiga(localpath, amigapath, overwrite)
         except BaseException as error:
             self.XferFailed(error)
+            return
+        #Out here, so the guard has put pr_WindowPtr back before Stop hands the frame to the next transfer or to CleanUp.
+        self.StopFromWorker()
         return
+    @norequesters
     def _toamiga(self, localpath, amigapath, overwrite):
         wx.CallAfter(self.UpdateProgressPulse)
         if not amigapath:
             wx.CallAfter(self.UpdateStatus, "DstFile?")
-            self.StopFromWorker()
             return
         if not ':' in amigapath:
             wx.CallAfter(self.UpdateStatus, "DstVol?")
-            self.StopFromWorker()
             return
         if amigapath[-1] == '/':
             amigapath = amigapath[:-1]
@@ -220,20 +222,17 @@ class DosFrame(wx.Frame):
             data = None
         if not data:
             wx.CallAfter(self.UpdateStatus, "SrcFile?")
-            self.StopFromWorker()
             return
         voladdr = self.snip.getaddrstr(vol + ':')
         lock = self.doslib.Lock(voladdr, self.doslib.ACCESS_READ)
         if not lock:
             print("Could not get read lock on volume.")
             wx.CallAfter(self.UpdateStatus, "DstVol?")
-            self.StopFromWorker()
             return
         if not self.doslib.Info(lock, self.bufaddr):
             print("Could not Info() lock.")
             self.doslib.UnLock(lock)
             wx.CallAfter(self.UpdateStatus, "InfoErr.")
-            self.StopFromWorker()
             return
         self.doslib.UnLock(lock)
         diskstate = self.amiga.speek32(self.bufaddr + self.doslib.id_DiskState)
@@ -241,17 +240,14 @@ class DosFrame(wx.Frame):
         if diskstate == self.doslib.ID_WRITE_PROTECTED:
             print("Disk state ID_WRITE_PROTECTED thus not writable.")
             wx.CallAfter(self.UpdateStatus, "WriteProt?")
-            self.StopFromWorker()
             return
         if diskstate == self.doslib.ID_VALIDATING:
             print("Disk state ID_VALIDATING thus not writable.")
             wx.CallAfter(self.UpdateStatus, "DskInval?")
-            self.StopFromWorker()
             return
         if diskstate != self.doslib.ID_VALIDATED:
             print(f"Disk state not ID_VALIDATED: {diskstate}")
             wx.CallAfter(self.UpdateStatus, "InfoUnk?!")
-            self.StopFromWorker()
             return
         amigapathaddr = self.snip.getaddrstr(amigapath)
         lock = self.doslib.Lock(amigapathaddr, self.doslib.ACCESS_READ)
@@ -260,7 +256,6 @@ class DosFrame(wx.Frame):
                 print("Could not Examine() lock.")
                 self.doslib.UnLock(lock)
                 wx.CallAfter(self.UpdateStatus, "ExamErr.")
-                self.StopFromWorker()
                 return
             self.doslib.UnLock(lock)
             filetype = self.amiga.speek32(self.bufaddr + self.doslib.fib_DirEntryType)
@@ -268,7 +263,6 @@ class DosFrame(wx.Frame):
             if (filetype < 0) and (not overwrite):
                 print("File exists, and overwrite is not enabled.")
                 wx.CallAfter(self.UpdateStatus, "OverWrit?")
-                self.StopFromWorker()
                 return
             if filetype > 0:
                 basename = os.path.basename(localpath)
@@ -283,7 +277,6 @@ class DosFrame(wx.Frame):
                         print("Could not Examine() lock.")
                         self.doslib.UnLock(lock)
                         wx.CallAfter(self.UpdateStatus, "SrcFile?")
-                        self.StopFromWorker()
                         return
                     self.doslib.UnLock(lock)
                     filetype = self.amiga.speek32(self.bufaddr + self.doslib.fib_DirEntryType)
@@ -292,24 +285,20 @@ class DosFrame(wx.Frame):
                         print("Target directory exists, but name inside exists and is not a file.")
                         print(f"path: {localpath}")
                         wx.CallAfter(self.UpdateStatus, "LNotFile?")
-                        self.StopFromWorker()
                         return
                     if not overwrite:
                         print("File exists, and overwrite is not enabled.")
                         wx.CallAfter(self.UpdateStatus, "OverWrit?")
-                        self.StopFromWorker()
                         return
         print(f"Amiga path: {amigapath}, Local path: {localpath}")
         if self.abort.is_set():
             wx.CallAfter(self.UpdateStatus, "UserStop.")
             print("User stopped.")
-            self.StopFromWorker()
             return
         dosfh = self.doslib.Open(amigapathaddr, self.doslib.MODE_NEWFILE)
         print(f"dosfh: {hex(dosfh)}")
         if not dosfh:
             wx.CallAfter(self.UpdateStatus, "DstFile?")
-            self.StopFromWorker()
             return
         blocks = len(data) // self.bufsize
         if len(data) % self.bufsize:
@@ -327,7 +316,6 @@ class DosFrame(wx.Frame):
                 success = self.doslib.Close(dosfh)
                 wx.CallAfter(self.UpdateStatus, "UserStop.")
                 print("User stopped.")
-                self.StopFromWorker()
                 return
             wx.CallAfter(self.UpdateStatus, "Write")
             returnedLength = self.doslib.Write(dosfh, self.bufaddr, stepsize)
@@ -336,7 +324,6 @@ class DosFrame(wx.Frame):
                 print("Error: size written != requested length.")
                 wx.CallAfter(self.UpdateStatus, "IOErr.")
                 success = self.doslib.Close(dosfh)
-                self.StopFromWorker()
                 return
             block += 1
             wx.CallAfter(self.UpdateProgressValue, block)
@@ -344,7 +331,6 @@ class DosFrame(wx.Frame):
                 success = self.doslib.Close(dosfh)
                 wx.CallAfter(self.UpdateStatus, "UserStop.")
                 print("User stopped.")
-                self.StopFromWorker()
                 return
         print("Closing file.")
         wx.CallAfter(self.UpdateStatus, "Close")
@@ -356,21 +342,22 @@ class DosFrame(wx.Frame):
             print(f"{vol}: did not confirm the flush, so what was written may still be buffered.")
         print("Transfer end.")
         wx.CallAfter(self.UpdateStatus, "Done.")
-        self.StopFromWorker()
         return
     def FromAmigaWorker(self, localpath, amigapath, overwrite):
         try:
             self._fromamiga(localpath, amigapath, overwrite)
         except BaseException as error:
             self.XferFailed(error)
+            return
+        self.StopFromWorker()
         return
+    @norequesters
     def _fromamiga(self, localpath, amigapath, overwrite):
         wx.CallAfter(self.UpdateProgressPulse)
         if localpath[-1] == '/' or localpath[-1] == '\\':
             localpath = localpath[:-1]
         if not amigapath or amigapath[-1] == ':' or amigapath[-1] == '/':
             wx.CallAfter(self.UpdateStatus, "SrcFile?")
-            self.StopFromWorker()
             return
         if amigapath[0:4].upper() == "RAM:":
             self.delay = 0
@@ -386,7 +373,6 @@ class DosFrame(wx.Frame):
             if not os.access(localpath, os.W_OK):
                 wx.CallAfter(self.UpdateStatus, "LDirPerm?")
                 print("Target directory is not writable.")
-                self.StopFromWorker()
                 return
             else:
                 basename = re.split(':|/', amigapath)[-1]
@@ -396,18 +382,15 @@ class DosFrame(wx.Frame):
                 if not os.access(localpath, os.W_OK):
                     print("Target is not writable.")
                     wx.CallAfter(self.UpdateStatus, "LFilePerm?")
-                    self.StopFromWorker()
                     return
                 elif not overwrite:
                     print("File exists, and overwrite is not enabled.")
                     wx.CallAfter(self.UpdateStatus, "OverWrit?")
-                    self.StopFromWorker()
                     return
             else:
                 print("Target directory exists, but name inside exists and is not a file.")
                 print(f"path: {localpath}")
                 wx.CallAfter(self.UpdateStatus, "LNotFile?")
-                self.StopFromWorker()
                 return
         print(f"Amiga path: {amigapath}, Local path: {localpath}")
         amigapathaddr = self.snip.getaddrstr(amigapath)
@@ -415,13 +398,11 @@ class DosFrame(wx.Frame):
         if not lock:
             print("Could not Lock() source file.")
             wx.CallAfter(self.UpdateStatus, "SrcFile?")
-            self.StopFromWorker()
             return
         if not self.doslib.Examine(lock, self.bufaddr):
             print("Could not Examine() lock.")
             self.doslib.UnLock(lock)
             wx.CallAfter(self.UpdateStatus, "SrcFile?")
-            self.StopFromWorker()
             return
         self.doslib.UnLock(lock)
         length = self.amiga.peek32(self.bufaddr + self.doslib.fib_Size)
@@ -429,13 +410,11 @@ class DosFrame(wx.Frame):
         if self.abort.is_set():
             wx.CallAfter(self.UpdateStatus, "UserStop.")
             print("User stopped.")
-            self.StopFromWorker()
             return
         dosfh = self.doslib.Open(amigapathaddr, self.doslib.MODE_OLDFILE)
         if not dosfh:
             print("Could not Open() source file.")
             wx.CallAfter(self.UpdateStatus, "SrcFile?")
-            self.StopFromWorker()
             return
         #"wb" truncates, so the destination is not touched until the source is known to be readable.
         try:
@@ -446,7 +425,6 @@ class DosFrame(wx.Frame):
             print("Could not open destination file.")
             wx.CallAfter(self.UpdateStatus, "DstFile?")
             self.doslib.Close(dosfh)
-            self.StopFromWorker()
             return
         blocks = length // self.bufsize
         if length % self.bufsize:
@@ -466,14 +444,12 @@ class DosFrame(wx.Frame):
                 self.doslib.Close(dosfh)
                 fh.close()
                 wx.CallAfter(self.UpdateStatus, "IOErr.")
-                self.StopFromWorker()
                 return
             if self.abort.is_set():
                 success = self.doslib.Close(dosfh)
                 fh.close()
                 wx.CallAfter(self.UpdateStatus, "UserStop.")
                 print("User stopped.")
-                self.StopFromWorker()
                 return
             wx.CallAfter(self.UpdateStatus, "Xfer+CRC")
             fh.write(self.snip.packedreadmem(self.bufaddr, returnedLength))
@@ -484,7 +460,6 @@ class DosFrame(wx.Frame):
                 fh.close()
                 wx.CallAfter(self.UpdateStatus, "UserStop.")
                 print("User stopped.")
-                self.StopFromWorker()
                 return
         print("Closing file.")
         wx.CallAfter(self.UpdateStatus, "Close")
@@ -492,7 +467,12 @@ class DosFrame(wx.Frame):
         success = self.doslib.Close(dosfh)
         print("Transfer end.")
         wx.CallAfter(self.UpdateStatus, "Done.")
-        self.StopFromWorker()
+        return
+    #A volume named wrongly is among them, and its flush would ask for it as the transfer's Lock did.
+    @norequesters
+    def _flushvolumes(self):
+        while self.volumes:
+            self.dosutil.flush(f"{self.volumes.pop()}:")
         return
     def UpdateStatus(self, status):
         self.m_status.ChangeValue(status)
@@ -588,8 +568,8 @@ class DosFrame(wx.Frame):
                 self.execlib.FreeMem(self.bufaddr, self.bufsize)
                 self.bufaddr = None
             if self.dosbase:
-                while self.volumes:
-                    self.dosutil.flush(f"{self.volumes.pop()}:")
+                if self.volumes:
+                    self._flushvolumes()
                 self.execlib.CloseLibrary(self.dosbase)
                 self.dosbase = None
             print("CleanUp done.")
