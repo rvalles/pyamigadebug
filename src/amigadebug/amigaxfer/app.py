@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+import os
+import signal
+import sys
 import wx
 import wx.adv
 from importlib.metadata import PackageNotFoundError, version
@@ -135,7 +138,37 @@ class AmigaXfer(wx.App):
 def main():
     app = AmigaXfer()
     app.SetExitOnFrameDelete(False)
+    silent = []
+    def leave(signum, frame):
+        #As the CLI's: a kill or a closed terminal leaves as the Setup's Quit does, so the exit's atexit closes the session rather than the Amiga being left held.
+        if wx.App.IsMainLoopRunning():
+            app.setupframe.Quit()
+        #A second kill or Ctrl-C ends it at once, as a second one cuts the CLI's close short; GTK's own modal dialogs hold the first until they close.
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        signal.signal(signal.SIGINT, signal.SIG_DFL)
+    def hangup(signum, frame):
+        #Once, as the CLI's: a shell passes the terminal's hangup on to its jobs.
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        #What the close says has nowhere to go, and a write to a terminal that has gone would raise in the middle of it.
+        silent.append(open(os.devnull, "w"))
+        sys.stdout = sys.stderr = silent[0]
+        leave(signum, frame)
+    signal.signal(signal.SIGTERM, leave)
+    #wx.App set Ctrl-C back to ending the process at once, which leaves the Amiga held.
+    signal.signal(signal.SIGINT, leave)
+    if hasattr(signal, "SIGHUP") and signal.getsignal(signal.SIGHUP) is not signal.SIG_IGN:
+        signal.signal(signal.SIGHUP, hangup)
+    #Python runs a handler only once it runs code of its own again, which an idle main loop never gives it.
+    timer = wx.Timer(app)
+    app.Bind(wx.EVT_TIMER, lambda event: None, timer)
+    timer.Start(250)
     app.MainLoop()
+    #The loop's end puts back the streams wx found when it started, the terminal a hangup took away among them.
+    if silent:
+        sys.stdout = sys.stderr = silent[0]
+    #The exit is under way: a kill or Ctrl-C now ends it at once, as one during the CLI's close cuts it short.
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
     return
 if __name__ == "__main__":
     main()
