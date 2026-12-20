@@ -8,7 +8,7 @@ KICKMASK = 0xFFF80000
 COLDKICKMARK = 0x4B
 #'H', sent at handover, once the image has checksummed and the stub is jumping into it.
 COLDKICKHANDMARK = 0x48
-#'R' for each failed checksum attempt, 'S' when the retries are spent, 'X' when the button or escape character stood the stub aside, 'E' from the escape hatch handing the machine back to the host ROM.
+#'R' for each failed checksum attempt, 'S' when the retries are spent, 'X' when the button, ESC or the escape character stood the stub aside, 'E' from the escape hatch handing the machine back to the host ROM.
 COLDKICKRETRYMARK = 0x52
 COLDKICKSUMMARK = 0x53
 #'C', sent when a board was given the address the kick recorded for it.
@@ -29,7 +29,7 @@ COLDKICKTRAILSIZE = 26
 COLDKICKSTEP = {0: "never ran", 1: "entered", 2: "past the escape window", 3: "image summed, handing over", 4: "configured a board"}
 #coldkick.S, the ColdCapture stub that hands a reset over to a kickstart image in RAM. Written verbatim then patched, so like arossad.S its offsets are checked against the artifact rather than a template.
 COLDKICKMAGIC = 0x434B4943
-COLDKICKSTUBSIZE = 2358
+COLDKICKSTUBSIZE = 2362
 (COLDKICK_MAGIC, COLDKICK_BASE, COLDKICK_SIZE, COLDKICK_SERPER, COLDKICK_FRAMES, COLDKICK_ESCAPE, COLDKICK_PROGRESS, COLDKICK_SYSBASE, COLDKICK_CHKBASE, COLDKICK_DEBUG, COLDKICK_BOOTS) = (4, 8, 12, 16, 18, 20, 22, 24, 28, 32, 34)
 #An image in fast RAM is not necessarily readable when ColdCapture runs, so a checksum failure is retried before the escape hatch is taken. COLDKICK_AUTOCFG says whether the reason is a board with no address yet, which retrying cannot reach.
 (COLDKICK_RETRIES, COLDKICK_RETRYFRAMES, COLDKICK_ATTEMPTS, COLDKICK_AUTOCFG, COLDKICK_MEMLIST, COLDKICK_ADKCON, COLDKICK_CONFIGURED) = (36, 38, 40, 42, 46, 50, 52)
@@ -64,7 +64,7 @@ KICKACCEPTVERDICT = {0: "never asked", 1: "not asked for by the host", 2: "the c
 #'P', sent when a prepare boot has zeroed MaxExtMem and is handing back. Bare ASCII where kickclaim's is $D0, the same rule that keeps stub-time markers apart from the ones sent while the OS is printing.
 COLDKICKPREPMARK = 0x50
 #How far the stub got, which is the only witness a boot that did not kick leaves behind.
-COLDKICKPROGRESS = {0: "never ran", 1: "entered", 2: "stood aside, left button held", 3: "stood aside, escape character received", 4: "refused, the image or its exec failed its check on every attempt", 5: "handed over to the image", 6: "prepared: MaxExtMem zeroed and the ROM given the machine back"}
+COLDKICKPROGRESS = {0: "never ran", 1: "entered", 2: "stood aside, left button held", 3: "stood aside, escape character received", 4: "refused, the image or its exec failed its check on every attempt", 5: "handed over to the image", 6: "prepared: MaxExtMem zeroed and the ROM given the machine back", 7: "stood aside, ESC pressed"}
 #The kick block: one reserved region below the image, holding everything a kick leaves behind. Reset-proof by construction, since the incoming exec is never told this memory exists, which is what lets KickMemPtr stay null and its all-or-nothing AllocAbs rule stay irrelevant.
 KICKBLOCKSIZE = 0x8000
 (KICKBLOCK_BOARDS, KICKBLOCK_TAGS, KICKBLOCK_RESIDENT, KICKBLOCK_STRINGS, KICKBLOCK_FREE) = (0x940, 0xAB0, 0xBB0, 0x1018, 0x1280)
@@ -201,7 +201,7 @@ KICKCLAIMDEBUG = 0
 KICKCLAIMPROGRESS = {0: "never ran", 1: "entered", 2: "the target exec has no AllocAbs", 3: "every body claimed", 4: "a body was already owned, and its module was neutered", 5: "a body was missing at priority 108, and the pass at 104 that tries it again has not run", 6: "a body did not check out after the reset, and its module was neutered"}
 #kickguard.S, the ColdCapture guard for modules registered against the ROM in the socket: an escape window, and a check of each body it was given. Either one clears the Kick triple before exec reads it, breaks ExecBase and resets, so the next boot is a cold one; its resident re-arms ColdCapture, which exec clears before calling it.
 KICKGUARDMAGIC = 0x4B475244
-KICKGUARDSTUBSIZE = 1574
+KICKGUARDSTUBSIZE = 1586
 KICKGUARDPRI = 127
 (KICKGUARD_MAGIC, KICKGUARD_FLAGS, KICKGUARD_PROGRESS, KICKGUARD_COUNT, KICKGUARD_SERPER, KICKGUARD_FRAMES, KICKGUARD_ESCAPE, KICKGUARD_BOOTS, KICKGUARD_FAILED, KICKGUARD_FOUND, KICKGUARD_METHOD, KICKGUARD_TABLES, KICKGUARD_TABLE) = (0, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 26, 30)
 (KICKGUARDENTRIES, KICKGUARDENTRY) = (15, 16)
@@ -210,7 +210,7 @@ KICKGUARDPRI = 127
 KICKGUARDDEBUG = 0
 #'Q' entered, 'V' every check matched, 'Z' escaped, 'D' a check did not match: bare, being sent at ColdCapture as the kick stub's are. The resident's 'U' carries the high bit, being sent while the OS boots.
 (KICKGUARDMARK, KICKGUARDPASSMARK, KICKGUARDESCMARK, KICKGUARDCHECKMARK, KICKGUARDARMMARK) = (0x51, 0x56, 0x5A, 0x44, 0xD5)
-KICKGUARDPROGRESS = {0: "never ran", 1: "entered", 2: "every check matched", 3: "the left button dropped every module", 4: "the escape character dropped every module", 5: "a body's check did not match, so every module was dropped", 6: "every check matched, and the boot rejoined past 1.x's MaxLocMem gate, keeping its chip"}
+KICKGUARDPROGRESS = {0: "never ran", 1: "entered", 2: "every check matched", 3: "the left button dropped every module", 4: "the escape character dropped every module", 5: "a body's check did not match, so every module was dropped", 6: "every check matched, and the boot rejoined past 1.x's MaxLocMem gate, keeping its chip", 7: "ESC dropped every module"}
 NMIMAGIC = 0x4E4D4921
 NMISTUBSIZE = 58
 (NMI_COUNTOP, NMI_PUSH, NMI_ENTRYOP, NMI_MAGIC, NMI_ORIG, NMI_COUNT, NMI_STACK, NMI_STACKSIZE) = (20, 28, 34, 38, 42, 46, 50, 54)

@@ -58,7 +58,7 @@ KICKMASK equ $FFF80000 ;kickstart images are 512K and 512K-aligned, in ROM or so
 ;coldkick.S, the ColdCapture stub that hands a reset over to a kickstart image in RAM. Written verbatim then patched, so like arossad.S its offsets are checked against the artifact rather than a template.
 ;The data leads it, behind one jmp d16(pc), so editing the code cannot move a field the host patches.
 COLDKICK_MAGIC equ $434B4943 ;CKIC
-COLDKICK_STUBSIZE equ 2358 ;KICKBLOCK_BOARDS follows it, so growing it past that means moving the board table
+COLDKICK_STUBSIZE equ 2362 ;KICKBLOCK_BOARDS follows it, so growing it past that means moving the board table
 COLDKICK_OFF_MAGIC equ 4
 COLDKICK_OFF_BASE equ 8 ;where the relocated image was uploaded
 COLDKICK_OFF_SIZE equ 12
@@ -73,7 +73,7 @@ COLDKICK_MARK equ $4b ;'K', sent on entry: the ROM really did call ColdCapture
 COLDKICK_HANDMARK equ $48 ;'H', sent at handover: the image checksummed and we are jumping into it
 COLDKICK_RETRYMARK equ $52 ;'R', one per failed checksum attempt, so counting them measures how late the memory woke
 COLDKICK_SUMMARK equ $53 ;'S', sent when the image did not checksum and the retries are spent
-COLDKICK_ESCMARK equ $58 ;'X', sent when the button or the escape character stood us aside
+COLDKICK_ESCMARK equ $58 ;'X', sent when the button, ESC or the escape character stood us aside
 COLDKICK_UNDOMARK equ $45 ;'E', sent from the escape hatch itself: the kick is torn down and the host ROM gets the machine
 COLDKICK_OFF_BOOTS equ 34 ;entries counted, so a breadcrumb says WHICH boot wrote it
 ;An image in fast RAM is not necessarily readable when ColdCapture runs, so a checksum failure is retried before the escape hatch is taken. On this rig the cause turned out not to be a slow board but an UNCONFIGURED one, which no amount of retrying reaches -- see COLDKICK_OFF_AUTOCFG -- but a board that is merely slow is the ordinary case the retries exist for.
@@ -131,6 +131,7 @@ COLDKICK_CHARACTER equ 3
 COLDKICK_BADSUM equ 4
 COLDKICK_HANDOVER equ 5
 COLDKICK_PREPARED equ 6 ;zeroed MaxExtMem and went back into the ROM, so this boot kicks nothing
+COLDKICK_KEY equ 7 ;stood aside for ESC pressed during the window
 COLDKICK_CONFIGMARK equ $43 ;'C', sent when a board was given the address the kick recorded for it
 COLDKICK_WINDOWMARK equ $57 ;'W', sent once the escape window has closed with nobody standing us aside
 COLDKICK_BOARDMARK equ $42 ;'B', sent once configboards has returned, so a fault inside it shows as its absence
@@ -348,7 +349,7 @@ KICKCLAIM_LATEBIT equ 13 ;in the progress word: the second pass ran for a body l
 ;kickguard.S, the ColdCapture guard for modules registered against the ROM in the socket: an escape window, and a check of each body it was given.
 ;Either one clears the Kick triple before exec reads it, breaks ExecBase and resets, so the next boot is a cold one; its resident re-arms ColdCapture, which exec clears before calling it.
 KICKGUARD_MAGIC equ $4B475244 ;KGRD
-KICKGUARD_STUBSIZE equ 1574
+KICKGUARD_STUBSIZE equ 1586
 KICKGUARD_OFF_MAGIC equ 0
 KICKGUARD_OFF_FLAGS equ 4
 KICKGUARD_OFF_PROGRESS equ 6
@@ -379,7 +380,7 @@ KICKGUARD_PRI equ 127
 KICKGUARD_DEBUG equ 0 ;bit in the flags word
 KICKGUARD_MARK equ $51 ;'Q', ColdCapture entered
 KICKGUARD_PASSMARK equ $56 ;'V', the window closed and every body's check matched
-KICKGUARD_ESCMARK equ $5a ;'Z', the button or the escape character dropped the triple
+KICKGUARD_ESCMARK equ $5a ;'Z', the button, ESC or the escape character dropped the triple
 KICKGUARD_CHECKMARK equ $44 ;'D', a body's check did not match and the triple was dropped
 KICKGUARD_ARMMARK equ $d5 ;'U'|$80, the resident re-armed ColdCapture
 KICKGUARD_ENTERED equ 1
@@ -388,6 +389,7 @@ KICKGUARD_BUTTON equ 3
 KICKGUARD_CHARACTER equ 4
 KICKGUARD_BADCHECK equ 5
 KICKGUARD_REJOINED equ 6 ;every check matched, and the boot stepped past 1.x's MaxLocMem gate
+KICKGUARD_KEY equ 7 ;ESC pressed during the window dropped the triple
 ;arossad.S, the entry stub for AROS's own debugger. Unlike the two above nothing in it is patched at install, so the host writes it verbatim and these are read offsets only.
 ;The jump table and the data lead the stub so that editing its body cannot move any of them.
 AROS_MAGIC equ $41534144 ;ASAD

@@ -10,6 +10,8 @@ VHPOSR equ $dff006
 POTGO equ $dff034
 POTINP equ $dff016
 CIAAPRA equ $bfe001
+CIAASDR equ $bfec01
+ESCAPEKEY equ $75 ;ESC pressed: its raw $45 as CIA-A's SDR holds it, rotated left a bit and inverted
 ;Frames in a row the left button must be held alone, so two buttons pressed together are never taken for one
 KICKGUARD_BUTTONFRAMES equ 3
 RTF_COLDSTART equ 1
@@ -167,6 +169,7 @@ sendmark:
 ;The kick stub's window: d2 = frames in, d0 = 0 out when it expired, or the progress code of what stood us aside.
 ;Only the escape character counts; any other byte is cleared and ignored, as the kick stub does.
 ;The left button counts only with the right one up: both held through a reset is how 3.x's early startup menu is asked for.
+;ESC counts as the press CIA-A's SDR still holds, with no ICR read and no handshake, so a window nobody uses leaves the keyboard and the CIA as it found them.
 waitframes:
     move.w KICKGUARD_OFF_SERPER(a2),SERPER
     move.w #$ff00,POTGO ;the pot pins driven high, so a held right button reads low in POTINP
@@ -179,6 +182,8 @@ waitframes:
     cmp.b KICKGUARD_OFF_ESCAPE+1(a2),d3
     beq.b .character
 .noserial
+    cmpi.b #ESCAPEKEY,CIAASDR
+    beq.b .key
     move.w VHPOSR,d4
     and.w #$ff00,d4
     bne.b .frame
@@ -200,6 +205,9 @@ waitframes:
     subq.w #1,d2
     bne.b .frame
     moveq #0,d0
+    bra.b .potgo
+.key
+    moveq #KICKGUARD_KEY,d0
     bra.b .potgo
 .character
     moveq #KICKGUARD_CHARACTER,d0

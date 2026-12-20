@@ -180,9 +180,9 @@ dryarmedromexecmsg:
 dryregionmsg:
     dc.b "  KickMemPtr would reserve $%08lx..$%08lx, which the incoming exec AllocAbs's before any KickTag runs",10,0
 drynextresetmsg:
-    dc.b "After a real run the next reset would boot %s from $%08lx; the left mouse button held alone, or $%02lx sent, during the window would boot the ROM instead.",10,0
+    dc.b "After a real run the next reset would boot %s from $%08lx; the left mouse button held alone, ESC pressed, or $%02lx sent, during the window would boot the ROM instead.",10,0
 drynextromexecmsg:
-    dc.b "After a real run the next reset would boot the physical ROM's own modules on exec 45.20 at $%08lx; the left mouse button held alone, or $%02lx sent, during the window would boot the plain ROM instead.",10,0
+    dc.b "After a real run the next reset would boot the physical ROM's own modules on exec 45.20 at $%08lx; the left mouse button held alone, ESC pressed, or $%02lx sent, during the window would boot the plain ROM instead.",10,0
 dryresettingmsg:
     dc.b "A real run would reset here.",10,0
 drypreparedmsg:
@@ -198,7 +198,7 @@ dryonrommsg:
 drytriplemsg:
     dc.b "would set the Kick triple: KickMemPtr $%08lx KickTagPtr $%08lx KickCheckSum $%08lx",10,0
 dryguardedmsg:
-    dc.b "  would install the module guard at $%08lx: the left mouse button held alone, or $%02lx sent, in the first %ld frames of a boot would drop every module registered against the ROM, as a body failing its check would; either way the guard resets into a cold start, ExecBase rebuilt",10,0
+    dc.b "  would install the module guard at $%08lx: the left mouse button held alone, ESC pressed, or $%02lx sent, in the first %ld frames of a boot would drop every module registered against the ROM, as a body failing its check would; either way the guard resets into a cold start, ExecBase rebuilt",10,0
 drycheckedmsg:
     dc.b "  its %s $%08lx $%08lx would be checked at every boot before exec reads the triple, entry %ld of the guard's %ld",10,0
 dryromnotesmsg:

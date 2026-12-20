@@ -2725,7 +2725,7 @@ armedromexecmsg:
 persistentromexecmsg:
     dc.b "  PERSISTENT: every reset comes up on exec 45.20 until UNKICK, an escape or a power-off",10,0
 nextromexecmsg:
-    dc.b "The next reset boots the physical ROM's own modules on exec 45.20 at $%08lx. Hold the left mouse button alone, or send $%02lx, during the window to boot the plain ROM instead.",10,0
+    dc.b "The next reset boots the physical ROM's own modules on exec 45.20 at $%08lx. Hold the left mouse button alone, press ESC, or send $%02lx, during the window to boot the plain ROM instead.",10,0
 romoptionsmsg:
     dc.b "TABLE, EXT, EXTTABLE, PATCH, DEST, MEMTYPE, SAVE, INPLACE and NOFIX go with an image, and EXEC without one runs the physical ROM's own modules",10,0
 romexecmsg:
@@ -2735,7 +2735,7 @@ romownmsg:
 romblockmsg:
     dc.b "  kick block at $%08lx",10,0
 nextresetmsg:
-    dc.b "The next reset boots %s from $%08lx. Hold the left mouse button alone, or send $%02lx, during the window to boot the ROM instead.",10,0
+    dc.b "The next reset boots %s from $%08lx. Hold the left mouse button alone, press ESC, or send $%02lx, during the window to boot the ROM instead.",10,0
 kicktagsmsg:
     dc.b "  %ld RomTags of its MEMF_KICK hunks given to KickTagPtr, which is how the image gets them without AROSBootstrap",10,0
 resettingmsg:

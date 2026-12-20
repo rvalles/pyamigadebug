@@ -15,6 +15,8 @@ VHPOSR equ $dff006
 POTGO equ $dff034
 POTINP equ $dff016
 CIAAPRA equ $bfe001
+CIAASDR equ $bfec01
+ESCAPEKEY equ $75 ;ESC pressed: its raw $45 as CIA-A's SDR holds it, rotated left a bit and inverted
 ;Frames in a row the left button must be held alone, so two buttons pressed together are never taken for one
 COLDKICK_BUTTONFRAMES equ 3
 ColdCapture equ 42
@@ -619,6 +621,7 @@ sendmark:
     rts
 ;One frame-counting wait, shared by the opening escape window and the delay between checksum retries, so a machine that is still retrying is exactly as reachable as one that has not started. d2 = frames in, d0 = 0 out for a window that simply expired, or the progress code of whichever escape fired.
 ;The left button counts only with the right one up: both held through a reset is how 3.x's early startup menu is asked for.
+;ESC counts as the press CIA-A's SDR still holds, with no ICR read and no handshake, so a window nobody uses leaves the keyboard and the CIA as it found them.
 waitframes:
     move.w #$ff00,POTGO ;the pot pins driven high, so a held right button reads low in POTINP
     moveq #0,d1
@@ -632,12 +635,13 @@ waitframes:
     cmp.b COLDKICK_OFF_ESCAPE+1(a1),d3
     beq.b .character
 .noserial
-    move.w VHPOSR,d4
-    and.w #$ff00,d4
+    cmpi.b #ESCAPEKEY,CIAASDR
+    beq.b .key
+;The line's low eight bits alone, read as the register's high byte, which costs no mask: the stub must end before the board table.
+    tst.b VHPOSR
     bne.b .frame ;wait for the beam to reach line 0
 .online
-    move.w VHPOSR,d4
-    and.w #$ff00,d4
+    tst.b VHPOSR
     beq.b .online ;and to leave it again, so the next pass counts a whole frame rather than spinning on one
     addq.w #1,d1
     btst #6,CIAAPRA
@@ -652,6 +656,9 @@ waitframes:
     subq.w #1,d2
     bne.b .frame
     moveq #0,d0
+    bra.b .potgo
+.key
+    moveq #COLDKICK_KEY,d0
     bra.b .potgo
 .character
     moveq #COLDKICK_CHARACTER,d0

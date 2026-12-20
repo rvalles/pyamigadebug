@@ -1027,6 +1027,7 @@ coldprogress:
     dc.w .p4-*
     dc.w .p5-*
     dc.w .p6-*
+    dc.w .p7-*
     dc.w -1
 .p0
     dc.b "never ran",0
@@ -1042,6 +1043,8 @@ coldprogress:
     dc.b "handed over to the image",0
 .p6
     dc.b "prepared: MaxExtMem zeroed and the ROM given the machine back",0
+.p7
+    dc.b "stood aside, ESC pressed",0
     even
 coldstep:
     dc.w .s0-*
@@ -1117,6 +1120,7 @@ guardprogress:
     dc.w .g4-*
     dc.w .g5-*
     dc.w .g6-*
+    dc.w .g7-*
     dc.w -1
 .g0
     dc.b "never ran",0
@@ -1132,6 +1136,8 @@ guardprogress:
     dc.b "a body's check did not match, so every module was dropped",0
 .g6
     dc.b "every check matched, and the boot rejoined past 1.x's MaxLocMem gate, keeping its chip",0
+.g7
+    dc.b "ESC dropped every module",0
     even
 ;By vector number, 0 to 24; a vector kickfault never hooks reads "?".
 vectornames:

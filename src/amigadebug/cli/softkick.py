@@ -28,7 +28,7 @@ def register(subparsers):
     common.add_argument("--stub-debug", action="store_true", help="Make the stub and the resident name every step of themselves on the serial port, since a boot that goes wrong afterwards leaves no other witness. Stub: K entered, R a check attempt failed, S the retries are spent, X stood aside, E handing back to the ROM, H jumping into the image. Resident: M the KickTag hook ran, A re-armed, N stood aside. Not Debug(): there is no task or stack for it that early, and calling it kills the machine.")
     common.add_argument("--cool-debug", action="store_true", help="Point CoolCapture at a Debug() in the kick block, so the KICKED kickstart drops into the debugger partway through its own startup: with exec up, the serial initialised, and before the resident walk. That is the window a kicked boot dies in, and ColdCapture is too early for Debug() to survive. Registers are preserved and the return taken properly, so resuming carries the boot on. NOTE it also fires on an ordinary ROM boot if the kick is escaped or refused, until softkick unkick.")
     common.add_argument("--retries", type=int, help=f"Check attempts beyond the first, when the image is somewhere that may not answer yet. A failure at ColdCapture usually means the memory is not there rather than that the image is bad. Defaults to {RETRIES} for an image in fast RAM and to 0 for one in chip or slow, which answer immediately.")
-    common.add_argument("--retry-frames", type=int, default=RETRYFRAMES, help=f"Vblanks between check attempts. Defaults to {RETRYFRAMES}. The escape character and the left button are polled throughout, so retrying never makes the machine harder to reach.")
+    common.add_argument("--retry-frames", type=int, default=RETRYFRAMES, help=f"Vblanks between check attempts. Defaults to {RETRYFRAMES}. The escape character, ESC and the left button are polled throughout, so retrying never makes the machine harder to reach.")
     common.add_argument("--one-shot", action="store_true", help="Boot the image once and then go back to the ROM. By default the kick is PERSISTENT: the resident puts the stub back in ColdCapture on every boot, so the machine keeps coming up on the image until it is unkicked, escaped or powered off. One-shot also clears the Kick triple, which persistence deliberately leaves in place.")
     common.add_argument("--noaddmem", action="store_true", help="Do not have the resident re-add the autoconfig memory. A kick then comes up with chip RAM only, as it did before the resident existed, and softkick restoremem is the way back.")
     common.add_argument("--inheader", action="store_true", help="End the header of a board the kick's resident re-adds at the board's top, with what the kick holds there inside it and out of its free list, as an MMU setup that maps RAM by the memory list needs: taken unasked for a 3.2 image, whose mmu.library does, and for AROS. Otherwise that header ends below what the kick holds, which is then in no header, as a ROM is, and out of the way of an old program that takes the top of a header without allocating.")
@@ -82,7 +82,7 @@ def register(subparsers):
     prep.add_argument("--chip", action="store_true", help="Cut chip instead, for a 1.x host with chip and nothing else: 1 MB or 2 MB to 512K, so a 512K image fits above, or 512K to 256K for a 256K one. 1.x keeps a MaxLocMem of $80000 or $40000, so the host comes back with its stack at $7E800 or $3E800 instead of on top of the only place the image fits, and the chip above in no MemHeader. The chip it hides is recorded under its old top, and kick puts the image at the top of it, with the block below when it fits there. No stub is armed, and the cut lasts until unkick or a hard reboot. A 2.x or 3.x host sizes chip itself on every boot and would not keep it, so it is refused there; it needs no prepare for this anyway.")
     prep.add_argument("--block", type=lambda t: int(t, 0), help="Put the kick block here instead of at the top of chip. It cannot go in slow: that is the memory being taken away.")
     prep.add_argument("--stub-debug", action="store_true", help="Make the stub name its steps on the serial port. A prepare boot sends K then P.")
-    prep.add_argument("--frames", type=int, default=ESCAPEFRAMES, help=f"Vblanks the escape window stays open. Defaults to {ESCAPEFRAMES}; holding the left button alone or sending the escape character during it stands the prepare aside.")
+    prep.add_argument("--frames", type=int, default=ESCAPEFRAMES, help=f"Vblanks the escape window stays open. Defaults to {ESCAPEFRAMES}; holding the left button alone, pressing ESC or sending the escape character during it stands the prepare aside.")
     prep.add_argument("--escape-char", type=lambda t: int(t, 0), default=ESCAPECHAR)
     prep.add_argument("--serper", dest="kickserper", type=int, default=RAWIOSERPER)
     prep.add_argument("--dry-run", action="store_true", help=DRYRUNHELP)
@@ -429,7 +429,7 @@ def runloadmodule(args):
                         kicker.attachmodule(holder, kicker.MODULECHUNK_IMAGE, tag)
                 if guardholder is not None:
                     kicker.attachmodule(guardholder, kicker.MODULECHUNK_IMAGE + kicker.guardspace(method), guardtag)
-                    print(f"  module guard {'would be installed' if args.dry_run else 'installed'} at {guard['base']:#010x}: hold the left mouse button alone, or send {ESCAPECHAR:#04x}, in the first {ESCAPEFRAMES} frames of a boot to drop every module registered against the ROM, as a body failing its check does; either way the guard resets into a cold start, ExecBase rebuilt")
+                    print(f"  module guard {'would be installed' if args.dry_run else 'installed'} at {guard['base']:#010x}: hold the left mouse button alone, press ESC, or send {ESCAPECHAR:#04x}, in the first {ESCAPEFRAMES} frames of a boot to drop every module registered against the ROM, as a body failing its check does; either way the guard resets into a cold start, ExecBase rebuilt")
                 kicker.armguard(guard["base"])
                 (memlist, tagptr, total) = kicker.writetriple()
                 print(f"  triple {'would be' if args.dry_run else 'now'} KickMemPtr {memlist:#010x} KickTagPtr {tagptr:#010x} KickCheckSum {total:#010x}")
@@ -829,9 +829,9 @@ def runkickrom(args):
         print("  --one-shot: the next reset after that returns to the plain ROM" if args.one_shot else "  PERSISTENT: every reset comes up on exec 45.20 until you unkick, escape or power off")
         print("WARNING: if the kicked system's startup runs AmigaOS 3.9's SetPatch with its ROM update in DEVS:, give that SetPatch NOROMUPDATE before the reset, or it installs its own exec update over this kick, takes ColdCapture and reboots into the physical ROM's modules.")
         if args.dry_run:
-            print(f"After a real run the next reset would boot the physical ROM's own modules on exec 45.20 at {execat:#x}; the left mouse button held alone, or {args.escape_char:#04x} sent, during the window would boot the plain ROM instead.")
+            print(f"After a real run the next reset would boot the physical ROM's own modules on exec 45.20 at {execat:#x}; the left mouse button held alone, ESC pressed, or {args.escape_char:#04x} sent, during the window would boot the plain ROM instead.")
         else:
-            print(f"The next reset boots the physical ROM's own modules on exec 45.20 at {execat:#x}. Hold the left mouse button alone, or send {args.escape_char:#04x}, during the window to boot the plain ROM instead.")
+            print(f"The next reset boots the physical ROM's own modules on exec 45.20 at {execat:#x}. Hold the left mouse button alone, press ESC, or send {args.escape_char:#04x}, during the window to boot the plain ROM instead.")
     except BaseException as error:
         if isinstance(error, Refused):
             kicker.giveback()
@@ -1190,9 +1190,9 @@ def runkick(args):
         elif kicker.romupdate():
             print(f"WARNING: AmigaOS 3.9's ROM update is installed, and the SetPatch that installed it will install it again on the kicked system, which can leave it rebooting over and over. {SETPATCHADVICE}")
         if args.dry_run:
-            print(f"After a real run the next reset would boot {args.image} from {dest:#x}; the left mouse button held alone, or {args.escape_char:#04x} sent, during the window would boot the ROM instead.")
+            print(f"After a real run the next reset would boot {args.image} from {dest:#x}; the left mouse button held alone, ESC pressed, or {args.escape_char:#04x} sent, during the window would boot the ROM instead.")
         else:
-            print(f"The next reset boots {args.image} from {dest:#x}. Hold the left mouse button alone, or send {args.escape_char:#04x}, during the window to boot the ROM instead.")
+            print(f"The next reset boots {args.image} from {dest:#x}. Hold the left mouse button alone, press ESC, or send {args.escape_char:#04x}, during the window to boot the ROM instead.")
     except BaseException as error:
         if isinstance(error, Refused):
             kicker.giveback()
