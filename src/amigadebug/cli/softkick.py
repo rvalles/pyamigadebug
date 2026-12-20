@@ -814,7 +814,7 @@ def runkick(args):
         print(f"{args.ext or args.image}: the extended ROM, {len(ext) // 1024}K for {EXTBASE:#x}, entry {struct.unpack('>I', ext[4:8])[0]:#010x}, checksum {storedsum(ext):#010x}; kicked as one {(size + len(ext)) // 1024}K image, this ROM first")
         (original, size) = (ext + image, size + len(ext))
     #From the image as read, before anything patches it: what the stub records, and what a running kick is compared by.
-    identity = 0 if hunks or args.exec or args.save else kickidentity(ext, image, [open(path, "rb").read() for path in args.patch], args.nofix)
+    identity = 0 if hunks or args.exec or args.save or args.rom is not None else kickidentity(ext, image, [open(path, "rb").read() for path in args.patch], args.nofix)
     #Before the machine is touched: kicked unpatched, ROM-Wack's line editor jumps on control characters, the host's own ^X included.
     keymap = keymapsites(image) if WACKBANNER in image else []
     if WACKBANNER in image and len(keymap) != 1:
