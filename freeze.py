@@ -9,7 +9,7 @@ from cx_Freeze import setup, Executable
 #The m68k objects live inside the package and are found through importlib.resources, so the frozen tree has to reproduce that layout under lib/.
 ASMSRC = "src/amigadebug/asm/out"
 ASMDST = "lib/amigadebug/asm/out"
-asmfiles = ["crc32.o", "crc32_020.o", "debug.o", "debugloop.o", "memsend.o", "memrecv.o", "floppyxfer.o", "flashid.o", "flashprog.o", "flasherase.o", "nativeobjs.list"]
+asmfiles = open(os.path.join(ASMSRC, "nativeobjs.list")).read().split() + ["nativeobjs.list"]
 files = [(os.path.join(ASMSRC, name), os.path.join(ASMDST, name)) for name in asmfiles]
 for pattern in ("bootblock*.desc", "bootblock*.dd"):
     for path in glob.glob(os.path.join(ASMSRC, pattern)):
