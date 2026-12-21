@@ -2,7 +2,7 @@ import struct
 import sys
 from ..executils import ExecUtils
 from ..resources import asmdata
-from ..softkick import SoftKick
+from ..softkick import Refused, SoftKick
 from ..stublayout import COLDKICKPROGRESS, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMLATEBIT, KICKCLAIMPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ESCAPE, KICKGUARD_FRAMES, KICKGUARD_ROMTAG, KICKGUARD_SERPER, KICKGUARDPROGRESS, KICKMMU68030, MEMLIST_ME, MEMLIST_NUMENTRIES, MMUTEST_SIZE
 from ..romutils import RomUtils
 from ._common import left, opensession
@@ -104,17 +104,7 @@ def runmmu(args):
         #A 1.x exec knows nothing after the 68020, so there the CPU is asked; the routine is an F-line exception on a CPU without these registers.
         if cpu != "68030" and not (cpu == "68020" and execlib.version < 36 and uploaded(amiga, execlib, asmdata("mmuprobe.o"), 0, a6=execlib.base) == KICKMMU68030):
             raise SystemExit(f"exec v{execlib.version} reports a {cpu}: these are a 68030's registers, and nothing is run to read them on anything else.")
-        size = len(MMUREAD) + MMUREGS
-        addr = execlib.AllocMem(size, execlib.MEMF_PUBLIC)
-        try:
-            amiga.writemem(addr, MMUREAD)
-            if amiga.readmem(addr, len(MMUREAD)) != MMUREAD:
-                raise SystemExit(f"The routine did not land intact at {addr:#x}; refusing to run it in supervisor mode.")
-            execlib.ClearCacheU()
-            execlib.libcall(lvo=execlib.LVOSupervisor, a5=addr)
-            (tc, tt0, tt1, crphigh, crplow, srphigh, srplow) = struct.unpack(">7I", amiga.readmem(addr + len(MMUREAD), MMUREGS))
-        finally:
-            execlib.FreeMem(addr, size)
+        (tc, tt0, tt1, crphigh, crplow, srphigh, srplow) = mmuregs(amiga, execlib)
         if tc & 0x80000000:
             fields = [(tc >> shift) & 15 for shift in (20, 16, 12, 8, 4, 0)]
             pages = f"on: {1 << fields[0]} byte pages, initial shift {fields[1]}, index bits {fields[2]}, {fields[3]}, {fields[4]}, {fields[5]}" + (", a supervisor root" if tc & 0x02000000 else "")
@@ -132,6 +122,19 @@ def runmmu(args):
         session.close()
     print(left(session), file=sys.stderr)
     return 0
+def mmuregs(amiga, execlib):
+    #A 68030's TC, TT0, TT1, CRP and SRP as they stand, read by MMUREAD in supervisor mode.
+    size = len(MMUREAD) + MMUREGS
+    addr = execlib.AllocMem(size, execlib.MEMF_PUBLIC)
+    try:
+        amiga.writemem(addr, MMUREAD)
+        if amiga.readmem(addr, len(MMUREAD)) != MMUREAD:
+            raise Refused(f"the MMU's reader did not land intact at {addr:#x}, so it was not run. Nothing on the Amiga was changed.")
+        execlib.ClearCacheU()
+        execlib.libcall(lvo=execlib.LVOSupervisor, a5=addr)
+        return struct.unpack(">7I", amiga.readmem(addr + len(MMUREAD), MMUREGS))
+    finally:
+        execlib.FreeMem(addr, size)
 def translates(amiga, execlib):
     #mmutest.o, which the kickers run too: TC and the TT registers as found are put back, and the root pointers where they were ever loaded.
     return uploaded(amiga, execlib, asmdata("mmutest.o"), MMUTEST_SIZE, a6=execlib.base) == 1

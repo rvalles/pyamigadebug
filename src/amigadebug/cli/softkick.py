@@ -10,7 +10,7 @@ from ..softkick import ECSDENISEID, ESCAPECHAR, ESCAPEFRAMES, KICKWINDOW, LISAID
 from ..stublayout import KICKMMU68030, KICKMMU68040, KICKMMU_ENTRY, KICKMMU_HEADERSIZE, KICKMMU_ROOT, KICKMMU_SIZE, CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTEARLYPRI, KICKRESIDENTPROGRESS, MEMHEADERSIZE, KICKCLAIMLATEPRI, KICKCLAIMLATEBIT, KICKCLAIM_LATETAG
 from ..hdunit import beforereset, shutdisks
 from ._common import opensession
-from .info import AROSEXEC, MMUREAD, MMUREGS
+from .info import AROSEXEC, mmuregs
 #Big enough that the per-chunk CRC is not the cost, small enough that one bad chunk does not redo the whole image.
 BLOCKSIZE = 0x10000
 DRYRUNHELP = "Go through every check and computation and print what a real run would do, stopping short of anything the next reset reads: nothing is armed, registered or written over the board, there is no reset, and what the run reserved is given back."
@@ -1211,19 +1211,6 @@ def runkick(args):
     return 0
 #How long the routine takes to be back in the debugger where the window did not show its copy, with room to spare: a boot into the image says nothing for longer.
 MAPROMBACK = 1.5
-def _tc(session):
-    #The 68030's TC as it stands, read by info mmu's routine.
-    execlib = session.execlib
-    addr = execlib.AllocMem(len(MMUREAD) + MMUREGS, execlib.MEMF_PUBLIC)
-    try:
-        session.amiga.writemem(addr, MMUREAD)
-        if session.amiga.readmem(addr, len(MMUREAD)) != MMUREAD:
-            raise Refused(f"the MMU's reader did not land intact at {addr:#x}. Nothing on the Amiga was changed.")
-        execlib.ClearCacheU()
-        execlib.libcall(lvo=execlib.LVOSupervisor, a5=addr)
-        return session.amiga.peek32(addr + len(MMUREAD))
-    finally:
-        execlib.FreeMem(addr, len(MMUREAD) + MMUREGS)
 def _answers(serial, seconds):
     #Whether the Amiga sends anything within the time, polled without reading or sending: a byte sent would land in a machine that may be booting.
     until = time.monotonic() + seconds
@@ -1260,7 +1247,7 @@ def runmaprom(args):
         (cpu, mmu) = (session.execlib.cputype(), kicker.mmukind())
         if cpu in ("68000", "68010") or mmu == KICKMMU68040:
             raise Refused(f"the CPU is a {'68040 or 68060' if mmu == KICKMMU68040 else cpu}, and maprom's routine clears and stops the caches as a 68020's or 68030's are. Nothing on the Amiga was changed.")
-        if mmu == KICKMMU68030 and kicker.translates() and (tc := _tc(session)) & 0x80000000:
+        if mmu == KICKMMU68030 and kicker.translates() and (tc := mmuregs(session.amiga, session.execlib)[0]) & 0x80000000:
             raise Refused(f"the MMU translates (TC {tc:#010x}), as under 3.2's mmu.library, which maps the board's RAM away from where MapROM shows it: run maprom where the MMU is off, such as at a boot block park. Nothing on the Amiga was changed.")
         ram = kicker.maprom()
         print(f"  MapROM: the board's RAM at {ram:#010x}..{ram + KICKWINDOW:#010x} shows at {ROMBASE:#x}..$1000000, out of the memory list")
