@@ -8,6 +8,7 @@ sc_ViewPort = 44
 (LACE, SUPERHIRES, EXTRA_HALFBRITE, DUALPF, HAM, HIRES) = (0x4, 0x20, 0x80, 0x400, 0x800, 0x8000)
 #A ColorMap of type 2, graphics 39's on, keeps each gun's low four bits apart, which only AA shows; graphics 39 on sets AA_MLISA whenever Denise is a Lisa, AA on or not.
 (COLORMAP_TYPE_V39, gb_ChipRevBits0, GFXF_AA_LISA, GFXF_AA_MLISA) = (2, 236, 8, 16)
+(LVOGetBitMapAttr, BMA_FLAGS, BMF_STANDARD, lib_Version) = (-960, 12, 8, 20)
 #A plane's byte as the eight pixels it holds, a byte of 0 or 1 each.
 SPREAD = [bytes(byte >> bit & 1 for bit in range(7, -1, -1)) for byte in range(256)]
 class Screenshot(object):
@@ -62,6 +63,9 @@ def _read(amiga, snip, screen, graphics):
     (colormap, rasinfo) = (struct.unpack_from(">I", viewport, at)[0] for at in (vp_ColorMap, vp_RasInfo))
     #The RasInfo's bitmap is the one shown, which a double-buffered screen swaps while it draws into the other.
     (bitmap, rx, ry) = struct.unpack(">4xIhh", amiga.readmem(rasinfo, 12))
+    #BMF_STANDARD is graphics 39's flag for planar data in chip memory, which an RTG system leaves clear on a graphics card's bitmap.
+    if amiga.peek16(graphics + lib_Version) >= 39 and not amiga.libcall(base=graphics, lvo=LVOGetBitMapAttr, a0=bitmap, d1=BMA_FLAGS, result="d0") & BMF_STANDARD:
+        raise ValueError(f"Screen {screen.number}, \"{screen.title}\", is a graphics card's, not planes in chip memory, which this does not convert.")
     bm = amiga.readmem(bitmap, 40)
     (stride, depth) = (struct.unpack_from(">H", bm)[0], bm[5])
     planes = struct.unpack_from(f">{depth}I", bm, 8)
