@@ -8,7 +8,7 @@ from ..resources import asmdata
 from ..romutils import RomUtils, readrom, residents
 from ..softkick import ECSDENISEID, ESCAPECHAR, ESCAPEFRAMES, KICKWINDOW, LISAID, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, SETPATCHADVICE, Refused, SoftKick, earlyram, kickidentity, overlaid
 from ..stublayout import KICKMMU68030, KICKMMU68040, KICKMMU_ENTRY, KICKMMU_HEADERSIZE, KICKMMU_ROOT, KICKMMU_SIZE, CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTEARLYPRI, KICKRESIDENTPROGRESS, MEMHEADERSIZE, KICKCLAIMLATEPRI, KICKCLAIMLATEBIT, KICKCLAIM_LATETAG
-from ..hdunit import beforereset
+from ..hdunit import beforereset, shutdisks
 from ._common import opensession
 from .info import AROSEXEC, MMUREAD, MMUREGS
 #Big enough that the per-chunk CRC is not the cost, small enough that one bad chunk does not redo the whole image.
@@ -204,6 +204,7 @@ def _reboot(session):
         print("What this run armed or registered takes effect at the next reset.")
         session.close()
         return 1
+    shutdisks(session)
     session.amiga.coldreboot()
     #Not close(): writing a context back into a machine that is already resetting only stalls the link.
     session.serial.close()
@@ -1312,6 +1313,7 @@ def runmaprom(args):
             session.execlib.FreeMem(stage, KICKWINDOW)
             return _dryend(session, kicker, None)
         print(f"  staged at {stage:#010x}; the routine at {routine:#010x} writes it over {ram:#010x}, reads it back through the window and resets into {entry:#010x}")
+        shut = shutdisks(session)
         session.amiga.callargs(addr=routine, a0=stage, a1=ram, a2=ROMBASE, a3=entry, d0=KICKWINDOW, wait=False)
         if not _answers(session.serial, MAPROMBACK):
             #Not close(): writing a context back into a machine that is already resetting only stalls the link.
@@ -1320,6 +1322,7 @@ def runmaprom(args):
             return 0
         session.amiga.endcall()
         differs = session.amiga.frameregs[0]
+        shutdisks(session, release=shut)
         session.execlib.FreeMem(stage, KICKWINDOW)
         raise Refused(f"the window read back unlike what was written, first at {differs:#x}, so the board does not show {ram:#x} there after all; nothing was kicked, and the ROM is as it was.")
     except BaseException:

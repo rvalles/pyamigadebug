@@ -224,12 +224,18 @@ runmaprom:
     beq.b .go
     jmp dryend
 .go
+    bsr shut
     movea.l d4,a0
     movea.l d5,a1
     lea.l $1000000-KICKWINDOW,a2
     movea.l k_entry(a5),a3
     move.l #KICKWINDOW,d0
     jsr (a4)
+;Back only where the window did not read back what was written, so no reset comes: the disks get their Inhibits lifted.
+    move.l d0,-(sp)
+    bsr unshut
+    bsr unsettle
+    move.l (sp)+,d0
     lea.l g_args(a5),a1
     move.l d0,(a1)+
     move.l d5,(a1)+

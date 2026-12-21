@@ -68,6 +68,16 @@ def disks(machine):
 #A volume still validating gets VALIDROUNDS looks VALIDTICKS apart before a reset, 10s as C:softkick gives it.
 VALIDROUNDS = 20
 VALIDTICKS = 25
+def _diskports(amiga, execlib, dosutil):
+    #A disk filesystem as C:softkick takes one: a DOS device whose handler runs and whose startup is a FileSysStartupMsg in memory, with its environment.
+    doslib = dosutil.doslib
+    inmemory = lambda bptr: 0 < bptr < 1 << 30 and execlib.TypeOfMem(bptr << 2)
+    ports = []
+    for entry in dosutil.devicelist()[0]:
+        startup = amiga.peek32(entry["node"] + doslib.dn_Startup) if entry["type"] == doslib.DLT_DEVICE and entry["task"] else 0
+        if inmemory(startup) and (fssm := struct.unpack(">2I", amiga.readmem((startup << 2) + 4, 8)))[0] and inmemory(fssm[1]):
+            ports.append((entry["name"], entry["task"]))
+    return ports
 def beforereset(machine, dry=False):
     #Before a reset made under DOS, as C:softkick's settle: each disk filesystem writes out its buffers, and one whose volume is validating gets 10s first, as a reset would start it over. Answers the names still validating.
     (amiga, execlib, snip) = (machine.amiga, machine.execlib, machine.snip)
@@ -78,13 +88,7 @@ def beforereset(machine, dry=False):
     try:
         dosutil = DosUtils(debugger=amiga, execlib=execlib, doslib=DosLibrary(debugger=amiga, base=dosbase, execlib=execlib), snippets=snip)
         doslib = dosutil.doslib
-        #A disk filesystem as C:softkick takes one: a DOS device whose handler runs and whose startup is a FileSysStartupMsg in memory, with its environment.
-        inmemory = lambda bptr: 0 < bptr < 1 << 30 and execlib.TypeOfMem(bptr << 2)
-        ports = []
-        for entry in dosutil.devicelist()[0]:
-            startup = amiga.peek32(entry["node"] + doslib.dn_Startup) if entry["type"] == doslib.DLT_DEVICE and entry["task"] else 0
-            if inmemory(startup) and (fssm := struct.unpack(">2I", amiga.readmem((startup << 2) + 4, 8)))[0] and inmemory(fssm[1]):
-                ports.append((entry["name"], entry["task"]))
+        ports = _diskports(amiga, execlib, dosutil)
         if not ports:
             return []
         if not execlib.is_process():
@@ -121,6 +125,32 @@ def beforereset(machine, dry=False):
             return validating
         finally:
             execlib.FreeMem(info, doslib.id_sizeof)
+            execlib.deletemsgport(msgport)
+    finally:
+        execlib.CloseLibrary(dosbase)
+def shutdisks(machine, release=()):
+    #Just before a reset, as C:softkick's shut and THOR's LoadModule: each disk filesystem writes out what came since beforereset() and is inhibited, in turn, so nothing reaches its disk before the reset. Answers the ports that took the Inhibit.
+    #release: those ports' Inhibits lifted instead, where the reset never came.
+    (amiga, execlib, snip) = (machine.amiga, machine.execlib, machine.snip)
+    dosbase = execlib.OldOpenLibrary(snip.getaddrstr("dos.library"))
+    if not dosbase:
+        return []
+    try:
+        if not execlib.is_process():
+            return []
+        dosutil = DosUtils(debugger=amiga, execlib=execlib, doslib=DosLibrary(debugger=amiga, base=dosbase, execlib=execlib), snippets=snip)
+        doslib = dosutil.doslib
+        msgport = execlib.createmsgport()
+        try:
+            for port in release:
+                dosutil.sendpacket(msgport, port, doslib.ACTION_INHIBIT, doslib.DOSFALSE)
+            shut = []
+            for (name, port) in ([] if release else _diskports(amiga, execlib, dosutil)):
+                dosutil.sendpacket(msgport, port, doslib.ACTION_FLUSH, 0)
+                if dosutil.sendpacket(msgport, port, doslib.ACTION_INHIBIT, doslib.DOSTRUE):
+                    shut.append(port)
+            return shut
+        finally:
             execlib.deletemsgport(msgport)
     finally:
         execlib.CloseLibrary(dosbase)

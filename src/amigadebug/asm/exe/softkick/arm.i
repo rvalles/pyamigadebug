@@ -600,6 +600,7 @@ flushcache:
 rebootnow:
     tst.w o_dryrun(a5)
     bne.b dryend
+    bsr shut
     cmpi.w #36,LIB_VERSION(a6)
     blo.b .old
     jsr _LVOColdReboot(a6)
@@ -634,6 +635,7 @@ settle:
     bpl.b .port
     moveq.l #MP_SIZE,d0
     jsr _LVOFreeMem(a6)
+    clr.l g_reply(a5)
     bra .out
 .port
     move.b #NT_MSGPORT,LN_TYPE(a1)
@@ -651,7 +653,7 @@ settle:
     moveq.l #0,d6
     bra.b .checkin
 .check
-    bsr .record
+    bsr record
     tst.b DK_DEAD(a3)
     bne.b .checknext
     tst.b DK_FLUSHED(a3)
@@ -706,7 +708,7 @@ settle:
     moveq.l #0,d6
     bra.b .stuckin
 .stuckone
-    bsr.b .record
+    bsr record
     tst.b DK_VALIDATING(a3)
     beq.b .stucknext
     lea.l stuckmsg(pc),a0
@@ -720,25 +722,19 @@ settle:
     move.l d4,g_args(a5)
     lea.l flushedmsg(pc),a0
     bsr printargs
-;A record whose handler never answered stays, and so does the port: the answer may still come.
     moveq.l #0,d5
     moveq.l #0,d6
-    bra.b .freein
-.freeone
-    bsr.b .record
+    bra.b .deadin
+.deadone
+    bsr record
     tst.b DK_DEAD(a3)
-    bne.b .kept
-    movea.l a3,a1
-    move.l #DK_SIZE,d0
-    jsr _LVOFreeMem(a6)
-    bra.b .freenext
-.kept
+    beq.b .deadnext
     addq.w #1,d5
-.freenext
+.deadnext
     addq.w #1,d6
-.freein
+.deadin
     cmp.w g_ndisks(a5),d6
-    blo.b .freeone
+    blo.b .deadone
 ;A real run waits for a validating volume, so in a dry run only a filesystem that never answered holds the reset back.
     tst.w o_dryrun(a5)
     beq.b .wet
@@ -755,37 +751,115 @@ settle:
 .counted
 ;A handler that never answered may still be writing, so it holds the reset back as a validating volume does.
     add.w d5,d7
-    movea.l g_reply(a5),a1
-    moveq.l #0,d0
-    move.b MP_SIGBIT(a1),d0
-    tst.w d5
-    beq.b .freeport
-;Its late answer then signals nobody, as the task that ran this may be gone by then.
-    move.b #PA_IGNORE,MP_FLAGS(a1)
-    jsr _LVOFreeSignal(a6)
-    bra.b .out
-.freeport
-    jsr _LVOFreeSignal(a6)
-    movea.l g_reply(a5),a1
-    moveq.l #MP_SIZE,d0
-    jsr _LVOFreeMem(a6)
+    bne.b .unsettle
+;Where a reset follows, the records and the port stay for shut.
+    tst.w o_dryrun(a5)
+    beq.b .out
+.unsettle
+    bsr unsettle
 .out
     move.l d7,d0
     movem.l (sp)+,d2-d7/a2-a4
     tst.l d0
-    rts
-;a3 = the record d6 counts to.
-.record
-    move.w d6,d0
-    lsl.w #2,d0
-    lea.l g_disks(a5),a3
-    movea.l 0(a3,d0.w),a3
     rts
 ;a0 = a format that names a3's disk.
 .name
     lea.l DK_NAME(a3),a1
     move.l a1,g_args(a5)
     bra printargs
+;a3 = the record d6 counts to.
+record:
+    move.w d6,d0
+    lsl.w #2,d0
+    lea.l g_disks(a5),a3
+    movea.l 0(a3,d0.w),a3
+    rts
+;settle's records and port given back; a record whose handler never answered stays, and so does the port, as that answer may still come.
+unsettle:
+    movem.l d5-d6/a3,-(sp)
+    moveq.l #0,d5
+    moveq.l #0,d6
+    bra.b .in
+.one
+    bsr.b record
+    tst.b DK_DEAD(a3)
+    bne.b .kept
+    movea.l a3,a1
+    move.l #DK_SIZE,d0
+    jsr _LVOFreeMem(a6)
+    bra.b .next
+.kept
+    addq.w #1,d5
+.next
+    addq.w #1,d6
+.in
+    cmp.w g_ndisks(a5),d6
+    blo.b .one
+    clr.w g_ndisks(a5)
+    move.l g_reply(a5),d0
+    beq.b .done
+    movea.l d0,a1
+    moveq.l #0,d0
+    move.b MP_SIGBIT(a1),d0
+    tst.w d5
+    beq.b .port
+;Its late answer then signals nobody, as the task that ran this may be gone by then.
+    move.b #PA_IGNORE,MP_FLAGS(a1)
+    jsr _LVOFreeSignal(a6)
+    bra.b .cleared
+.port
+    jsr _LVOFreeSignal(a6)
+    movea.l g_reply(a5),a1
+    moveq.l #MP_SIZE,d0
+    jsr _LVOFreeMem(a6)
+.cleared
+    clr.l g_reply(a5)
+.done
+    movem.l (sp)+,d5-d6/a3
+    rts
+;Just before the reset, as THOR's LoadModule: each disk settle kept writes out what came since and is inhibited, in turn, so nothing reaches it before the reset.
+shut:
+    movem.l d6/a3,-(sp)
+    moveq.l #0,d6
+    bra.b .in
+.one
+    bsr.b record
+    moveq.l #ACTION_FLUSH,d0
+    moveq.l #0,d1
+    bsr packet
+    bne.b .next
+    moveq.l #ACTION_INHIBIT,d0
+    moveq.l #DOSTRUE,d1
+    bsr packet
+    bne.b .next
+    tst.l DK_PACKET+MN_SIZE+DP_RES1(a3)
+    sne.b DK_SHUT(a3)
+.next
+    addq.w #1,d6
+.in
+    cmp.w g_ndisks(a5),d6
+    blo.b .one
+    movem.l (sp)+,d6/a3
+    rts
+;Where no reset came after all: each Inhibit shut gave is lifted.
+unshut:
+    movem.l d6/a3,-(sp)
+    moveq.l #0,d6
+    bra.b .in
+.one
+    bsr.b record
+    tst.b DK_SHUT(a3)
+    beq.b .next
+    moveq.l #ACTION_INHIBIT,d0
+    moveq.l #0,d1
+    bsr packet
+.next
+    addq.w #1,d6
+.in
+    cmp.w g_ndisks(a5),d6
+    blo.b .one
+    movem.l (sp)+,d6/a3
+    rts
 ;a3 = a disk's record, d0 = the action, d1 = its argument: d0 = 0 once the handler answers, or not 0 after PACKETPOLLS looks, the record then dead.
 packet:
     movem.l d2-d3,-(sp)

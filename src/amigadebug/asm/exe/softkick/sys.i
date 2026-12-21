@@ -126,6 +126,8 @@ ID_SIZE equ 36
 ID_VALIDATING equ 81
 ACTION_DISK_INFO equ 25
 ACTION_FLUSH equ 27
+ACTION_INHIBIT equ 31
+DOSTRUE equ -1
 LDF_READ equ 1
 LDF_DEVICES equ 4
 DOL_TYPE equ 4
@@ -137,7 +139,7 @@ FSSM_ENVIRON equ 8
 DL_ROOT equ 34
 RN_INFO equ 24
 DI_DEVINFO equ 4
-;settle's record of a disk filesystem: its packet and InfoData, its handler's port, whether it stopped answering, validates or was flushed, and its name.
+;settle's record of a disk filesystem: its packet and InfoData, its handler's port, whether it stopped answering, validates, was flushed or took shut's Inhibit, and its name.
 DK_PACKET equ 0
 DK_INFO equ SP_SIZE
 DK_PORT equ DK_INFO+ID_SIZE
@@ -145,7 +147,8 @@ DK_DEAD equ DK_PORT+4
 DK_VALIDATING equ DK_DEAD+1
 DK_SAID equ DK_VALIDATING+1
 DK_FLUSHED equ DK_SAID+1
-DK_NAME equ DK_FLUSHED+1
+DK_SHUT equ DK_FLUSHED+1
+DK_NAME equ DK_SHUT+1
 DKNAMESIZE equ 32
 DK_SIZE equ DK_NAME+DKNAMESIZE
 MAXDISKS equ 32
