@@ -24,7 +24,8 @@ def main():
     for path in args.captures:
         with open(path, "rb") as fh:
             buffer = fh.read()
-        (results, good, pending, anomalies) = parsetrackbuffer(buffer, track, results, good, pending, anomalies, debug=args.debug)
+        #Less its last word, as floppy rescue takes a capture: Paula does not always store a read's last word.
+        (results, good, pending, anomalies) = parsetrackbuffer(buffer[:-2], track, results, good, pending, anomalies, debug=args.debug)
         print(f"{path}: {len(buffer)} bytes, {len(good)}/{SECTORSPERTRACK} confirmed so far")
     print(f"track {track}, {len(args.captures)} capture(s):")
     for number in range(SECTORSPERTRACK):
