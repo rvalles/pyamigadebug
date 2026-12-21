@@ -159,7 +159,7 @@ def runcrc(args):
                 if args.bank is not None and not (args.bank * A500Flash.BANKWORDS) <= offset < ((args.bank + 1) * A500Flash.BANKWORDS):
                     continue
                 crc = flash.crc(offset, size)
-                print(f"SA{index:<2} {offset:05x}-{offset+size-1:05x} {size*2//1024:>3} KB crc32 {crc:08x}{' (blank)' if crc == session.snip.keysum(b'\xff' * (size * 2)) else ''}")
+                print(f"SA{index:<2} {offset:05x}-{offset+size-1:05x} {size*2//1024:>3} KB crc32 {crc:08x}{' (blank)' if crc == session.snip.keysum(bytes([0xFF]) * (size * 2)) else ''}")
     finally:
         _closeflash(session, cached)
     return 0
