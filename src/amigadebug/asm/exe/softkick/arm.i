@@ -956,7 +956,7 @@ disks:
 .done
     movem.l (sp)+,d2/a2/a6
     rts
-;a2 = a DOS device: a record of it in g_disks when its handler runs and its startup is a FileSysStartupMsg in memory with its environment.
+;a2 = a DOS device: a record of it in g_disks when its handler runs and its startup is a FileSysStartupMsg in memory, its environment in memory or in the running kickstart.
 disk:
     movem.l d2/a2-a3/a6,-(sp)
     movea.l $4.w,a6
@@ -975,10 +975,16 @@ disk:
     move.l FSSM_ENVIRON(a3),d0
     ble.b .no
     lsl.l #2,d0
+;1.x's DOS keeps DF1 to DF3's environment inside its kickstart, where TypeOfMem finds no MemHeader: exec's own name marks that 512K wherever it runs.
+    move.l LN_NAME(a6),d1
+    eor.l d0,d1
+    andi.l #KICKMASK,d1
+    beq.b .environ
     movea.l d0,a1
     jsr _LVOTypeOfMem(a6)
     tst.l d0
     beq.b .no
+.environ
     cmpi.w #MAXDISKS,g_ndisks(a5)
     bhs.b .no
     move.l #DK_SIZE,d0

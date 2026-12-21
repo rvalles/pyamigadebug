@@ -10,6 +10,7 @@ from .gayleide import GayleIDE
 from .executils import ExecUtils
 from .rdb import LOCATIONLIMIT, RDB, dostypename, handlerversion, size
 from .scsidevice import SCSIDevice
+from .stublayout import KICKMASK
 #Each buffer: the scratch BlockDevice needs, and the one data passes through to and from the host.
 BUFFERSIZE = 64 * 512
 #The SCSICmd, its command block and its sense data, for the HD_SCSICMD route.
@@ -69,13 +70,16 @@ def disks(machine):
 VALIDROUNDS = 20
 VALIDTICKS = 25
 def _diskports(amiga, execlib, dosutil):
-    #A disk filesystem as C:softkick takes one: a DOS device whose handler runs and whose startup is a FileSysStartupMsg in memory, with its environment.
+    #A disk filesystem as C:softkick takes one: a DOS device whose handler runs and whose startup is a FileSysStartupMsg in memory, its environment in memory or in the running kickstart.
     doslib = dosutil.doslib
     inmemory = lambda bptr: 0 < bptr < 1 << 30 and execlib.TypeOfMem(bptr << 2)
+    #1.x's DOS keeps DF1 to DF3's environment inside its kickstart, where TypeOfMem finds no MemHeader: exec's own name marks that 512K wherever it runs.
+    kick = amiga.peek32(execlib.base + execlib.ln_Name) & KICKMASK
+    inkick = lambda bptr: 0 < bptr < 1 << 30 and (bptr << 2) & KICKMASK == kick
     ports = []
     for entry in dosutil.devicelist()[0]:
         startup = amiga.peek32(entry["node"] + doslib.dn_Startup) if entry["type"] == doslib.DLT_DEVICE and entry["task"] else 0
-        if inmemory(startup) and (fssm := struct.unpack(">2I", amiga.readmem((startup << 2) + 4, 8)))[0] and inmemory(fssm[1]):
+        if inmemory(startup) and (fssm := struct.unpack(">2I", amiga.readmem((startup << 2) + 4, 8)))[0] and (inkick(fssm[1]) or inmemory(fssm[1])):
             ports.append((entry["name"], entry["task"]))
     return ports
 def beforereset(machine, dry=False):
