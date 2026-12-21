@@ -7,6 +7,7 @@
 ;The debug path gives back whatever Debug() left in d0, so startup-sequence can branch on what the session decided.
 ;BEFORE STOPPING IT FLUSHES THE FILESYSTEM. Debug() stops the machine for good, so nothing runs afterwards to do it, and a file written moments earlier is left half on the platter.
 ;ACTION_FLUSH is the only route: no dos.library veneer exists in any version, and the packet's reply is the handler saying it has finished.
+;A SYS: that validates holds a flush until it is done, minutes on a large partition, and can have nothing waiting to be written: ACTION_DISK_INFO asks first, and such a SYS: is left unflushed.
 ;Best-effort throughout. Anything that fails falls through to Debug() rather than disturbing a boot, and the result in dp_Res1 is not read.
 ;VBR is held across Debug() as vbrhold.i describes, its snapshot in a BSS hunk rather than on a boot shell's stack.
 _LVODebug equ -114
@@ -28,18 +29,23 @@ pr_MsgPort equ 92
 dp_Link equ 0
 dp_Port equ 4
 dp_Type equ 8
+dp_Arg1 equ 20
 ACTION_FLUSH equ 27
+ACTION_DISK_INFO equ 25
+id_DiskState equ 8
+ID_VALIDATING equ 81
 MSGSIZE equ 20 ;the exec Message the packet is delivered as, with the DosPacket following it
 PKTSIZE equ 68 ;that Message plus the 48-byte DosPacket
+FRAMESIZE equ PKTSIZE+40 ;and an InfoData, 36 bytes at a longword boundary somewhere in the 40 after it
 start:
     cmpi.l #STRAPARM,STRAPCELL
     bne.b .notarmed
     clr.l STRAPCELL
 ;On the stack, so there is no AllocMem to fail and nothing to give back on any exit path.
-    lea.l -PKTSIZE(sp),sp
+    lea.l -FRAMESIZE(sp),sp
     movea.l sp,a2
     movea.l a2,a1
-    moveq.l #PKTSIZE/4-1,d0
+    moveq.l #FRAMESIZE/4-1,d0
 .clearpkt
     clr.l (a1)+ ;the handler reads fields we never set, and stack is not zeroed
     dbra d0,.clearpkt
@@ -62,29 +68,26 @@ start:
     jsr _LVOFindTask(a6) ;a packet is replied to the sender's own port, and a Process already has one
     movea.l d0,a4
     lea.l pr_MsgPort(a4),a4
-    lea.l MSGSIZE(a2),a1
-    move.l a1,ln_Name(a2) ;how a handler finds the packet from the message it was sent
-    move.l a2,dp_Link(a1)
-    move.l a4,dp_Port(a1)
-    move.l #ACTION_FLUSH,dp_Type(a1)
-    movea.l d2,a0
-    movea.l a2,a1
-    jsr _LVOPutMsg(a6)
-.waitreply
-    movea.l a4,a0
-    jsr _LVOWaitPort(a6)
-    movea.l a4,a0
-    jsr _LVOGetMsg(a6)
-    tst.l d0
-    beq.b .waitreply ;woken with nothing queued
-    cmpa.l d0,a2
-    bne.b .waitreply ;somebody else's message on our own port would be a bug elsewhere, but taking it as our reply would be worse
+    lea.l PKTSIZE+3(a2),a0
+    move.l a0,d3
+    lsr.l #2,d3 ;the InfoData's BPTR, its address rounded up to a longword
+    move.l d3,MSGSIZE+dp_Arg1(a2)
+    moveq.l #ACTION_DISK_INFO,d1
+    bsr.b sendpacket
+    lsl.l #2,d3
+    movea.l d3,a0
+    moveq.l #ID_VALIDATING,d0
+    cmp.l id_DiskState(a0),d0
+    beq.b .closedos
+    clr.l MSGSIZE+dp_Arg1(a2)
+    moveq.l #ACTION_FLUSH,d1
+    bsr.b sendpacket
 .closedos
     movea.l $4,a6
     movea.l a3,a1
     jsr _LVOCloseLibrary(a6)
 .noflush
-    lea.l PKTSIZE(sp),sp
+    lea.l FRAMESIZE(sp),sp
     movea.l $4,a6
     move.l d0,-(sp)
     lea.l vbrsnap,a0
@@ -111,6 +114,26 @@ start:
     rts
 .notarmed
     moveq.l #0,d0
+    rts
+sendpacket:
+;d1 the action, a2 the zeroed message and packet, d2 the handler's port, a4 ours. A reply leaves the handler's port in dp_Port, so it is set again each time.
+    lea.l MSGSIZE(a2),a1
+    move.l a1,ln_Name(a2) ;how a handler finds the packet from the message it was sent
+    move.l a2,dp_Link(a1)
+    move.l a4,dp_Port(a1)
+    move.l d1,dp_Type(a1)
+    movea.l d2,a0
+    movea.l a2,a1
+    jsr _LVOPutMsg(a6)
+.waitreply
+    movea.l a4,a0
+    jsr _LVOWaitPort(a6)
+    movea.l a4,a0
+    jsr _LVOGetMsg(a6)
+    tst.l d0
+    beq.b .waitreply ;woken with nothing queued
+    cmpa.l d0,a2
+    bne.b .waitreply ;somebody else's message on our own port would be a bug elsewhere, but taking it as our reply would be worse
     rts
 dosname:
     dc.b "dos.library",0
