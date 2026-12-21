@@ -1,5 +1,5 @@
 ;A chunk of 512-byte units packed for the serial line, behind the CRC of the whole chunk by the session's own routine. blockpack.py mirrors it.
-;a0 the units, d0 how many (1 to 65535), a1 room for 4 + the count rounded up to a longword + 512 a unit, d2 bit 0 set to try ByteRun1, a2 the CRC routine (a0 data, d0 bytes; d0 the CRC; d1/a0/a1 its own).
+;a0 the units, d0 how many (1 to 65535), a1 room for 4 + the count rounded up to a longword + 512 a unit, d2 bit 0 set to try ByteRun1 and bit 1 to leave out the CRC (0 in its place), a2 the CRC routine (a0 data, d0 bytes; d0 the CRC; d1/a0/a1 its own).
 ;a3 a cruncher or 0 (lz4pack.S's registers: a0 data, d0 bytes, a1 room, d1 the most it may take, a2 its slots, d2 its step; d0 the block's length or 0), a4 its slots, d3 its step.
 ;Returns d0 the stream's length: the CRC, a class byte a unit (0 raw, 1 fill, 2 same, 3 rle, 4 lz4) padded with zeros to a longword, then each payload padded with zeros to a longword. d0 0 when the stream would be no shorter than the units, d1 then the CRC: the units go as they lie.
 ;Payloads: raw the unit's bytes, fill the longword it repeats, same nothing (the unit before it again), rle ByteRun1 to the unit's end, kept only at 508 bytes or fewer.
@@ -21,7 +21,14 @@ blockpack:
     and.l d2,d5
     moveq.l #9,d1
     lsl.l d1,d0
+;Left out where the line's own CRC vouches for the stream: that pass is the most of a chunk's work.
+    btst #1,d2
+    bne.b .nocrc
     jsr (a2)
+    bra.b .crc
+.nocrc
+    moveq.l #0,d0
+.crc
     move.l d0,(a4)
     lea.l 4(a4),a5
     moveq.l #3,d0

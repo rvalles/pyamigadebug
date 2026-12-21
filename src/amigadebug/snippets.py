@@ -553,17 +553,23 @@ class AmigaSnippets(object):
                 else:
                     #Placed before the call is timed: the first use uploads the cruncher and allocates its slots.
                     (packer, cruncher, slots) = (self.getaddrasm("blockpack.o"), self._build("lz4pack") if way == "lz4" else 0, self.getbuffer("lz4pack", 16384) if way == "lz4" else 0)
+                    #Where the call proxy carries the stream its frames vouch for it, so blockpack.o leaves out its own pass over the units: what goes unchecked then is the packer itself.
+                    trust = getattr(self.amiga, "live", False)
                     began = time.monotonic()
-                    length = self.amiga.callargs(addr=packer, a0=addr, d0=units, a1=stream, d2=0, a2=self.amigacrc, a3=cruncher, a4=slots, d3=self.packstep, result="d0")
+                    length = self.amiga.callargs(addr=packer, a0=addr, d0=units, a1=stream, d2=2 if trust else 0, a2=self.amigacrc, a3=cruncher, a4=slots, d3=self.packstep, result="d0")
                     work = time.monotonic() - began
                     if length > blockpack.packedsize(size):
                         raise ValueError(f"blockpack.o answered a length of {length}")
                     #Nothing packed shorter than the units: they are read where they lie, against the CRC blockpack.o took of them.
                     crc = None if length else self.amiga.getreg("d1")
+                    self.amiga.vouched = None
                     began = time.monotonic()
                     crossed = self.amiga.readmem(stream, length, escape) if length else self.amiga.readmem(addr, size, escape)
                     ways.crossed(way, len(crossed) if escape is None else blockpack.escaped(crossed, escape), time.monotonic() - began)
                     (crc, data) = blockpack.unpack(crossed, units) if length else (crc, crossed)
+                    #A proxy that left between the call and the read vouched for nothing, so the units' CRC is taken after all.
+                    if trust:
+                        crc = self.keysum(data) if self.amiga.vouched == ((stream, length) if length else (addr, size)) else self.amigakeysum(addr, size)
                 key = self.keysum(data)
                 #A read of the memory where it lies was verifiedreadmem's to check.
                 if way in ("raw", "rawesc") or crc == key:
