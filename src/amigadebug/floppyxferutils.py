@@ -2,7 +2,7 @@ import contextlib
 import sys
 from .doslibrary import DosLibrary
 from .floppyxferio import FloppyXferIO
-from .floppyutils import IBMIMAGEBYTES, IBMSECTORSIZE, IBMSECTORSPERTRACK, IBMTRACKBYTES, RAWTRACKBYTES, ibmidoffset, ibmsectormap, ibmtrack, rawerror, rawlimit
+from .floppyutils import IBMIMAGEBYTES, IBMSECTORSIZE, IBMSECTORSPERTRACK, IBMTRACKBYTES, RAWTRACKBYTES, ibmidoffset, ibmsectormap, ibmtrack, rawerror, rawlimit, readbackadvice
 from .trackdiskdevice import TrackdiskDevice
 class FloppyXferUtils(object):
     tracksize = 512*11
@@ -125,7 +125,7 @@ class FloppyXferUtils(object):
         finally:
             self.fxio.motoroff()
         return bytes(diskdump)
-    #Verify 0:None/1:CRCxfer/2:CRCread/3:BothPointless.
+    #Verify 0:None, every track as it lies/1:CRCxfer/2:CRCread once the whole disk is written, which sees that it held the data/3:Both.
     def writefloppy(self, diskdump, verify):
         if len(diskdump) != self.tracksize*160:
             print("Data isn't a standard DD floppy ADF image.", file=sys.stderr)
@@ -138,7 +138,7 @@ class FloppyXferUtils(object):
                 endpos = startpos+self.tracksize
                 trackdump = diskdump[startpos:endpos]
                 self.fxio.settrack(track)
-                self.fxio.sendbuffer(trackdump, verify=verify % 2)
+                self.fxio.sendbuffer(trackdump, verify=verify % 2, pack=verify > 0)
                 ioerr = self.fxio.trackformat()
                 if ioerr:
                     print(f"WRITE IO ERROR. {hex(ioerr)}", file=sys.stderr)
@@ -155,7 +155,7 @@ class FloppyXferUtils(object):
                         print(f"VERIFY IO ERROR. {hex(ioerr)}", file=sys.stderr)
                         raise BufferError()
                     if self.fxio.callusr() != self.snip.keysum(trackdump):
-                        print("VERIFY CRC ERROR.", file=sys.stderr)
+                        print(f"VERIFY CRC ERROR on track {track}. {readbackadvice(verify & 1)}", file=sys.stderr)
                         raise BufferError()
             print("Done     ", file=sys.stderr)
         finally:
@@ -167,7 +167,7 @@ class FloppyXferUtils(object):
         self.fxio.settrack(track)
         #d6 is io_Length and the blast count both, so the length goes in before the transfer, not just before the DoIO.
         self.fxio.setlength(RAWTRACKBYTES)
-        self.fxio.sendbuffer(ibmtrack(track // 2, track % 2, data), verify=verify % 2)
+        self.fxio.sendbuffer(ibmtrack(track // 2, track % 2, data), verify=verify % 2, pack=verify > 0)
         if (ioerr := self.fxio.rawwrite()):
             raise BufferError(f"TD_RAWWRITE of track {track} failed with io_Error {ioerr}{self._ioerrwords(ioerr)}.")
     def _readpctrack(self, track, attempts=3):

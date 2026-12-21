@@ -362,6 +362,11 @@ def rawlimit(amiga, execlib):
 def rawerror(ioerr, version):
     #252 is IOERR_BADLENGTH, which before V36 a raw transfer gets wherever rawlimit() could not hold $8000 or its length is above $8000.
     return " (IOERR_BADLENGTH: before V36 trackdisk refuses a length above the long at address $8000, which it reads where #$8000 was meant)" if ioerr == 252 and version < 36 else ""
+def readbackadvice(lined):
+    #What a track that read back wrong points at: with every transfer checked on the line only the disk is left, else the line is as likely.
+    if lined:
+        return "Every track was checked as it crossed the line, so the disk did not keep what was written: suspect bad media."
+    return "The transfer itself was not checked: --verify 3 checks it as well and sends a damaged track again before writing it, so a read-back that still fails is the media's."
 class FloppyUtils(object):
     def __init__(self, **kwargs):
         self.amiga = kwargs["debugger"]
@@ -417,12 +422,15 @@ class FloppyUtils(object):
             bufaddr = self.execlib.AllocMem(tracksize, self.execlib.MEMF_CHIP|self.execlib.MEMF_PUBLIC)
         #The debugger's writemem, not the snippets' own, whose call takes a session off the call proxy for the rest of it.
         sendmem = self.snip.packedwritemem if verify % 2 else self.amiga.writemem
+        #Whether every track crossed the line checked: packedwritemem checks its own, and the call proxy's writemem says True for its.
+        lined = True
         try:
             for track in range(0, 160):
                 trackstart = track*tracksize
                 trackend = trackstart+tracksize
                 print(f'Writing   Cyl:{track//2:02} Side:{track%2}', end='\r', flush=True, file=sys.stderr)
-                sendmem(bufaddr, blockdump[trackstart:trackend])
+                if sendmem(bufaddr, blockdump[trackstart:trackend]) is not True and not verify % 2:
+                    lined = False
                 if ioerr := floppy.tdformat(bufaddr, tracksize, trackstart):
                     raise BufferError(f"TD_FORMAT of track {track} failed with io_Error {ioerr}. Is the floppy write-protected, missing, or bad?")
             if verify & 2:
@@ -436,7 +444,7 @@ class FloppyUtils(object):
                     if ioerr := floppy.read(bufaddr, tracksize, trackstart):
                         raise BufferError(f"CMD_READ of track {track} to verify it failed with io_Error {ioerr}.")
                     if self.snip.amigakeysum(bufaddr, tracksize) != self.snip.keysum(blockdump[trackstart:trackend]):
-                        raise BufferError(f"Verify CRC mismatch on track {track}.")
+                        raise BufferError(f"Verify CRC mismatch on track {track}. {readbackadvice(lined)}")
             print("Done     ", file=sys.stderr)
         finally:
             #A failed write must not leave the drive spinning: nothing else stops it.

@@ -1,7 +1,7 @@
 import sys
 import struct
 from ..floppyxferio import FloppyXferIO
-from ..floppyutils import FloppyUtils, IBMCAPTUREBYTES, IBMIMAGEBYTES, RAWTRACKBYTES, SECTORSPERTRACK, rawlimit, validatedata
+from ..floppyutils import FloppyUtils, IBMCAPTUREBYTES, IBMIMAGEBYTES, RAWTRACKBYTES, SECTORSPERTRACK, rawlimit, readbackadvice, validatedata
 from ..floppyxferutils import FloppyXferUtils
 from ..trackdiskdevice import TrackdiskDevice
 from ._common import left, opensession
@@ -17,7 +17,7 @@ def register(subparsers):
     write = sub.add_parser("write", help="Write an ADF to the floppy in the drive.")
     write.add_argument("source", help="Local ADF to write.")
     write.add_argument("--unit", type=int, default=0, help="trackdisk.device unit number. Defaults to 0.")
-    write.add_argument("--verify", type=int, choices=(0, 1, 2, 3), default=2, help="0 none, 1 CRC the transfer, 2 CRC the readback, 3 both. Defaults to 2.")
+    write.add_argument("--verify", type=int, choices=(0, 1, 2, 3), default=2, help="0 none, every track sent as it lies; 1 CRC each transfer; 2 CRC every track read back once the whole disk is written; 3 both. Defaults to 2.")
     write.add_argument("--nofloppyxfer", action="store_true", help="Write through trackdisk.device one track at a time instead of the resident floppyxfer command loop. Slower, and it does not Inhibit DOS, but it is a genuinely different path on the Amiga side.")
     write.set_defaults(run=runwrite)
     rescue = sub.add_parser("rescue", help="Recover the floppy from raw MFM track by track and save it as an ADF, for disks a normal read cannot get through.")
@@ -29,7 +29,7 @@ def register(subparsers):
     pcwrite = sub.add_parser("pcwrite", help="Write a 720K PC disk image to the floppy in the drive, as the IBM MFM tracks a PC would have laid down.")
     pcwrite.add_argument("source", help="Local 737280-byte image to write: 80 cylinders, 2 heads, 9 sectors of 512.")
     pcwrite.add_argument("--unit", type=int, default=0, help="trackdisk.device unit number. Defaults to 0.")
-    pcwrite.add_argument("--verify", type=int, choices=(0, 1, 2, 3), default=2, help="0 none, 1 CRC each transfer, 2 read every track back and decode it against the image, 3 both. Defaults to 2.")
+    pcwrite.add_argument("--verify", type=int, choices=(0, 1, 2, 3), default=2, help="0 none, every track sent as it lies; 1 CRC each transfer; 2 read every track back once the whole disk is written and decode it against the image; 3 both. Defaults to 2.")
     pcwrite.set_defaults(run=runpcwrite)
     pcread = sub.add_parser("pcread", help="Read the 720K PC floppy in the drive and save it as a raw image.")
     pcread.add_argument("destination", help="Local path to write the 737280-byte image to.")
@@ -286,7 +286,7 @@ def runpcwrite(args):
     print(f"Wrote {args.source} to unit {args.unit}.")
     print(left(session), file=sys.stderr)
     if bad:
-        print(f"{len(bad)} track(s) did NOT read back as written, even after a second write: {bad}")
+        print(f"{len(bad)} track(s) did NOT read back as written, even after a second write: {bad}. {readbackadvice(args.verify & 1)}")
     #Nonzero so a script cannot mistake a disk with bad tracks for a good one.
     return 1 if bad else 0
 def runpcread(args):
