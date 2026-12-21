@@ -66,6 +66,9 @@ class InputStream(object):
         (self.session, self.execlib, self.amiga, self.settle) = (session, session.execlib, session.amiga, settle)
         (self.msgport, self.ioreq, self.opened, self.buf, self.dosbase, self.dosutil, self.intuition) = (None, None, False, None, None, None, None)
         try:
+            #1.3's input.device answers no event at the boot block's park, IECLASS_NULL included, and DoIO never returns; 40.63 answers there.
+            if self.execlib.version < 36 and not self.execlib.is_process():
+                raise SystemExit("ThisTask is not a Process, and there 1.3's input.device answers no event, which would leave the machine waiting; boot on, and break in from running program code instead.")
             #Only the settle needs dos.library, and with it a Process to call it from.
             if settle:
                 (self.dosutil, self.dosbase) = _opendos(session)
