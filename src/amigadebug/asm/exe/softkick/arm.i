@@ -668,6 +668,11 @@ settle:
     beq.b .flushit
     cmpi.l #ID_VALIDATING,DK_INFO+ID_DISKSTATE(a3)
     bne.b .flushit
+;Only a DOS disk validates: 3.2.2's handler answers ID_VALIDATING for good of a disk that is none, typed by its own first long.
+    move.l DK_INFO+ID_DISKTYPE(a3),d0
+    clr.b d0
+    cmpi.l #ID_DOS_DISK,d0
+    bne.b .flushit
     st.b DK_VALIDATING(a3)
     addq.w #1,d7
     tst.b DK_SAID(a3)

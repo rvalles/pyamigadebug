@@ -103,7 +103,9 @@ def beforereset(machine, dry=False):
                 for (name, port) in ports:
                     if name in flushed:
                         continue
-                    if dosutil.sendpacket(msgport, port, doslib.ACTION_DISK_INFO, info >> 2) and amiga.peek32(info + doslib.id_DiskState) == doslib.ID_VALIDATING:
+                    (state, kind) = struct.unpack(">I12xI", amiga.readmem(info + doslib.id_DiskState, 20)) if dosutil.sendpacket(msgport, port, doslib.ACTION_DISK_INFO, info >> 2) else (0, 0)
+                    #Only a DOS disk validates: 3.2.2's handler answers ID_VALIDATING for good of a disk that is none, typed by its own first long.
+                    if state == doslib.ID_VALIDATING and kind >> 8 == doslib.ID_DOS_DISK >> 8:
                         validating.append(name)
                         if name not in said:
                             print(f"  {name}: is validating now, so a real run would first wait up to 10s for it to finish, as a reset would start it over" if dry else f"  waiting for {name}: to finish validating, as a reset would start it over")
