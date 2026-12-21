@@ -163,9 +163,10 @@ def runbootblockwrite(args):
             _closefloppy(session, ioaddr, msgport)
     finally:
         session.close()
-    print(f"{'Formatted track 0 and wrote' if args.format else 'Wrote'} {args.image} to unit {args.unit}. Read-back {'matches' if written == bytes(expected) else 'DIFFERS FROM'} what was written.")
+    matches = written == bytes(expected)
+    print(f"{'Formatted track 0 and wrote' if args.format else 'Wrote'} {args.image} to unit {args.unit}. Read-back {'matches' if matches else 'DIFFERS FROM'} what was written.")
     print(left(session), file=sys.stderr)
-    return 0
+    return 0 if matches else 1
 def _rescuetracks(floppyutil, floppy, maxattempts, bufaddr, fxio=None):
     diskdump = bytearray()
     badtracks = []
