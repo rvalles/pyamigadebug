@@ -8,7 +8,7 @@ from .resources import asmdata
 from .stublayout import RBFMAGIC, RBF_BLOCK, RBF_ENTRY, RBF_ENTRYDATA, RBF_IVECT, RBF_MAGIC, RBF_SIZE
 #Mirrors callproxy.S, as floppyxferio.py mirrors floppyxfer.S.
 (SYNCREQ, SYNCREP) = (0xA5, 0x5A)
-(PING, CALL, READ8, READ16, READ32, WRITE8, WRITE16, WRITE32, EXIT, DEBUG, RATE) = range(11)
+(PING, CALL, READ8, READ16, READ32, WRITE8, WRITE16, WRITE32, EXIT, DEBUG, RATE, PUT) = range(12)
 (OK, ACCEPTED, NAK, BADCMD, WAKE, HOOK) = range(6)
 #Nothing but this tree speaks it and no release carries it, so it is version 0 whatever has changed since.
 PROTOCOL = 0
@@ -44,6 +44,8 @@ PORTTIMEOUT = 0.1
 #The proxy drops a frame after a second without a byte; a retry waits that out so it starts on a proxy that is hunting again.
 FRAMEDEADLINE = 1.2
 REPLYWAIT = 1.0
+#A damaged byte costs its whole PUT again, so a longer write goes as several PUTs; a crunched write's chunk is never longer, and goes as one.
+PUTMOST = 32768
 #After the first F alone: it may only send a hunting proxy to listen at the debugger's rate, for 300 flips of the line counter, which a 31 kHz screen gets through in 1.07s. An F's answer comes within milliseconds.
 EFFWAIT = 0.4
 #The F's for a line nothing answers on; then how long a silence ends what answered them, and how long that may go on.
@@ -553,7 +555,7 @@ class CallProxy(object):
         #Only now, so a second break in here leaves the next command to settle again.
         self.unanswered = None
         return
-    def _transact(self, code, payload, replysize, escape=None):
+    def _transact(self, code, payload, replysize, escape=None, raw=None):
         if self.unanswered is not None:
             self._settle()
         while True:
@@ -576,6 +578,13 @@ class CallProxy(object):
                 if answer is None or answer[0] == NAK:
                     self.retried += 1
                     answer = self._late(replysize, escape)
+                if answer is not None and answer[0] == ACCEPTED and raw is not None:
+                    #A PUT's bytes go only once its header has checked, so a header the proxy refused never leaves them in its hunt as noise; a stalled one costs the whole PUT again.
+                    self._debugger._writeall(raw)
+                    answer = self._answer(self.seq, 0, time.monotonic() + REPLYWAIT + 30 * (len(raw) + 9) / self.serial.baudrate)
+                    if answer is None or answer[0] == NAK:
+                        self.retried += 1
+                        answer = self._late(0)
                 if answer is not None and answer[0] == ACCEPTED:
                     #A call that blocks leaves us blind until it returns, so silence past syncdeadline is reported; a result that does not check is asked for again, and answered from the kept registers.
                     answer = self._answer(self.seq, replysize, time.monotonic() + self._debugger.syncdeadline)
@@ -606,8 +615,13 @@ class CallProxy(object):
             data += self._transact(READ8, struct.pack(">IHBB", addr + len(data), n, escape is not None, escape or 0), n, escape)
         return data
     def _store(self, addr, data):
-        for start in range(0, len(data), self.limit - 4):
-            self._transact(WRITE8, struct.pack(">I", addr + start) + data[start:start + self.limit - 4], 0)
+        #More than a frame goes as PUTs, each's CRC taken where its bytes landed, with no copy and no round trip a frame; a frame's worth as WRITE8, whose one round trip is half PUT's.
+        for at in range(0, len(data), PUTMOST):
+            piece = data[at:at + PUTMOST]
+            if len(piece) > self.limit - 4:
+                self._transact(PUT, struct.pack(">III", addr + at, len(piece), self.crc.crc(piece)), 0, raw=piece)
+            else:
+                self._transact(WRITE8, struct.pack(">I", addr + at) + piece, 0)
         return
     def peek8(self, addr):
         if self._ondebugger():
@@ -661,7 +675,7 @@ class CallProxy(object):
         if self._ondebugger(self._sized(len(data))):
             return self._debugger.writemem(addr, data)
         self._store(addr, bytes(data))
-        #True where the bytes were checked on their way: every frame carries a CRC-32, and a debugger's own write none.
+        #True where the bytes were checked: WRITE8's in its frame, PUT's where they landed; a debugger's own write by neither.
         return True
     def _readmem(self, addr, size):
         if self._ondebugger(self._sized(size)):

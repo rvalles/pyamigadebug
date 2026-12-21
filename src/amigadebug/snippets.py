@@ -507,8 +507,8 @@ class AmigaSnippets(object):
     def verifiedwritemem(self, addr, data):
         for attempt in range(self.retries):
             try:
-                self.amiga.writemem(addr, data)
-                if self.amigakeysum(addr, len(data)) == self.keysum(data):
+                #The call proxy's True: the bytes were checked, a frame's worth in WRITE8's frame and more by PUT where they landed.
+                if self.amiga.writemem(addr, data) is True or self.amigakeysum(addr, len(data)) == self.keysum(data):
                     return
                 problem = "CRC mismatch"
             except DebuggerLinkError as e:

@@ -16,6 +16,7 @@ CMD_WRITE32 equ 7
 CMD_EXIT equ 8
 CMD_DEBUG equ 9
 CMD_RATE equ 10
+CMD_PUT equ 11
 REP_OK equ 0
 REP_ACCEPTED equ 1
 REP_NAK equ 2
@@ -135,7 +136,7 @@ hunt:
     dbra d2,.crc
     moveq #0,d0
     move.b W_FRAME+1(a5),d0
-    cmp.b #CMD_RATE,d0
+    cmp.b #CMD_PUT,d0
     bhi.s badcmd
     sf W_GREET(a5)
 ;Every request run moves the number on, so a new one 255 requests later cannot pass for a retry.
@@ -145,7 +146,7 @@ hunt:
     move.w .table(pc,d0.w),d0
     jmp .table(pc,d0.w)
 .table
-    dc.w doping-.table,docall-.table,doread8-.table,doread16-.table,doread32-.table,dowrite8-.table,dowrite16-.table,dowrite32-.table,doexit-.table,dodebug-.table,dorate-.table
+    dc.w doping-.table,docall-.table,doread8-.table,doread16-.table,doread32-.table,dowrite8-.table,dowrite16-.table,dowrite32-.table,doexit-.table,dodebug-.table,dorate-.table,doput-.table
 nak:
     moveq #REP_NAK,d0
     bra.s empty
@@ -458,6 +459,52 @@ dowrite32:
     movea.l W_FRAME+4(a5),a1
     move.l W_FRAME+8(a5),(a1)
     bra.s done
+;The address, the count and the bytes' CRC came checked in the frame; once ACCEPTED has told the host to go on, that many bytes come straight to their place, and are checked there.
+;A write's one check, taken where the bytes lie, with no copy behind it as WRITE8's: a mismatch is a NAK, and a retry sends the bytes again, so it is run again.
+doput:
+    moveq #REP_ACCEPTED,d0
+    moveq #0,d2
+    bsr reply
+    movea.l W_FRAME+4(a5),a0
+    move.l W_FRAME+8(a5),d2
+    bsr.s recvraw
+    bne nak
+    movea.l W_FRAME+4(a5),a0
+    move.l W_FRAME+8(a5),d0
+    movea.l W_CRC(a5),a2
+    jsr (a2)
+    cmp.l W_FRAME+12(a5),d0
+    bne nak
+    bra done
+;a0 = where the bytes go, d2.l = how many: Z clear when the line went quiet first. recvframe's loop, keeping nothing but the bytes. Uses d1-d5.
+recvraw:
+    tst.l d2
+    beq.s .whole
+    move.w #DEADLINE,d3
+    move.b VHPOSR(a6),d4
+.loop
+    move.w (a6),d1
+    btst #14,d1
+    bne.s .got
+    move.b VHPOSR(a6),d5
+    eor.b d5,d4
+    bpl.s .same
+    subq.w #1,d3
+    beq.s .late
+.same
+    move.b d5,d4
+    bra.s .loop
+.got
+    move.w #$0800,INTREQ(a6)
+    move.b d1,(a0)+
+    move.w #DEADLINE,d3
+    subq.l #1,d2
+    bne.s .loop
+.whole
+    rts
+.late
+    moveq #-1,d3
+    rts
 ;Z set when this request's number is the one before it, which the dispatch left in d3.
 again:
     cmp.b W_FRAME(a5),d3
