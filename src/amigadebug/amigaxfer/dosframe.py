@@ -354,6 +354,9 @@ class DosFrame(wx.Frame):
     @norequesters
     def _fromamiga(self, localpath, amigapath, overwrite):
         wx.CallAfter(self.UpdateProgressPulse)
+        if not localpath:
+            wx.CallAfter(self.UpdateStatus, "DstFile?")
+            return
         if localpath[-1] == '/' or localpath[-1] == '\\':
             localpath = localpath[:-1]
         if not amigapath or amigapath[-1] == ':' or amigapath[-1] == '/':
