@@ -35,9 +35,9 @@ class FloppyFrame(wx.Frame):
         self.m_drive.SetSelection(0)
         wSizer7.Add(self.m_drive, 0, wx.ALL, 5)
         bSizer5 = wx.BoxSizer(wx.VERTICAL)
-        m_verifyChoices = [u"None", u"Xfer", u"Read"]
+        m_verifyChoices = [u"Xfer", u"Read", u"Both"]
         self.m_verify = wx.RadioBox(self, wx.ID_ANY, u"Verify", wx.DefaultPosition, wx.DefaultSize, m_verifyChoices, 1, wx.RA_SPECIFY_ROWS)
-        self.m_verify.SetSelection(2)
+        self.m_verify.SetSelection(1)
         bSizer5.Add(self.m_verify, 0, wx.ALL, 5)
         wSizer10 = wx.WrapSizer(wx.HORIZONTAL, wx.EXTEND_LAST_ON_EACH_LINE | wx.WRAPSIZER_DEFAULT_FLAGS)
         self.m_adfsourcemsg = wx.StaticText(self, wx.ID_ANY, u"ADF Source", wx.DefaultPosition, wx.DefaultSize, 0)
@@ -155,9 +155,9 @@ class FloppyFrame(wx.Frame):
             self.m_adfsourcemsg.Show()
             self.m_verify.Show()
             self.m_verify.Enable(True)
-            self.m_verify.EnableItem(0, True)
+            self.m_verify.EnableItem(1, True)
             self.m_verify.EnableItem(2, True)
-            self.m_verify.SetSelection(2)
+            self.m_verify.SetSelection(1)
         elif mode == 1:
             self.m_adfsource.Hide()
             self.m_adfsourcemsg.Hide()
@@ -165,10 +165,9 @@ class FloppyFrame(wx.Frame):
             self.m_adftargetmsg.Show()
             self.m_verify.Show()
             self.m_verify.Enable(True)
-            #Reading always verifies, so "None" is not offered: producing a bad dump quietly is not something this should be able to do.
-            self.m_verify.EnableItem(0, False)
+            self.m_verify.EnableItem(1, False)
             self.m_verify.EnableItem(2, False)
-            self.m_verify.SetSelection(1)
+            self.m_verify.SetSelection(0)
             self.Layout() #FIXME: Workaround for terrible behaviour
         elif mode == 2:
             self.m_adftarget.Hide()
@@ -190,7 +189,7 @@ class FloppyFrame(wx.Frame):
         mode = self.m_mode.GetSelection()
         self.m_verify.Enable(enable)
         if enable and mode == 1:
-            self.m_verify.EnableItem(0, False)
+            self.m_verify.EnableItem(1, False)
             self.m_verify.EnableItem(2, False)
         self.m_drive.Enable(enable)
         if enable:
@@ -380,7 +379,7 @@ class FloppyFrame(wx.Frame):
         self.UpdateStatus("Start")
         self.Layout()
         mode = self.m_mode.GetSelection()
-        verify = self.m_verify.GetSelection()
+        verify = self.m_verify.GetSelection() + 1
         drive = self.m_drive.GetSelection()
         self.timerbase = time.monotonic()
         self.timer.Start(self.timerperiod)
@@ -424,7 +423,7 @@ class FloppyFrame(wx.Frame):
             return
         print(f'Adf2Disk verify:{verify}, drive#{drive}, file:{adf} start.')
         threading.Thread(target=self.Adf2DiskWorker, args=(drive, diskdump, verify)).start()
-    #Verify 0:None/1:CRCxfer/2:CRCread/3:BothPointless.
+    #Verify 1:CRCxfer/2:CRCread/3:Both. The CLI's 0, which checks nothing, is not offered: a write here is always checked somewhere.
     def XferFailed(self, e):
         #Every fxio call can raise now that the link is bounded, and a worker thread dying on one would leave the GUI mid-run with no way back.
         print(f"\nTRANSFER FAILED: {e}")
@@ -514,7 +513,8 @@ class FloppyFrame(wx.Frame):
                 wx.CallAfter(self.UpdateCrc, amigacrc)
                 if amigacrc != self.snip.keysum(trackdump):
                     wx.CallAfter(self.UpdateStatus, "CRC Error.")
-                    print('\nVerify CRC ERROR.')
+                    #Read alone leaves the line as likely as the disk; Both checks the transfer too, which leaves the disk.
+                    print('\nVerify CRC ERROR: ' + ("every track was checked as it crossed the line, so the disk did not keep what was written: suspect bad media." if verify & 1 else "the transfer itself was not checked: Both checks it as well and sends a damaged track again before writing it, so a read-back that still fails is the media's."))
                     self.fxio.motoroff()
                     wx.CallAfter(self.Stop)
                     return
