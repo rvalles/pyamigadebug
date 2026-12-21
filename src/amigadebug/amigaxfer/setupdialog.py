@@ -3,6 +3,7 @@ import threading
 import serial.tools.list_ports
 import wx
 from ..crashstrap import DELCHAR, armcoolcapture, disablestrap, waitforentry
+from ..debugentry import strappark
 from ..debugger import DebuggerLinkError
 from ..resources import asmpresent, asmtext
 from ..session import Session
@@ -209,7 +210,11 @@ class SetupDialog(wx.Frame):
         self._report(session)
         print("Reusing snippets." if session.snip.reusing else "Bootstrapped snippets.")
         print("Call proxy running.")
-        wx.CallAfter(self.endcallback, session, resetfirst, crashstrap)
+        #Asked here, where a link that fails is reported: the entry stays the same for as long as the session does.
+        strap = strappark(session)
+        if strap:
+            print("Parked in the debugstrap boot block's Debug().")
+        wx.CallAfter(self.endcallback, session, resetfirst, crashstrap, strap)
         return
     def ResetFirstWorker(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
         try:

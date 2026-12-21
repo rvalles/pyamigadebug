@@ -13,7 +13,9 @@ from .dosframe import DosFrame
 from .romframe import RomFrame
 class AmigaXfer(wx.App):
     #The menu's exits, each with what it does to the Amiga.
-    EXITS = {"exitresume": "resumed", "exitdebug": "left in its debugger", "exitreset": "reset", "exithardreset": "reset"}
+    EXITS = {"exitresume": "resumed", "exitdebug": "left in its debugger", "exitreset": "reset", "exithardreset": "reset", "exitboot": "booted on", "exitbootdebug": "booted on"}
+    #What the debugstrap boot block reads at address 0 for each of its ways on: the boot run through, or left for maybedebug to stop in the startup-sequence.
+    STRAPANSWERS = {"exitboot": 0xFFFFFFFD, "exitbootdebug": 0xFFFFFFFF}
     def __init__(self):
         super().__init__(redirect=False)
         self.floppyframe = None
@@ -36,12 +38,13 @@ class AmigaXfer(wx.App):
         info.SetCopyright("(C) 2021-2026 Roc Vallès i Domènech")
         wx.adv.AboutBox(info)
         return
-    def SetupDialogDone(self, session, resetfirst, crashstrap):
+    def SetupDialogDone(self, session, resetfirst, crashstrap, strap):
         self.setupframe.Hide()
         self.session = session
         (self.ser, self.amiga, self.execlib, self.snip) = (session.serial, session.amiga, session.execlib, session.snip)
         self.resetfirst = resetfirst
         self.crashstrap = crashstrap
+        self.strap = strap
         wx.CallAfter(self.menutool)
         return
     def FloppyToolDone(self):
@@ -66,7 +69,10 @@ class AmigaXfer(wx.App):
             print(f"Exit method: {choice}.")
             try:
                 #The snippets stay for the next session, CLI or GUI, to find again.
-                if choice == "exitresume":
+                if choice in self.STRAPANSWERS:
+                    #The block reads it when its Debug() returns.
+                    self.amiga.poke32(0, self.STRAPANSWERS[choice])
+                if choice in ("exitresume", "exitboot", "exitbootdebug"):
                     self.session.close(resume=True, free=False)
                 elif choice == "exitdebug":
                     self.session.close(resume=False, free=False)
@@ -101,7 +107,7 @@ class AmigaXfer(wx.App):
     def menutool(self):
         self.toolmenu.Show()
         print(f"Main Menu. Version: {self.version}, resetfirst: {self.resetfirst}.")
-        wx.CallAfter(self.toolmenu.MenuSetup, self.execlib.is_process(), self.resetfirst)
+        wx.CallAfter(self.toolmenu.MenuSetup, self.execlib.is_process(), self.resetfirst, self.strap)
         return
     def floppytool(self):
         if not self.floppyframe:

@@ -56,6 +56,28 @@ def putvector(amiga, base, offset, value):
 def kickregion(amiga, execlib):
     #exec's own name string is inside the running kickstart wherever that was mapped, which is the only portable way to recognise a default handler: an address range says nothing once AllocMem hands out 32-bit fast RAM or the kickstart is soft-kicked into RAM.
     return amiga.peek32(execlib.base + execlib.ln_Name) & KICKMASK
+def strappark(session):
+    #Whether a resume goes back into a debugstrap boot block, the one place the long at address 0 is read as how the boot should go on.
+    amiga = session.amiga
+    #SAD's debug loop holds the machine for a session with snippets, and what a resume goes back to is the entry that loop keeps.
+    entry = session.execlib._loopentry if session.indebugloop else amiga.context
+    #AROS's plain Debug() leaves no frame to tell by.
+    if amiga.debugger not in ("RomWack", "SAD"):
+        return False
+    #By reads alone, which a call proxy answers itself: a debugger's own method asked through it, calledbytask() among them, ends the proxy.
+    if entry["xcpt"] not in (0, amiga.CALLPADCAUSE) or entry["sr"] & 0x2000:
+        return False
+    #ROM-Wack stops inside Debug(), its caller's return address on the user stack; SAD's frame is the caller's own, stopped after the call.
+    back = amiga.peek32(entry["usp"]) if amiga.debugger == "RomWack" else entry["pc"]
+    if amiga.peek32(back - 4) != amiga.DEBUGCALL:
+        return False
+    block = asmdata("bootblock_debugstrap.o")
+    #By its banner, which names the two answers, so that another build's block is known too: only the code around them moves.
+    name = b"bootblock_debugstrap"
+    wanted = [name] + [line for line in block[block.index(name):].split(b"\n") if line.lstrip().startswith(b"$FFFFFFF")]
+    #As much as this build's block holds past its own call, so the read ends inside any block whose call lies no later.
+    rest = amiga.readmem(back, len(block) - block.index(struct.pack(">I", amiga.DEBUGCALL)) - 4)
+    return all(line in rest for line in wanted)
 def classify(amiga, target, magic, magicoffset, region):
     #MAGIC before any address test, for the same reason.
     if not target:

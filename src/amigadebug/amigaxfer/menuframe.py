@@ -40,6 +40,12 @@ class MenuFrame(wx.Frame):
         self.m_exitresume = wx.Button(self, wx.ID_ANY, u"Resume", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_exitresume.SetToolTip(u"Exits debugger")
         bSizer6.Add(self.m_exitresume, 0, wx.ALL | wx.EXPAND, 5)
+        self.m_exitboot = wx.Button(self, wx.ID_ANY, u"Boot", wx.DefaultPosition, wx.DefaultSize, 0)
+        self.m_exitboot.SetToolTip(u"Debugstrap boots on, the startup-sequence running through")
+        bSizer6.Add(self.m_exitboot, 0, wx.ALL | wx.EXPAND, 5)
+        self.m_exitbootdebug = wx.Button(self, wx.ID_ANY, u"Boot (maybedebug)", wx.DefaultPosition, wx.DefaultSize, 0)
+        self.m_exitbootdebug.SetToolTip(u"Debugstrap boots on, for maybedebug to stop in the startup-sequence")
+        bSizer6.Add(self.m_exitbootdebug, 0, wx.ALL | wx.EXPAND, 5)
         self.SetSizer(bSizer6)
         self.Layout()
         self.Centre(wx.BOTH)
@@ -53,13 +59,22 @@ class MenuFrame(wx.Frame):
         self.m_exithardreset.Bind(wx.EVT_BUTTON, self.onExitHardResetPressed)
         self.m_exitdebug.Bind(wx.EVT_BUTTON, self.onExitDebugPressed)
         self.m_exitresume.Bind(wx.EVT_BUTTON, self.onExitResumePressed)
+        self.m_exitboot.Bind(wx.EVT_BUTTON, self.onExitBootPressed)
+        self.m_exitbootdebug.Bind(wx.EVT_BUTTON, self.onExitBootDebugPressed)
         return
-    def MenuSetup(self, process, resetfirst):
+    def MenuSetup(self, process, resetfirst, strap):
         self.resetfirst = resetfirst
         self.m_dos.Enable(process)
         self.m_exitreset.Enable(not resetfirst)
         self.m_exitdebug.Enable(not resetfirst)
         self.m_exitresume.Enable(not resetfirst)
+        #Only where the debugstrap boot block reads what a resume should do: there a plain Resume has it call Debug() again.
+        self.m_exitresume.SetToolTip(u"Debugstrap calls Debug() again" if strap else u"Exits debugger")
+        self.m_exitboot.Show(strap)
+        self.m_exitbootdebug.Show(strap)
+        #Taller for the two more: the window as built is full with the usual buttons.
+        self.SetClientSize(wx.Size(self.GetClientSize().width, max(self.GetClientSize().height, self.GetSizer().GetMinSize().height)))
+        self.Layout()
         return
     def onClose(self, event):
         if event.CanVeto():
@@ -96,4 +111,10 @@ class MenuFrame(wx.Frame):
         return
     def onExitResumePressed(self, event):
         wx.CallAfter(self.endcallback, "exitresume")
+        return
+    def onExitBootPressed(self, event):
+        wx.CallAfter(self.endcallback, "exitboot")
+        return
+    def onExitBootDebugPressed(self, event):
+        wx.CallAfter(self.endcallback, "exitbootdebug")
         return
