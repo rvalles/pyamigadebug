@@ -155,6 +155,8 @@ def runbootblockwrite(args):
                 expected[4:8] = struct.pack(">I", floppyutil.bootblocksum(expected))
             written = _readbootblock(session, floppy)
         finally:
+            #On every way out, the last word to the drive: a read leaves it spinning, and nothing else stops it.
+            floppy.motoroff()
             _closefloppy(session, ioaddr, msgport)
     finally:
         session.close()
