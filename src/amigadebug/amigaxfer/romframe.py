@@ -119,9 +119,8 @@ class RomFrame(wx.Frame):
         self.m_progress.SetValue(maxval)
         return
     def Enablement(self, enable):
-        if not self.done:
-            self.m_target.Enable(enable)
-            self.m_dump.Enable(enable)
+        self.m_target.Enable(enable)
+        self.m_dump.Enable(enable)
         self.m_exit.Enable(enable)
         return
     def onCloseSetup(self, event):
@@ -161,6 +160,7 @@ class RomFrame(wx.Frame):
     def onDumpPressed(self, event):
         self.Enablement(False)
         self.abort.clear()
+        self.done = False
         self.busy = True
         self.m_abort.Enable(True)
         self.m_dump.Hide()
