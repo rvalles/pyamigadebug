@@ -214,10 +214,10 @@ class _Track:
         self.floppy.clear()
         if (ioerr := self.floppy.rawread(self.buf, self.size, 0, 0)):
             raise RuntimeError(f"TD_RAWREAD of the direct access cylinder failed with io_Error {ioerr}")
-        return self.session.snip.readmem(self.buf, self.size)
+        return self.session.amiga.readmem(self.buf, self.size)
     def write(self, data, verify=True):
         #Verifying costs an Amiga-side CRC call, about half the write's time: worth it for a command confirmed only by counters, redundant for one the following read re-checks.
-        (self.session.snip.verifiedwritemem if verify else self.session.snip.writemem)(self.buf, data)
+        (self.session.snip.verifiedwritemem if verify else self.session.amiga.writemem)(self.buf, data)
         self.floppy.clear()
         if (ioerr := self.floppy.rawwrite(self.buf, len(data), 0, 0)):
             raise RuntimeError(f"TD_RAWWRITE to the direct access cylinder failed: io_Error {ioerr}")
