@@ -60,6 +60,7 @@ def register(subparsers):
     maprom.add_argument("image", help="Kickstart image: 256K or 512K, built for the ROM window, as it would be burnt into a ROM; a byte-swapped or word-swapped file is put back in the Amiga's order first. A 256K image fills the 512K window twice, as its ROM would; of a 1 MB ROM the kickstart half is taken, as the board's own copy takes it.")
     maprom.add_argument("--patch", action="append", default=[], help="A patch set for exactly this image, an SKick .PAT or an MKick .kshd or .kick, applied before the checksum is recomputed. Repeatable, and later sets win where they overlap.")
     maprom.add_argument("--nofix", action="store_true", help="Leave out our in-image fixes for ROM faults, which a kickstart 33 to 40 image otherwise gets, as from softkick kick.")
+    maprom.add_argument("--exact", action="store_true", help="Write the image exactly as the file holds it, with no keymap patch, patch set or ROM fix, so the window can be put back byte for byte, as to the board's own copy of the socket ROM; ROM-Wack's command keymap is then left as that ROM has it.")
     maprom.add_argument("--force", action="store_true", help="Write the image and reset even where the ROM window holds exactly this image already, which is otherwise left as it is with no reset.")
     maprom.add_argument("--dry-run", action="store_true", help=DRYRUNHELP)
     maprom.set_defaults(run=_dryable(runmaprom))
@@ -1238,14 +1239,16 @@ def runmaprom(args):
     if len(image) == 2 * RomUtils.EXTROMSIZE:
         image = image[RomUtils.EXTROMSIZE:]
         print(f"{args.image}: a 1 MB ROM, of which the kickstart half is taken, as the board's own copy at power-on takes it; the extended half is left out, since MapROM shows memory exec hands out at $E00000, so the modules it holds are in no boot unless loaded from disk")
+    if args.exact and args.patch:
+        raise SystemExit("--exact writes the image as the file holds it, so it takes no --patch.")
     _refusearos(args.image, image)
     (base, size, entry) = fromfile(validate, image)
     if base + size != 0x1000000:
         raise SystemExit(f"{args.image} is built for {base:#x}, and MapROM shows its RAM at {ROMBASE:#x}..$1000000: softkick kick takes it.")
     print(f"{args.image}: {size // 1024}K for {base:#x}, entry {entry:#010x}, checksum {storedsum(image):#010x}")
-    keymap = keymapsites(image) if WACKBANNER in image else []
-    ended = keymapsites(image, ended=True) if WACKBANNER in image and not keymap else []
-    if WACKBANNER in image and len(keymap) != 1 and len(ended) != 1:
+    keymap = keymapsites(image) if WACKBANNER in image and not args.exact else []
+    ended = keymapsites(image, ended=True) if WACKBANNER in image and not keymap and not args.exact else []
+    if WACKBANNER in image and not args.exact and len(keymap) != 1 and len(ended) != 1:
         raise Refused(f"{args.image} carries ROM-Wack, but the end of its command keymap was found {len(keymap)} times rather than once, so it cannot be patched and would jump on control characters.")
     session = opensession(args)
     try:
@@ -1274,7 +1277,9 @@ def runmaprom(args):
                 print(f"    {where:#08x} <- {value:#0{width * 2 + 2}x}")
             for what in skipped:
                 print(f"    not applied: {what}, which is for another host or for a kick to $C00000")
-        (fixes, odd) = ([], []) if args.nofix else romfixsites(patched)
+        (fixes, odd) = ([], []) if args.nofix or args.exact else romfixsites(patched)
+        if args.exact:
+            print("  --exact: written as the file holds it, with no keymap patch, patch set or ROM fix")
         if fixes:
             patched = applypatches(patched, image, storedsum(image), romfixpatches(fixes))
             print(f"  ROM fix patch: {len(fixes)} fix(es), checksum now {storedsum(patched):#010x}")

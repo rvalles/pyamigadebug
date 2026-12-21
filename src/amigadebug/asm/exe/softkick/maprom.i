@@ -10,6 +10,10 @@ mapromopts:
     dc.b "NOFIX",0
     even
     dc.b OPT_SWITCH,0
+    dc.w o_exact
+    dc.b "EXACT",0
+    even
+    dc.b OPT_SWITCH,0
     dc.w o_force
     dc.b "FORCE",0
     even
@@ -92,6 +96,13 @@ runmaprom:
     move.l a0,(a1)+
     lea.l mapimagemsg(pc),a0
     bsr printargs
+    tst.w o_exact(a5)
+    beq.b .patches
+    tst.w o_npatch(a5)
+    beq.b .patches
+    lea.l mapexactpatchmsg(pc),a0
+    bra refuse0
+.patches
     lea.l o_patch(a5),a1
     move.w o_npatch(a5),d2
     bra.b .patchin
@@ -148,6 +159,12 @@ runmaprom:
     move.l k_sum(a5),d1
     bsr intact
     bsr closesources
+    tst.w o_exact(a5)
+    beq.b .prepare
+    lea.l mapexactmsg(pc),a0
+    bsr puts
+    bra .prepared
+.prepare
     move.l k_base(a5),d1
     bsr keymapsites
     move.w g_nkeymap(a5),d1
@@ -182,6 +199,7 @@ runmaprom:
     move.l -SUMOFFSET(a0,d0.l),(a1)+
     lea.l mappatchedmsg(pc),a0
     bsr printargs
+.prepared
 ;A 256K ROM answers twice in the 512K window, so its image fills it twice.
     cmpi.l #KICKWINDOW,d6
     beq.b .filled
@@ -325,6 +343,10 @@ maphunkmsg:
     dc.b "%s is a hunk ROM, which its own relocations place: KICK takes it, where MAPROM takes an image built for the ROM window",10,0
 mapwholemsg:
     dc.b "%s: a 1 MB ROM, of which the kickstart half is taken, as the board's own copy at power-on takes it; the extended half is left out, since MapROM shows memory exec hands out at $E00000, so the modules it holds are in no boot unless loaded from disk",10,0
+mapexactpatchmsg:
+    dc.b "EXACT writes the image as the file holds it, so it takes no PATCH",10,0
+mapexactmsg:
+    dc.b "  EXACT: written as the file holds it, with no keymap patch, patch set or ROM fix",10,0
 mapsizemsg:
     dc.b "%s is %ld bytes, not a 256K or 512K kickstart image",10,0
 mapimagemsg:

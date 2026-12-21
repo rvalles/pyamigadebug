@@ -262,7 +262,7 @@ usagemsg:
     dc.b "         [INHEADER] [CRC32|FLETCHER] [STUBDEBUG] [COOLDEBUG] [DRYRUN] [RESET]",10
     dc.b "       softkick LOADMODULE <module>... [PRI n] [TYPE n] [RESIDENT name] [MEMTYPE CHIP|SLOW|FAST|FAST32] [DOWNGRADE] [RESET] [QUIET] [DRYRUN] [STUBDEBUG]",10
     dc.b "         [NOCHECK|CRC32|FLETCHER]",10
-    dc.b "       softkick MAPROM <image> [PATCH f]... [NOFIX] [FORCE] [QUIET] [DRYRUN]",10
+    dc.b "       softkick MAPROM <image> [PATCH f]... [NOFIX] [EXACT] [FORCE] [QUIET] [DRYRUN]",10
     dc.b "       softkick FASTROM [DEST a] [BLOCK a] [MEMTYPE FAST32] [FRAMES n] [ESCAPE c] [SERPER n] [ONESHOT] [STUBDEBUG] [DRYRUN] [RESET]",10
     dc.b "       softkick PREPARE [CHIP] [BLOCK a] [FRAMES n] [ESCAPE c] [SERPER n] [STUBDEBUG] [DRYRUN]",10
     dc.b "       softkick STATUS | UNKICK | RESTOREMEM",10,0

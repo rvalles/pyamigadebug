@@ -365,6 +365,7 @@ o_oneshot rs.w 1
 o_noaddmem rs.w 1
 o_inheader rs.w 1
 o_nofix rs.w 1
+o_exact rs.w 1
 o_force rs.w 1
 o_quiet rs.w 1
 o_dryrun rs.w 1
