@@ -41,13 +41,13 @@ def runflush(args):
         (dosutil, dosbase) = _opendos(session)
         try:
             print(f"Flushing {args.volume}", file=sys.stderr)
-            result = dosutil.flush(args.volume)
+            result = dosutil.flush(args.volume, ask=True)
         finally:
             session.execlib.CloseLibrary(dosbase)
     finally:
         session.close()
     #A handler that does not implement the packet answers failure, which is worth saying rather than raising: nothing was harmed and nothing was settled.
-    print(f"{'Done' if result else 'The handler refused the flush'}.")
+    print(f"{args.volume} is validating, so nothing waits to be written; no flush was sent, as it would wait out the validation." if result is None else f"{'Done' if result else 'The handler refused the flush'}.")
     print(left(session), file=sys.stderr)
     return 0
 def runget(args):

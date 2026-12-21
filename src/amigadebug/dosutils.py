@@ -274,9 +274,10 @@ class DosUtils(object):
         (res1, error) = (self.amiga.peek32(pkt+self.doslib.dp_Res1), self.amiga.peek32(pkt+self.doslib.dp_Res2))
         self.execlib.FreeMem(msg, 68)
         return (res1, error) if res2 else res1
-    def flush(self, filesystem, port=None):
+    def flush(self, filesystem, port=None, ask=False):
         #There is no dos.library veneer for this in any version, so the packet is the only route, and it is the same one on v33 as on v40 and AROS.
         #The reply is the handler saying it has finished: settlement cannot be observed from outside, since the motor is latched inside the drive and the CIA only reports the last commanded level.
+        #ask: None instead of a flush on a validating volume, which holds the flush until it is done and can have nothing waiting to be written.
         if not self.execlib.is_process():
             print("flush skipped, as ThisTask is not a Process.", file=sys.stderr)
             return self.doslib.DOSFALSE
@@ -288,9 +289,14 @@ class DosUtils(object):
         if not msgport:
             print("createmsgport() failed.", file=sys.stderr)
             return self.doslib.DOSFALSE
+        info = self.execlib.AllocMem(self.doslib.id_sizeof, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR) if ask else 0
         try:
+            if info and self.sendpacket(msgport, handlerport, self.doslib.ACTION_DISK_INFO, info >> 2) and self.amiga.peek32(info + self.doslib.id_DiskState) == self.doslib.ID_VALIDATING:
+                return None
             return self.sendpacket(msgport, handlerport, self.doslib.ACTION_FLUSH, 0)
         finally:
+            if info:
+                self.execlib.FreeMem(info, self.doslib.id_sizeof)
             self.execlib.deletemsgport(msgport)
     @norequesters
     def inhibit(self, filesystem, flag):
