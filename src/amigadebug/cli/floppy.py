@@ -1,5 +1,8 @@
 import sys
 import struct
+from contextlib import contextmanager
+from ..doslibrary import DosLibrary
+from ..dosutils import DosUtils
 from ..floppyxferio import FloppyXferIO
 from ..floppyutils import FloppyUtils, IBMCAPTUREBYTES, IBMIMAGEBYTES, RAWTRACKBYTES, SECTORSPERTRACK, rawlimit, readbackadvice, validatedata
 from ..floppyxferutils import FloppyXferUtils
@@ -65,6 +68,36 @@ def _closefloppy(session, ioaddr, msgport):
     session.execlib.deleteiorequest(ioaddr)
     session.execlib.deletemsgport(msgport)
     return
+@contextmanager
+def _dosheld(session, unit):
+    #trackdisk's reads go round DOS, whose handler would go on with the disk meanwhile, validating it among them: it is flushed and inhibited for the while, as floppyxfer's route does, wherever a Process runs the calls and dos.library opens.
+    (amiga, execlib, snip) = (session.amiga, session.execlib, session.snip)
+    if not execlib.is_process():
+        print("DOSInhibit skipped, as ThisTask is not a Process.", file=sys.stderr)
+        yield
+        return
+    dosbase = execlib.OldOpenLibrary(snip.getaddrstr("dos.library"))
+    if not dosbase:
+        print("DOSInhibit skipped, as dos.library could not be opened.", file=sys.stderr)
+        yield
+        return
+    try:
+        dosutil = DosUtils(debugger=amiga, execlib=execlib, doslib=DosLibrary(debugger=amiga, base=dosbase, execlib=execlib), snippets=snip)
+        #By the handler's own port, as inhibitport() wants it; a unit whose handler is not running has nothing using its disk.
+        ports = [entry["task"] for entry in dosutil.devicelist()[0] if entry["type"] == dosutil.doslib.DLT_DEVICE and entry["name"].upper() == f"DF{unit}" and entry["task"]]
+        if not ports:
+            print(f"DOSInhibit skipped, as DF{unit}: has no handler running.", file=sys.stderr)
+            yield
+            return
+        (success, error) = dosutil.inhibitport(ports[0], dosutil.doslib.DOSTRUE)
+        if not success:
+            raise SystemExit(f"DF{unit}:'s filesystem would not be inhibited (error {error}), so it may still be using the disk: nothing was read")
+        try:
+            yield
+        finally:
+            dosutil.inhibitport(ports[0], dosutil.doslib.DOSFALSE)
+    finally:
+        execlib.CloseLibrary(dosbase)
 def _readbootblock(session, floppy):
     execlib = session.execlib
     bufaddr = execlib.AllocMem(1024, execlib.MEMF_CHIP)
@@ -222,7 +255,8 @@ def runread(args):
             (floppy, ioaddr, msgport) = _openfloppy(session, args.unit)
             try:
                 floppyutil = FloppyUtils(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
-                diskdump = floppyutil.readfloppy(floppy)
+                with _dosheld(session, args.unit):
+                    diskdump = floppyutil.readfloppy(floppy)
             finally:
                 _closefloppy(session, ioaddr, msgport)
         else:
