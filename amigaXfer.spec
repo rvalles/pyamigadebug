@@ -2,6 +2,7 @@
 import glob
 import importlib.metadata
 import os
+import re
 #The m68k objects are package data now, found through importlib.resources, so they have to land under amigadebug/asm/out/ in the bundle rather than beside the executable.
 ASMSRC = os.path.join('src', 'amigadebug', 'asm', 'out')
 ASMDST = os.path.join('amigadebug', 'asm', 'out')
@@ -27,6 +28,9 @@ for name in ('pyserial', 'wxPython'):
     if not found:
         raise SystemExit(f"{name}'s installed distribution lists no licence file to bundle")
     files.extend((str(dist.locate_file(path)), os.path.join('thirdparty', name)) for path in found)
+#Only the wxPython DLLs wx._core imports ship (base, net, core), kept by name so one a later wheel adds stays out until wxWidgets-notices.txt covers it; the rest serve modules amigaXfer never imports, cairo and the web view among them.
+wxunused = [path.name.lower() for path in importlib.metadata.distribution('wxPython').files if path.suffix.lower() == '.dll' and not re.match(r'wx(base\d+u(_net)?|msw\d+u_core)_(vc|gcc)', path.name, re.I)]
+files.append(('wxWidgets-notices.txt', os.path.join('thirdparty', 'wxPython')))
 files.append(('docs', 'docs'))
 block_cipher = None
 a = Analysis([os.path.join('src', 'amigadebug', 'amigaxfer', '__main__.py')],
@@ -41,6 +45,7 @@ a = Analysis([os.path.join('src', 'amigadebug', 'amigaxfer', '__main__.py')],
              win_private_assemblies=False,
              cipher=block_cipher,
              noarchive=False)
+a.binaries = [entry for entry in a.binaries if os.path.basename(entry[0]).lower() not in wxunused]
 pyz = PYZ(a.pure, a.zipped_data,
              cipher=block_cipher)
 exe = EXE(pyz,

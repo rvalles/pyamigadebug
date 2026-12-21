@@ -1,6 +1,7 @@
 import glob
 import importlib.metadata
 import os
+import re
 import sys
 sys.path.insert(0, "src")
 import amigadebug
@@ -30,10 +31,14 @@ for name in ("pyserial", "wxPython"):
     if not found:
         raise SystemExit(f"{name}'s installed distribution lists no licence file to bundle")
     files.extend((str(dist.locate_file(path)), os.path.join("thirdparty", name, path.name)) for path in found)
+#Only the wxPython DLLs wx._core imports ship (base, net, core), kept by name so one a later wheel adds stays out until wxWidgets-notices.txt covers it; the rest serve modules amigaXfer never imports, cairo and the web view among them.
+wxunused = [path.name.lower() for path in importlib.metadata.distribution("wxPython").files if path.suffix.lower() == ".dll" and not re.match(r"wx(base\d+u(_net)?|msw\d+u_core)_(vc|gcc)", path.name, re.I)]
+files.append(("wxWidgets-notices.txt", os.path.join("thirdparty", "wxPython", "wxWidgets-notices.txt")))
 files.append("docs")
 build_options = {
     "packages": ["serial", "wx", "amigadebug"],
     "excludes": ["tkinter"],
+    "bin_excludes": wxunused,
     "include_files": files,
     "include_msvcr": True,
     "optimize": 2,
