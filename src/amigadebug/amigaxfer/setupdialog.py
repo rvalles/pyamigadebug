@@ -1,4 +1,5 @@
 import atexit
+import os
 import threading
 import serial.tools.list_ports
 import wx
@@ -35,10 +36,18 @@ class SetupDialog(wx.Frame):
         self.m_portmsg = wx.StaticText(self, wx.ID_ANY, u"Port", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_portmsg.Wrap(-1)
         gbSizer1.Add(self.m_portmsg, wx.GBPosition(0, 0), wx.GBSpan(1, 1), wx.ALL | wx.ALIGN_CENTER_VERTICAL | wx.ALIGN_RIGHT, 5)
-        m_portChoices = [port for (port,desc,hwid) in serial.tools.list_ports.comports()]
-        m_portChoices.reverse()
-        self.m_port = wx.ComboBox(self, wx.ID_ANY, wx.EmptyString, wx.DefaultPosition, wx.DefaultSize, m_portChoices, 0)
-        self.m_port.SetSelection(0)
+        #Each port's device by what the box shows for it: the device with the adapter's name where the system gives one.
+        self.ports = {}
+        for port in reversed(serial.tools.list_ports.comports()):
+            #The product rather than the description where there is one: Linux's description says it twice.
+            what = port.product or port.description
+            self.ports[f"{port.device} - {what}" if what and what != "n/a" else port.device] = port.device
+        self.m_port = wx.ComboBox(self, wx.ID_ANY, wx.EmptyString, wx.DefaultPosition, wx.DefaultSize, list(self.ports), 0)
+        #As the CLI's --serial default; a URL is taken as typed.
+        if os.environ.get("AMIGADEBUG_SERIAL"):
+            self.m_port.SetValue(os.environ["AMIGADEBUG_SERIAL"])
+        elif self.ports:
+            self.m_port.SetSelection(0)
         gbSizer1.Add(self.m_port, wx.GBPosition(0, 1), wx.GBSpan(1, 1), wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_baudratemsg = wx.StaticText(self, wx.ID_ANY, u"Xfer Baudrate", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_baudratemsg.Wrap(-1)
@@ -151,7 +160,7 @@ class SetupDialog(wx.Frame):
         return
     def DebuggerConnect(self, event): #Using name "Connect" would painfully override wx.
         self.Enablement(False)
-        serialdev = self.m_port.GetValue()
+        serialdev = self.ports.get(self.m_port.GetValue(), self.m_port.GetValue())
         baudrate = self.m_baudrate.GetSelection()
         debugger = self.m_debugger.GetSelection()
         paranoid = self.m_paranoid.GetValue()
