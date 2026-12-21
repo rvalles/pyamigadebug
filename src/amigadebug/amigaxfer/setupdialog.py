@@ -3,6 +3,7 @@ import threading
 import serial.tools.list_ports
 import wx
 from ..crashstrap import DELCHAR, armcoolcapture, disablestrap, waitforentry
+from ..debugger import DebuggerLinkError
 from ..resources import asmpresent, asmtext
 from ..session import Session
 def closeleft(session):
@@ -17,6 +18,8 @@ class SetupDialog(wx.Frame):
     ROMSERPER = 372
     #The Debugger choice's backends, in its order.
     DEBUGGERS = ["romwack", "sad"]
+    #What a failed connect says of the other choice, in the same order.
+    OTHERS = ["RomWack was the debugger chosen. Kickstart 3.0 and 3.1 have SAD instead.", "SAD was the debugger chosen. Kickstart 1.x, 2.x, 3.1.4 and 3.2 have RomWack instead."]
     def __init__(self, endcallback, version):
         self.endcallback = endcallback
         self.version = version
@@ -105,6 +108,13 @@ class SetupDialog(wx.Frame):
         app = wx.GetApp()
         app.ShowAboutDialog()
         return
+    def Failed(self, error, debugger):
+        text = f"{type(error).__name__}: {error}"
+        #A link error is the debugger not answering as the chosen one would, which the other choice is the likeliest cure for.
+        if isinstance(error, DebuggerLinkError):
+            text += f"\n\n{self.OTHERS[debugger]}"
+        self.ConnectFailed(text)
+        return
     def ConnectFailed(self, text):
         #Cancel reaches the workers as a failed sync, since that wait is deliberately unbounded and the button is its only bound. The app is on its way out, so it wants no error box.
         if self.syncabort.is_set():
@@ -176,7 +186,7 @@ class SetupDialog(wx.Frame):
         try:
             self._connect(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap)
         except BaseException as error:
-            self.ConnectFailed(f"{type(error).__name__}: {error}")
+            self.Failed(error, debugger)
         return
     def _report(self, session):
         amiga = session.amiga
@@ -204,7 +214,7 @@ class SetupDialog(wx.Frame):
         try:
             self._resetfirst(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap)
         except BaseException as error:
-            self.ConnectFailed(f"{type(error).__name__}: {error}")
+            self.Failed(error, debugger)
         return
     def _resetfirst(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
         name = self.DEBUGGERS[debugger]
