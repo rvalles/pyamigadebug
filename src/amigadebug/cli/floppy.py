@@ -153,6 +153,9 @@ def runbootblockwrite(args):
                 expected[4:8] = bytes(4)
                 expected[8:12] = current[8:12]
                 expected[4:8] = struct.pack(">I", floppyutil.bootblocksum(expected))
+            #Without it the read-back can come from trackdisk's buffer of what was just written.
+            if ioerr := floppy.clear():
+                raise SystemExit(f"The bootblock was written, but not checked: CMD_CLEAR before the read-back failed with ioerr {ioerr:#x}.")
             written = _readbootblock(session, floppy)
         finally:
             #On every way out, the last word to the drive: a read leaves it spinning, and nothing else stops it.
