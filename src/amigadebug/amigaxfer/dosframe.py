@@ -220,7 +220,7 @@ class DosFrame(wx.Frame):
                 data = fh.read()
         except:
             data = None
-        if not data:
+        if data is None:
             wx.CallAfter(self.UpdateStatus, "SrcFile?")
             return
         voladdr = self.snip.getaddrstr(vol + ':')
