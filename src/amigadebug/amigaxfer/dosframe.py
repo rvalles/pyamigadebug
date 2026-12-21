@@ -140,6 +140,7 @@ class DosFrame(wx.Frame):
         self.m_abort.Enable(True)
         self.UpdateStatus("Start")
         self.busy = True
+        self.done = False
         localpath = self.m_localpath.GetPath()
         amigapath = self.m_amigapath.GetValue()
         overwrite = self.m_overwrite.GetValue()
@@ -154,6 +155,7 @@ class DosFrame(wx.Frame):
         self.m_abort.Enable(True)
         self.UpdateStatus("Start")
         self.busy = True
+        self.done = False
         localpath = self.m_localpath.GetPath()
         amigapath = self.m_amigapath.GetValue()
         overwrite = self.m_overwrite.GetValue()
@@ -166,7 +168,11 @@ class DosFrame(wx.Frame):
         self.timer.Stop()
         self.busy = False
         self.m_abort.Enable(False)
-        wx.CallAfter(self.UpdateProgressDone)
+        #Full only for a transfer that ended: a stop, a refusal or a failure empties it.
+        if self.done:
+            wx.CallAfter(self.UpdateProgressDone)
+        else:
+            wx.CallAfter(self.UpdateProgressValue, 0)
         if self.wantclose:
             wx.CallAfter(self.CleanUp)
         else:
@@ -341,6 +347,7 @@ class DosFrame(wx.Frame):
         if not self.dosutil.flush(f"{vol}:"):
             print(f"{vol}:'s handler answered the flush FALSE, which does not say it refused: 1.3's, 2.04's and 3.1's file systems answer so and flush all the same.")
         print("Transfer end.")
+        self.done = True
         wx.CallAfter(self.UpdateStatus, "Done.")
         return
     def FromAmigaWorker(self, localpath, amigapath, overwrite):
@@ -469,6 +476,7 @@ class DosFrame(wx.Frame):
         fh.close()
         success = self.doslib.Close(dosfh)
         print("Transfer end.")
+        self.done = True
         wx.CallAfter(self.UpdateStatus, "Done.")
         return
     #A volume named wrongly is among them, and its flush would ask for it as the transfer's Lock did.

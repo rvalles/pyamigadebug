@@ -399,6 +399,8 @@ class FloppyFrame(wx.Frame):
         self.m_start.Hide()
         self.m_abort.Show()
         self.UpdateStatus("Start")
+        #The run before may have left it full, and a refusal moves nothing.
+        self.UpdateProgressValue(0)
         self.Layout()
         mode = self.m_mode.GetSelection()
         verify = self.m_verify.GetSelection() + 1

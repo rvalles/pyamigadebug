@@ -248,10 +248,11 @@ class RomFrame(wx.Frame):
         self.m_abort.Hide()
         self.m_dump.Show()
         self.Layout()
-        if self.abort.is_set():
-            wx.CallAfter(self.UpdateProgressValue, 0)
-        else:
+        #Full only for a dump that was written: a stop, a refusal or a failure empties it.
+        if self.done:
             wx.CallAfter(self.UpdateProgressDone)
+        else:
+            wx.CallAfter(self.UpdateProgressValue, 0)
         if self.wantclose:
             self.UpdateStatus("UserClose")
             self.CleanUp()
