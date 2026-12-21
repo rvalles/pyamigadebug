@@ -276,6 +276,10 @@ class DosUtils(object):
         (res1, error) = (self.amiga.peek32(pkt+self.doslib.dp_Res1), self.amiga.peek32(pkt+self.doslib.dp_Res2))
         self.execlib.FreeMem(msg, 68)
         return (res1, error) if res2 else res1
+    @norequesters
+    def deviceproc(self, name):
+        #For a caller whose requesters are still on: DOS asks for a name it has no handler for as a volume to insert.
+        return self.doslib.DeviceProc(self.snip.getaddrstr(name))
     def flush(self, filesystem, port=None, ask=False):
         #There is no dos.library veneer for this in any version, so the packet is the only route, and it is the same one on v33 as on v40 and AROS.
         #The reply is the handler saying it has finished: settlement cannot be observed from outside, since the motor is latched inside the drive and the CIA only reports the last commanded level.

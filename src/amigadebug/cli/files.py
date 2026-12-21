@@ -41,7 +41,11 @@ def runflush(args):
         (dosutil, dosbase) = _opendos(session)
         try:
             print(f"Flushing {args.volume}", file=sys.stderr)
-            result = dosutil.flush(args.volume, ask=True)
+            #Found here and not by flush(), which says a missing handler in the words of one that answered FALSE.
+            port = dosutil.deviceproc(args.volume)
+            if not port:
+                raise SystemExit(f"{args.volume} was not flushed: DOS found no handler for it.")
+            result = dosutil.flush(args.volume, port, ask=True)
         finally:
             session.execlib.CloseLibrary(dosbase)
     finally:
