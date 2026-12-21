@@ -50,8 +50,8 @@ def runflush(args):
             session.execlib.CloseLibrary(dosbase)
     finally:
         session.close()
-    #The answer is said and the exit status left alone: 1.3's and 2.04's file systems answer FALSE and flush all the same.
-    print(f"{args.volume} is validating, so nothing waits to be written; no flush was sent, as it would wait out the validation." if result is None else "Done." if result else f"{args.volume}'s handler answered FALSE, which does not say it refused: 1.3's and 2.04's file systems answer so and flush all the same.")
+    #The answer is said and the exit status left alone: 1.3's, 2.04's and 3.1's file systems answer FALSE and flush all the same.
+    print(f"{args.volume} is validating, so nothing waits to be written; no flush was sent, as it would wait out the validation." if result is None else "Done." if result else f"{args.volume}'s handler answered FALSE, which does not say it refused: 1.3's, 2.04's and 3.1's file systems answer so and flush all the same.")
     print(left(session), file=sys.stderr)
     return 0
 def runget(args):

@@ -339,7 +339,7 @@ class DosFrame(wx.Frame):
         wx.CallAfter(self.UpdateStatus, "Flush")
         #Reported and not fatal: measured on 34.5, its floppy filesystem answers zero here while answering DOSTRUE to an inhibit, so failing a transfer on a zero would cry wolf on every 1.3 write.
         if not self.dosutil.flush(f"{vol}:"):
-            print(f"{vol}: did not confirm the flush, so what was written may still be buffered.")
+            print(f"{vol}:'s handler answered the flush FALSE, which does not say it refused: 1.3's, 2.04's and 3.1's file systems answer so and flush all the same.")
         print("Transfer end.")
         wx.CallAfter(self.UpdateStatus, "Done.")
         return
