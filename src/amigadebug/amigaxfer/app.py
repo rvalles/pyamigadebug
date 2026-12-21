@@ -73,15 +73,15 @@ class AmigaXfer(wx.App):
             wx.Exit()
         elif choice == "exitreset":
             print(f"Exit method: {choice}.")
-            self.amiga.reboot()
+            #As the CLI's reboot: on exec 46 and later through ColdReboot's vector, where AmigaOS 3.2's CPU libraries turn the MMU off.
+            self.amiga.coldreboot()
             #Only the port: the Disable dies with the ExecBase, and writing anything into a resetting machine just stalls the link.
             self.ser.close()
             wx.Exit()
         elif choice == "exithardreset":
             print(f"Exit method: {choice}.")
-            self.amiga.poke32(self.execlib.base+self.execlib.ColdCapture, 0)
-            self.amiga.poke32(self.execlib.base+self.execlib.WarmCapture, 0xFFFFFFFF)
-            self.amiga.reboot()
+            self.execlib.invalidatesysvars()
+            self.amiga.coldreboot()
             self.ser.close()
             wx.Exit()
         elif choice == "exitdebug":
