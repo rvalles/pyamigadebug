@@ -435,13 +435,24 @@ class FloppyFrame(wx.Frame):
         self.m_abort.Enable(False)
         self.abort.set()
         return
-    def Adf2Disk(self, drive, adf, verify):
+    def ReadAdf(self, adf):
+        #A whole disk's image, or None with the reason in the log.
+        if not adf:
+            print("No ADF selected.")
+            return None
         try:
             with open(adf, "rb") as fh:
                 diskdump = fh.read()
-        except:
-            diskdump = b""
+        except OSError as error:
+            print(f"ADF not read: {error}")
+            return None
         if len(diskdump) != self.tracksize * 160:
+            print(f"{adf} is {len(diskdump)} bytes, where a disk's image is {self.tracksize * 160}.")
+            return None
+        return diskdump
+    def Adf2Disk(self, drive, adf, verify):
+        diskdump = self.ReadAdf(adf)
+        if diskdump is None:
             self.UpdateStatus("ADF Error.")
             self.Stop()
             return
@@ -551,12 +562,8 @@ class FloppyFrame(wx.Frame):
         wx.CallAfter(self.Stop)
         return
     def CompareDiskAdf(self, drive, adf):
-        try:
-            with open(adf, "rb") as fh:
-                diskdump = fh.read()
-        except:
-            diskdump = b""
-        if len(diskdump) != self.tracksize * 160:
+        diskdump = self.ReadAdf(adf)
+        if diskdump is None:
             self.UpdateStatus("ADF Error.")
             self.Stop()
             return
