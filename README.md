@@ -4,7 +4,7 @@ This project provides abstration to control an Amiga remotely using a debugger.
 
 The APIs are not yet stable.
 
-I include an end-user ready GUI tool based on this, amigaXfer, as a preview.
+I include an end-user ready GUI tool based on this, amigaXfer.
 
 ## amigadebug, the python package
 
