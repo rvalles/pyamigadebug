@@ -84,7 +84,8 @@ class FloppyFrame(wx.Frame):
         wSizer16.Add(self.m_start, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         bSizer1.Add(wSizer16, 0, wx.ALIGN_RIGHT | wx.ALL, 5)
         wSizer101 = wx.WrapSizer(wx.HORIZONTAL, 0)
-        maxlen = 10
+        #The longest status, 'Inhibit DF0:'.
+        maxlen = 12
         self.m_status = wx.TextCtrl(self, wx.ID_ANY, u"Init", wx.DefaultPosition, wx.DefaultSize, wx.TE_READONLY)
         self.m_status.SetFont(wx.Font(wx.NORMAL_FONT.GetPointSize(), wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL, False, wx.EmptyString))
         self.m_status.SetMaxLength(maxlen)
