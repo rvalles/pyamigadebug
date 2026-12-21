@@ -1,5 +1,5 @@
 import sys
-import functools, re, struct
+import functools, re, struct, time
 from .executils import ExecUtils
 from .expansionlibrary import ExpansionLibrary
 def norequesters(fn):
@@ -40,6 +40,8 @@ class DosUtils(object):
     #settle()'s pace: a fifth of a second of running between askings, ten seconds at most.
     SETTLETICKS = 10
     SETTLETRIES = 50
+    #And a second between askings while a volume validates, for as long as it does.
+    VALIDTICKS = 50
     def __init__(self, **kwargs):
         self.amiga = kwargs["debugger"]
         self.execlib = kwargs["execlib"]
@@ -334,10 +336,25 @@ class DosUtils(object):
             return
         info = self.execlib.AllocMem(self.doslib.id_sizeof, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)
         try:
+            #id_DiskState and id_DiskType in one read, as each read is a call.
+            ask = lambda: struct.unpack_from(">8xI12xI", self.amiga.readmem(info, 28)) if self.sendpacket(msgport, handlerport, self.doslib.ACTION_DISK_INFO, info >> 2) else None
+            answer = None
             for attempt in range(self.SETTLETRIES if info else 0):
-                if not self.sendpacket(msgport, handlerport, self.doslib.ACTION_DISK_INFO, info >> 2) or self.amiga.peek32(info + self.doslib.id_DiskType) != self.doslib.ID_BUSY:
+                answer = ask()
+                if answer is None or answer[1] != self.doslib.ID_BUSY:
                     break
                 self.doslib.Delay(self.SETTLETICKS)
+            #A validating volume holds a flush until it is done and answers Info with ID_VALIDATING, as 1.3's does for seconds after an Inhibit is lifted, so it is waited out, aloud.
+            #Only a DOS disk validates: 3.2.2's handler answered ID_VALIDATING for ten minutes of a disk that is none, typed by its own first long.
+            began = None
+            while answer is not None and answer[0] == self.doslib.ID_VALIDATING and answer[1] >> 8 == self.doslib.ID_DOS_DISK >> 8:
+                if began is None:
+                    began = time.monotonic()
+                    print(f"{filesystem or 'A volume'} is validating; waiting for it to finish.", file=sys.stderr)
+                self.doslib.Delay(self.VALIDTICKS)
+                answer = ask()
+            if began is not None:
+                print(f"{filesystem or 'It'} finished validating after {time.monotonic() - began:.1f}s.", file=sys.stderr)
         finally:
             if info:
                 self.execlib.FreeMem(info, self.doslib.id_sizeof)

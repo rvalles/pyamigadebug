@@ -219,6 +219,7 @@ class DosLibrary(Library):
     ID_VALIDATED = 82 #write enabled, too
     #id_DiskType of a handler without its disk yet: inhibited, or still reading it after the Inhibit was lifted.
     ID_BUSY = 0x42555359
+    ID_DOS_DISK = 0x444F5300
     id_sizeof = 36
     def __init__(self, debugger, base, execlib):
         if not base:

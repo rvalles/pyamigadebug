@@ -63,6 +63,8 @@ class FloppyXferIO(object):
     #settle()'s pace: a fifth of a second of running between askings, ten seconds at most.
     SETTLETICKS = 10
     SETTLETRIES = 50
+    #And a second between askings while the volume validates, for as long as it does.
+    VALIDTICKS = 50
     #Which stage of an open failed. Bit 16 marks a device error so it cannot be read as one of these.
     FXOPEN = {1: "no memory for the reply port", 2: "no signal bit free", 3: "no memory for the io request"}
     FXOPEN_DEVERR = 0x10000
@@ -451,10 +453,23 @@ class FloppyXferIO(object):
         length = self.length
         self.setlength(DosLibrary.id_sizeof)
         try:
+            answer = None
             for attempt in range(self.SETTLETRIES):
-                if not self.dospacket(dosbase, name, DosLibrary.ACTION_DISK_INFO, info >> 2) or struct.unpack_from(">I", self.recvbuffer(), DosLibrary.id_DiskType)[0] != DosLibrary.ID_BUSY:
+                answer = self.recvbuffer() if self.dospacket(dosbase, name, DosLibrary.ACTION_DISK_INFO, info >> 2) else None
+                if answer is None or struct.unpack_from(">I", answer, DosLibrary.id_DiskType)[0] != DosLibrary.ID_BUSY:
                     break
                 self.delay(dosbase, self.SETTLETICKS)
+            #A validating volume would hold the flush that follows inside the snippet's dospacket, past the host's wait for its frame, so it is waited out here, aloud.
+            #Only a DOS disk validates: 3.2.2's handler answered ID_VALIDATING for ten minutes of a disk that is none, typed by its own first long.
+            began = None
+            while answer is not None and struct.unpack_from(">I", answer, DosLibrary.id_DiskState)[0] == DosLibrary.ID_VALIDATING and struct.unpack_from(">I", answer, DosLibrary.id_DiskType)[0] >> 8 == DosLibrary.ID_DOS_DISK >> 8:
+                if began is None:
+                    began = time.monotonic()
+                    print("The floppy is validating; waiting for it to finish.", file=sys.stderr)
+                self.delay(dosbase, self.VALIDTICKS)
+                answer = self.recvbuffer() if self.dospacket(dosbase, name, DosLibrary.ACTION_DISK_INFO, info >> 2) else None
+            if began is not None:
+                print(f"It finished validating after {time.monotonic() - began:.1f}s.", file=sys.stderr)
         finally:
             self.setlength(length)
         return
