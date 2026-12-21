@@ -3,7 +3,7 @@ import time
 from contextlib import contextmanager
 from .fat32 import ATTRDIR, ATTRHIDDEN, Fat32
 from .floppyxferio import FloppyXferIO
-from .floppyutils import IBMSECTORSIZE, IBMSYNCWORD, IBMGAPBYTES, RAWTRACKBYTES, bintomfm, ibmcrc, ibmfindsector, ibmsectormap, rawlimit
+from .floppyutils import IBMSECTORSIZE, IBMSYNCWORD, IBMGAPBYTES, RAWTRACKBYTES, bintomfm, ibmcrc, ibmfindsector, ibmsectormap, rawerror, rawlimit
 from .trackdiskdevice import TrackdiskDevice
 #HxC Direct Access, the in-band channel a Gotek exposes on a cylinder past the end of the disk. FlashFloppy implements the same protocol for compatibility, so this drives either.
 #A selection only ever names something in the directory the device is already showing, and HxC DA 1.2 has no command that leaves one: the way back out is the device's own buttons, or a power cycle.
@@ -204,7 +204,7 @@ def _seed(session, unit, floppy, buf, size, tries=3):
         if not (ioerr := floppy.rawread(buf, size, 0, 0)):
             return
         if ioerr != TrackdiskDevice.TDERR_DiskChanged:
-            raise RuntimeError(f"TD_RAWREAD of track 0 failed with io_Error {ioerr}, so trackdisk's idea of the head position cannot be trusted")
+            raise RuntimeError(f"TD_RAWREAD of track 0 failed with io_Error {ioerr}{rawerror(ioerr, session.execlib.version)}, so trackdisk's idea of the head position cannot be trusted")
         _clearchange(session.amiga, unit)
     raise RuntimeError(f"trackdisk still reports a disk change after {tries} attempts, so the drive is telling it there is no disk")
 class _Track:
@@ -213,14 +213,14 @@ class _Track:
     def read(self):
         self.floppy.clear()
         if (ioerr := self.floppy.rawread(self.buf, self.size, 0, 0)):
-            raise RuntimeError(f"TD_RAWREAD of the direct access cylinder failed with io_Error {ioerr}")
+            raise RuntimeError(f"TD_RAWREAD of the direct access cylinder failed with io_Error {ioerr}{rawerror(ioerr, self.session.execlib.version)}")
         return self.session.amiga.readmem(self.buf, self.size)
     def write(self, data, verify=True):
         #Verifying costs an Amiga-side CRC call, about half the write's time: worth it for a command confirmed only by counters, redundant for one the following read re-checks.
         (self.session.snip.verifiedwritemem if verify else self.session.amiga.writemem)(self.buf, data)
         self.floppy.clear()
         if (ioerr := self.floppy.rawwrite(self.buf, len(data), 0, 0)):
-            raise RuntimeError(f"TD_RAWWRITE to the direct access cylinder failed: io_Error {ioerr}")
+            raise RuntimeError(f"TD_RAWWRITE to the direct access cylinder failed: io_Error {ioerr}{rawerror(ioerr, self.session.execlib.version)}")
     def status(self):
         if (data := ibmfindsector(self.read(), 0, DACYL)) is None:
             return None
@@ -234,20 +234,20 @@ class _XferTrack(_Track):
         #d6 is at once io_Length, the count blasted back and the length CRCed, so a stale one returns a capture too short to hold a status sector.
         self.fxio.setlength(self.size)
         if (ioerr := self.fxio.rawread()):
-            raise RuntimeError(f"TD_RAWREAD of the direct access cylinder failed with io_Error {ioerr}")
+            raise RuntimeError(f"TD_RAWREAD of the direct access cylinder failed with io_Error {ioerr}{rawerror(ioerr, self.fxio.snip.execlib.version)}")
         return self.fxio.recvbuffer()
     def write(self, data, verify=True):
         self.fxio.setlength(len(data))
         self.fxio.sendbuffer(data, verify=verify)
         if (ioerr := self.fxio.rawwrite()):
-            raise RuntimeError(f"TD_RAWWRITE to the direct access cylinder failed: io_Error {ioerr}")
+            raise RuntimeError(f"TD_RAWWRITE to the direct access cylinder failed: io_Error {ioerr}{rawerror(ioerr, self.fxio.snip.execlib.version)}")
 def _xferseed(fxio, tries=3):
     #rawread clears trackdisk's buffer first, so this is the same clear-then-read. /CHNG is cleared by stepping inside the snippet, the host having no way to reach the CIAs while the snippet owns the wire.
     for attempt in range(tries):
         if not (ioerr := fxio.rawread()):
             return
         if ioerr != fxio.TDERR_DiskChanged:
-            raise RuntimeError(f"TD_RAWREAD of track 0 failed with io_Error {ioerr}, so trackdisk's idea of the head position cannot be trusted")
+            raise RuntimeError(f"TD_RAWREAD of track 0 failed with io_Error {ioerr}{rawerror(ioerr, fxio.snip.execlib.version)}, so trackdisk's idea of the head position cannot be trusted")
         fxio.clearchange()
     raise RuntimeError(f"trackdisk still reports a disk change after {tries} attempts, so the drive is telling it there is no disk")
 @contextmanager

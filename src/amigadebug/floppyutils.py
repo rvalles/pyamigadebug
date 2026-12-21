@@ -359,6 +359,9 @@ def rawlimit(amiga, execlib):
     finally:
         if held:
             execlib.FreeMem(0x8000, 8)
+def rawerror(ioerr, version):
+    #252 is IOERR_BADLENGTH, which before V36 a raw transfer gets wherever rawlimit() could not hold $8000 or its length is above $8000.
+    return " (IOERR_BADLENGTH: before V36 trackdisk refuses a length above the long at address $8000, which it reads where #$8000 was meant)" if ioerr == 252 and version < 36 else ""
 class FloppyUtils(object):
     def __init__(self, **kwargs):
         self.amiga = kwargs["debugger"]
@@ -502,14 +505,14 @@ class FloppyUtils(object):
             fxio.settrack(track)
             fxio.setlength(size)
             if (ioerr := fxio.rawread()):
-                raise IOError(f"TD_RAWREAD of track {track} failed with io_Error {ioerr}.")
+                raise IOError(f"TD_RAWREAD of track {track} failed with io_Error {ioerr}{rawerror(ioerr, self.execlib.version)}.")
             return fxio.recvbuffer()
         owned = bufaddr is None
         if owned:
             bufaddr = self.rawbuffer(size)
         try:
             if (ioerr := floppy.rawread(bufaddr, size, track, flags)):
-                raise IOError(f"TD_RAWREAD of track {track} failed with io_Error {ioerr}.")
+                raise IOError(f"TD_RAWREAD of track {track} failed with io_Error {ioerr}{rawerror(ioerr, self.execlib.version)}.")
             return self.snip.verifiedreadmem(bufaddr, size)
         finally:
             if owned:

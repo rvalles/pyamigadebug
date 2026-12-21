@@ -2,7 +2,7 @@ import contextlib
 import sys
 from .doslibrary import DosLibrary
 from .floppyxferio import FloppyXferIO
-from .floppyutils import IBMIMAGEBYTES, IBMSECTORSIZE, IBMSECTORSPERTRACK, IBMTRACKBYTES, RAWTRACKBYTES, ibmidoffset, ibmsectormap, ibmtrack, rawlimit
+from .floppyutils import IBMIMAGEBYTES, IBMSECTORSIZE, IBMSECTORSPERTRACK, IBMTRACKBYTES, RAWTRACKBYTES, ibmidoffset, ibmsectormap, ibmtrack, rawerror, rawlimit
 from .trackdiskdevice import TrackdiskDevice
 class FloppyXferUtils(object):
     tracksize = 512*11
@@ -162,7 +162,7 @@ class FloppyXferUtils(object):
             self.fxio.motoroff()
         return
     def _ioerrwords(self, ioerr):
-        return {self.fxio.TDERR_WriteProt: " (write protected)", self.fxio.TDERR_DiskChanged: " (no disk in the drive)"}.get(ioerr, "")
+        return {self.fxio.TDERR_WriteProt: " (write protected)", self.fxio.TDERR_DiskChanged: " (no disk in the drive)"}.get(ioerr, "") or rawerror(ioerr, self.snip.execlib.version)
     def _writepctrack(self, track, data, verify):
         self.fxio.settrack(track)
         #d6 is io_Length and the blast count both, so the length goes in before the transfer, not just before the DoIO.
