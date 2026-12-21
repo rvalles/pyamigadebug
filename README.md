@@ -192,7 +192,7 @@ also takes it back.
 
 Highlights:
 * Uses the kickstart's serial debugger, and thus it does not require an agent.
-* Supports RomWack (AmigaOS 1.x, 2.x) and SAD (AmigaOS 3.x) builtin debuggers.
+* Supports RomWack (AmigaOS 1.x, 2.x, 3.1.4, 3.2) and SAD (AmigaOS 3.0, 3.1) builtin debuggers.
 * High speed transfers; 512kbps possible on basic 68000 @ 7MHz A500.
 * Can be used to bootstrap an Amiga for which no bootable disks are available.
 * Checksums (CRC32/ISO-HDLC) used throughout to ensure transfer integrity.

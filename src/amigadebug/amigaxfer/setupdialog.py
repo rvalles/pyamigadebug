@@ -45,7 +45,7 @@ class SetupDialog(wx.Frame):
         self.m_baudrate.SetSelection(4)
         gbSizer1.Add(self.m_baudrate, wx.GBPosition(1, 1), wx.GBSpan(1, 1), wx.ALL, 5)
         bSizer1.Add(gbSizer1, 0, wx.EXPAND, 5)
-        m_debuggerChoices = [u"RomWack (exec v37-)", u"SAD (exec v39+)"]
+        m_debuggerChoices = [u"RomWack (Kickstart 1.x, 2.x, 3.1.4, 3.2)", u"SAD (Kickstart 3.0, 3.1)"]
         self.m_debugger = wx.RadioBox(self, wx.ID_ANY, u"Debugger", wx.DefaultPosition, wx.DefaultSize, m_debuggerChoices, 1, wx.RA_SPECIFY_ROWS)
         self.m_debugger.SetSelection(0)
         bSizer1.Add(self.m_debugger, 0, wx.ALL | wx.EXPAND, 5)
