@@ -1,6 +1,6 @@
 ;A stream blockpack.S makes, unpacked into 512-byte units, then the CRC of them all by the session's own routine. Nothing is written outside the units nor read past the stream's end, whatever the stream holds.
 ;a0 the stream, of raw, fill, same and rle units (blockpack.S's lz4 class is the host's to unpack and stops this one), d1 its length, a1 the units, d0 how many (1 to 65535), a2 the CRC routine (a0 data, d0 bytes; d0 the CRC; d1/a0/a1 its own).
-;Returns d0 the CRC of the units as they stand at the end: a damaged stream stops the unpacking short, and the CRC is then of whatever the units hold.
+;Returns d0 the CRC of the units as they stand at the end: a damaged stream stops the unpacking short, and the CRC is then of whatever the units hold. Or 0 where a2 is 0: a stream whose CRC was checked as it crossed the line needs no second.
 UNIT = 512
 blockunpack:
     movem.l d2-d7/a2-a6,-(sp)
@@ -138,6 +138,12 @@ blockunpack:
     lsl.l d1,d0
     movea.l (sp)+,a2
     movea.l a4,a0
+    move.l a2,d1
+    beq.b .unchecked
     jsr (a2)
+    movem.l (sp)+,d2-d7/a2-a6
+    rts
+.unchecked
+    moveq.l #0,d0
     movem.l (sp)+,d2-d7/a2-a6
     rts

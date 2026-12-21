@@ -21,7 +21,7 @@ le32:
     dbra d1,.byte
     move.l (sp)+,d1
     rts
-;a0 = the gzip file's bytes, d0 = its size, a1 = room for what it inflates to, d1 = that size, a2 = the four CRC-32 tables.
+;a0 = the gzip file's bytes, d0 = its size, a1 = room for what it inflates to, d1 = that size, a2 = the four CRC-32 tables, or 0 to leave the trailer's CRC unchecked.
 ;d0 = 0 when the stream inflated to exactly d1 bytes whose CRC-32 is the trailer's, else -1 and a0 = why not.
 gunzip:
     movem.l d1-d7/a1-a6,-(sp)
@@ -112,6 +112,8 @@ gunzip:
     lea.l shortmsg2(pc),a0
     bra .fail
 .sized
+    tst.l (sp)
+    beq.b .good
     movea.l a3,a0
     move.l a4,d0
     sub.l a3,d0

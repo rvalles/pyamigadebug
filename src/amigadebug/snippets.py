@@ -692,14 +692,17 @@ class AmigaSnippets(object):
         for attempt in range(self.retries):
             try:
                 began = time.monotonic()
-                #Only the call proxy's True says the bytes were checked on their way: a debugger's own write answers nothing, or SAD's the bytes it was given.
-                checked = (self.amiga.writemem(stream, packed) if packed else self.amiga.writemem(addr, data)) is True
+                (where, sent) = (stream, packed) if packed else (addr, data)
+                #Only the call proxy's True says the bytes were checked where they landed: a debugger's own write answers nothing, or SAD's the bytes it was given.
+                checked = self.amiga.writemem(where, sent) is True
                 self.writeways.crossed(way, len(packed or data), time.monotonic() - began)
                 #Placed before the unpacking is timed: a first use uploads the unpacker and allocates its memory.
                 (unpacker, tables) = self._unpacker(way, checked) if packed else (0, 0)
                 began = time.monotonic()
-                got = self.amiga.callargs(addr=unpacker, a0=stream, d1=len(packed), a1=addr, d0=units, a2=self.amigacrc, a3=tables, a4=self.amigacrc + crctable(self.crcname), result="d0") if packed else self.amigakeysum(addr, size)
-                if got == crc:
+                #One CRC a transfer: a stream checked where it landed goes to the trusting unpacker, which then takes none (a2 0); one that was not, to the safe unpacker, whose CRC of the units it made is the check.
+                if packed:
+                    got = self.amiga.callargs(addr=unpacker, a0=stream, d1=len(packed), a1=addr, d0=units, a2=0 if checked else self.amigacrc, a3=tables, a4=self.amigacrc + crctable(self.crcname), result="d0")
+                if checked or (got if packed else self.amigakeysum(addr, size)) == crc:
                     if chosen:
                         self.writeways.worked(way, size, time.monotonic() - began)
                     return
