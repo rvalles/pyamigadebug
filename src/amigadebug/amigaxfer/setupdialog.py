@@ -160,7 +160,8 @@ class SetupDialog(wx.Frame):
         resetfirst = self.m_resetfirst.GetValue()
         if crashstrap:
             resetfirst = True
-        if logwindow:
+        #Once: every call makes another window, and a failed connect comes back here.
+        if logwindow and not wx.GetApp().stdioWin:
             wx.GetApp().RedirectStdio()
         print(f'AmigaXfer version {self.version}.')
         missing = False
