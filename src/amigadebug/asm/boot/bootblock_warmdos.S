@@ -4,6 +4,7 @@ _LVOCloseLibrary equ -414
 _LVOSoftVer equ 34
 _LVOWarmCapture equ 50
 lib_Version equ 20
+rt_Version equ 11
 rt_Init equ 22
 eb_Flags equ 34
 EBB_SILENTSTART equ 6
@@ -18,18 +19,22 @@ header:
 ;clobbering non-scratch regs is verified to be bad.
 start:
     move.l a1,-(sp) ;ioreq, save as we'll clobber a1.
+;dos.library 47, 3.2's in ROM or loaded over an older one, needs the silent start a 2.0+ Install's block asks for: without it the first startup-sequence command reads its arguments from the keyboard.
+    lea.l dosname(pc),a1
+    jsr _LVOFindResident(a6)
+    tst.l d0
+    beq.b .notaffected
+    movea.l d0,a0
+    cmpi.b #47,rt_Version(a0)
+    bne.b .notaffected
     lea.l expansionname(pc),a1
     jsr _LVOOldOpenLibrary(a6)
     tst.l d0
-    beq.b .noexpansionlib
+    beq.b .notaffected
     movea.l d0,a1
-;3.2 and 3.2.2 (exec 47) need the silent start a 2.0+ Install's block asks for: without it their first startup-sequence command reads its arguments from the keyboard.
-    cmp.w #47,lib_Version(a6)
-    bne.b .notaffected
     bset #EBB_SILENTSTART,eb_Flags(a1)
-.notaffected
     jsr _LVOCloseLibrary(a6)
-.noexpansionlib
+.notaffected
     lea.l dosname(pc),a1
     jsr _LVOFindResident(a6)
     tst.l d0

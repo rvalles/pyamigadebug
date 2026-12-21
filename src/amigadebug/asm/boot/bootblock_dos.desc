@@ -1,5 +1,5 @@
 Standard-ish AmigaDOS bootblock.
 
-Opening expansion.library is attempted on newer kickstarts. On Kickstart 3.2 and 3.2.2 it also asks there for a silent start, as a 2.0+ Install's bootblock does: without it those two leave the startup-sequence's first command waiting for a line from the keyboard. Every other kickstart keeps its shell window opening at boot.
+Under dos.library 47, 3.2's in ROM or loaded over an older kickstart, it opens expansion.library to ask for a silent start, as a 2.0+ Install's bootblock does: without it that dos.library leaves the startup-sequence's first command waiting for a line from the keyboard. Every other dos.library keeps its shell window opening at boot.
 
 The ioreq is restored into a1 by the end, allowing very old kickstarts to boot from it.

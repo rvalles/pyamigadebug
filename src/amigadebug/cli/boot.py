@@ -4,7 +4,7 @@ from ..rdb import ENVEC, dostypename, size
 from ._common import left, number, opensession
 #AROS's dos is its own, which neither route was read from.
 AROS = 50
-#Kickstart 3.2 and 3.2.2, whose first startup-sequence command waits for the keyboard where the boot block asked for no silent start.
+#dos.library 47, 3.2's, whose first startup-sequence command waits for the keyboard where the boot block asked for no silent start.
 NEEDSSILENT = 47
 def register(subparsers):
     parser = subparsers.add_parser("boot", help="Change how the machine boots, from a Debug() entry made before dos.library has started: a bootblock's, or one in place of the strap.")
@@ -66,8 +66,10 @@ def runstatus(args):
             if not started and execlib.version >= 36:
                 silent = boot.silent()
                 print("The initial shell's window " + ("waits for its first output." if silent else "opens at boot."))
-                if not silent and execlib.version == NEEDSSILENT:
-                    print("WARNING: under Kickstart 3.2 and 3.2.2 that leaves the startup-sequence's first command reading its arguments from the keyboard, and the boot waiting for Return: boot silent sets the silent start.")
+                #dos.library's own version, as our boot blocks test it: 3.2's modules loaded over an older ROM put dos 47 under an older exec.
+                dos = execlib.FindResident(session.getaddrstr("dos.library"))
+                if not silent and dos and session.amiga.peek8(dos + execlib.rt_Version) == NEEDSSILENT:
+                    print("WARNING: under dos.library 47, 3.2's in ROM or loaded, that leaves the startup-sequence's first command reading its arguments from the keyboard, and the boot waiting for Return: boot silent sets the silent start.")
     finally:
         session.close()
     print(left(session), file=sys.stderr)
