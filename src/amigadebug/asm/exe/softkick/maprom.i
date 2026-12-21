@@ -48,9 +48,14 @@ runmaprom:
     move.l SR_SIZE(a2),d0
     cmpi.l #$100000,d0
     bne.b .notwhole
+;The kickstart half alone, as the board's own copy at power-on takes it: MapROM shows memory exec hands out at $E00000.
+    move.l #KICKWINDOW,d0
+    move.l d0,SR_OFF(a2)
+    move.l d0,SR_SIZE(a2)
     move.l o_pos(a5),g_args(a5)
     lea.l mapwholemsg(pc),a0
-    bra refuseargs
+    bsr printargs
+    move.l #KICKWINDOW,d0
 .notwhole
     cmpi.l #$40000,d0
     beq.b .size
@@ -319,7 +324,7 @@ mapnoimagemsg:
 maphunkmsg:
     dc.b "%s is a hunk ROM, which its own relocations place: KICK takes it, where MAPROM takes an image built for the ROM window",10,0
 mapwholemsg:
-    dc.b "%s is a 1 MB ROM, and MapROM holds 512K: the board copies and keeps the kickstart's window alone, and the RAM it shows at $E00000 is memory exec hands out, so the extended half would not stay there; KICK takes it",10,0
+    dc.b "%s: a 1 MB ROM, of which the kickstart half is taken, as the board's own copy at power-on takes it; the extended half is left out, since MapROM shows memory exec hands out at $E00000, so the modules it holds are in no boot unless loaded from disk",10,0
 mapsizemsg:
     dc.b "%s is %ld bytes, not a 256K or 512K kickstart image",10,0
 mapimagemsg:

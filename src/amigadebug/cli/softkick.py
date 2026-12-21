@@ -57,7 +57,7 @@ def register(subparsers):
     fast = sub.add_parser("fastrom", parents=[common], help="Kick the socket ROM's own image from RAM, mapped by the MMU over itself, a 1 MB ROM's extended half at $E00000 included, where its code runs several times faster than from the ROM: a 68030 whose MMU translates.")
     fast.set_defaults(run=_dryable(runfastrom))
     maprom = sub.add_parser("maprom", help="Write a kickstart image over the RAM a Blizzard board's MapROM shows in the ROM window, and reset into it: no stub, relocation table or ColdCapture, and the image stays there through every reset until the machine is switched off or another image is written. Needs a 68020 or 68030 with its MMU off, and MapROM on. Under DOS each disk filesystem first writes out its buffers, and a volume still validating after 10s leaves the board's RAM unwritten, with exit status 1.")
-    maprom.add_argument("image", help="Kickstart image: 256K or 512K, built for the ROM window, as it would be burnt into a ROM; a byte-swapped or word-swapped file is put back in the Amiga's order first. A 256K image fills the 512K window twice, as its ROM would.")
+    maprom.add_argument("image", help="Kickstart image: 256K or 512K, built for the ROM window, as it would be burnt into a ROM; a byte-swapped or word-swapped file is put back in the Amiga's order first. A 256K image fills the 512K window twice, as its ROM would; of a 1 MB ROM the kickstart half is taken, as the board's own copy takes it.")
     maprom.add_argument("--patch", action="append", default=[], help="A patch set for exactly this image, an SKick .PAT or an MKick .kshd or .kick, applied before the checksum is recomputed. Repeatable, and later sets win where they overlap.")
     maprom.add_argument("--nofix", action="store_true", help="Leave out our in-image fixes for ROM faults, which a kickstart 33 to 40 image otherwise gets, as from softkick kick.")
     maprom.add_argument("--force", action="store_true", help="Write the image and reset even where the ROM window holds exactly this image already, which is otherwise left as it is with no reset.")
@@ -1236,7 +1236,8 @@ def runmaprom(args):
     (image, found) = fromfile(readrom, image, name=args.image)
     print(f"{args.image}: {found}")
     if len(image) == 2 * RomUtils.EXTROMSIZE:
-        raise SystemExit(f"{args.image} is a 1 MB ROM, and MapROM holds 512K: the board copies and keeps the kickstart's window alone, and the RAM it shows at $E00000 is memory exec hands out, so the extended half would not stay there. softkick kick takes it.")
+        image = image[RomUtils.EXTROMSIZE:]
+        print(f"{args.image}: a 1 MB ROM, of which the kickstart half is taken, as the board's own copy at power-on takes it; the extended half is left out, since MapROM shows memory exec hands out at $E00000, so the modules it holds are in no boot unless loaded from disk")
     _refusearos(args.image, image)
     (base, size, entry) = fromfile(validate, image)
     if base + size != 0x1000000:
