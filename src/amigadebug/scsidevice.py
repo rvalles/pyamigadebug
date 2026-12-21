@@ -60,8 +60,8 @@ class SCSIDevice(object):
     SCSIF_READ = 1
     SCSIF_AUTOSENSE = 2
     #flags
-    IOTDB_INDEXSYNC = 1<<4
-    IOTDB_WORDSYNC = 1<<5
+    IOTDF_INDEXSYNC = 1<<4
+    IOTDF_WORDSYNC = 1<<5
     #tderr
     TDERR_NotSpecified = 20
     TDERR_NoSecHdr = 21

@@ -40,8 +40,8 @@ class TrackdiskDevice(object):
     TD_LASTCOMM = 24
     io_Device = 0x14
     DEV_BEGINIO = -30
-    IOTDB_INDEXSYNC = 1<<4
-    IOTDB_WORDSYNC = 1<<5
+    IOTDF_INDEXSYNC = 1<<4
+    IOTDF_WORDSYNC = 1<<5
     TDERR_NotSpecified = 20
     TDERR_NoSecHdr = 21
     TDERR_BadSecPreamble = 22

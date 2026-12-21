@@ -204,7 +204,7 @@ class FloppyXferUtils(object):
         if len(image) != IBMIMAGEBYTES:
             raise ValueError(f"{len(image)} bytes is not a 720K PC disk image ({IBMIMAGEBYTES}).")
         #The write must start at the index pulse, or the track lands at whatever rotational phase the command fired at and whichever sector straddles the index is unreadable to anything that captures one revolution from it, which is what a PC does. MEASURED: without this, 130 of 160 tracks carried such a sector.
-        self.fxio.setflags(TrackdiskDevice.IOTDB_INDEXSYNC)
+        self.fxio.setflags(TrackdiskDevice.IOTDF_INDEXSYNC)
         bad = []
         aligns = []
         #trackdisk's own motor-off timer never fires while the machine is halted, so a failure would leave the drive spinning.
@@ -233,7 +233,7 @@ class FloppyXferUtils(object):
         return bad
     def readpc(self):
         #Returns the image and every (track, sector) that never decoded, zero filled in the image so the rest keeps its place.
-        self.fxio.setflags(TrackdiskDevice.IOTDB_INDEXSYNC)
+        self.fxio.setflags(TrackdiskDevice.IOTDF_INDEXSYNC)
         image = bytearray()
         missing = []
         aligns = []
