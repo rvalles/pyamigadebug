@@ -1197,16 +1197,25 @@ class SoftKick(object):
             return self.amiga.callargs(addr=self.snip.getaddrasm("mmutest.o"), a0=buffer, a6=self.execlib.base, result="d0") == 1
         finally:
             self.execlib.FreeMem(buffer, MMUTEST_SIZE)
-    def maprom(self):
-        #The RAM a board shows in the ROM window, as a Blizzard's MapROM does: its firmware lists its RAM less the top 512K it shows there, and a SIMM's size is a power of two, so the header and that 512K span one. Read only there, and taken where it sums as the window does.
+    def findmap(self):
+        #(the RAM a board shows in the ROM window, as a Blizzard's MapROM does, or 0; the tops of the headers it could lie above): its firmware lists its RAM less the top 512K it shows there, and a SIMM's size is a power of two, so the header and that 512K span one. Read only there, and taken where it sums as the window does.
         tops = [head["upper"] for head in self.executil.memheaders() if head["attributes"] & self.execlib.MEMF_FAST and not (span := head["upper"] - head["lower"] + MEMHEADERSIZE + KICKWINDOW) & (span - 1)]
         if not tops:
-            raise Refused("no fast memory header spans a power of two with the 512K above it, which is how a Blizzard's MapROM leaves the RAM it shows in the ROM window out of the memory list: MapROM is off, or there is none. Nothing on the Amiga was changed.")
+            return (0, tops)
         shown = self.snip.amigakeysum(0x1000000 - KICKWINDOW, KICKWINDOW)
+        #Its first 16 bytes before the sum: 1.5 MB of slow RAM at $C00000 spans a power of two too, and the 512K above it holds the custom chips' registers.
+        head = self.amiga.readmem(0x1000000 - KICKWINDOW, 16)
         for top in tops:
-            if self.snip.amigakeysum(top, KICKWINDOW) == shown:
-                return top
-        raise Refused(f"the 512K above {', '.join(f'{top:#x}' for top in tops)} does not sum as the ROM window does, so the board does not show it there. Nothing on the Amiga was changed.")
+            if self.amiga.readmem(top, 16) == head and self.snip.amigakeysum(top, KICKWINDOW) == shown:
+                return (top, tops)
+        return (0, tops)
+    def maprom(self):
+        (ram, tops) = self.findmap()
+        if not tops:
+            raise Refused("no fast memory header spans a power of two with the 512K above it, which is how a Blizzard's MapROM leaves the RAM it shows in the ROM window out of the memory list: MapROM is off, or there is none. Nothing on the Amiga was changed.")
+        if not ram:
+            raise Refused(f"the 512K above {', '.join(f'{top:#x}' for top in tops)} does not sum as the ROM window does, so the board does not show it there. Nothing on the Amiga was changed.")
+        return ram
     def mmuentry(self, image, base):
         #A kick under the MMU enters the image through the area's routine, which has to do what the image's first instruction did: a lea to sp, or a bra.w. Answers (its offset, where the image goes on, the stack or 0).
         off = struct.unpack_from(">I", image, 4)[0] - base

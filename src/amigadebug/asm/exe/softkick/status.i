@@ -3,6 +3,34 @@ runstatus:
     movem.l d2-d7/a2-a4,-(sp)
     bsr snapheads
     bsr report
+;A Blizzard's MapROM puts its RAM behind the ROM window, which report's line names as the ROM.
+    bsr findmap
+    tst.l d0
+    beq.b .unseen
+    lea.l g_args(a5),a1
+    move.l d0,(a1)+
+    addi.l #KICKWINDOW,d0
+    move.l d0,(a1)+
+    lea.l statusmapmsg(pc),a0
+    bsr printargs
+    bra.b .nomaprom
+;3.2's mmu.library maps the RAM above the memory list away from its own address, so where the MMU translates a board's copy reads as something else there.
+.unseen
+    tst.l d1
+    beq.b .nomaprom
+    bsr mmukind
+    cmpi.w #KICKMMU_68030,d0
+    bne.b .nomaprom
+    bsr translates
+    tst.l d0
+    beq.b .nomaprom
+    bsr readtc
+    tst.l d0
+    bpl.b .nomaprom
+    move.l d0,g_args(a5)
+    lea.l statusmaptcmsg(pc),a0
+    bsr printargs
+.nomaprom
     cmpi.l #COLDKICK_TRAILMAGIC,COLDKICK_TRAIL.w
     bne.b .notrail
     lea.l g_args(a5),a1
@@ -963,6 +991,10 @@ dregsmsg:
     dc.b "    d %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx",10,0
 aregsmsg:
     dc.b "    a %08lx %08lx %08lx %08lx %08lx %08lx %08lx",10,0
+statusmapmsg:
+    dc.b "MapROM: the board's RAM at $%08lx..$%08lx shows in the ROM window, so the kickstart running there is that RAM's, kept through every reset until the power goes off",10,0
+statusmaptcmsg:
+    dc.b "MapROM: not seen, as the MMU translates (TC $%08lx), as under 3.2's mmu.library, which maps the board's RAM away from its own address: STATUS where the MMU is off says whether the ROM window shows it",10,0
 trailmsg:
     dc.b "chip trail at $%lx: %s on boot %ld, %ld attempt(s), stub at $%08lx reading $%08lx",10,0
 triplemsg:

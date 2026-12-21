@@ -241,10 +241,25 @@ runmaprom:
     move.l d5,(a1)+
     lea.l mapbackmsg(pc),a0
     bra refuseargs
-;d0 = the RAM a board shows in the ROM window, as a Blizzard's MapROM does: its firmware lists its RAM less the top 512K it shows there, and a SIMM's size is a power of two, so the header and that 512K span one.
-;Taken where that 512K reads as the window does; refused where no header spans one, or none reads so.
+;d0 = the RAM findmap finds, or no return: the refusal names what it found instead.
 mapram:
-    movem.l d1-d3/a0-a2,-(sp)
+    bsr.b findmap
+    tst.l d0
+    bne.b .found
+    tst.l d1
+    bne.b .unlike
+    lea.l mapnoramsg(pc),a0
+    bra refuse0
+.unlike
+    move.l d1,g_args(a5)
+    lea.l mapunlikemsg(pc),a0
+    bra refuseargs
+.found
+    rts
+;d0 = the RAM a board shows in the ROM window, as a Blizzard's MapROM does, or 0 with d1 the last header that spans a power of two with it, or 0 for none: its firmware lists its RAM less the top 512K it shows there, and a SIMM's size is a power of two, so the header and that 512K span one.
+;Taken where that 512K reads as the window does, compared a longword at a time so that what is not a copy stops at its first.
+findmap:
+    movem.l d2-d3/a0-a2,-(sp)
     moveq.l #0,d3
     jsr _LVOForbid(a6)
     movea.l EXECMEMLIST(a6),a2
@@ -273,21 +288,18 @@ mapram:
     bne.b .same
     jsr _LVOPermit(a6)
     move.l d3,d0
-    movem.l (sp)+,d1-d3/a0-a2
-    rts
+    move.l d3,d1
+    bra.b .out
 .next
     movea.l LN_SUCC(a2),a2
     bra.b .head
 .none
     jsr _LVOPermit(a6)
-    tst.l d3
-    bne.b .unlike
-    lea.l mapnoramsg(pc),a0
-    bra refuse0
-.unlike
-    move.l d3,g_args(a5)
-    lea.l mapunlikemsg(pc),a0
-    bra refuseargs
+    moveq.l #0,d0
+    move.l d3,d1
+.out
+    movem.l (sp)+,d2-d3/a0-a2
+    rts
 ;d0 = this 68030's TC; only once translates has found an MMU, since a 68EC030 has no TC to read.
 readtc:
     move.l a5,-(sp)

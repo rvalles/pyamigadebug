@@ -511,6 +511,13 @@ def runstatus(args):
     try:
         kicker = SoftKick(debugger=session.amiga, execlib=session.execlib, snippets=session.snip)
         _report(session, kicker)
+        #A Blizzard's MapROM puts its RAM behind the ROM window, which the line above names as the ROM.
+        (ram, tops) = kicker.findmap()
+        if ram:
+            print(f"MapROM: the board's RAM at {ram:#010x}..{ram + KICKWINDOW:#010x} shows in the ROM window, so the kickstart running there is that RAM's, kept through every reset until the power goes off")
+        #3.2's mmu.library maps the RAM above the memory list away from its own address, so where the MMU translates a board's copy reads as something else there.
+        elif tops and kicker.mmukind() == KICKMMU68030 and kicker.translates() and (tc := mmuregs(session.amiga, session.execlib)[0]) & 0x80000000:
+            print(f"MapROM: not seen, as the MMU translates (TC {tc:#010x}), as under 3.2's mmu.library, which maps the board's RAM away from its own address: softkick status where the MMU is off, such as at a boot block park, says whether the ROM window shows it")
         #Read whether or not the block itself could be found: when the stub is somewhere that was not readable at ColdCapture time, this is the only thing that can say so.
         if (trail := kicker.trailinfo()):
             print(f"chip trail at {COLDKICKTRAIL:#x}: {COLDKICKSTEP.get(trail['step'], trail['step'])} on boot {trail['boots']}, {trail['attempts']} attempt(s), stub at {trail['base']:#010x} reading {trail['head']:#010x}")
