@@ -18,6 +18,8 @@ def _version():
     except PackageNotFoundError:
         return "unknown"
 class AmigaXfer(wx.App):
+    #The menu's exits, each with what it does to the Amiga.
+    EXITS = {"exitresume": "resumed", "exitdebug": "left in its debugger", "exitreset": "reset", "exithardreset": "reset"}
     def __init__(self):
         super().__init__(redirect=False)
         self.floppyframe = None
@@ -66,27 +68,26 @@ class AmigaXfer(wx.App):
         return
     def MenuDone(self, choice):
         self.toolmenu.Hide()
-        #The snippets stay for the next session, CLI or GUI, to find again.
-        if choice == "exitresume":
+        if choice in self.EXITS:
             print(f"Exit method: {choice}.")
-            self.session.close(resume=True, free=False)
-            wx.Exit()
-        elif choice == "exitreset":
-            print(f"Exit method: {choice}.")
-            #As the CLI's reboot: on exec 46 and later through ColdReboot's vector, where AmigaOS 3.2's CPU libraries turn the MMU off.
-            self.amiga.coldreboot()
-            #Only the port: the Disable dies with the ExecBase, and writing anything into a resetting machine just stalls the link.
-            self.ser.close()
-            wx.Exit()
-        elif choice == "exithardreset":
-            print(f"Exit method: {choice}.")
-            self.execlib.invalidatesysvars()
-            self.amiga.coldreboot()
-            self.ser.close()
-            wx.Exit()
-        elif choice == "exitdebug":
-            print(f"Exit method: {choice}.")
-            self.session.close(resume=False, free=False)
+            try:
+                #The snippets stay for the next session, CLI or GUI, to find again.
+                if choice == "exitresume":
+                    self.session.close(resume=True, free=False)
+                elif choice == "exitdebug":
+                    self.session.close(resume=False, free=False)
+                else:
+                    if choice == "exithardreset":
+                        self.execlib.invalidatesysvars()
+                    #As the CLI's reboot: on exec 46 and later through ColdReboot's vector, where AmigaOS 3.2's CPU libraries turn the MMU off.
+                    self.amiga.coldreboot()
+                    #Only the port: the Disable dies with the ExecBase, and writing anything into a resetting machine just stalls the link.
+                    self.ser.close()
+            except BaseException as error:
+                print(f"Exit failed: {type(error).__name__}: {error}")
+                #Closed here, so the exit's atexit close does not wait the same silence out a second time with every window gone.
+                self.ser.close()
+                wx.MessageBox(f"The exit did not go through: the Amiga may not have been {self.EXITS[choice]}, and may need a reset by hand.\n\n{type(error).__name__}: {error}", "ERROR", wx.OK|wx.ICON_ERROR)
             wx.Exit()
         elif choice == "floppytool":
             print(f"Tool selected: {choice}.")
