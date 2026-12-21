@@ -46,8 +46,8 @@ def runflush(args):
             session.execlib.CloseLibrary(dosbase)
     finally:
         session.close()
-    #A handler that does not implement the packet answers failure, which is worth saying rather than raising: nothing was harmed and nothing was settled.
-    print(f"{args.volume} is validating, so nothing waits to be written; no flush was sent, as it would wait out the validation." if result is None else f"{'Done' if result else 'The handler refused the flush'}.")
+    #The answer is said and the exit status left alone: 1.3's and 2.04's file systems answer FALSE and flush all the same.
+    print(f"{args.volume} is validating, so nothing waits to be written; no flush was sent, as it would wait out the validation." if result is None else "Done." if result else f"{args.volume}'s handler answered FALSE, which does not say it refused: 1.3's and 2.04's file systems answer so and flush all the same.")
     print(left(session), file=sys.stderr)
     return 0
 def runget(args):
