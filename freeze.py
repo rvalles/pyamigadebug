@@ -2,6 +2,7 @@ import glob
 import os
 import sys
 sys.path.insert(0, "src")
+import amigadebug
 from cx_Freeze import setup, Executable
 #The m68k objects live inside the package and are found through importlib.resources, so the frozen tree has to reproduce that layout under lib/.
 ASMSRC = "src/amigadebug/asm/out"
@@ -22,7 +23,7 @@ build_options = {
 base = "Win32GUI" if sys.platform == "win32" else None
 executables = [Executable("src/amigadebug/amigaxfer/__main__.py", base=base, target_name="amigaXfer")]
 setup(name="amigaXfer",
-      version="1.1.3",
+      version=amigadebug.__version__,
       description="Data transfer and tools for an Amiga on the serial port.",
       options={"build_exe": build_options},
       executables=executables)

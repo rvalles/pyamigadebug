@@ -4,19 +4,13 @@ import signal
 import sys
 import wx
 import wx.adv
-from importlib.metadata import PackageNotFoundError, version
+from .. import __version__
 from .setupdialog import SetupDialog
 from .menuframe import MenuFrame
 from .floppyframe import FloppyFrame
 from .bootblockframe import BootblockFrame
 from .dosframe import DosFrame
 from .romframe import RomFrame
-def _version():
-    #Running from a source tree or a cx_Freeze build there is no installed distribution to ask.
-    try:
-        return version("amigadebug")
-    except PackageNotFoundError:
-        return "unknown"
 class AmigaXfer(wx.App):
     #The menu's exits, each with what it does to the Amiga.
     EXITS = {"exitresume": "resumed", "exitdebug": "left in its debugger", "exitreset": "reset", "exithardreset": "reset"}
@@ -29,7 +23,7 @@ class AmigaXfer(wx.App):
         return
     def OnInit(self):
         self.debugger = None
-        self.version = _version()
+        self.version = __version__
         self.toolmenu = MenuFrame(self.MenuDone, self.version)
         self.setupframe = SetupDialog(self.SetupDialogDone, self.version)
         self.setupframe.Show()
