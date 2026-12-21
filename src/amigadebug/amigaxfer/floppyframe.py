@@ -4,7 +4,6 @@ import time
 import threading
 from ..doslibrary import DosLibrary
 from ..floppyxferio import FloppyXferIO
-from ..debugger import DebuggerLinkError
 class FloppyFrame(wx.Frame):
     tracksize = 512 * 11
     def __init__(self):
@@ -353,23 +352,38 @@ class FloppyFrame(wx.Frame):
         return
     def CleanUpWorker(self):
         print("CleanUp start.")
-        if self.fxio is not None:
-            for (ioreq, port) in self._ioreq:
-                self.fxio.setdev(ioreq, port)
-                self.fxio.closedev()
-            #Before exit(), since these go through the snippet, and before the buffer goes, since each handler's answer is read back through it.
-            for drive in self.inhibited:
-                wx.CallAfter(self.UpdateStatus, f"Release DF{drive}:")
-                self.fxio.release(self.dosbase, self.dosnames[drive], self.trackbuffer if self.settles else None)
-            if self.trackbuffer:
-                self.fxio.freebuf(self.tracksize)
-            self.fxio.exit()
-        if self.dosbase:
+        failed = []
+        def step(what, call):
+            #Each by itself: one that fails skips neither the Inhibits' release nor the snippet's exit.
+            try:
+                call()
+            except BaseException as error:
+                failed.append(what)
+                print(f"CleanUp failed at {what}: {type(error).__name__}: {error}")
+        def closedev(ioreq, port):
+            self.fxio.setdev(ioreq, port)
+            self.fxio.closedev()
+        def closedos():
             #Put back what was there rather than cleared: the field belongs to whatever process the session borrowed.
             self.amiga.poke32(self.process + self.doslib.pr_WindowPtr, self.windowptr)
             self.execlib.CloseLibrary(self.dosbase)
-        print("CleanUp done.")
-        wx.CallAfter(self.endcallback)
+        try:
+            if self.fxio is not None:
+                for (unit, (ioreq, port)) in enumerate(self._ioreq):
+                    step(f"DF{unit}:'s close", lambda: closedev(ioreq, port))
+                #Before exit(), since these go through the snippet, and before the buffer goes, since each handler's answer is read back through it.
+                for drive in self.inhibited:
+                    wx.CallAfter(self.UpdateStatus, f"Release DF{drive}:")
+                    step(f"DF{drive}:'s release", lambda: self.fxio.release(self.dosbase, self.dosnames[drive], self.trackbuffer if self.settles else None))
+                if self.trackbuffer:
+                    step("the buffer's release", lambda: self.fxio.freebuf(self.tracksize))
+                step("the snippet's exit", self.fxio.exit)
+            if self.dosbase:
+                step("dos.library's close", closedos)
+            print(f"CleanUp done, {len(failed)} of its steps failed." if failed else "CleanUp done.")
+        finally:
+            #Always, even when the machine could not be told: CleanUp has already disabled the frame, so a thread that dies here leaves the window stuck and app.py without its menu.
+            wx.CallAfter(self.endcallback)
         return
     def onStartPressed(self, event):
         drive = self.m_drive.GetSelection()
@@ -433,18 +447,18 @@ class FloppyFrame(wx.Frame):
     #Verify 1:CRCxfer/2:CRCread/3:Both. The CLI's 0, which checks nothing, is not offered: a write here is always checked somewhere.
     def XferFailed(self, e):
         #Every fxio call can raise now that the link is bounded, and a worker thread dying on one would leave the GUI mid-run with no way back.
-        print(f"\nTRANSFER FAILED: {e}")
+        print(f"\nTRANSFER FAILED: {type(e).__name__}: {e}")
         wx.CallAfter(self.UpdateStatus, "XferError.")
         try:
             self.fxio.motoroff()
-        except (BufferError, DebuggerLinkError):
+        except BaseException:
             pass
         wx.CallAfter(self.Stop)
         return
     def Adf2DiskWorker(self, drive, diskdump, verify):
         try:
             self._adf2disk(drive, diskdump, verify)
-        except (BufferError, DebuggerLinkError) as e:
+        except BaseException as e:
             self.XferFailed(e)
         return
     def _adf2disk(self, drive, diskdump, verify):
@@ -548,7 +562,7 @@ class FloppyFrame(wx.Frame):
     def CompareDiskAdfWorker(self, drive, diskdump):
         try:
             self._comparediskadf(drive, diskdump)
-        except (BufferError, DebuggerLinkError) as e:
+        except BaseException as e:
             self.XferFailed(e)
         return
     def _comparediskadf(self, drive, diskdump):
@@ -638,7 +652,7 @@ class FloppyFrame(wx.Frame):
     def Disk2AdfWorker(self, drive, adf):
         try:
             self._disk2adf(drive, adf)
-        except (BufferError, DebuggerLinkError) as e:
+        except BaseException as e:
             self.XferFailed(e)
         return
     def _disk2adf(self, drive, adf):

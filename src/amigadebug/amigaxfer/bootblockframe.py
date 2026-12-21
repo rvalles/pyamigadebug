@@ -395,15 +395,20 @@ class BootblockFrame(wx.Frame):
         return
     def CleanUpWorker(self):
         print("CleanUp start.")
-        for (ioaddr, msgport) in self._ioreq:
-            if not ioaddr:
-                continue
-            print(f"ioreq: {hex(ioaddr)}")
-            self.execlib.CloseDevice(ioaddr)
-            self.execlib.deleteiorequest(ioaddr)
-            self.execlib.deletemsgport(msgport)
-        if self.trackbuffer:
-            self.execlib.FreeMem(self.trackbuffer, self.tracksize)
-        print("CleanUp done.")
-        wx.CallAfter(self.endcallback)
+        try:
+            for (ioaddr, msgport) in self._ioreq:
+                if not ioaddr:
+                    continue
+                print(f"ioreq: {hex(ioaddr)}")
+                self.execlib.CloseDevice(ioaddr)
+                self.execlib.deleteiorequest(ioaddr)
+                self.execlib.deletemsgport(msgport)
+            if self.trackbuffer:
+                self.execlib.FreeMem(self.trackbuffer, self.tracksize)
+            print("CleanUp done.")
+        except BaseException as error:
+            print(f"CleanUp failed: {type(error).__name__}: {error}")
+        finally:
+            #Always, even when the machine could not be told: CleanUp has already disabled the frame, so a thread that dies here leaves the window stuck and app.py without its menu.
+            wx.CallAfter(self.endcallback)
         return
