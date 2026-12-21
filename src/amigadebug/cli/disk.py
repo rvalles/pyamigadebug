@@ -447,7 +447,7 @@ def runread(args):
             finally:
                 export.close()
                 if os.path.exists(sidecar):
-                    released(sidecar)
+                    released(sidecar, disk.stuck)
             counts = blocks.counts()
             print(f"read: {counts['+']} of {nblocks(count)}" + (f", {counts['-']} bad, left zeros in the image: " + ", ".join(f"{first + args.first}" + (f" to {first + args.first + length - 1}" if length > 1 else "") for (first, length) in blocks.of("-")) if counts["-"] else ""))
             status = 1 if counts["-"] else 0
@@ -496,7 +496,7 @@ def runwrite(args):
             finally:
                 export.close()
                 if os.path.exists(statefile):
-                    released(statefile)
+                    released(statefile, disk.stuck)
             print(f"written: {nblocks(done)} onto {name} from block {args.first}, every chunk read back")
     except KeyboardInterrupt:
         print(f"interrupted: {statefile} holds how far it got, and the same command goes on from there")
