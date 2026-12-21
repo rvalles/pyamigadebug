@@ -234,8 +234,8 @@ class FloppyFrame(wx.Frame):
         self._ioreq = []
         self.dosbase = None
         self.dosnames = []
-        #Counted apart from self.drives, which a drive that inhibits but will not open trims further.
-        self.inhibited = 0
+        #The drives whose filesystem took the Inhibit: only these are used, and only these released.
+        self.inhibited = []
         #Whether each handler can be asked about its disk at the end: only once the CRC routine that reads the buffer back is set.
         self.settles = False
         self.timer = wx.Timer(self)
@@ -296,10 +296,12 @@ class FloppyFrame(wx.Frame):
                 wx.CallAfter(self.UpdateStatus, f"Inhibit DF{drive}:")
                 #Settled first: a handler still reading a disk something else gave back would keep the old disk's books.
                 self.fxio.settle(self.dosbase, self.dosnames[drive], self.trackbuffer)
-                if not self.fxio.dospacket(self.dosbase, self.dosnames[drive], self.doslib.ACTION_INHIBIT, self.doslib.DOSTRUE):
-                    print(f"DOSInhibit of DF{drive}: failed.")
-                    break
-                self.inhibited = drive + 1
+                #A filesystem refuses an Inhibit while writes wait in its buffers, so it is told to write them first; 1.3's answers a flush FALSE and does it all the same.
+                self.fxio.dospacket(self.dosbase, self.dosnames[drive], self.doslib.ACTION_FLUSH, 0)
+                if self.fxio.dospacket(self.dosbase, self.dosnames[drive], self.doslib.ACTION_INHIBIT, self.doslib.DOSTRUE):
+                    self.inhibited.append(drive)
+                else:
+                    print(f"DF{drive}:'s filesystem would not be inhibited, so it may still be using the disk: the drive will not be used.")
             if self.drives == 0:
                 print("Couldn't open DF0. Aborting.")
                 wx.CallAfter(self.UpdateStatus, "NoDrives")
@@ -356,7 +358,7 @@ class FloppyFrame(wx.Frame):
                 self.fxio.setdev(ioreq, port)
                 self.fxio.closedev()
             #Before exit(), since these go through the snippet, and before the buffer goes, since each handler's answer is read back through it.
-            for drive in range(0, self.inhibited):
+            for drive in self.inhibited:
                 wx.CallAfter(self.UpdateStatus, f"Release DF{drive}:")
                 self.fxio.release(self.dosbase, self.dosnames[drive], self.trackbuffer if self.settles else None)
             if self.trackbuffer:
@@ -370,6 +372,12 @@ class FloppyFrame(wx.Frame):
         wx.CallAfter(self.endcallback)
         return
     def onStartPressed(self, event):
+        drive = self.m_drive.GetSelection()
+        if self.dosbase and drive not in self.inhibited:
+            #Its filesystem may be reading or writing the disk, and a transfer under it would leave the two disagreeing about what the disk holds.
+            self.UpdateStatus("NoInhibit")
+            wx.MessageBox(f"DF{drive}:'s filesystem would not be inhibited, so it may still be using the disk.\n\nNothing was read or written. It is asked once, when the floppy tool starts: exit the tool and enter it again to ask once more.", "ERROR", wx.OK|wx.ICON_ERROR)
+            return
         self.Enablement(False)
         self.abort.clear()
         self.busy = True
@@ -380,7 +388,6 @@ class FloppyFrame(wx.Frame):
         self.Layout()
         mode = self.m_mode.GetSelection()
         verify = self.m_verify.GetSelection() + 1
-        drive = self.m_drive.GetSelection()
         self.timerbase = time.monotonic()
         self.timer.Start(self.timerperiod)
         if mode == 0: #Adf2Disk
