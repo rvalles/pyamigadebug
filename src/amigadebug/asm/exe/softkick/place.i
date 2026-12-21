@@ -716,7 +716,8 @@ nomemtypemsg:
 unalignedmsg:
     dc.b "no region holds a %ldK image aligned to itself and kept clear of the top",10,0
 takenmsg:
-    dc.b "no free %ldK slot: the running system holds every aligned one in each region wide enough",10,0
+    dc.b "no free %ldK slot: the running system holds every aligned one in each region wide enough",10
+    dc.b "an image or a table kept in RAM: holds memory a slot needs, where one read from a disk does not",10,0
 passedmsg:
     dc.b "  passed over $%08lx..$%08lx: board $%04lx/$%02lx at $%08lx has no address when the kick stub looks for the image, its walk ending at board $%04lx/$%02lx",10,0
 sizedpassedmsg:
