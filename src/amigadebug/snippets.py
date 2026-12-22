@@ -221,7 +221,8 @@ class AmigaSnippets(object):
     def _dirfind(self, port=None):
         #The name rides on FindPort's own call stack: no snippet exists yet to put it in Amiga memory, and allocating a place for it cost an AllocMem and a FreeMem, 3.6 s under ROM-Wack (#339).
         if port is None:
-            port = self.execlib.FindPort(DIRPORTNAME)
+            #By reads first, which find a directory at the list's head: FindPort is a call through the debugger, 2120 bytes at 9600 baud under ROM-Wack.
+            port = finddirectory(self.amiga, self.execlib) or self.execlib.FindPort(DIRPORTNAME)
         if not port:
             return (None, 0)
         head = self.amiga._readmem(port + DIRHEADOFF, DIRENTRYOFF - DIRHEADOFF)
