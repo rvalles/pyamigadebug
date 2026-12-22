@@ -23,6 +23,8 @@ TD_MOTOR equ 9
 ;Where the host leaves its answer while we sit in Debug(). Address 0 is the reset initial-SSP slot, which the CPU only ever fetches under the ROM overlay, so it is free once the OS is up -- the same reason SysBase can live at 4.
 ;Exec's alert path is the one other user: it leaves 'HELP' here for the next boot, which has taken it back before any bootblock runs.
 STRAPCELL equ 0
+;'PARK' in d7 at our Debug() tells the host, by registers it already holds, where this may be the park; the load and the call, read back where the entry returns, settle it.
+STRAPPARK equ $5041524B
 STRAPBOOT equ -1
 STRAPQUIET equ -3
 header:
@@ -85,6 +87,7 @@ dodebug:
     bsr vbrhold
     move.l d0,d6
 .nohold
+    move.l #STRAPPARK,d7 ;nothing between this and the call: the host matches the two as they lie
     jsr _LVODebug(a6)
     move.l d6,d0
     movea.l d5,a0

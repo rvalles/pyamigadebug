@@ -56,6 +56,8 @@ def putvector(amiga, base, offset, value):
 def kickregion(amiga, execlib):
     #exec's own name string is inside the running kickstart wherever that was mapped, which is the only portable way to recognise a default handler: an address range says nothing once AllocMem hands out 32-bit fast RAM or the kickstart is soft-kicked into RAM.
     return amiga.peek32(execlib.base + execlib.ln_Name) & KICKMASK
+#'PARK': what a debugstrap boot block loads into d7 directly before its Debug().
+STRAPPARK = 0x5041524B
 def strappark(session):
     #Whether a resume goes back into a debugstrap boot block, the one place the long at address 0 is read as how the boot should go on.
     amiga = session.amiga
@@ -64,20 +66,13 @@ def strappark(session):
     #AROS's plain Debug() leaves no frame to tell by.
     if amiga.debugger not in ("RomWack", "SAD"):
         return False
-    #By reads alone, which a call proxy answers itself: a debugger's own method asked through it, calledbytask() among them, ends the proxy.
-    if entry["xcpt"] not in (0, amiga.CALLPADCAUSE) or entry["sr"] & 0x2000:
+    #By the entry's own registers first, which every session holds from its attach, so that no other entry costs a read. A pad a dead host left keeps them, and no resume goes back from it.
+    if amiga.strandedpad or entry["xcpt"] not in (0, amiga.CALLPADCAUSE) or entry["sr"] & 0x2000 or entry["d"][7] != STRAPPARK:
         return False
+    #Then by the block's own load and call, where this entry returns to: under 1.x d7 outlasts a reset and reaches the next Debug() whoever calls it. By reads alone, which a call proxy answers itself.
     #ROM-Wack stops inside Debug(), its caller's return address on the user stack; SAD's frame is the caller's own, stopped after the call.
     back = amiga.peek32(entry["usp"]) if amiga.debugger == "RomWack" else entry["pc"]
-    if amiga.peek32(back - 4) != amiga.DEBUGCALL:
-        return False
-    block = asmdata("bootblock_debugstrap.o")
-    #By its banner, which names the two answers, so that another build's block is known too: only the code around them moves.
-    name = b"bootblock_debugstrap"
-    wanted = [name] + [line for line in block[block.index(name):].split(b"\n") if line.lstrip().startswith(b"$FFFFFFF")]
-    #As much as this build's block holds past its own call, so the read ends inside any block whose call lies no later.
-    rest = amiga.readmem(back, len(block) - block.index(struct.pack(">I", amiga.DEBUGCALL)) - 4)
-    return all(line in rest for line in wanted)
+    return amiga.readmem(back - 10, 10) == struct.pack(">HII", 0x2E3C, STRAPPARK, amiga.DEBUGCALL)
 def classify(amiga, target, magic, magicoffset, region):
     #MAGIC before any address test, for the same reason.
     if not target:

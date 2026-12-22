@@ -6,6 +6,8 @@ Calls execlib->Debug() straight away, then reads the longword at address 0 to de
 * $FFFFFFFD: carries on into the same boot, but clears address 0 first, so maybedebug does not stop and the startup-sequence runs through.
 * Anything else: hands that address to the strap in place of dos.library's rt_Init, so the machine jumps there instead of starting DOS. Autoconfig has run and DOS has not, which is what a foreign payload wants. A jump target is even, so the two odd values above can never be mistaken for one.
 
+It loads 'PARK' ($5041524B) into d7 directly before it calls Debug(). The debugger keeps the caller's registers with the entry, so the host sees from what it already holds where this may be the park, and reads the load and the call back from where the entry returns to be sure of it: amigaXfer offers its two Boot exits only there.
+
 Address 0 is free to use once the OS is up: it is the reset initial-SSP slot, which the CPU only ever fetches under the ROM overlay. That is the same reason SysBase lives at 4. Exec's pending-alert flag is the one other user, and a guru that has been shown or dismissed has already cleared it.
 
 Hold the left mouse button at boot to skip the debugger entirely and boot normally.
