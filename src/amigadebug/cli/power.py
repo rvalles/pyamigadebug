@@ -11,6 +11,8 @@ def register(subparsers):
     resume = subparsers.add_parser("resume", help="Let the Amiga run again, peeling any pending debugger entries first.")
     resume.add_argument("--d0", type=longword, help="Hand the interrupted code this d0 instead of the one it had, decimal or hex, negative allowed: -1 gives $FFFFFFFF. It is what a Debug() caller gets back as the call's result, which maybedebug returns to the startup-sequence.")
     resume.set_defaults(run=runresume)
+    debug = subparsers.add_parser("debug", help="Leave the Amiga halted in its debugger, for amigaXfer's Connect or any command without --wake to attach to, until resume lets it run again. With --wake this takes a running Amiga there through setrbf: where the call proxy answers the magic byte in the debugger's place, it is told to send setrbf on into Debug().")
+    debug.set_defaults(run=rundebug)
     reboot = subparsers.add_parser("reboot", help="Reboot the Amiga.")
     reboot.add_argument("--hard", action="store_true", help="Invalidate ExecBase's checksum first, so the kickstart rebuilds it from scratch instead of reusing it. That is what clears CoolCapture, and with it whatever crashstrap left behind, since no ordinary reboot does.")
     reboot.set_defaults(run=runreboot)
@@ -35,6 +37,15 @@ def runresume(args):
     #The context has to go back while the debugger still answers, so the release is close()'s to make.
     session.close(resume=True)
     print(f"Resumed{f' with d0 {args.d0:#010x}' if args.d0 is not None else ''} after peeling {peeled} pending Debug() entr{'y' if peeled == 1 else 'ies'}.")
+    return 0
+def rundebug(args):
+    #The debugger itself, so that a proxy the wake finds hands the machine on to it, and what is left is a prompt that answered.
+    session = opensession(args, execlib=False, snippets=False, proxy=False)
+    name = session.amiga.debugger
+    session.close(resume=False)
+    print(f"Amiga left halted in its debugger, {name}.")
+    if name == "SAD":
+        print("NOTE: SAD lets the Amiga run again by itself once ten of its prompts have gone unanswered, which is about a minute.", file=sys.stderr)
     return 0
 def runreboot(args):
     session = opensession(args, execlib=args.hard, snippets=False, proxy=False)
