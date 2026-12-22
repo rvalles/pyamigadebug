@@ -196,9 +196,29 @@ class AmigaXfer(wx.App):
     def UglyExit(self):
         wx.Exit()
         return
+class Unfailing(object):
+    #Drops what its stream no longer takes: a terminal that has gone fails every write, a worker's before the hangup's handler has run and the exit's close once a verb's worker has put the streams back.
+    def __init__(self, under):
+        self.under = under
+    def write(self, text):
+        try:
+            self.under.write(text)
+        except OSError:
+            pass
+        return len(text)
+    def flush(self):
+        try:
+            self.under.flush()
+        except OSError:
+            pass
+        return
+    def __getattr__(self, name):
+        return getattr(self.under, name)
 #What Xlib was handed, kept for as long as the module lives: Xlib holds an address alone.
 kept = []
 def main():
+    #A line nobody can read is not to stop a transfer or an exit's close. Before wx keeps the pair for its loop's end; a Windows program with no console has None for both.
+    (sys.stdout, sys.stderr) = (stream and Unfailing(stream) for stream in (sys.stdout, sys.stderr))
     app = AmigaXfer()
     app.SetExitOnFrameDelete(False)
     silent = []
@@ -212,7 +232,7 @@ def main():
     def hangup(signum, frame):
         #Once, as the CLI's: a shell passes the terminal's hangup on to its jobs.
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
-        #What the close says has nowhere to go, and a write to a terminal that has gone would raise in the middle of it.
+        #What the close says has nowhere to go.
         silent.append(open(os.devnull, "w"))
         sys.stdout = sys.stderr = silent[0]
         leave(signum, frame)
