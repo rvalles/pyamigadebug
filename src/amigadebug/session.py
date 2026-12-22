@@ -93,8 +93,8 @@ class Session(object):
         self.fresh = False
         #A call proxy that a host left running was ended on the way to this session.
         self.fetched = False
-        #What close() gives the system time back from: the battery clock, or the Amiga's offset from the host's UTC, or the host's local time where the clock was never set.
-        (self.port, self.settime, self.battclock, self.zone, self.neverset) = (port, settime, None, None, False)
+        #What close() gives the system time back from: the battery clock, or the Amiga's offset from the host's UTC, or the host's local time where the clock was never set or hosttime() chose it.
+        (self.port, self.settime, self.battclock, self.zone, self.neverset, self.hostset) = (port, settime, None, None, False, False)
         self.amiga = None
         self.execlib = None
         self.snip = None
@@ -197,6 +197,15 @@ class Session(object):
             self.settime = False
             print(f"NOTE: the system time could not be read, so this session leaves it alone: {error}", file=sys.stderr)
         return
+    def hosttime(self):
+        #The host's local time as the system's from here on, by the caller's choice over the Amiga's own: set now, for what the session stamps, and again by a close that lets the machine run. None where this session sets no time.
+        if not self._owestime():
+            return None
+        with SysTime(self) as systime:
+            got = systime.set(datetime.datetime.now)
+        rememberzone(self.port, hostzone())
+        self.hostset = True
+        return got
     def _say(self, text):
         if not self.quiet:
             print(text, file=sys.stderr)
@@ -206,6 +215,11 @@ class Session(object):
         if not self._owestime():
             return
         try:
+            if self.hostset:
+                with SysTime(self) as systime:
+                    got = systime.set(datetime.datetime.now)
+                self._say(f"System time set to the host's local time: {got}")
+                return
             clock = self.battclock
             if clock is None and not self.fresh:
                 clock = BattClock(self.amiga)

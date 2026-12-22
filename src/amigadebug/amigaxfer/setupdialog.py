@@ -125,6 +125,10 @@ class SetupDialog(wx.Frame):
         self.m_logwindow.SetToolTip(u"Redirect log to a window")
         self.m_logwindow.SetValue(True)
         wSizer1.Add(self.m_logwindow, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        self.m_setclock = wx.CheckBox(self, wx.ID_ANY, u"SetClock", wx.DefaultPosition, wx.DefaultSize, 0)
+        self.m_setclock.SetToolTip(u"Sets the Amiga's system time from this computer's")
+        self.m_setclock.SetValue(True)
+        wSizer1.Add(self.m_setclock, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         bSizer1.Add(wSizer1, 1, wx.EXPAND, 5)
         wSizer14 = wx.WrapSizer(wx.HORIZONTAL, wx.WRAPSIZER_DEFAULT_FLAGS)
         self.m_quit = wx.Button(self, wx.ID_ANY, u"Quit", wx.DefaultPosition, wx.DefaultSize, 0)
@@ -202,6 +206,7 @@ class SetupDialog(wx.Frame):
         self.m_debug.Enable(enable)
         self.m_crashstrap.Enable(enable)
         self.m_logwindow.Enable(enable)
+        self.m_setclock.Enable(enable)
         self.m_connect.Enable(enable)
         self.m_about.Enable(enable)
         self.m_port.Enable(enable)
@@ -225,6 +230,7 @@ class SetupDialog(wx.Frame):
         paranoid = self.m_paranoid.GetValue()
         debug = self.m_debug.GetValue()
         logwindow = self.m_logwindow.GetValue()
+        setclock = self.m_setclock.GetValue()
         crashstrap = self.m_crashstrap.GetValue()
         resetfirst = self.m_resetfirst.GetValue()
         if crashstrap:
@@ -240,7 +246,7 @@ class SetupDialog(wx.Frame):
                 print(f"Object file {asmfile} is missing.")
         if missing:
             wx.MessageBox("Some m68k object files are missing.\n\nBuild missing objects or copy them from matching Windows binary release archive.\n\namigaXfer might work partially or not at all until resolved.", "ERROR", wx.OK|wx.ICON_ERROR)
-        print(f'port {serialdev}, baud {baudrate}, debugger {debugger}, paranoid {paranoid}, debug {debug}, resetfirst {resetfirst}, crashstrap {crashstrap}')
+        print(f'port {serialdev}, baud {baudrate}, debugger {debugger}, paranoid {paranoid}, debug {debug}, resetfirst {resetfirst}, crashstrap {crashstrap}, setclock {setclock}')
         if crashstrap:
             print("*** CrashStrap mode: Refer to bootstrapping documentation.")
             print("Overriding settings for safety. Serial will run at 9600.")
@@ -248,13 +254,13 @@ class SetupDialog(wx.Frame):
             #debug = True
             paranoid = False
         if resetfirst:
-            threading.Thread(target=self.ResetFirstWorker, args=(serialdev, baudrate, debugger, paranoid, debug, resetfirst, crashstrap)).start()
+            threading.Thread(target=self.ResetFirstWorker, args=(serialdev, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock)).start()
         else:
-            threading.Thread(target=self.DebuggerConnectWorker, args=(serialdev, baudrate, debugger, paranoid, debug, resetfirst, crashstrap)).start()
+            threading.Thread(target=self.DebuggerConnectWorker, args=(serialdev, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock)).start()
         return
-    def DebuggerConnectWorker(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
+    def DebuggerConnectWorker(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock):
         try:
-            self._connect(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap)
+            self._connect(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock)
         except BaseException as error:
             self.Failed(error, debugger)
         return
@@ -266,7 +272,7 @@ class SetupDialog(wx.Frame):
             print(f"In {amiga.debugger} debugger.")
         print(f'Exec v{session.execlib.version}.{session.execlib.revision}. Base at {hex(session.execlib.base)}.')
         return
-    def _connect(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
+    def _connect(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock):
         if resetfirst:
             print('Syncing with debugger.')
         else:
@@ -276,6 +282,13 @@ class SetupDialog(wx.Frame):
         #At once rather than when the menu takes over, so a Quit on the way still leaves the machine parked, Enabled and out of the proxy.
         atexit.register(closeleft, session)
         self._report(session)
+        if setclock:
+            #A clock that will not be set is no reason to give the connection up.
+            try:
+                got = session.hosttime()
+                print(f"System time set to this computer's: {got}." if got else "System time left alone: this session sets none.")
+            except (Exception, SystemExit) as error:
+                print(f"System time could not be set: {error}")
         print("Reusing snippets." if session.snip.reusing else "Bootstrapped snippets.")
         print("Call proxy running.")
         #Asked here, where a link that fails is reported: the entry stays the same for as long as the session does.
@@ -284,13 +297,13 @@ class SetupDialog(wx.Frame):
             print("Parked in the debugstrap boot block's Debug().")
         wx.CallAfter(self.endcallback, session, resetfirst, crashstrap, strap)
         return
-    def ResetFirstWorker(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
+    def ResetFirstWorker(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock):
         try:
-            self._resetfirst(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap)
+            self._resetfirst(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock)
         except BaseException as error:
             self.Failed(error, debugger)
         return
-    def _resetfirst(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap):
+    def _resetfirst(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock):
         name = self.DEBUGGERS[debugger]
         if crashstrap:
             print("Waiting for Amiga to enter unrecoverable alert routine (the blink + reboot + guru sort).")
@@ -344,5 +357,5 @@ class SetupDialog(wx.Frame):
         if failed:
             self.ConnectFailed(f"{failed} Amiga left halted.")
             return
-        self._connect(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap)
+        self._connect(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock)
         return
