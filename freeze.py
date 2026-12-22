@@ -44,7 +44,8 @@ build_options = {
     "optimize": 2,
     }
 base = "Win32GUI" if sys.platform == "win32" else None
-executables = [Executable("src/amigadebug/amigaxfer/__main__.py", base=base, target_name="amigaXfer")]
+#The CLI beside the GUI, as a console program.
+executables = [Executable("src/amigadebug/amigaxfer/__main__.py", base=base, target_name="amigaXfer"), Executable("src/amigadebug/__main__.py", target_name="amigadebug")]
 setup(name="amigaXfer",
       version=amigadebug.__version__,
       description="Data transfer and tools for an Amiga on the serial port.",
