@@ -5,6 +5,176 @@ import time
 import threading
 from ..doslibrary import DosLibrary
 from ..dosutils import DosUtils, norequesters
+def amigaparent(path):
+    #The directory a path's last part lies in; None for a volume's own root, which lies in the volume list.
+    (volume, colon, rest) = path.partition(":")
+    return volume + ":" + rest.rpartition("/")[0] if rest else None
+class AmigaPicker(wx.Dialog):
+    #A directory of the Amiga's to pick a path from. Not modal: whoever opens it stays disabled until done(path) is called, with None for no choice.
+    def __init__(self, parent, dosutil, path, done):
+        (self.dosutil, self.done, self.where, self.rows, self.busy, self.wantclose) = (dosutil, done, None, [], False, False)
+        super().__init__(parent, id=wx.ID_ANY, title=u"amigaXfer Amiga Path", pos=wx.DefaultPosition, size=wx.DefaultSize, style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
+        font = wx.Font(wx.NORMAL_FONT.GetPointSize(), wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL, False, wx.EmptyString)
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        self.m_where = wx.TextCtrl(self, wx.ID_ANY, wx.EmptyString, wx.DefaultPosition, wx.DefaultSize, wx.TE_READONLY)
+        self.m_where.SetFont(font)
+        sizer.Add(self.m_where, 0, wx.ALL | wx.EXPAND, 5)
+        self.m_list = wx.ListBox(self, wx.ID_ANY, wx.DefaultPosition, wx.DefaultSize, [], wx.LB_SINGLE)
+        self.m_list.SetFont(font)
+        (width, height) = self.m_list.GetTextExtent("A" * 60)
+        self.m_list.SetMinSize(wx.Size(width, height * 18))
+        sizer.Add(self.m_list, 1, wx.ALL | wx.EXPAND, 5)
+        buttons = wx.BoxSizer(wx.HORIZONTAL)
+        self.m_parent = wx.Button(self, wx.ID_ANY, u"Parent", wx.DefaultPosition, wx.DefaultSize, 0)
+        buttons.Add(self.m_parent, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        self.m_root = wx.Button(self, wx.ID_ANY, u"Root", wx.DefaultPosition, wx.DefaultSize, 0)
+        buttons.Add(self.m_root, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        self.m_volumes = wx.Button(self, wx.ID_ANY, u"Volumes", wx.DefaultPosition, wx.DefaultSize, 0)
+        buttons.Add(self.m_volumes, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        self.m_status = wx.TextCtrl(self, wx.ID_ANY, u"Init", wx.DefaultPosition, wx.DefaultSize, wx.TE_READONLY)
+        self.m_status.SetFont(font)
+        self.m_status.SetInitialSize(self.m_status.GetSizeFromTextSize(self.m_status.GetTextExtent("A" * 9)))
+        buttons.Add(self.m_status, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        buttons.Add((0, 0), 1, wx.EXPAND, 5)
+        self.m_select = wx.Button(self, wx.ID_ANY, u"Select", wx.DefaultPosition, wx.DefaultSize, 0)
+        buttons.Add(self.m_select, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        self.m_cancel = wx.Button(self, wx.ID_CANCEL, u"Cancel", wx.DefaultPosition, wx.DefaultSize, 0)
+        buttons.Add(self.m_cancel, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        sizer.Add(buttons, 0, wx.EXPAND, 5)
+        self.SetSizer(sizer)
+        self.Layout()
+        self.Fit()
+        self.CentreOnParent(wx.BOTH)
+        self.m_list.Bind(wx.EVT_LISTBOX_DCLICK, self.onEntryActivated)
+        self.m_parent.Bind(wx.EVT_BUTTON, self.onParentPressed)
+        self.m_root.Bind(wx.EVT_BUTTON, self.onRootPressed)
+        self.m_volumes.Bind(wx.EVT_BUTTON, self.onVolumesPressed)
+        self.m_select.Bind(wx.EVT_BUTTON, self.onSelectPressed)
+        self.m_cancel.Bind(wx.EVT_BUTTON, self.onCancelPressed)
+        self.Bind(wx.EVT_CLOSE, self.onClose)
+        path = path.strip().rstrip("/")
+        self.Go(path if ":" in path else None)
+        return
+    def UpdateStatus(self, status):
+        self.m_status.ChangeValue(status)
+        return
+    def Enablement(self, enable):
+        self.m_list.Enable(enable)
+        self.m_parent.Enable(enable and self.where is not None)
+        self.m_root.Enable(enable and self.where is not None and not self.where.endswith(":"))
+        self.m_volumes.Enable(enable)
+        self.m_select.Enable(enable)
+        return
+    def Go(self, where, pick=None):
+        #where None is the volume list. Read on a thread, as every exchange with the Amiga is here.
+        self.busy = True
+        self.Enablement(False)
+        self.UpdateStatus("Reading")
+        threading.Thread(target=self.ReadWorker, args=(where, pick)).start()
+        return
+    def ReadWorker(self, where, pick):
+        try:
+            if where is None:
+                rows = self.VolumeRows()
+            else:
+                (itself, entries) = self.dosutil.listdir(where)
+                if itself["type"] <= 0 and amigaparent(where) is not None:
+                    #A file's name shows the directory it lies in, with the file picked.
+                    (where, pick) = (amigaparent(where), itself["name"])
+                    (itself, entries) = self.dosutil.listdir(where)
+                rows = [(entry["name"], "Dir" if entry["type"] > 0 else str(entry["size"]), where + entry["name"] if where.endswith(":") else f"{where}/{entry['name']}", entry["type"] > 0) for entry in sorted(entries, key=lambda entry: (entry["type"] <= 0, entry["name"].upper()))]
+            wx.CallAfter(self.ReadDone, where, rows, pick)
+        except BaseException as error:
+            wx.CallAfter(self.ReadFailed, where, error)
+        return
+    def VolumeRows(self):
+        #Volumes, each with the device it is in, then assigns. A device alone is left out: naming one whose handler never ran would start it.
+        doslib = self.dosutil.doslib
+        (entries, looped) = self.dosutil.devicelist()
+        if looped:
+            print("The device list points back into itself, so it is damaged and this is only what was reachable.")
+        entries.sort(key=lambda entry: entry["name"].upper())
+        devices = {entry["task"]: entry["name"] for entry in entries if entry["type"] == doslib.DLT_DEVICE and entry["task"]}
+        rows = [(f"{entry['name']}:", f"volume in {devices[entry['task']]}:" if entry["task"] in devices else "volume" if entry["task"] else "volume, in no drive") for entry in entries if entry["type"] == doslib.DLT_VOLUME]
+        rows += [(f"{entry['name']}:", f"assign to {entry['detail']}" if entry["detail"] else "assign") for entry in entries if entry["type"] in (doslib.DLT_DIRECTORY, doslib.DLT_LATE, doslib.DLT_NONBINDING)]
+        return [(name, info, name, True) for (name, info) in rows]
+    def ReadDone(self, where, rows, pick):
+        self.busy = False
+        if self.wantclose:
+            self.Finish(None)
+            return
+        (self.where, self.rows) = (where, rows)
+        self.m_where.ChangeValue("Volumes" if where is None else where)
+        width = min(max([len(name) for (name, info, path, isdir) in rows] + [8]), 40)
+        self.m_list.Set([f"{name:<{width}}  {info:>9}" if where is not None else f"{name:<{width}}  {info}" for (name, info, path, isdir) in rows])
+        picked = [index for (index, row) in enumerate(rows) if row[0] == pick]
+        if picked:
+            self.m_list.SetSelection(picked[0])
+        self.UpdateStatus("Ready.")
+        self.Enablement(True)
+        return
+    def ReadFailed(self, where, error):
+        self.busy = False
+        print(f"Could not list {'the volumes' if where is None else where}: {type(error).__name__}: {error}")
+        if self.wantclose:
+            self.Finish(None)
+            return
+        if where is not None and self.where is None and not self.rows:
+            #The path the picker was opened on names nothing that lists: the volumes are where to look for one that does.
+            self.Go(None)
+            return
+        self.UpdateStatus("ListErr.")
+        self.Enablement(True)
+        return
+    def onEntryActivated(self, event):
+        index = self.m_list.GetSelection()
+        if self.busy or index == wx.NOT_FOUND:
+            return
+        (name, info, path, isdir) = self.rows[index]
+        if isdir:
+            self.Go(path)
+        else:
+            self.Finish(path)
+        return
+    def onParentPressed(self, event):
+        self.Go(amigaparent(self.where), self.where.rpartition("/")[2] if "/" in self.where else self.where.partition(":")[2] or self.where)
+        return
+    def onRootPressed(self, event):
+        self.Go(self.where.partition(":")[0] + ":")
+        return
+    def onVolumesPressed(self, event):
+        self.Go(None)
+        return
+    def onSelectPressed(self, event):
+        index = self.m_list.GetSelection()
+        path = self.where if index == wx.NOT_FOUND else self.rows[index][2]
+        if path is None:
+            self.UpdateStatus("Pick?")
+            return
+        self.Finish(path)
+        return
+    def onCancelPressed(self, event):
+        self.Cancel()
+        return
+    def onClose(self, event):
+        if event.CanVeto():
+            event.Veto()
+        self.Cancel()
+        return
+    def Cancel(self):
+        if self.busy:
+            #A listing cannot be left half way: the window goes when its answer comes.
+            self.wantclose = True
+            self.m_cancel.Enable(False)
+            self.UpdateStatus("Closing")
+            return
+        self.Finish(None)
+        return
+    def Finish(self, path):
+        self.Hide()
+        self.done(path)
+        self.Destroy()
+        return
 class DosFrame(wx.Frame):
     def __init__(self):
         self.endcallback = None
@@ -17,6 +187,7 @@ class DosFrame(wx.Frame):
         self.wantclose = False
         self.busy = False
         self.bufaddr = None
+        self.picker = None
         #The volumes a transfer touched, flushed as the tool ends: at a park a handler's own timers do not run, so nothing else stops a drive it left spinning.
         self.volumes = set()
         self.delay = 0
@@ -29,9 +200,14 @@ class DosFrame(wx.Frame):
         self.m_amigapathmsg = wx.StaticText(self, wx.ID_ANY, u"Amiga path", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_amigapathmsg.Wrap(-1)
         bSizer7.Add(self.m_amigapathmsg, 0, wx.ALL, 5)
+        bSizer8 = wx.BoxSizer(wx.HORIZONTAL)
         self.m_amigapath = wx.TextCtrl(self, wx.ID_ANY, u"RAM:", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_amigapath.SetFont(wx.Font(wx.NORMAL_FONT.GetPointSize(), wx.FONTFAMILY_TELETYPE, wx.FONTSTYLE_NORMAL, wx.FONTWEIGHT_NORMAL, False, wx.EmptyString))
-        bSizer7.Add(self.m_amigapath, 0, wx.ALL | wx.EXPAND, 5)
+        bSizer8.Add(self.m_amigapath, 1, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        self.m_browse = wx.Button(self, wx.ID_ANY, u"Browse", wx.DefaultPosition, wx.DefaultSize, 0)
+        self.m_browse.SetToolTip(u"Picks the path from the Amiga's volumes and directories")
+        bSizer8.Add(self.m_browse, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        bSizer7.Add(bSizer8, 0, wx.EXPAND, 5)
         wSizer9 = wx.WrapSizer(wx.HORIZONTAL, wx.WRAPSIZER_DEFAULT_FLAGS)
         self.m_fromamiga = wx.Button(self, wx.ID_DOWN, wx.EmptyString, wx.DefaultPosition, wx.DefaultSize, 0)
         wSizer9.Add(self.m_fromamiga, 0, wx.ALL, 5)
@@ -83,6 +259,7 @@ class DosFrame(wx.Frame):
         self.m_overwrite.Bind(wx.EVT_CHECKBOX, self.onOverwriteCheckBox)
         self.m_toamiga.Bind(wx.EVT_BUTTON, self.onToAmigaPressed)
         self.m_fromamiga.Bind(wx.EVT_BUTTON, self.onFromAmigaPressed)
+        self.m_browse.Bind(wx.EVT_BUTTON, self.onBrowsePressed)
         return
     def onCloseSetup(self, event):
         if event.CanVeto():
@@ -91,7 +268,7 @@ class DosFrame(wx.Frame):
     def onClose(self, event):
         if event.CanVeto():
             event.Veto()
-        if self.wantclose:
+        if self.wantclose or self.picker:
             return
         if self.busy:
             print("Window close request while running. Stopping.")
@@ -119,6 +296,17 @@ class DosFrame(wx.Frame):
     def Abort(self):
         self.m_abort.Enable(False)
         self.abort.set()
+        return
+    def onBrowsePressed(self, event):
+        self.Enablement(False)
+        self.picker = AmigaPicker(self, self.dosutil, self.m_amigapath.GetValue(), self.onPicked)
+        self.picker.Show()
+        return
+    def onPicked(self, path):
+        self.picker = None
+        if path is not None:
+            self.m_amigapath.ChangeValue(path)
+        self.Enablement(True)
         return
     def onOverwriteCheckBox(self, event):
         danger = self.m_overwrite.GetValue()
@@ -508,6 +696,7 @@ class DosFrame(wx.Frame):
         self.m_toamiga.Enable(enable)
         self.m_localpath.Enable(enable)
         self.m_amigapath.Enable(enable)
+        self.m_browse.Enable(enable)
         return
     def DosSetup(self, endcallback, ser, amiga, execlib, snip):
         self.Bind(wx.EVT_CLOSE, self.onCloseSetup)
@@ -521,6 +710,7 @@ class DosFrame(wx.Frame):
         #CleanUp can run before DosSetupWorker gets anywhere, and app.py reuses the frame, so everything it gives back has to be current and not the last invocation's.
         self.dosbase = None
         self.bufaddr = None
+        self.picker = None
         self.volumes = set()
         self.timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.onTimer, self.timer)
