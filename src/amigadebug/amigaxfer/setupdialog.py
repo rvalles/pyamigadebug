@@ -83,10 +83,20 @@ class SetupDialog(wx.Frame):
         gbSizer1.Add(self.m_baudratemsg, wx.GBPosition(1, 0), wx.GBSpan(1, 1), wx.ALL | wx.ALIGN_CENTER_VERTICAL | wx.ALIGN_RIGHT, 5)
         #256k is gone: serper 13 lands 9% from anything a standard-rates-only port offers, and nothing between 115200 and 512k does better.
         m_baudrateChoices = [u"9600", u"19200", u"38400", u"57600", u"115200", u"512k"]
+        #Each choice's SERPER and rate for the session, in the box's order.
+        self.rates = [(self.ROMSERPER, None if rate == 9600 else rate) for rate in self.XFERRATES]
+        #As the CLI's --serper default, in a choice of its own.
+        envserper = os.environ.get("AMIGADEBUG_SERPER")
+        if envserper is not None:
+            if envserper.isdigit() and int(envserper) <= 0xFFFF:
+                self.rates.append((int(envserper), None))
+                m_baudrateChoices.append(f"SERPER {int(envserper)} ($AMIGADEBUG_SERPER)")
+            else:
+                wx.MessageBox(f"$AMIGADEBUG_SERPER is {envserper!r}, which is no SERPER value (0 to 65535), so the rate box has no choice for it.", "amigaXfer", wx.OK | wx.ICON_WARNING)
         self.m_baudrate = wx.Choice(self, wx.ID_ANY, wx.DefaultPosition, wx.DefaultSize, m_baudrateChoices, 0)
-        #The rate follows the port until one is picked by hand.
-        self.ratepicked = False
-        self.m_baudrate.SetSelection(self.PortRate())
+        #The environment's choice stands whatever the port; any other follows the port until one is picked by hand.
+        self.ratepicked = len(self.rates) > len(self.XFERRATES)
+        self.m_baudrate.SetSelection(len(self.rates) - 1 if self.ratepicked else self.PortRate())
         self.m_baudrate.Bind(wx.EVT_CHOICE, self.onRate)
         self.m_port.Bind(wx.EVT_COMBOBOX, self.onPort)
         self.m_port.Bind(wx.EVT_TEXT, self.onPort)
@@ -261,8 +271,8 @@ class SetupDialog(wx.Frame):
             print('Syncing with debugger.')
         else:
             print('Syncing with debugger. Please have Amiga enter debugger now. Refer to README for help.')
-        target = self.XFERRATES[baudrate]
-        session = Session(port, debugger=self.DEBUGGERS[debugger], debug=debug, paranoid=paranoid, proxy=True, verbose=True, syncabort=self.syncabort, serper=self.ROMSERPER, rate=None if target == 9600 else target)
+        (serper, rate) = self.rates[baudrate]
+        session = Session(port, debugger=self.DEBUGGERS[debugger], debug=debug, paranoid=paranoid, proxy=True, verbose=True, syncabort=self.syncabort, serper=serper, rate=rate)
         #At once rather than when the menu takes over, so a Quit on the way still leaves the machine parked, Enabled and out of the proxy.
         atexit.register(closeleft, session)
         self._report(session)
