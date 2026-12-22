@@ -1,5 +1,4 @@
 import argparse
-import atexit
 import contextlib
 import gzip
 import os
@@ -20,7 +19,7 @@ from ..romutils import RomUtils, readrom
 from ..session import Session
 from ..softkick import MEMTYPES, Refused
 from .dosframe import picklocal
-from .setupdialog import closeleft
+from .setupdialog import closeatexit
 class Told(object):
     #A stream that passes what a verb prints on to where it was going, and tells it to the tool as well.
     def __init__(self, under, tell):
@@ -366,7 +365,7 @@ class SoftkickFrame(wx.Frame):
         link = self.link
         session = Session(link["port"], debugger=link["debugger"], debug=link["debug"], paranoid=link["paranoid"], proxy=True, verbose=True, serper=link["serper"], rate=link["rate"])
         #A kill while a verb runs ends the main loop before the app adopts this session, so its close at the exit is registered here.
-        atexit.register(closeleft, session)
+        closeatexit(session)
         #What the Connect's wake found running is left running by a close nobody chose, though this session met it halted.
         session.woke = self.woke
         if self.hostset:

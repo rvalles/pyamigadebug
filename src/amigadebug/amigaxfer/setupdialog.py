@@ -75,6 +75,12 @@ def closeleft(session):
     if session.serial.is_open:
         session.close(free=False)
     return
+#Every session an exit owes that close, oldest first: Python's own exit runs it for each, and so must the exit after a lost display, which GTK makes with no exit function run.
+sessions = []
+def closeatexit(session):
+    sessions.append(session)
+    atexit.register(closeleft, session)
+    return
 class SetupDialog(wx.Frame):
     #Targets behind the Xfer Baudrate choice, in its order; each serper is derived from the machine's own clock.
     XFERRATES = [9600, 19200, 38400, 57600, 115200, 512000]
@@ -344,7 +350,7 @@ class SetupDialog(wx.Frame):
         (serper, rate) = self.rates[baudrate]
         session = Session(port, debugger=self.DEBUGGERS[debugger], debug=debug, paranoid=paranoid, proxy=True, verbose=True, syncabort=self.syncabort, serper=serper, rate=rate, wake=wake)
         #At once rather than when the menu takes over, so a Quit on the way still leaves the machine as it was found, Enabled and out of the proxy.
-        atexit.register(closeleft, session)
+        closeatexit(session)
         try:
             savesettings(self.remember)
         except OSError as error:

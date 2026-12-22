@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
+import atexit
+import ctypes
+import ctypes.util
 import os
 import signal
 import sys
+import threading
 import wx
 import wx.adv
 from .. import __version__
-from .setupdialog import SetupDialog
+from .setupdialog import SetupDialog, closeleft, sessions
 from .menuframe import MenuFrame
 from .floppyframe import FloppyFrame
 from .bootblockframe import BootblockFrame
@@ -192,6 +196,8 @@ class AmigaXfer(wx.App):
     def UglyExit(self):
         wx.Exit()
         return
+#What Xlib was handed, kept for as long as the module lives: Xlib holds an address alone.
+kept = []
 def main():
     app = AmigaXfer()
     app.SetExitOnFrameDelete(False)
@@ -210,6 +216,29 @@ def main():
         silent.append(open(os.devnull, "w"))
         sys.stdout = sys.stderr = silent[0]
         leave(signum, frame)
+    @ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p)
+    def displaygone(display):
+        #GTK ends the process on the spot when its X display is lost, as when an ssh -Y drops, and runs no exit function. Xlib calls this first, so the exit is made from here as a hangup's is, which such a loss comes with.
+        try:
+            hangup(None, None)
+            #Every worker to its end, as Python's own exit waits for them, and the silence set again after them: a verb's worker puts back the streams it found.
+            for thread in threading.enumerate():
+                if thread is not threading.current_thread() and not thread.daemon:
+                    thread.join()
+            sys.stdout = sys.stderr = silent[0]
+            for session in reversed(sessions):
+                closeleft(session)
+            #os._exit writes nothing out, and what was printed to a file or a pipe before the loss is still owed to it.
+            sys.__stdout__.flush()
+        finally:
+            os._exit(1)
+    xlib = ctypes.util.find_library("X11") if "__WXGTK__" in wx.PlatformInfo else None
+    if xlib:
+        swap = ctypes.CDLL(xlib).XSetIOErrorHandler
+        (swap.restype, swap.argtypes) = (ctypes.c_void_p, [ctypes.c_void_p])
+        kept.append(displaygone)
+        #GTK's own back once every session's close has run, since Python lets go of ours after them: registered ahead of them all, so run last.
+        atexit.register(swap, swap(displaygone))
     signal.signal(signal.SIGTERM, leave)
     #wx.App set Ctrl-C back to ending the process at once, which leaves the Amiga held.
     signal.signal(signal.SIGINT, leave)
