@@ -13,6 +13,7 @@ from .dosframe import DosFrame
 from .romframe import RomFrame
 from .intuitionframe import IntuitionFrame
 from .hddframe import HddFrame
+from .softkickframe import SoftkickFrame
 class AmigaXfer(wx.App):
     #The menu's exits, each with what it does to the Amiga.
     EXITS = {"exitresume": "resumed", "exitdebug": "left in its debugger", "exitreset": "reset", "exithardreset": "reset", "exitboot": "booted on", "exitbootdebug": "booted on"}
@@ -26,6 +27,7 @@ class AmigaXfer(wx.App):
         self.romframe = None
         self.intuitionframe = None
         self.hddframe = None
+        self.softkickframe = None
         return
     def OnInit(self):
         self.debugger = None
@@ -42,10 +44,11 @@ class AmigaXfer(wx.App):
         info.SetCopyright("(C) 2021-2026 Roc Vallès i Domènech")
         wx.adv.AboutBox(info)
         return
-    def SetupDialogDone(self, session, resetfirst, crashstrap, strap):
+    def SetupDialogDone(self, session, resetfirst, crashstrap, strap, link):
         self.setupframe.Hide()
         self.session = session
         (self.ser, self.amiga, self.execlib, self.snip) = (session.serial, session.amiga, session.execlib, session.snip)
+        self.link = link
         self.resetfirst = resetfirst
         self.crashstrap = crashstrap
         self.strap = strap
@@ -74,6 +77,20 @@ class AmigaXfer(wx.App):
     def HddToolDone(self):
         self.hddframe.Hide()
         wx.CallAfter(self.menutool)
+        return
+    def SoftkickToolDone(self, gone):
+        self.softkickframe.Hide()
+        if gone:
+            #The tool's reset took the connection with it, as the menu's own does.
+            print("Exit method: the Softkick Tool's reset.")
+            wx.Exit()
+            return
+        wx.CallAfter(self.menutool)
+        return
+    def Adopt(self, session):
+        #A tool that gave the port up for a while made its session again: the menu and every tool go on with that one.
+        self.session = session
+        (self.ser, self.amiga, self.execlib, self.snip) = (session.serial, session.amiga, session.execlib, session.snip)
         return
     def MenuDone(self, choice):
         self.toolmenu.Hide()
@@ -119,6 +136,9 @@ class AmigaXfer(wx.App):
         elif choice == "hddtool":
             print(f"Tool selected: {choice}.")
             wx.CallAfter(self.hddtool)
+        elif choice == "softkicktool":
+            print(f"Tool selected: {choice}.")
+            wx.CallAfter(self.softkicktool)
         else:
             print(f"Choice {choice} isn't implemented.")
         return
@@ -162,6 +182,12 @@ class AmigaXfer(wx.App):
             self.hddframe = HddFrame()
         self.hddframe.Show()
         wx.CallAfter(self.hddframe.HddSetup, self.HddToolDone, self.session)
+        return
+    def softkicktool(self):
+        if not self.softkickframe:
+            self.softkickframe = SoftkickFrame()
+        self.softkickframe.Show()
+        wx.CallAfter(self.softkickframe.SoftkickSetup, self.SoftkickToolDone, self.session, self.link, self.Adopt)
         return
     def UglyExit(self):
         wx.Exit()

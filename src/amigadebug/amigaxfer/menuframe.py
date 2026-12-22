@@ -26,6 +26,9 @@ class MenuFrame(wx.Frame):
         self.m_hdd = wx.Button(self, wx.ID_ANY, u"HDD Tool", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_hdd.SetToolTip(u"Hard disks: partitions, RDB and partition backups")
         bSizer6.Add(self.m_hdd, 0, wx.ALL | wx.EXPAND, 5)
+        self.m_softkick = wx.Button(self, wx.ID_ANY, u"Softkick Tool", wx.DefaultPosition, wx.DefaultSize, 0)
+        self.m_softkick.SetToolTip(u"Boot a kickstart image from RAM, and load resident modules")
+        bSizer6.Add(self.m_softkick, 0, wx.ALL | wx.EXPAND, 5)
         self.m_about = wx.Button(self, wx.ID_ANY, u"About", wx.DefaultPosition, wx.DefaultSize, 0)
         bSizer6.Add(self.m_about, 0, wx.ALL | wx.EXPAND, 5)
         bSizer6.Add((0, 0), 1, wx.EXPAND, 5)
@@ -63,6 +66,7 @@ class MenuFrame(wx.Frame):
         self.m_rom.Bind(wx.EVT_BUTTON, self.onRomPressed)
         self.m_intuition.Bind(wx.EVT_BUTTON, self.onIntuitionPressed)
         self.m_hdd.Bind(wx.EVT_BUTTON, self.onHddPressed)
+        self.m_softkick.Bind(wx.EVT_BUTTON, self.onSoftkickPressed)
         self.m_exitreset.Bind(wx.EVT_BUTTON, self.onExitResetPressed)
         self.m_exithardreset.Bind(wx.EVT_BUTTON, self.onExitHardResetPressed)
         self.m_exitdebug.Bind(wx.EVT_BUTTON, self.onExitDebugPressed)
@@ -73,6 +77,8 @@ class MenuFrame(wx.Frame):
     def MenuSetup(self, process, resetfirst, strap):
         self.resetfirst = resetfirst
         self.m_dos.Enable(process)
+        #A kick is read by a plain reset, and after ResetFirst the only way out is the hard one, which clears it.
+        self.m_softkick.Enable(not resetfirst)
         self.m_exitreset.Enable(not resetfirst)
         self.m_exitdebug.Enable(not resetfirst)
         self.m_exitresume.Enable(not resetfirst)
@@ -113,6 +119,9 @@ class MenuFrame(wx.Frame):
         return
     def onHddPressed(self, event):
         wx.CallAfter(self.endcallback, "hddtool")
+        return
+    def onSoftkickPressed(self, event):
+        wx.CallAfter(self.endcallback, "softkicktool")
         return
     def onExitResetPressed(self, event):
         wx.CallAfter(self.endcallback, "exitreset")

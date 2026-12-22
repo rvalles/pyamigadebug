@@ -364,7 +364,9 @@ class SetupDialog(wx.Frame):
         strap = not (session.amiga.woken and session.amiga.live) and strappark(session)
         if strap:
             print("Parked in the debugstrap boot block's Debug().")
-        wx.CallAfter(self.endcallback, session, resetfirst, crashstrap, strap)
+        #What a tool needs to make this session again after giving the port up.
+        link = {"port": port, "debugger": self.DEBUGGERS[debugger], "debug": debug, "paranoid": paranoid, "serper": serper, "rate": rate}
+        wx.CallAfter(self.endcallback, session, resetfirst, crashstrap, strap, link)
         return
     def ResetFirstWorker(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock):
         try:
