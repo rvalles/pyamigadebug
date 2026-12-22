@@ -1,5 +1,6 @@
 import atexit
 import os
+import re
 import threading
 import serial.tools.list_ports
 import wx
@@ -8,6 +9,34 @@ from ..debugentry import strappark
 from ..debugger import DebuggerLinkError
 from ..resources import asmpresent, asmtext
 from ..session import Session
+#USB serial bridges by vendor and product ID, each under the name its family shares; a product text that names the very chip says more.
+BRIDGES = {(0x0403, 0x6001): "FT232", (0x0403, 0x6010): "FT2232", (0x0403, 0x6011): "FT4232", (0x0403, 0x6014): "FT232H", (0x0403, 0x6015): "FT-X", (0x10C4, 0xEA60): "CP210x", (0x10C4, 0xEA70): "CP2105", (0x10C4, 0xEA71): "CP2108", (0x1A86, 0x7523): "CH340", (0x1A86, 0x5523): "CH341", (0x1A86, 0x55D4): "CH9102", (0x067B, 0x2303): "PL2303"}
+def chipname(port):
+    #The chip behind a port: by its USB IDs, and by what its text names where a family shares them. None for a port that is no known bridge.
+    family = BRIDGES.get((port.vid, port.pid))
+    if family is None:
+        return None
+    named = re.search(family[:2] + r"\d{3,4}[A-Z]{0,2}\b", port.product or port.description or "")
+    return named.group(0) if named else family
+def portlabel(port, chip):
+    #The device with what the system says of it: the product rather than the description where there is one (Linux's description says it twice), the chip where that text does not name it, then the adapter's own serial number.
+    what = port.product or port.description
+    #Windows ends its description with the device's name again.
+    what = "" if not what or what in ("n/a", port.name) else re.sub(r"\s*\(COM\d+\)$", "", what)
+    if chip and chip not in what:
+        what = f"{chip}: {what}" if what else chip
+    if port.serial_number:
+        what = f"{what}, s/n {port.serial_number}" if what else f"s/n {port.serial_number}"
+    return f"{port.device} - {what}" if what else port.device
+def portrows(ports):
+    #(label, device) for each port, the likeliest first: known bridges, other USB devices, what the system identifies at all, then the bare names; each group in the order of its numbers.
+    rows = []
+    for port in ports:
+        chip = chipname(port)
+        rank = 0 if chip else 1 if port.vid is not None else 2 if port.hwid not in (None, "n/a") else 3
+        order = [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", port.device)]
+        rows.append((rank, order, portlabel(port, chip), port.device))
+    return [row[2:] for row in sorted(rows, key=lambda row: row[:2])]
 def closeleft(session):
     #Every exit closes the port with the session, or with the reboot that ends it.
     if session.serial.is_open:
@@ -36,14 +65,10 @@ class SetupDialog(wx.Frame):
         self.m_portmsg = wx.StaticText(self, wx.ID_ANY, u"Port", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_portmsg.Wrap(-1)
         gbSizer1.Add(self.m_portmsg, wx.GBPosition(0, 0), wx.GBSpan(1, 1), wx.ALL | wx.ALIGN_CENTER_VERTICAL | wx.ALIGN_RIGHT, 5)
-        #Each port's device by what the box shows for it: the device with the adapter's name where the system gives one.
-        self.ports = {}
-        for port in reversed(serial.tools.list_ports.comports()):
-            #The product rather than the description where there is one: Linux's description says it twice.
-            what = port.product or port.description
-            self.ports[f"{port.device} - {what}" if what and what != "n/a" else port.device] = port.device
+        #Each port's device by what the box shows for it.
+        self.ports = dict(portrows(serial.tools.list_ports.comports()))
         self.m_port = wx.ComboBox(self, wx.ID_ANY, wx.EmptyString, wx.DefaultPosition, wx.DefaultSize, list(self.ports), 0)
-        #As the CLI's --serial default; a URL is taken as typed.
+        #As the CLI's --serial default, then the likeliest adapter; a URL is taken as typed.
         if os.environ.get("AMIGADEBUG_SERIAL"):
             self.m_port.SetValue(os.environ["AMIGADEBUG_SERIAL"])
         elif self.ports:
