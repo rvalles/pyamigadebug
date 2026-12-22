@@ -32,12 +32,14 @@ for name in ('pyserial', 'wxPython'):
 wxunused = [path.name.lower() for path in importlib.metadata.distribution('wxPython').files if path.suffix.lower() == '.dll' and not re.match(r'wx(base\d+u(_net)?|msw\d+u_core)_(vc|gcc)', path.name, re.I)]
 files.append(('wxWidgets-notices.txt', os.path.join('thirdparty', 'wxPython')))
 files.append(('docs', 'docs'))
+#serial_for_url imports a URL's handler by its name at run time, where the analysis does not see it.
+URLHANDLERS = ['serial.urlhandler.protocol_socket', 'serial.urlhandler.protocol_rfc2217']
 block_cipher = None
 a = Analysis([os.path.join('src', 'amigadebug', 'amigaxfer', '__main__.py')],
              pathex=['src'],
              binaries=[],
              datas=files,
-             hiddenimports=[],
+             hiddenimports=URLHANDLERS,
              hookspath=[],
              runtime_hooks=[],
              excludes=[],
