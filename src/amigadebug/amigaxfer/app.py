@@ -12,6 +12,7 @@ from .bootblockframe import BootblockFrame
 from .dosframe import DosFrame
 from .romframe import RomFrame
 from .intuitionframe import IntuitionFrame
+from .hddframe import HddFrame
 class AmigaXfer(wx.App):
     #The menu's exits, each with what it does to the Amiga.
     EXITS = {"exitresume": "resumed", "exitdebug": "left in its debugger", "exitreset": "reset", "exithardreset": "reset", "exitboot": "booted on", "exitbootdebug": "booted on"}
@@ -24,6 +25,7 @@ class AmigaXfer(wx.App):
         self.dosframe = None
         self.romframe = None
         self.intuitionframe = None
+        self.hddframe = None
         return
     def OnInit(self):
         self.debugger = None
@@ -69,6 +71,10 @@ class AmigaXfer(wx.App):
         self.intuitionframe.Hide()
         wx.CallAfter(self.menutool)
         return
+    def HddToolDone(self):
+        self.hddframe.Hide()
+        wx.CallAfter(self.menutool)
+        return
     def MenuDone(self, choice):
         self.toolmenu.Hide()
         if choice in self.EXITS:
@@ -110,6 +116,9 @@ class AmigaXfer(wx.App):
         elif choice == "intuitiontool":
             print(f"Tool selected: {choice}.")
             wx.CallAfter(self.intuitiontool)
+        elif choice == "hddtool":
+            print(f"Tool selected: {choice}.")
+            wx.CallAfter(self.hddtool)
         else:
             print(f"Choice {choice} isn't implemented.")
         return
@@ -147,6 +156,12 @@ class AmigaXfer(wx.App):
             self.intuitionframe = IntuitionFrame()
         self.intuitionframe.Show()
         wx.CallAfter(self.intuitionframe.IntuitionSetup, self.IntuitionToolDone, self.session)
+        return
+    def hddtool(self):
+        if not self.hddframe:
+            self.hddframe = HddFrame()
+        self.hddframe.Show()
+        wx.CallAfter(self.hddframe.HddSetup, self.HddToolDone, self.session)
         return
     def UglyExit(self):
         wx.Exit()

@@ -23,6 +23,9 @@ class MenuFrame(wx.Frame):
         self.m_intuition = wx.Button(self, wx.ID_ANY, u"Intuition Tool", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_intuition.SetToolTip(u"Show a screen and save it as a PNG")
         bSizer6.Add(self.m_intuition, 0, wx.ALL | wx.EXPAND, 5)
+        self.m_hdd = wx.Button(self, wx.ID_ANY, u"HDD Tool", wx.DefaultPosition, wx.DefaultSize, 0)
+        self.m_hdd.SetToolTip(u"Hard disks: partitions, RDB and partition backups")
+        bSizer6.Add(self.m_hdd, 0, wx.ALL | wx.EXPAND, 5)
         self.m_about = wx.Button(self, wx.ID_ANY, u"About", wx.DefaultPosition, wx.DefaultSize, 0)
         bSizer6.Add(self.m_about, 0, wx.ALL | wx.EXPAND, 5)
         bSizer6.Add((0, 0), 1, wx.EXPAND, 5)
@@ -59,6 +62,7 @@ class MenuFrame(wx.Frame):
         self.m_dos.Bind(wx.EVT_BUTTON, self.onDosPressed)
         self.m_rom.Bind(wx.EVT_BUTTON, self.onRomPressed)
         self.m_intuition.Bind(wx.EVT_BUTTON, self.onIntuitionPressed)
+        self.m_hdd.Bind(wx.EVT_BUTTON, self.onHddPressed)
         self.m_exitreset.Bind(wx.EVT_BUTTON, self.onExitResetPressed)
         self.m_exithardreset.Bind(wx.EVT_BUTTON, self.onExitHardResetPressed)
         self.m_exitdebug.Bind(wx.EVT_BUTTON, self.onExitDebugPressed)
@@ -106,6 +110,9 @@ class MenuFrame(wx.Frame):
         return
     def onIntuitionPressed(self, event):
         wx.CallAfter(self.endcallback, "intuitiontool")
+        return
+    def onHddPressed(self, event):
+        wx.CallAfter(self.endcallback, "hddtool")
         return
     def onExitResetPressed(self, event):
         wx.CallAfter(self.endcallback, "exitreset")

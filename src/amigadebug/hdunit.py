@@ -6,7 +6,7 @@ from .bootshell import BootList
 from .debugger import DebuggerCallError, DebuggerLinkError
 from .doslibrary import DosLibrary
 from .dosutils import DosUtils
-from .gayleide import GayleIDE
+from .gayleide import GayleIDE, gayleid
 from .executils import ExecUtils
 from .rdb import LOCATIONLIMIT, RDB, dostypename, handlerversion, size
 from .scsidevice import SCSIDevice
@@ -66,6 +66,15 @@ def disks(machine):
     for disk in found.values():
         disk["partitions"].sort(key=lambda part: part["first"])
     return found
+#The module an A3000's or A4000's kickstart names itself by, from 37.175 on; 39.106 for the A4000 says A1000.
+BONUSES = ("A3000 bonus", "A3000 Bonus", "A4000 bonus", "A4000 Bonus", "A1000 Bonus")
+def gayleport(machine):
+    #(whether Gayle's IDE port is there to drive, why). On an A3000 or A4000 $DE1000 is other hardware's, so there the ID register is left unasked.
+    for name in BONUSES:
+        if machine.execlib.FindResident(machine.snip.getaddrstr(name)):
+            return (False, f"the kickstart has the module {name}, an A3000's or A4000's, which has no Gayle: its ID register is not asked")
+    value = gayleid(machine.amiga)
+    return (value & 0xf0 == 0xd0, f"Gayle's ID register reads ${value:02X}")
 #A volume still validating gets VALIDROUNDS looks VALIDTICKS apart before a reset, 10s as C:softkick gives it.
 VALIDROUNDS = 20
 VALIDTICKS = 25

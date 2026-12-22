@@ -25,6 +25,14 @@ def implausible(words):
     if words[49] & 0x200 and not words[60] | words[61] << 16:
         return "it claims LBA with no LBA capacity"
     return None
+GAYLEID = 0xde1000
+def gayleid(amiga):
+    #Gayle's ID register gives its eight bits one a read, in bit 7, after any write to it: $D0 on an A600, $D1 on an A1200, $DF from the TF534's copy.
+    amiga.poke8(GAYLEID, 0)
+    value = 0
+    for bit in range(8):
+        value = value << 1 | amiga.peek8(GAYLEID) >> 7
+    return value
 class GayleIDE(object):
     #The A600 and A1200's Gayle, and the TF534's copy of it: the task file at $DA0000 with its registers 4 bytes apart, device control at $DA3018.
     TASKFILE = 0xda0000
