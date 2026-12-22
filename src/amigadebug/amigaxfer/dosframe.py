@@ -9,6 +9,14 @@ def amigaparent(path):
     #The directory a path's last part lies in; None for a volume's own root, which lies in the volume list.
     (volume, colon, rest) = path.partition(":")
     return volume + ":" + rest.rpartition("/")[0] if rest else None
+def picklocal(parent, message, path):
+    #A local file asked for by a dialog that opens where path points: the file picked, or None.
+    (where, name) = (path, "") if os.path.isdir(path) else os.path.split(path)
+    with wx.FileDialog(parent, message, where, style=wx.FD_OPEN | wx.FD_FILE_MUST_EXIST) as dialog:
+        if name:
+            #Set once the dialog is made, and whole: wxWidgets 3.4.0's constructor hands GTK a freed buffer as an open dialog's file, and its SetPath doubles a relative path's directory.
+            dialog.SetPath(os.path.abspath(path))
+        return dialog.GetPath() if dialog.ShowModal() == wx.ID_OK else None
 class AmigaPicker(wx.Dialog):
     #A directory of the Amiga's to pick a path from. Not modal: whoever opens it stays disabled until done(path) is called, with None for no choice.
     def __init__(self, parent, dosutil, path, done):
@@ -220,8 +228,16 @@ class DosFrame(wx.Frame):
         self.m_localpathmsg = wx.StaticText(self, wx.ID_ANY, u"Local path", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_localpathmsg.Wrap(-1)
         bSizer7.Add(self.m_localpathmsg, 0, wx.ALL, 5)
-        self.m_localpath = wx.FilePickerCtrl(self, wx.ID_ANY, wx.EmptyString, u"Select a file", u"", wx.DefaultPosition, wx.DefaultSize, wx.FLP_OPEN | wx.FLP_USE_TEXTCTRL)
-        bSizer7.Add(self.m_localpath, 0, wx.ALL | wx.EXPAND, 5)
+        bSizer9 = wx.BoxSizer(wx.HORIZONTAL)
+        self.m_localpath = wx.TextCtrl(self, wx.ID_ANY, wx.EmptyString, wx.DefaultPosition, wx.DefaultSize, 0)
+        bSizer9.Add(self.m_localpath, 1, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        self.m_localsource = wx.Button(self, wx.ID_ANY, u"Source", wx.DefaultPosition, wx.DefaultSize, 0)
+        self.m_localsource.SetToolTip(u"Picks a local file to send to the Amiga")
+        bSizer9.Add(self.m_localsource, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        self.m_localtarget = wx.Button(self, wx.ID_ANY, u"Target", wx.DefaultPosition, wx.DefaultSize, 0)
+        self.m_localtarget.SetToolTip(u"Picks where a file from the Amiga goes: a directory, or a file name typed there")
+        bSizer9.Add(self.m_localtarget, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        bSizer7.Add(bSizer9, 0, wx.EXPAND, 5)
         self.m_staticline2 = wx.StaticLine(self, wx.ID_ANY, wx.DefaultPosition, wx.DefaultSize, wx.LI_HORIZONTAL)
         bSizer7.Add(self.m_staticline2, 0, wx.EXPAND | wx.ALL, 5)
         self.m_progress = wx.Gauge(self, wx.ID_ANY, 100, wx.DefaultPosition, wx.DefaultSize, wx.GA_HORIZONTAL | wx.GA_SMOOTH)
@@ -260,6 +276,8 @@ class DosFrame(wx.Frame):
         self.m_toamiga.Bind(wx.EVT_BUTTON, self.onToAmigaPressed)
         self.m_fromamiga.Bind(wx.EVT_BUTTON, self.onFromAmigaPressed)
         self.m_browse.Bind(wx.EVT_BUTTON, self.onBrowsePressed)
+        self.m_localsource.Bind(wx.EVT_BUTTON, self.onLocalSourcePressed)
+        self.m_localtarget.Bind(wx.EVT_BUTTON, self.onLocalTargetPressed)
         return
     def onCloseSetup(self, event):
         if event.CanVeto():
@@ -308,6 +326,21 @@ class DosFrame(wx.Frame):
             self.m_amigapath.ChangeValue(path)
         self.Enablement(True)
         return
+    def onLocalSourcePressed(self, event):
+        path = picklocal(self, u"Select a file to send", self.m_localpath.GetValue())
+        if path is not None:
+            self.m_localpath.ChangeValue(path)
+        return
+    def onLocalTargetPressed(self, event):
+        #Offers the Amiga file's name: accepted as offered it gives the directory alone, which a download fills under whatever name the Amiga path then has, and a name typed over it is kept.
+        path = self.m_localpath.GetValue()
+        (where, name) = (path, "") if os.path.isdir(path) else os.path.split(path)
+        offered = re.split(':|/', self.m_amigapath.GetValue())[-1]
+        with wx.FileDialog(self, u"Select where the Amiga's file goes", where, offered or name, style=wx.FD_SAVE) as dialog:
+            if dialog.ShowModal() == wx.ID_OK:
+                (where, name) = os.path.split(dialog.GetPath())
+                self.m_localpath.ChangeValue(os.path.join(where, "") if name == offered else dialog.GetPath())
+        return
     def onOverwriteCheckBox(self, event):
         danger = self.m_overwrite.GetValue()
         if danger:
@@ -329,7 +362,7 @@ class DosFrame(wx.Frame):
         self.UpdateStatus("Start")
         self.busy = True
         self.done = False
-        localpath = self.m_localpath.GetPath()
+        localpath = self.m_localpath.GetValue()
         amigapath = self.m_amigapath.GetValue()
         overwrite = self.m_overwrite.GetValue()
         print(f"Requested Transfer ToAmiga overwrite: {overwrite}, amigapath: {amigapath}, localpath: {localpath}")
@@ -344,7 +377,7 @@ class DosFrame(wx.Frame):
         self.UpdateStatus("Start")
         self.busy = True
         self.done = False
-        localpath = self.m_localpath.GetPath()
+        localpath = self.m_localpath.GetValue()
         amigapath = self.m_amigapath.GetValue()
         overwrite = self.m_overwrite.GetValue()
         print(f"Requested Transfer FromAmiga overwrite: {overwrite}, amigapath: {amigapath}, localpath: {localpath}")
@@ -695,6 +728,8 @@ class DosFrame(wx.Frame):
         self.m_fromamiga.Enable(enable)
         self.m_toamiga.Enable(enable)
         self.m_localpath.Enable(enable)
+        self.m_localsource.Enable(enable)
+        self.m_localtarget.Enable(enable)
         self.m_amigapath.Enable(enable)
         self.m_browse.Enable(enable)
         return
