@@ -1,6 +1,8 @@
 import atexit
+import json
 import os
 import re
+import sys
 import threading
 import serial.tools.list_ports
 import wx
@@ -31,14 +33,43 @@ def portlabel(port, chip):
         what = f"{what}, s/n {port.serial_number}" if what else f"s/n {port.serial_number}"
     return f"{port.device} - {what}" if what else port.device
 def portrows(ports):
-    #(label, device, chip) for each port, the likeliest first: known bridges, other USB devices, what the system identifies at all, then the bare names; each group in the order of its numbers.
+    #(label, device, chip, what finds the adapter again) for each port, the likeliest first: known bridges, other USB devices, what the system identifies at all, then the bare names; each group in the order of its numbers.
     rows = []
     for port in ports:
         chip = chipname(port)
         rank = 0 if chip else 1 if port.vid is not None else 2 if port.hwid not in (None, "n/a") else 3
         order = [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", port.device)]
-        rows.append((rank, order, portlabel(port, chip), port.device, chip))
+        rows.append((rank, order, portlabel(port, chip), port.device, chip, {"device": port.device, "vid": port.vid, "pid": port.pid, "serial": port.serial_number}))
     return [row[2:] for row in sorted(rows, key=lambda row: row[:2])]
+def findport(saved, identities):
+    #Where the adapter last connected through is now: by its USB IDs and serial number, as a device's name moves, its old name deciding among several. What had no IDs, a typed URL among it, stands as it was. None for an adapter that is gone.
+    if saved.get("vid") is None:
+        return saved["device"]
+    found = [device for (device, identity) in identities.items() if (identity["vid"], identity["pid"], identity["serial"]) == (saved["vid"], saved.get("pid"), saved.get("serial"))]
+    return saved["device"] if saved["device"] in found else found[0] if found else None
+def settingsfile():
+    #Each platform's own place for a program's settings.
+    if sys.platform == "win32":
+        return os.path.join(os.environ["APPDATA"], "amigaXfer", "settings.json")
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/amigaXfer/settings.json")
+    return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "amigaxfer", "settings.json")
+def loadsettings():
+    #Nothing where there is no file, or one that does not read as settings.
+    try:
+        with open(settingsfile()) as source:
+            settings = json.load(source)
+    except (OSError, ValueError):
+        return {}
+    return settings if isinstance(settings, dict) else {}
+def savesettings(settings):
+    path = settingsfile()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    #Whole or not at all: a file cut short would read as no settings.
+    with open(f"{path}.new", "w") as out:
+        json.dump(settings, out, indent=1)
+    os.replace(f"{path}.new", path)
+    return
 def closeleft(session):
     #Every exit closes the port with the session, or with the reboot that ends it.
     if session.serial.is_open:
@@ -67,14 +98,21 @@ class SetupDialog(wx.Frame):
         self.m_portmsg = wx.StaticText(self, wx.ID_ANY, u"Port", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_portmsg.Wrap(-1)
         gbSizer1.Add(self.m_portmsg, wx.GBPosition(0, 0), wx.GBSpan(1, 1), wx.ALL | wx.ALIGN_CENTER_VERTICAL | wx.ALIGN_RIGHT, 5)
-        #Each port's device by what the box shows for it, and each device's chip.
-        (self.ports, self.chips) = ({}, {})
-        for (label, device, chip) in portrows(serial.tools.list_ports.comports()):
-            (self.ports[label], self.chips[device]) = (device, chip)
+        saved = loadsettings()
+        #Each port's device by what the box shows for it, and each device's chip and what finds its adapter again.
+        (self.ports, self.chips, self.identities) = ({}, {}, {})
+        for (label, device, chip, identity) in portrows(serial.tools.list_ports.comports()):
+            (self.ports[label], self.chips[device], self.identities[device]) = (device, chip, identity)
         self.m_port = wx.ComboBox(self, wx.ID_ANY, wx.EmptyString, wx.DefaultPosition, wx.DefaultSize, list(self.ports), 0)
-        #As the CLI's --serial default, then the likeliest adapter; a URL is taken as typed.
+        #The port last connected through, as it is found now, and the rate it was connected at.
+        lastport = saved.get("port")
+        self.lastport = findport(lastport, self.identities) if isinstance(lastport, dict) and isinstance(lastport.get("device"), str) else None
+        self.lastrate = self.XFERRATES.index(saved["rate"]) if saved.get("rate") in self.XFERRATES else None
+        #As the CLI's --serial default, then the port last connected through, then the likeliest adapter; a URL is taken as typed.
         if os.environ.get("AMIGADEBUG_SERIAL"):
             self.m_port.SetValue(os.environ["AMIGADEBUG_SERIAL"])
+        elif self.lastport:
+            self.m_port.SetValue(next((label for (label, device) in self.ports.items() if device == self.lastport), self.lastport))
         elif self.ports:
             self.m_port.SetSelection(0)
         gbSizer1.Add(self.m_port, wx.GBPosition(0, 1), wx.GBSpan(1, 1), wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
@@ -104,7 +142,7 @@ class SetupDialog(wx.Frame):
         bSizer1.Add(gbSizer1, 0, wx.EXPAND, 5)
         m_debuggerChoices = [u"RomWack (Kickstart 1.x, 2.x, 3.1.4, 3.2)", u"SAD (Kickstart 3.0, 3.1)"]
         self.m_debugger = wx.RadioBox(self, wx.ID_ANY, u"Debugger", wx.DefaultPosition, wx.DefaultSize, m_debuggerChoices, 1, wx.RA_SPECIFY_ROWS)
-        self.m_debugger.SetSelection(0)
+        self.m_debugger.SetSelection(self.DEBUGGERS.index(saved["debugger"]) if saved.get("debugger") in self.DEBUGGERS else 0)
         bSizer1.Add(self.m_debugger, 0, wx.ALL | wx.EXPAND, 5)
         wSizer1 = wx.WrapSizer(wx.HORIZONTAL, wx.WRAPSIZER_DEFAULT_FLAGS)
         self.m_crashstrap = wx.CheckBox(self, wx.ID_ANY, u"CrashStrap", wx.DefaultPosition, wx.DefaultSize, 0)
@@ -117,17 +155,19 @@ class SetupDialog(wx.Frame):
         wSizer1.Add(self.m_resetfirst, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_paranoid = wx.CheckBox(self, wx.ID_ANY, u"Paranoid", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_paranoid.SetToolTip(u"Checks each routine on the Amiga before every run (slow)")
+        self.m_paranoid.SetValue(saved.get("paranoid") is True)
         wSizer1.Add(self.m_paranoid, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_debug = wx.CheckBox(self, wx.ID_ANY, u"Debug", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_debug.SetToolTip(u"Extra debug text")
+        self.m_debug.SetValue(saved.get("debug") is True)
         wSizer1.Add(self.m_debug, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_logwindow = wx.CheckBox(self, wx.ID_ANY, u"LogWindow", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_logwindow.SetToolTip(u"Redirect log to a window")
-        self.m_logwindow.SetValue(True)
+        self.m_logwindow.SetValue(saved.get("logwindow") is not False)
         wSizer1.Add(self.m_logwindow, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_setclock = wx.CheckBox(self, wx.ID_ANY, u"SetClock", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_setclock.SetToolTip(u"Sets the Amiga's system time from this computer's")
-        self.m_setclock.SetValue(True)
+        self.m_setclock.SetValue(saved.get("setclock") is not False)
         wSizer1.Add(self.m_setclock, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         bSizer1.Add(wSizer1, 1, wx.EXPAND, 5)
         wSizer14 = wx.WrapSizer(wx.HORIZONTAL, wx.WRAPSIZER_DEFAULT_FLAGS)
@@ -156,8 +196,11 @@ class SetupDialog(wx.Frame):
         device = self.ports.get(value, value)
         return next((each for each in (device, os.path.realpath(device)) if each in self.chips), None)
     def PortRate(self):
-        #512k on a chip measured clean there, else 115200.
-        return self.XFERRATES.index(512000 if self.chips.get(self.Adapter()) in FASTCHIPS else 115200)
+        #The rate last connected at through this port, else 512k on a chip measured clean there, else 115200.
+        adapter = self.Adapter()
+        if self.lastrate is not None and (adapter or self.m_port.GetValue()) == self.lastport:
+            return self.lastrate
+        return self.XFERRATES.index(512000 if self.chips.get(adapter) in FASTCHIPS else 115200)
     def onPort(self, event):
         if not self.ratepicked:
             self.m_baudrate.SetSelection(self.PortRate())
@@ -231,6 +274,9 @@ class SetupDialog(wx.Frame):
         debug = self.m_debug.GetValue()
         logwindow = self.m_logwindow.GetValue()
         setclock = self.m_setclock.GetValue()
+        #What a connect that succeeds remembers: the dialog as it stands, less CrashStrap and ResetFirst, and less a rate the environment gave.
+        adapter = self.Adapter()
+        self.remember = {"port": self.identities[adapter] if adapter else {"device": serialdev}, "rate": self.XFERRATES[baudrate] if baudrate < len(self.XFERRATES) else None, "debugger": self.DEBUGGERS[debugger], "paranoid": paranoid, "debug": debug, "logwindow": logwindow, "setclock": setclock}
         crashstrap = self.m_crashstrap.GetValue()
         resetfirst = self.m_resetfirst.GetValue()
         if crashstrap:
@@ -281,6 +327,10 @@ class SetupDialog(wx.Frame):
         session = Session(port, debugger=self.DEBUGGERS[debugger], debug=debug, paranoid=paranoid, proxy=True, verbose=True, syncabort=self.syncabort, serper=serper, rate=rate)
         #At once rather than when the menu takes over, so a Quit on the way still leaves the machine parked, Enabled and out of the proxy.
         atexit.register(closeleft, session)
+        try:
+            savesettings(self.remember)
+        except OSError as error:
+            print(f"Settings not saved: {error}")
         self._report(session)
         if setclock:
             #A clock that will not be set is no reason to give the connection up.
