@@ -71,9 +71,9 @@ def savesettings(settings):
     os.replace(f"{path}.new", path)
     return
 def closeleft(session):
-    #Every exit closes the port with the session, or with the reboot that ends it.
+    #Every exit closes the port with the session, or with the reboot that ends it; what is still open is left as it was found, halted at its debugger or, where Wake took it, running.
     if session.serial.is_open:
-        session.close(resume=False, free=False)
+        session.close(free=False)
     return
 class SetupDialog(wx.Frame):
     #Targets behind the Xfer Baudrate choice, in its order; each serper is derived from the machine's own clock.
@@ -84,6 +84,8 @@ class SetupDialog(wx.Frame):
     DEBUGGERS = ["romwack", "sad"]
     #What a failed connect says of the other choice, in the same order.
     OTHERS = ["RomWack was the debugger chosen. Kickstart 3.0 and 3.1 have SAD instead.", "SAD was the debugger chosen. Kickstart 1.x, 2.x, 3.1.4 and 3.2 have RomWack instead."]
+    #What it says of the Wake box, unticked and ticked.
+    WAKES = ["Wake was not ticked. An Amiga that is running is at no debugger's prompt: where setrbf has been run on it, Wake takes it over.", "Wake was ticked. A running Amiga answers it only where setrbf has been run on it since its last reset."]
     def __init__(self, endcallback, version):
         self.endcallback = endcallback
         self.version = version
@@ -153,23 +155,30 @@ class SetupDialog(wx.Frame):
         self.m_resetfirst.SetToolTip(u"Reboots for cleaner env")
         self.m_resetfirst.Bind(wx.EVT_CHECKBOX, self.onCheckBox)
         wSizer1.Add(self.m_resetfirst, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        self.m_wake = wx.CheckBox(self, wx.ID_ANY, u"Wake", wx.DefaultPosition, wx.DefaultSize, 0)
+        self.m_wake.SetToolTip(u"Takes over a running Amiga through setrbf, where that has been run on it")
+        self.m_wake.SetValue(saved.get("wake") is True)
+        wSizer1.Add(self.m_wake, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        bSizer1.Add(wSizer1, 0, wx.EXPAND, 5)
+        #The ways in on a row of their own, what a session is made with on the next.
+        wSizer2 = wx.WrapSizer(wx.HORIZONTAL, wx.WRAPSIZER_DEFAULT_FLAGS)
         self.m_paranoid = wx.CheckBox(self, wx.ID_ANY, u"Paranoid", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_paranoid.SetToolTip(u"Checks each routine on the Amiga before every run (slow)")
         self.m_paranoid.SetValue(saved.get("paranoid") is True)
-        wSizer1.Add(self.m_paranoid, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        wSizer2.Add(self.m_paranoid, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_debug = wx.CheckBox(self, wx.ID_ANY, u"Debug", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_debug.SetToolTip(u"Extra debug text")
         self.m_debug.SetValue(saved.get("debug") is True)
-        wSizer1.Add(self.m_debug, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        wSizer2.Add(self.m_debug, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_logwindow = wx.CheckBox(self, wx.ID_ANY, u"LogWindow", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_logwindow.SetToolTip(u"Redirect log to a window")
         self.m_logwindow.SetValue(saved.get("logwindow") is not False)
-        wSizer1.Add(self.m_logwindow, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        wSizer2.Add(self.m_logwindow, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_setclock = wx.CheckBox(self, wx.ID_ANY, u"SetClock", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_setclock.SetToolTip(u"Sets the Amiga's system time from this computer's")
         self.m_setclock.SetValue(saved.get("setclock") is not False)
-        wSizer1.Add(self.m_setclock, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
-        bSizer1.Add(wSizer1, 1, wx.EXPAND, 5)
+        wSizer2.Add(self.m_setclock, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
+        bSizer1.Add(wSizer2, 1, wx.EXPAND, 5)
         wSizer14 = wx.WrapSizer(wx.HORIZONTAL, wx.WRAPSIZER_DEFAULT_FLAGS)
         self.m_quit = wx.Button(self, wx.ID_ANY, u"Quit", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_quit.Bind(wx.EVT_BUTTON, self.onQuitPressed)
@@ -224,11 +233,11 @@ class SetupDialog(wx.Frame):
         app = wx.GetApp()
         app.ShowAboutDialog()
         return
-    def Failed(self, error, debugger):
+    def Failed(self, error, debugger, wake):
         text = f"{type(error).__name__}: {error}"
-        #A link error is the debugger not answering as the chosen one would, which the other choice is the likeliest cure for.
+        #A link error is the debugger not answering as the chosen one would, which the other choice is the likeliest cure for, and the Wake box the next.
         if isinstance(error, DebuggerLinkError):
-            text += f"\n\n{self.OTHERS[debugger]}"
+            text += f"\n\n{self.OTHERS[debugger]}\n\n{self.WAKES[wake]}"
         self.ConnectFailed(text)
         return
     def ConnectFailed(self, text):
@@ -250,6 +259,8 @@ class SetupDialog(wx.Frame):
         self.m_crashstrap.Enable(enable)
         self.m_logwindow.Enable(enable)
         self.m_setclock.Enable(enable)
+        #CrashStrap and ResetFirst each begin with a reset of their own.
+        self.m_wake.Enable(enable and not crashstrap and not self.m_resetfirst.GetValue())
         self.m_connect.Enable(enable)
         self.m_about.Enable(enable)
         self.m_port.Enable(enable)
@@ -274,13 +285,15 @@ class SetupDialog(wx.Frame):
         debug = self.m_debug.GetValue()
         logwindow = self.m_logwindow.GetValue()
         setclock = self.m_setclock.GetValue()
+        wake = self.m_wake.GetValue()
         #What a connect that succeeds remembers: the dialog as it stands, less CrashStrap and ResetFirst, and less a rate the environment gave.
         adapter = self.Adapter()
-        self.remember = {"port": self.identities[adapter] if adapter else {"device": serialdev}, "rate": self.XFERRATES[baudrate] if baudrate < len(self.XFERRATES) else None, "debugger": self.DEBUGGERS[debugger], "paranoid": paranoid, "debug": debug, "logwindow": logwindow, "setclock": setclock}
+        self.remember = {"port": self.identities[adapter] if adapter else {"device": serialdev}, "rate": self.XFERRATES[baudrate] if baudrate < len(self.XFERRATES) else None, "debugger": self.DEBUGGERS[debugger], "paranoid": paranoid, "debug": debug, "logwindow": logwindow, "setclock": setclock, "wake": wake}
         crashstrap = self.m_crashstrap.GetValue()
         resetfirst = self.m_resetfirst.GetValue()
         if crashstrap:
             resetfirst = True
+        wake = wake and not resetfirst
         #Once: every call makes another window, and a failed connect comes back here.
         if logwindow and not wx.GetApp().stdioWin:
             wx.GetApp().RedirectStdio()
@@ -292,7 +305,7 @@ class SetupDialog(wx.Frame):
                 print(f"Object file {asmfile} is missing.")
         if missing:
             wx.MessageBox("Some m68k object files are missing.\n\nBuild missing objects or copy them from matching Windows binary release archive.\n\namigaXfer might work partially or not at all until resolved.", "ERROR", wx.OK|wx.ICON_ERROR)
-        print(f'port {serialdev}, baud {baudrate}, debugger {debugger}, paranoid {paranoid}, debug {debug}, resetfirst {resetfirst}, crashstrap {crashstrap}, setclock {setclock}')
+        print(f'port {serialdev}, baud {baudrate}, debugger {debugger}, paranoid {paranoid}, debug {debug}, resetfirst {resetfirst}, crashstrap {crashstrap}, setclock {setclock}, wake {wake}')
         if crashstrap:
             print("*** CrashStrap mode: Refer to bootstrapping documentation.")
             print("Overriding settings for safety. Serial will run at 9600.")
@@ -302,30 +315,35 @@ class SetupDialog(wx.Frame):
         if resetfirst:
             threading.Thread(target=self.ResetFirstWorker, args=(serialdev, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock)).start()
         else:
-            threading.Thread(target=self.DebuggerConnectWorker, args=(serialdev, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock)).start()
+            threading.Thread(target=self.DebuggerConnectWorker, args=(serialdev, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock, wake)).start()
         return
-    def DebuggerConnectWorker(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock):
+    def DebuggerConnectWorker(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock, wake):
         try:
-            self._connect(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock)
+            self._connect(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock, wake)
         except BaseException as error:
-            self.Failed(error, debugger)
+            self.Failed(error, debugger, wake)
         return
     def _report(self, session):
         amiga = session.amiga
-        if amiga.debugger == "SAD":
+        if session.proxy and amiga.woken and amiga.live:
+            #Asking the stand-in for a debugger's own facts would send the machine to one.
+            print("Woken through setrbf into the call proxy: no debugger is attached.")
+        elif amiga.debugger == "SAD":
             print(f'In SAD debugger. Bugged: {amiga.sadbug}. Entry: {amiga.entry}.')
         else:
             print(f"In {amiga.debugger} debugger.")
         print(f'Exec v{session.execlib.version}.{session.execlib.revision}. Base at {hex(session.execlib.base)}.')
         return
-    def _connect(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock):
+    def _connect(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock, wake):
         if resetfirst:
             print('Syncing with debugger.')
+        elif wake:
+            print("Waking the Amiga through setrbf.")
         else:
             print('Syncing with debugger. Please have Amiga enter debugger now. Refer to README for help.')
         (serper, rate) = self.rates[baudrate]
-        session = Session(port, debugger=self.DEBUGGERS[debugger], debug=debug, paranoid=paranoid, proxy=True, verbose=True, syncabort=self.syncabort, serper=serper, rate=rate)
-        #At once rather than when the menu takes over, so a Quit on the way still leaves the machine parked, Enabled and out of the proxy.
+        session = Session(port, debugger=self.DEBUGGERS[debugger], debug=debug, paranoid=paranoid, proxy=True, verbose=True, syncabort=self.syncabort, serper=serper, rate=rate, wake=wake)
+        #At once rather than when the menu takes over, so a Quit on the way still leaves the machine as it was found, Enabled and out of the proxy.
         atexit.register(closeleft, session)
         try:
             savesettings(self.remember)
@@ -342,7 +360,8 @@ class SetupDialog(wx.Frame):
         print("Reusing snippets." if session.snip.reusing else "Bootstrapped snippets.")
         print("Call proxy running.")
         #Asked here, where a link that fails is reported: the entry stays the same for as long as the session does.
-        strap = strappark(session)
+        #A woken session is in setrbf's Process, with no debugger's entry to judge.
+        strap = not (session.amiga.woken and session.amiga.live) and strappark(session)
         if strap:
             print("Parked in the debugstrap boot block's Debug().")
         wx.CallAfter(self.endcallback, session, resetfirst, crashstrap, strap)
@@ -351,7 +370,7 @@ class SetupDialog(wx.Frame):
         try:
             self._resetfirst(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock)
         except BaseException as error:
-            self.Failed(error, debugger)
+            self.Failed(error, debugger, False)
         return
     def _resetfirst(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock):
         name = self.DEBUGGERS[debugger]
@@ -407,5 +426,5 @@ class SetupDialog(wx.Frame):
         if failed:
             self.ConnectFailed(f"{failed} Amiga left halted.")
             return
-        self._connect(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock)
+        self._connect(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock, False)
         return
