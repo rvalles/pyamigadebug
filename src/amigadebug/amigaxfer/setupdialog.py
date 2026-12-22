@@ -11,6 +11,8 @@ from ..resources import asmpresent, asmtext
 from ..session import Session
 #USB serial bridges by vendor and product ID, each under the name its family shares; a product text that names the very chip says more.
 BRIDGES = {(0x0403, 0x6001): "FT232", (0x0403, 0x6010): "FT2232", (0x0403, 0x6011): "FT4232", (0x0403, 0x6014): "FT232H", (0x0403, 0x6015): "FT-X", (0x10C4, 0xEA60): "CP210x", (0x10C4, 0xEA70): "CP2105", (0x10C4, 0xEA71): "CP2108", (0x1A86, 0x7523): "CH340", (0x1A86, 0x5523): "CH341", (0x1A86, 0x55D4): "CH9102", (0x067B, 0x2303): "PL2303"}
+#Chips measured clean at SERPER 6 in both directions, which the 512k choice stands for; any other starts at 115200.
+FASTCHIPS = ("CP2104",)
 def chipname(port):
     #The chip behind a port: by its USB IDs, and by what its text names where a family shares them. None for a port that is no known bridge.
     family = BRIDGES.get((port.vid, port.pid))
@@ -29,13 +31,13 @@ def portlabel(port, chip):
         what = f"{what}, s/n {port.serial_number}" if what else f"s/n {port.serial_number}"
     return f"{port.device} - {what}" if what else port.device
 def portrows(ports):
-    #(label, device) for each port, the likeliest first: known bridges, other USB devices, what the system identifies at all, then the bare names; each group in the order of its numbers.
+    #(label, device, chip) for each port, the likeliest first: known bridges, other USB devices, what the system identifies at all, then the bare names; each group in the order of its numbers.
     rows = []
     for port in ports:
         chip = chipname(port)
         rank = 0 if chip else 1 if port.vid is not None else 2 if port.hwid not in (None, "n/a") else 3
         order = [int(part) if part.isdigit() else part for part in re.split(r"(\d+)", port.device)]
-        rows.append((rank, order, portlabel(port, chip), port.device))
+        rows.append((rank, order, portlabel(port, chip), port.device, chip))
     return [row[2:] for row in sorted(rows, key=lambda row: row[:2])]
 def closeleft(session):
     #Every exit closes the port with the session, or with the reboot that ends it.
@@ -65,8 +67,10 @@ class SetupDialog(wx.Frame):
         self.m_portmsg = wx.StaticText(self, wx.ID_ANY, u"Port", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_portmsg.Wrap(-1)
         gbSizer1.Add(self.m_portmsg, wx.GBPosition(0, 0), wx.GBSpan(1, 1), wx.ALL | wx.ALIGN_CENTER_VERTICAL | wx.ALIGN_RIGHT, 5)
-        #Each port's device by what the box shows for it.
-        self.ports = dict(portrows(serial.tools.list_ports.comports()))
+        #Each port's device by what the box shows for it, and each device's chip.
+        (self.ports, self.chips) = ({}, {})
+        for (label, device, chip) in portrows(serial.tools.list_ports.comports()):
+            (self.ports[label], self.chips[device]) = (device, chip)
         self.m_port = wx.ComboBox(self, wx.ID_ANY, wx.EmptyString, wx.DefaultPosition, wx.DefaultSize, list(self.ports), 0)
         #As the CLI's --serial default, then the likeliest adapter; a URL is taken as typed.
         if os.environ.get("AMIGADEBUG_SERIAL"):
@@ -80,7 +84,12 @@ class SetupDialog(wx.Frame):
         #256k is gone: serper 13 lands 9% from anything a standard-rates-only port offers, and nothing between 115200 and 512k does better.
         m_baudrateChoices = [u"9600", u"19200", u"38400", u"57600", u"115200", u"512k"]
         self.m_baudrate = wx.Choice(self, wx.ID_ANY, wx.DefaultPosition, wx.DefaultSize, m_baudrateChoices, 0)
-        self.m_baudrate.SetSelection(4)
+        #The rate follows the port until one is picked by hand.
+        self.ratepicked = False
+        self.m_baudrate.SetSelection(self.PortRate())
+        self.m_baudrate.Bind(wx.EVT_CHOICE, self.onRate)
+        self.m_port.Bind(wx.EVT_COMBOBOX, self.onPort)
+        self.m_port.Bind(wx.EVT_TEXT, self.onPort)
         gbSizer1.Add(self.m_baudrate, wx.GBPosition(1, 1), wx.GBSpan(1, 1), wx.ALL, 5)
         bSizer1.Add(gbSizer1, 0, wx.EXPAND, 5)
         m_debuggerChoices = [u"RomWack (Kickstart 1.x, 2.x, 3.1.4, 3.2)", u"SAD (Kickstart 3.0, 3.1)"]
@@ -126,6 +135,21 @@ class SetupDialog(wx.Frame):
         return
     def onCheckBox(self, event):
         self.Enablement(True)
+        return
+    def Adapter(self):
+        #The listed device behind what the port box holds: an item's own, or the one a typed path leads to, as /dev/serial/by-id's names do. None for anything else typed.
+        value = self.m_port.GetValue()
+        device = self.ports.get(value, value)
+        return next((each for each in (device, os.path.realpath(device)) if each in self.chips), None)
+    def PortRate(self):
+        #512k on a chip measured clean there, else 115200.
+        return self.XFERRATES.index(512000 if self.chips.get(self.Adapter()) in FASTCHIPS else 115200)
+    def onPort(self, event):
+        if not self.ratepicked:
+            self.m_baudrate.SetSelection(self.PortRate())
+        return
+    def onRate(self, event):
+        self.ratepicked = True
         return
     def onClose(self, event):
         if event.CanVeto():
