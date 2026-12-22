@@ -461,8 +461,9 @@ class FloppyXferIO(object):
                 self.delay(dosbase, self.SETTLETICKS)
             #A validating volume would hold the flush that follows inside the snippet's dospacket, past the host's wait for its frame, so it is waited out here, aloud.
             #Only a DOS disk validates: 3.2.2's handler answered ID_VALIDATING for ten minutes of a disk that is none, typed by its own first long.
+            #And only a volume: 1.3's handler answers ID_VALIDATING for good of an FFS floppy, a DOS disk by its first long, and gives it no volume node.
             began = None
-            while answer is not None and struct.unpack_from(">I", answer, DosLibrary.id_DiskState)[0] == DosLibrary.ID_VALIDATING and struct.unpack_from(">I", answer, DosLibrary.id_DiskType)[0] >> 8 == DosLibrary.ID_DOS_DISK >> 8:
+            while answer is not None and struct.unpack_from(">I", answer, DosLibrary.id_DiskState)[0] == DosLibrary.ID_VALIDATING and struct.unpack_from(">I", answer, DosLibrary.id_DiskType)[0] >> 8 == DosLibrary.ID_DOS_DISK >> 8 and struct.unpack_from(">I", answer, DosLibrary.id_VolumeNode)[0]:
                 if began is None:
                     began = time.monotonic()
                     print("The floppy is validating; waiting for it to finish.", file=sys.stderr)

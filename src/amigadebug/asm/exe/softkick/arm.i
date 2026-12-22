@@ -673,6 +673,9 @@ settle:
     clr.b d0
     cmpi.l #ID_DOS_DISK,d0
     bne.b .flushit
+;And only a volume: 1.3's handler answers ID_VALIDATING for good of an FFS floppy, a DOS disk by its first long, and gives it no volume node.
+    tst.l DK_INFO+ID_VOLUMENODE(a3)
+    beq.b .flushit
     st.b DK_VALIDATING(a3)
     addq.w #1,d7
     tst.b DK_SAID(a3)
