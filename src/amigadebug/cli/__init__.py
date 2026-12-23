@@ -6,6 +6,7 @@ from ..arossad import NoFrame
 from ..callproxy import ProxyMismatch
 from ..session import DEBUGGERS
 from ..softkick import Refused
+from ._common import NotAttached
 from . import a500flash, assign, berry, boot, breakcmd, clock, crashstrap, disk, dshell, files, hxcda, floppy, gdb, info, inputcmd, kickfile, memory, mount, nmi, power, regs, resident, rom, run, screen, screenshot, softkick, traps
 def hangup(signum, frame):
     #Once: a shell passes the terminal's hangup on to its jobs, and a second would cut short the close the first began.
@@ -44,5 +45,5 @@ def main(argv=None):
         parser.error("no serial port: give -s, or set AMIGADEBUG_SERIAL")
     try:
         return args.run(args)
-    except (NoFrame, ProxyMismatch, Refused) as error:
+    except (NoFrame, NotAttached, ProxyMismatch, Refused) as error:
         raise SystemExit(str(error)) from None
