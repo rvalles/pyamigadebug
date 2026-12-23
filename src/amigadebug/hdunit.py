@@ -698,6 +698,9 @@ class Disk(object):
             raise ValueError(f"dos.library {version}'s Format() takes the volume name as it stands where a BSTR is wanted: 37 is the first that formats")
         if not node:
             raise ValueError(f"DOS has no device for {part.name}: a partition new in the table reaches DOS only after a reboot")
+        (first, end) = (part.first * self.bd.blocksize, (part.first + part.count) * self.bd.blocksize)
+        if (node["first"], node["end"]) != (first, end):
+            raise ValueError(f"DOS's {node['name']}: is bytes {node['first']:#x} to {node['end']:#x} of the disk, the table's {first:#x} to {end:#x}: DOS takes the table's only after a reboot")
         if not volume:
             raise ValueError(f"from 2.0 on, a volume name is needed to format {part.name}")
         return ("handler", node, self.formatrisk(part, node))
