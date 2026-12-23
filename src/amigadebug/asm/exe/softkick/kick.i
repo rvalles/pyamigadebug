@@ -2089,7 +2089,8 @@ kickreport:
     lea.l g_args(a5),a1
     move.l x_src+SR_PATH(a5),(a1)+
     move.l x_sum(a5),(a1)+
-    move.l g_exttable+TB_NAME(a5),(a1)+
+    move.l g_exttable+TB_NAME(a5),d0
+    bsr .tablename
     lea.l extimagemsg(pc),a0
     bsr printargs
 .kick
@@ -2105,7 +2106,8 @@ kickreport:
     move.l d0,(a1)+
     move.l k_base(a5),(a1)+
     move.l k_sum(a5),(a1)+
-    move.l g_table+TB_NAME(a5),(a1)+
+    move.l g_table+TB_NAME(a5),d0
+    bsr .tablename
     lea.l asisname(pc),a0
     tst.w k_order(a5)
     beq.b .order
@@ -2147,6 +2149,15 @@ kickreport:
     bsr printargs
     bsr earlyreport
     movem.l (sp)+,d0-d1/a0-a1
+    rts
+;d0 = a table's name into (a1)+, or what stands for it where the image is mapped and takes none.
+.tablename
+    tst.l d0
+    bne.b .named
+    lea.l notablename(pc),a0
+    move.l a0,d0
+.named
+    move.l d0,(a1)+
     rts
 ;d0 = MEMTYPE as its index in MEMTYPES' order, or -1 when not given.
 memtypeoption:
@@ -2689,6 +2700,8 @@ extimagemsg:
     dc.b "%s: the extended ROM, 512K for $00E00000, checksum $%08lx, table %s",10,0
 imagemsg:
     dc.b "%s: %ldK, version %ld.%ld, for $%08lx, checksum $%08lx, table %s, %s",10,0
+notablename:
+    dc.b "none needed",0
 asisname:
     dc.b "in the Amiga's byte order",0
 swappedname:
