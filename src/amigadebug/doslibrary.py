@@ -230,7 +230,7 @@ class DosLibrary(Library):
         (self.isprocess, self.processcheckedfor) = (None, None)
         fullversion = self.amiga.peek32(self.base + self.lib_Version)
         self.version = fullversion >> 16
-        self.revision = fullversion & 0xFF
+        self.revision = fullversion & 0xFFFF
         return
     def requireprocess(self):
         #Every entry point here works through the current process, reaching for pr_MsgPort and friends, so a plain task takes an address error and gurus the machine. Lock() and Delay() both hung the rig this way before it was checked.

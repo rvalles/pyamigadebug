@@ -190,7 +190,7 @@ class ExecLibrary(Library):
         self.base = self.amiga.peek32(0x4)
         fullversion = self.amiga.peek32(self.base + self.lib_Version)
         self.version = fullversion >> 16
-        self.revision = fullversion & 0xFF
+        self.revision = fullversion & 0xFFFF
         self.sessiondisabled = False
         self._loopentry = None
         #Whose context the call task displaced, so questions about the interrupted code are not answered from our own TCB.

@@ -37,7 +37,7 @@ class ExpansionLibrary(Library):
         self.execlib = execlib
         fullversion = self.amiga.peek32(self.base + self.lib_Version)
         self.version = fullversion >> 16
-        self.revision = fullversion & 0xFF
+        self.revision = fullversion & 0xFFFF
         return
     def libcall(self, **kwargs):
         kwargs["base"] = self.base
