@@ -302,7 +302,7 @@ def sendcommand(track, cmd, params=b""):
     return after
 def setwindow(track, lba):
     #Takes effect inside the write handler, so the window moves without ever leaving the cylinder.
-    #Deliberately unverified: windowread checks the status sector's own lbabase, so a write that did not land is caught by the read it was issued for.
+    #Deliberately unverified: windowread and sectorwriter check the status sector's own lbabase, so a write that did not land is caught by what it was issued for.
     track.write(namedsector(CMDSECTOR, commandsector(CMD_SET_LBA, lba.to_bytes(4, "little"))), verify=False)
 def windowread(track, base):
     #The status sector rides in the same capture, so the command is confirmed by the read it was issued for.
@@ -357,6 +357,8 @@ def sectorwriter(track, end=None, cache=None):
             span = min(count - done, base + WINDOW - target)
             setwindow(track, base)
             before = _statusretry(track, "before the write")
+            if before["lbabase"] != base:
+                raise RuntimeError(f"asked for the window at {base:#x} but the device reports {before['lbabase']:#x}: stopped before the write at lba {target}")
             for n in range(span):
                 track.write(namedsector(target - base + 1 + n, data[(done + n) * IBMSECTORSIZE:(done + n + 1) * IBMSECTORSIZE]), verify=False)
             after = _statusretry(track, "after the write")
