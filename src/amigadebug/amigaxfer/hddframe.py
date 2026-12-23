@@ -410,7 +410,7 @@ class HddFrame(wx.Frame):
         (sidecar, route, status) = (path + ".json", "device", "Error.")
         try:
             while True:
-                with Disk(self.session, device=device, unit=unit, gayle=gayle, route=route, probe=gayle or not noprobe) as disk:
+                with Disk(self.session, device=device, unit=unit, gayle=gayle, route=route, probe=gayle or not noprobe, statefile=sidecar) as disk:
                     (name, first, count) = disk.span(name)
                     (blocksize, reach) = (disk.bd.blocksize, disk.reach())
                     end = (first + count) * blocksize

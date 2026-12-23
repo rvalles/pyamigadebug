@@ -122,10 +122,10 @@ def partoptions(sub):
     sub.add_argument("--bufmemtype", type=lambda text: int(text, 0), help="Its BufMemType. New partitions take the table's first partition's, else 1.")
     sub.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="Any other environment vector value by its NDK name, e.g. Interleave=0; repeatable. Its place is resize's.")
     return sub
-def opendisk(session, args):
+def opendisk(session, args, statefile=None):
     if args.no_probe and args.route == "scsi":
         raise ValueError("--no-probe keeps HD_SCSICMD from the driver, and the scsi route reads by it")
-    return Disk(session, device=args.device, unit=args.unit, gayle=args.gayle, route=args.route, mode64=args.mode64, verifyreads=args.verify_reads, probe=not args.no_probe)
+    return Disk(session, device=args.device, unit=args.unit, gayle=args.gayle, route=args.route, mode64=args.mode64, verifyreads=args.verify_reads, probe=not args.no_probe, statefile=statefile)
 def describepart(part, blocksize):
     words = [dostypename(part["dostype"]) if part["dostype"] is not None else "no DosType", size((part["end"] - part["first"]) // blocksize, blocksize), f"bytes {part['first']:#x} to {part['end']:#x}"]
     if part["boot"]:
@@ -430,7 +430,7 @@ def runread(args):
     status = 0
     sidecar = args.destination + ".json"
     try:
-        with opendisk(session, args) as disk:
+        with opendisk(session, args, sidecar) as disk:
             print(disk.describe())
             (name, start, total) = disk.span(args.partition, args.whole)
             count = total - args.first if args.count is None else args.count
@@ -467,7 +467,7 @@ def runwrite(args):
     session = opensession(args)
     statefile = args.source + ".write.json"
     try:
-        with opendisk(session, args) as disk:
+        with opendisk(session, args, statefile) as disk:
             print(disk.describe())
             (name, start, total) = disk.span(args.partition, args.whole)
             bs = disk.bd.blocksize

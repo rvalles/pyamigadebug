@@ -365,6 +365,14 @@ class DosUtils(object):
                 self.execlib.FreeMem(info, self.doslib.id_sizeof)
             self.execlib.deletemsgport(msgport)
         return
+    def inhibited(self, port):
+        #Whether a handler says BUSY of its disk, as one inhibited does.
+        (msgport, info) = (self.execlib.createmsgport(), self.execlib.AllocMem(self.doslib.id_sizeof, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR))
+        self.sendpacket(msgport, port, self.doslib.ACTION_DISK_INFO, info >> 2)
+        kind = self.amiga.peek32(info + self.doslib.id_DiskType)
+        self.execlib.FreeMem(info, self.doslib.id_sizeof)
+        self.execlib.deletemsgport(msgport)
+        return kind == self.doslib.ID_BUSY
     def inhibitport(self, port, flag):
         #inhibit() by the handler's own port: while a lock keeps an inhibited filesystem's volume in DOS's list, a volume of the device's name answers for that name and the packet never reaches the handler. Returns Res1 and Res2.
         if flag != self.doslib.DOSFALSE:

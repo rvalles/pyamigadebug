@@ -227,10 +227,11 @@ class BlockReader(object):
         return self.data[(block - self.first) * size:(block - self.first + 1) * size]
 class Mounted(object):
     #DOS's devices on one disk while dos.library runs, for whatever moves blocks under them: found by their startup messages, and inhibited meanwhile.
-    def __init__(self, snippets, execlib, dosdevice, stuck=None):
+    def __init__(self, snippets, execlib, dosdevice, stuck=None, leftover=()):
         #dosdevice: (exec device name, unit) as DOS's mounts of the disk name it, which is what tells them from another disk's.
         #stuck: the caller's set, which takes each name whose Inhibit a lift did not take back.
-        (self.snippets, self.execlib, self.dosdevice, self.dosutil, self.inhibited, self.ports) = (snippets, execlib, dosdevice, None, [], {})
+        #leftover: the names a dropped link may have left inhibited.
+        (self.snippets, self.execlib, self.dosdevice, self.leftover, self.dosutil, self.inhibited, self.ports) = (snippets, execlib, dosdevice, leftover, None, [], {})
         self.stuck = set() if stuck is None else stuck
         return
     def _opendos(self, what):
@@ -274,9 +275,13 @@ class Mounted(object):
                 #A device whose handler will not start has no filesystem to stop, as a partition under a DosType nothing serves. Said aloud all the same.
                 print(f"NOTE: DOS's {name}:, mounted on {what}, has no filesystem running and none would start for it, so there is nothing to inhibit.", file=sys.stderr)
                 continue
-            (answer, error) = self.dosutil.inhibitport(port, doslib.DOSTRUE)
-            if not answer:
-                raise IOError(f"DOS's {name}:, mounted on {what}, would not be inhibited: error {error}" + (f" ({doslib.ERRORWORDS[error]})" if error in doslib.ERRORWORDS else ""))
+            #One still standing is taken over, not doubled: the filesystem never runs between the two, and 1.3's FFS keeps no count of them.
+            if name in self.leftover and self.dosutil.inhibited(port):
+                print(f"NOTE: DOS's {name}: was left inhibited by a dropped link, and is let go when this ends.", file=sys.stderr)
+            else:
+                (answer, error) = self.dosutil.inhibitport(port, doslib.DOSTRUE)
+                if not answer:
+                    raise IOError(f"DOS's {name}:, mounted on {what}, would not be inhibited: error {error}" + (f" ({doslib.ERRORWORDS[error]})" if error in doslib.ERRORWORDS else ""))
             self.inhibited.append(name)
             self.ports[name] = port
         return
@@ -315,7 +320,7 @@ class PartitionDevice(Mounted):
             if not key in kwargs:
                 raise ValueError(f"PartitionDevice needs {key}")
         (self.disk, self.held) = (kwargs["disk"], kwargs.get("held", False))
-        Mounted.__init__(self, self.disk.snippets, self.disk.execlib, kwargs.get("dosdevice"), kwargs.get("stuck"))
+        Mounted.__init__(self, self.disk.snippets, self.disk.execlib, kwargs.get("dosdevice"), kwargs.get("stuck"), kwargs.get("leftover", ()))
         self.partition = kwargs["partition"]
         (part, inner) = (self.partition, self.disk.backend)
         if part.count is None or part.first + part.count > self.disk.blocks:
@@ -360,7 +365,7 @@ class DiskDevice(Mounted):
         if not "disk" in kwargs:
             raise ValueError("DiskDevice needs disk")
         (self.disk, self.held) = (kwargs["disk"], kwargs.get("held", False))
-        Mounted.__init__(self, self.disk.snippets, self.disk.execlib, kwargs.get("dosdevice"), kwargs.get("stuck"))
+        Mounted.__init__(self, self.disk.snippets, self.disk.execlib, kwargs.get("dosdevice"), kwargs.get("stuck"), kwargs.get("leftover", ()))
         inner = self.disk.backend
         (self.blocks, self.blocksize, self.gayle, self.chs, self.fullsize, self.maxblocks, self.mask) = (self.disk.blocks, self.disk.blocksize, inner.gayle, inner.chs, inner.fullsize, inner.maxblocks, inner.mask)
         return
@@ -461,16 +466,17 @@ def syncdir(path):
         finally:
             os.close(fd)
 class Disk(object):
-    def __init__(self, session, device="scsi.device", unit=0, gayle=False, route="device", mode64=None, verifyreads=False, probe=True):
+    def __init__(self, session, device="scsi.device", unit=0, gayle=False, route="device", mode64=None, verifyreads=False, probe=True, statefile=None):
+        #statefile: the state file of the read or write to come, for the Inhibits it names where an earlier run left one.
         (self.amiga, self.execlib, self.snip) = (session.amiga, session.execlib, session.snip)
         (self.device, self.unit, self.gayle, self.route, self.mode64, self.verifyreads, self.probe) = (device, unit, gayle, route, mode64, verifyreads, probe)
-        (self.buffers, self.port, self.io, self.opened, self.table, self.hold, self.handlers, self.stuck) = ([], None, None, False, None, None, {}, set())
+        (self.buffers, self.port, self.io, self.opened, self.table, self.hold, self.handlers, self.stuck, self.leftover) = ([], None, None, False, None, None, {}, set(), leftinhibited(statefile, device, unit))
         try:
             #The scratch is also where a chunk is packed for the line, between BlockDevice's own uses of it.
             (self.scratch, self.data) = (self._alloc(packedsize(BUFFERSIZE)), self._alloc(BUFFERSIZE))
             if gayle:
                 #Our own driver shares Gayle's port with the OS's: DOS's devices through that one, on either unit, are inhibited before our first command and until close().
-                self.hold = Port(self.snip, self.execlib, (device, unit), self.stuck)
+                self.hold = Port(self.snip, self.execlib, (device, unit), self.stuck, self.leftover)
                 self.hold.hold()
                 backend = GayleIDE(debugger=self.amiga, snippets=self.snip).device(unit)
             else:
@@ -653,14 +659,14 @@ class Disk(object):
         #DOS's mounts of this disk are found by the exec device and unit they name: the OS driver's, also where ours drives Gayle's port; at a park there are none.
         dosdevice = (self.device, self.unit)
         if whole:
-            (name, inner) = ("disk", DiskDevice(disk=self.bd, dosdevice=dosdevice, held=self.gayle, stuck=self.stuck))
+            (name, inner) = ("disk", DiskDevice(disk=self.bd, dosdevice=dosdevice, held=self.gayle, stuck=self.stuck, leftover=self.leftover))
             first = 0
         else:
             table = self.rdb()
             found = [p for p in table.partitions if p.name.lower() == partition.lower()]
             if not found:
                 raise IOError(f"the RDB has no partition {partition}: it has {', '.join(p.name for p in table.partitions) or 'none'}" + ("" if table.rdsk else f" ({'; '.join(table.problems)})"))
-            inner = PartitionDevice(disk=self.bd, partition=found[0], dosdevice=dosdevice, held=self.gayle, stuck=self.stuck)
+            inner = PartitionDevice(disk=self.bd, partition=found[0], dosdevice=dosdevice, held=self.gayle, stuck=self.stuck, leftover=self.leftover)
             (name, first) = (found[0].name, inner.first)
         #Refused here, before the first transfer, rather than half way through by SCSIDevice.
         self.checkreach(first * self.bd.blocksize + (inner.blocks * self.bd.blocksize if end is None else end), "the disk" if whole else name if end is None else f"the range of {name}")
@@ -800,19 +806,6 @@ class Disk(object):
         if not found:
             raise IOError(f"the RDB has no partition {partition}: it has {', '.join(p.name for p in self.rdb().partitions) or 'none'}")
         return (found[0].name, found[0].first, found[0].count)
-    def lift(self, names):
-        #Inhibits a dropped link left on DOS's devices of these names, one lift each, by their handlers' ports.
-        lifted = []
-        if names:
-            mounted = Mounted(self.snip, self.execlib, (self.device, self.unit))
-            try:
-                if mounted._opendos("the disk"):
-                    for name in names:
-                        if (port := mounted._port(name)) and mounted.dosutil.inhibitport(port, mounted.dosutil.doslib.DOSFALSE)[0]:
-                            lifted.append(name)
-            finally:
-                mounted._release()
-        return lifted
     def close(self):
         if self.opened:
             self.execlib.CloseDevice(self.io)
@@ -867,6 +860,13 @@ def sha256(path):
         while (data := f.read(1 << 20)):
             digest.update(data)
     return digest.hexdigest()
+def leftinhibited(statefile, device, unit):
+    #The Inhibits an earlier run on this disk names in its state file, none without one.
+    if not statefile or not os.path.exists(statefile):
+        return []
+    with open(statefile) as f:
+        was = json.load(f)
+    return was.get("inhibited", []) if (was.get("device"), was.get("unit")) == (device, unit) else []
 def released(statefile, stuck=()):
     #After the export's close(): the state names the Inhibits still held, none unless a lift was refused. A dropped link never gets here, so the next run finds them all named and lifts them.
     with open(statefile) as f:
@@ -891,8 +891,6 @@ def readimage(disk, export, path, first, count, about, retries=0, checkpoint=30,
         if {key: was.get(key) for key in mine} != json.loads(json.dumps(mine)) or not os.path.exists(path):
             raise ValueError(f"{sidecar} is of another read, or its image is gone: another DESTINATION is the way")
         blocks = BlockMap(count, was["map"])
-        if (left := disk.lift(was.get("inhibited", []))):
-            print(f"NOTE: lifted the Inhibits a dropped link left on {', '.join(name + ':' for name in left)}.", file=sys.stderr)
     else:
         blocks = BlockMap(count)
         with open(path, "xb") as image:
@@ -958,8 +956,6 @@ def writeimage(disk, export, source, first, about, retries=0, checkpoint=30, pro
         if {key: was.get(key) for key in mine} != json.loads(json.dumps(mine)):
             raise ValueError(f"{statefile} is of another write, or {source} changed since: move it aside to start afresh")
         done = was.get("done", 0)
-        if (left := disk.lift(was.get("inhibited", []))):
-            print(f"NOTE: lifted the Inhibits a dropped link left on {', '.join(name + ':' for name in left)}.", file=sys.stderr)
     state["inhibited"] = list(export.inhibited)
     last = time.time()
     try:
