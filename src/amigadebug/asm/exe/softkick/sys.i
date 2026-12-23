@@ -382,6 +382,7 @@ o_downgrade rs.w 1
 o_allres rs.w 1
 o_relocate rs.w 1
 o_nommu rs.w 1
+o_mmumap rs.w 1
 g_lock rs.l 1
 g_table rs.b TB_SIZEOF
 g_exttable rs.b TB_SIZEOF

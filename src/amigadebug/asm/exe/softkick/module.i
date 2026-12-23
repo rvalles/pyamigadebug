@@ -516,7 +516,7 @@ loadone:
 .check
     move.l k_want(a5),d0
     bmi.b .guardcheck
-    lea.l memtypenames(pc),a0
+    lea.l memtypenames,a0
     bsr pickname
     lea.l g_args(a5),a1
     move.l a0,(a1)+

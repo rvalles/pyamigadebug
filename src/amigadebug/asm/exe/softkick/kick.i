@@ -106,6 +106,10 @@ kickopts:
     dc.b "NOMMU",0
     even
     dc.b OPT_SWITCH,0
+    dc.w o_mmumap
+    dc.b "MMUMAP",0
+    even
+    dc.b OPT_SWITCH,0
     dc.w o_reset
     dc.b "RESET",0
     even
@@ -304,7 +308,7 @@ runkick:
 kickrom:
     movem.l d0-d3/a0-a2,-(sp)
     bsr kickmode
-    bsr fastmode
+    bsr maponly
     lea.l k_src(a5),a2
     move.l SR_SIZE(a2),d0
     cmpi.l #$100000,d0
@@ -448,7 +452,7 @@ kickrom:
     bne.b .settled
     bsr mmuloads
 .settled
-    bsr fastmode
+    bsr maponly
     tst.w k_tableless(a5)
     beq.b .tablesin
     cmpi.w #KMODE_MAP,k_mode(a5)
@@ -1778,14 +1782,18 @@ fastext:
 .done
     movem.l (sp)+,d0/a0
     rts
-;FASTROM maps or does nothing: refused once the mode says otherwise, before a table or a place is looked for, which would refuse it for the wrong reason.
-fastmode:
-    tst.w g_fastrom(a5)
-    beq.b .any
+;FASTROM and KICK MMUMAP map or do nothing: refused once the mode says otherwise, before a table or a place is looked for, which would refuse them for the wrong reason.
+maponly:
     cmpi.w #KMODE_MAP,k_mode(a5)
     beq.b .any
-    move.l k_why(a5),g_args(a5)
     lea.l fastrommodemsg(pc),a0
+    tst.w g_fastrom(a5)
+    bne.b .refuse
+    lea.l maponlymsg(pc),a0
+    tst.w o_mmumap(a5)
+    beq.b .any
+.refuse
+    move.l k_why(a5),g_args(a5)
     bra refuseargs
 .any
     rts
@@ -2530,6 +2538,8 @@ fastextname:
     dc.b "the socket ROM's extended half",0
 fastrommodemsg:
     dc.b "FASTROM maps the socket ROM's own image over itself, which this kick cannot, as %s.",10,0
+maponlymsg:
+    dc.b "MMUMAP: this kick would not map the image over the ROM, as %s.",10,0
 fastrommappedmsg:
     dc.b "the socket ROM's addresses show another image, as under a kick the MMU maps: UNKICK and reset first.",10,0
     even

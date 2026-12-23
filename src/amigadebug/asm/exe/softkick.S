@@ -257,7 +257,7 @@ usagemsg:
     dc.b "usage: softkick KICK <image> [TABLE f] [EXT f] [EXTTABLE f] [TABLES dir] [PATCH f]... [DEST a] [BLOCK a]",10
     dc.b "         [MEMTYPE CHIP|SLOW|FAST|FAST32]",10
     dc.b "         [FRAMES n] [ESCAPE c] [SERPER n] [RETRIES n] [RETRYFRAMES n] [ONESHOT] [NOADDMEM] [INHEADER] [NOFIX] [CRC32|FLETCHER]",10
-    dc.b "         [STUBDEBUG] [COOLDEBUG] [RELOCATE | NOMMU] [SAVE f | INPLACE] [EXEC f] [FORCE] [QUIET] [DRYRUN] [RESET]",10
+    dc.b "         [STUBDEBUG] [COOLDEBUG] [RELOCATE | NOMMU | MMUMAP] [SAVE f | INPLACE] [EXEC f] [FORCE] [QUIET] [DRYRUN] [RESET]",10
     dc.b "       softkick KICK EXEC f [BLOCK a] [FRAMES n] [ESCAPE c] [SERPER n] [RETRIES n] [RETRYFRAMES n] [ONESHOT] [NOADDMEM]",10
     dc.b "         [INHEADER] [CRC32|FLETCHER] [STUBDEBUG] [COOLDEBUG] [DRYRUN] [RESET]",10
     dc.b "       softkick LOADMODULE <module>... [PRI n] [TYPE n] [RESIDENT name] [MEMTYPE CHIP|SLOW|FAST|FAST32] [DOWNGRADE] [RESET] [QUIET] [DRYRUN] [STUBDEBUG]",10
