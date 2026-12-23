@@ -273,7 +273,7 @@ class SoftkickFrame(wx.Frame):
         else:
             lines.append("Every table a relocated kick needs is at hand.")
         return (lines, options, False)
-    def Go(self, status, lines, steps, dry, reset, maprom, mapped):
+    def Go(self, status, lines, steps, dry, reset, maprom):
         text = "\n".join(lines)
         if text:
             print(text)
@@ -281,7 +281,7 @@ class SoftkickFrame(wx.Frame):
         self.busy = True
         self.Enablement(False)
         self.UpdateStatus(status)
-        threading.Thread(target=self.Worker, args=(steps, dry, reset, maprom, mapped)).start()
+        threading.Thread(target=self.Worker, args=(steps, dry, reset, maprom)).start()
         return
     def Modules(self):
         return ["loadmodule"] + list(self.m_modules.GetItems())
@@ -307,17 +307,16 @@ class SoftkickFrame(wx.Frame):
         rom = self.m_rom.GetValue()
         if method == self.MAPROM:
             #--force, as a pressed button means this image written now, even over itself.
-            self.Go("DryRun" if dry else "MapROM", lines, [["maprom", rom, "--force"]], dry, False, True, False)
+            self.Go("DryRun" if dry else "MapROM", lines, [["maprom", rom, "--force"]], dry, False, True)
             return
         words = ["kick", rom, "--force"]
         if method == self.RELOCATED:
             words.append("--no-mmu")
-        #With no table named the kick can only be a mapped one: it refuses where it would relocate.
-        if method != self.MAPPED:
-            words += tables
+        #A kick that may only be a mapped one takes no table.
+        words += ["--mmumap"] if method == self.MAPPED else tables
         if self.m_memory.GetSelection():
             words += ["--memtype", MEMTYPES[self.m_memory.GetSelection() - 1]]
-        self.Go("DryRun" if dry else "Kicking", lines, [words] + ([self.Modules()] if modules else []), dry, self.m_reset.GetValue(), False, method == self.MAPPED)
+        self.Go("DryRun" if dry else "Kicking", lines, [words] + ([self.Modules()] if modules else []), dry, self.m_reset.GetValue(), False)
         return
     def onLoadPressed(self, event):
         if not self.m_modules.GetCount():
@@ -325,7 +324,7 @@ class SoftkickFrame(wx.Frame):
             self.UpdateStatus("Modules?")
             return
         dry = self.m_dryrun.GetValue()
-        self.Go("DryRun" if dry else "Loading", [], [self.Modules()], dry, self.m_reset.GetValue(), False, False)
+        self.Go("DryRun" if dry else "Loading", [], [self.Modules()], dry, self.m_reset.GetValue(), False)
         return
     def Tell(self, text):
         if not self.hush:
@@ -348,7 +347,7 @@ class SoftkickFrame(wx.Frame):
         link = self.link
         for (name, value) in (("serial", link["port"]), ("debugger", link["debugger"]), ("debug", link["debug"]), ("sync_timeout", None), ("serper", link["serper"]), ("rate", link["rate"]), ("proxy", True), ("wake", False), ("rejoin", False), ("settime", True), ("verbose", False), ("berry84_url", None)):
             setattr(args, name, value)
-        #Each table is named by its option, so the environment's directory is not looked through a second time, and a kick asked to be mapped finds none.
+        #Each table is named by its option, so the environment's directory is not looked through a second time.
         if words[0] == "kick":
             args.tables = None
         try:
@@ -375,7 +374,7 @@ class SoftkickFrame(wx.Frame):
             except (Exception, SystemExit) as error:
                 print(f"System time could not be set: {error}")
         return session
-    def Worker(self, steps, dry, reset, maprom, mapped):
+    def Worker(self, steps, dry, reset, maprom):
         #outcome is the status left; gone, that the Amiga was reset or its state is not known; session, the one to go on with.
         (outcome, gone, session, risky) = ("Failed.", False, None, False)
         with contextlib.redirect_stdout(Told(sys.stdout, self.Tell)), contextlib.redirect_stderr(Told(sys.stderr, self.Tell)):
@@ -394,8 +393,6 @@ class SoftkickFrame(wx.Frame):
                 risky = False
                 if refused:
                     outcome = "Refused."
-                    if mapped:
-                        print("MMU-mapped was asked for, so no table was named: the MMU line above says why this kick would not be a mapped one.")
                 elif dry:
                     outcome = "DryOK."
                 elif maprom:

@@ -53,6 +53,7 @@ def register(subparsers):
     mmu = kick.add_mutually_exclusive_group()
     mmu.add_argument("--relocate", action="store_true", help="On a 68030 whose MMU translates, relocate the image as on any other CPU, with the MMU write protecting it where it lies, rather than map it over the ROM unrelocated.")
     mmu.add_argument("--no-mmu", dest="nommu", action="store_true", help="Leave the MMU alone: the image relocated and unprotected, as on any other CPU.")
+    mmu.add_argument("--mmumap", action="store_true", help="Kick only as an image the MMU maps over the ROM, unrelocated, which takes no table: refused wherever this kick would relocate instead, as on anything but a 68030 whose MMU translates.")
     kick.set_defaults(run=_dryable(runkick), rom=None)
     fast = sub.add_parser("fastrom", parents=[common], help="Kick the socket ROM's own image from RAM, mapped by the MMU over itself, a 1 MB ROM's extended half at $E00000 included, where its code runs several times faster than from the ROM: a 68030 whose MMU translates.")
     fast.set_defaults(run=_dryable(runfastrom))
@@ -682,13 +683,15 @@ def runfastrom(args):
         session.close()
         raise
     session.close()
-    for (name, value) in (("image", "the socket ROM"), ("table", None), ("ext", None), ("ext_table", None), ("tables", None), ("patch", []), ("exec", None), ("save", None), ("inplace", False), ("relocate", False), ("nommu", False), ("rom", rom)):
+    for (name, value) in (("image", "the socket ROM"), ("table", None), ("ext", None), ("ext_table", None), ("tables", None), ("patch", []), ("exec", None), ("save", None), ("inplace", False), ("relocate", False), ("nommu", False), ("mmumap", False), ("rom", rom)):
         setattr(args, name, value)
     return runkick(args)
-def _fastmode(args, mode, why):
-    #fastrom maps or does nothing: refused once the mode says otherwise, before a table or a place is looked for, which would refuse it for the wrong reason.
+def _maponly(args, mode, why):
+    #fastrom and kick --mmumap map or do nothing: refused once the mode says otherwise, before a table or a place is looked for, which would refuse them for the wrong reason.
     if args.rom is not None and mode != "map":
         raise Refused(f"fastrom maps the socket ROM's own image over itself, which this kick cannot, as {why}.")
+    if args.mmumap and mode != "map":
+        raise Refused(f"--mmumap: this kick would not map the image over the ROM, as {why}.")
 def _mmumode(args, kicker, image, hunks, aros, base):
     #What the MMU does for this kick, "map", "protect" or "plain", and why it does less than map where it does.
     if args.nommu:
@@ -950,7 +953,7 @@ def runkick(args):
         zorro3 = kicker.zorro3(targetversion, aros)
         walk = kicker.stubwalk(targetversion, aros)
         (mode, why) = _mmumode(args, kicker, image, hunks, aros, None if hunks else base)
-        _fastmode(args, mode, why)
+        _maponly(args, mode, why)
         below = KICKMMU_SIZE if mode != "plain" else 0
         if args.dest is not None and (stop := kicker.stopped(args.dest - below, below + size, walk)):
             raise Refused(f"--dest {args.dest:#x} {kicker.stoptext(stop, walk)}. The kick would fall back to the ROM at the reset; nothing on the Amiga was changed.")
@@ -967,7 +970,7 @@ def runkick(args):
             (mode, why, below) = ("plain", "the image goes below 16 MB, where a RESET hides chip and unplaces Zorro II boards, so the MMU's tables cannot live there", 0)
             if args.dest is None:
                 (dest, kind, passed) = kicker.choosedest(size, args.memtype, targetversion, aros, args.block, walk)
-        _fastmode(args, mode, why)
+        _maponly(args, mode, why)
         print(f"  MMU: " + {"map": "the image mapped over the ROM, unrelocated", "protect": f"the image relocated, write protected where it lies ({why})", "plain": f"not used, as {why}"}[mode])
         if not hunks and mode != "map":
             table = table or looked(args, image, args.image, "kickstart")
@@ -1139,7 +1142,7 @@ def runkick(args):
         if zorro3block:
             print(f"  it looks for {zorro3block} such board(s) at $FF000000 too, where an A3000's or A4000's ask")
         if not args.inplace:
-            #Under --map the tables go up as zeros, so that what stands there once the Amiga's builder has run is its own work.
+            #In an MMU kick the tables go up as zeros, so that what stands there once the Amiga's builder has run is its own work.
             sent = relocated[:KICKMMU_ROOT] + bytes(KICKMMU_SIZE - KICKMMU_ROOT) + relocated[KICKMMU_SIZE:] if mode != "plain" else relocated
             for offset in range(0, len(sent), BLOCKSIZE):
                 kicker.upload(sent[offset:offset + BLOCKSIZE], dest + offset)
