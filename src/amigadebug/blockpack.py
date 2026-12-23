@@ -37,6 +37,13 @@ class Chooser(object):
         ranked = sorted((way for way in costs if way not in fresh or way == new), key=lambda way: (costs[way], way != self.lean))
         again = len(ranked) > 1 and not self.count % self.AGAIN and (self.lean is None or costs[ranked[1]] <= self.NEAR * costs[ranked[0]])
         return ranked[1] if again else ranked[0]
+    def drop(self, way):
+        #For a way the Amiga turns out to have no memory for. The last is kept, as there is always one to pick.
+        if len(self.ways) > 1:
+            self.ways = tuple(each for each in self.ways if each != way)
+        if self.lean == way:
+            self.lean = self.ways[0]
+        return
     def near(self, way, slack=1.1):
         #Whether a way, by the means so far, costs within slack of the cheapest; True while any is unmeasured.
         if any(each not in self.work or each not in self.share for each in self.ways):

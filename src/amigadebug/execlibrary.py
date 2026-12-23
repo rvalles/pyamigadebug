@@ -202,8 +202,7 @@ class ExecLibrary(Library):
     def AllocMem(self, size, flags):
         addr = self.libcall(lvo=self.LVOAllocMem, d0=size, d1=flags, result="d0")
         if not addr:
-            print("PANIC: AllocMem failed.", file=sys.stderr)
-            raise BufferError()
+            raise BufferError(f"the Amiga has no {size} bytes of {'chip ' if flags & self.MEMF_CHIP else ''}memory free in one piece")
         return addr
     def AllocAbs(self, size, location):
         #Answers zero rather than a substitute when the address is not free, so the caller compares against what it asked for.

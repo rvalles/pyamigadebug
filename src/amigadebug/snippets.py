@@ -554,7 +554,13 @@ class AmigaSnippets(object):
                         ways.lagged(way, size, blockpack.escaped(data, escape), took)
                 else:
                     #Placed before the call is timed: the first use uploads the cruncher and allocates its slots.
-                    (packer, cruncher, slots) = (self.getaddrasm("blockpack.o"), self._build("lz4pack") if way == "lz4" else 0, self.getbuffer("lz4pack", 16384) if way == "lz4" else 0)
+                    try:
+                        (packer, cruncher, slots) = (self.getaddrasm("blockpack.o"), self._build("lz4pack") if way == "lz4" else 0, self.getbuffer("lz4pack", 16384) if way == "lz4" else 0)
+                    except BufferError:
+                        #No memory for them: this session reads another way from here on.
+                        for chooser in self.readways.values():
+                            chooser.drop(way)
+                        continue
                     #Where the call proxy carries the stream its frames vouch for it, so blockpack.o leaves out its own pass over the units: what goes unchecked then is the packer itself.
                     trust = getattr(self.amiga, "live", False)
                     began = time.monotonic()
@@ -699,7 +705,13 @@ class AmigaSnippets(object):
                 checked = self.amiga.writemem(where, sent) is True
                 self.writeways.crossed(way, len(packed or data), time.monotonic() - began)
                 #Placed before the unpacking is timed: a first use uploads the unpacker and allocates its memory.
-                (unpacker, tables) = self._unpacker(way, checked) if packed else (0, 0)
+                try:
+                    (unpacker, tables) = self._unpacker(way, checked) if packed else (0, 0)
+                except BufferError:
+                    #No memory for them: the chunk goes as it lies, and later ones another way.
+                    self.writeways.drop(way)
+                    packed = None
+                    continue
                 began = time.monotonic()
                 #One CRC a transfer: a stream checked where it landed goes to the trusting unpacker, which then takes none (a2 0); one that was not, to the safe unpacker, whose CRC of the units it made is the check.
                 if packed:
