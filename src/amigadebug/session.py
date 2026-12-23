@@ -53,6 +53,13 @@ def prompttcp(port):
     if sys.platform == "linux":
         port._socket = PromptSocket(sock)
     return
+def promptusb(port):
+    #An FTDI chip holds a short answer back for up to 16 ms unless its driver is told 1. Only pyserial 3.5 and later can, on Linux, and not every driver there takes it.
+    try:
+        port.set_low_latency_mode(True)
+    except (AttributeError, NotImplementedError, ValueError):
+        pass
+    return
 class _Either(object):
     #A caller's abort or a deadline, whichever comes first, as the one event a debugger's attach looks at.
     def __init__(self, *events):
@@ -109,6 +116,7 @@ class Session(object):
         #serial_for_url so a device path and an rfc2217:// or socket:// URL are both accepted; exclusive is ignored by the URL backends rather than rejected.
         self.serial = serial.serial_for_url(port, baudrate=9600, timeout=None, exclusive=True)
         prompttcp(self.serial)
+        promptusb(self.serial)
         #Nothing below has an owner until __init__ returns: a caller that never receives the object cannot close() it.
         #The sync is INSIDE this, not before it, because a failed attach is the common case rather than the rare one: whoever is probing whether a machine is parked reaches it every time the machine is running.
         #Leaving it outside kept the port locked for the rest of the process. The traceback holds the frame that holds the half-built session that holds the serial object, and that cycle outlives refcounting, so the fd survived until a gc pass. MEASURED 2026-09-19 on a pty: reopening failed straight after the failure and succeeded after gc.collect(). Over rfc2217 the exclusive open protects nothing and none of this showed.
