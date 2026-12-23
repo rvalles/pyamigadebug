@@ -1783,15 +1783,18 @@ fastext:
     movem.l (sp)+,d0/a0
     rts
 ;FASTROM and KICK MMUMAP map or do nothing: refused once the mode says otherwise, before a table or a place is looked for, which would refuse them for the wrong reason.
+;Any other kick goes on with a0 and d0 as they were: the image keymapsites searches.
 maponly:
     cmpi.w #KMODE_MAP,k_mode(a5)
     beq.b .any
-    lea.l fastrommodemsg(pc),a0
     tst.w g_fastrom(a5)
-    bne.b .refuse
-    lea.l maponlymsg(pc),a0
+    bne.b .fastrom
     tst.w o_mmumap(a5)
     beq.b .any
+    lea.l maponlymsg(pc),a0
+    bra.b .refuse
+.fastrom
+    lea.l fastrommodemsg(pc),a0
 .refuse
     move.l k_why(a5),g_args(a5)
     bra refuseargs
