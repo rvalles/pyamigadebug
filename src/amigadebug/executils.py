@@ -18,8 +18,10 @@ class ExecUtils(object):
         if self.snip is None:
             raise ValueError("relocating a segment needs the snippet transport, because the write has to be verified: code written wrong does not fail here, it crashes when run.")
         hunks = hunkfile.parse(data)
+        #One block for every hunk, so one that asks for chip memory takes the others there with it.
+        chip = self.execlib.MEMF_CHIP if any(flags & hunkfile.MEMF_CHIP for flags in hunkfile.memflags(data)) else 0
         size = len(hunkfile.flatten(hunks, 0)[0]) + 8
-        block = self.execlib.AllocMem(size, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)
+        block = self.execlib.AllocMem(size, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR | chip)
         if not block:
             raise MemoryError(f"AllocMem() refused {size} bytes for the segment.")
         (flat, addresses) = hunkfile.flatten(hunks, block + 8)

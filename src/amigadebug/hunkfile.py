@@ -3,7 +3,7 @@ import struct
 (HUNK_UNIT, HUNK_NAME, HUNK_CODE, HUNK_DATA, HUNK_BSS, HUNK_RELOC32) = (999, 1000, 1001, 1002, 1003, 1004)
 (HUNK_SYMBOL, HUNK_DEBUG, HUNK_END, HUNK_HEADER) = (1008, 1009, 1010, 1011)
 (HUNK_DREL32, HUNK_RELOC32SHORT) = (1015, 1020)
-#Bits 30 and 31 of a size or type longword ask for CHIP or FAST; both set means an extra longword of MEMF_ flags follows. We place the hunks ourselves, so the request is read and discarded rather than honoured.
+#Bits 30 and 31 of a size or type longword ask for CHIP or FAST; both set means an extra longword of MEMF_ flags follows. parse() steps over the request, memflags() answers it.
 (HUNKF_CHIP, HUNKF_FAST) = (1 << 30, 1 << 31)
 SIZEMASK = 0x3FFFFFFF
 (MEMF_CHIP, MEMF_FAST, MEMF_KICK) = (1 << 1, 1 << 2, 1 << 10)
