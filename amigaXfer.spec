@@ -11,6 +11,8 @@ files = [(os.path.join(ASMSRC, name), ASMDST) for name in asmfiles]
 for pattern in ('bootblock*.desc', 'bootblock*.dd'):
     files.extend([(path, ASMDST) for path in glob.glob(os.path.join(ASMSRC, pattern))])
 files.append((os.path.join(ASMSRC, 'nativeobjs.list'), ASMDST))
+#The relocation tables softkick takes when given none, package data beside asm/out.
+files.extend([(path, os.path.join('amigadebug', 'asm', 'kicktables')) for path in glob.glob(os.path.join('src', 'amigadebug', 'asm', 'kicktables', '*.RTB'))])
 #The decoders built from asm/thirdparty ship with their licences, as pyproject's license-files carries them in the wheel.
 THIRDPARTY = os.path.join('src', 'amigadebug', 'asm', 'thirdparty')
 for pattern in ('LICENSE*', 'COPYING'):

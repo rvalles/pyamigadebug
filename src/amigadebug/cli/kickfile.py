@@ -2,6 +2,7 @@ import os, struct
 from ..kickfile import KickSet, findtable, formatof, merge, read, writekick, writekshd, writepat, writertb
 from ..kickimage import execupdate, moduleid, romupdate, storedsum, validate
 from ..kickpatch import applypatches, insized, maskpatches, masksites, ourpatches, romfixpatches, romfixsites
+from ..resources import kicktables
 from ..romutils import RomUtils, readrom
 from ..softkick import overlaid
 FORMATS = {"kick": "an MKick .kick", "kshd": "an MKick .kshd", "rtb": "an SKick .RTB", "pat": "an SKick .PAT"}
@@ -13,9 +14,9 @@ def register(subparsers):
     parser = subparsers.add_parser("kickfile", help="Read and convert kickstart relocation tables and patch sets: SKick's .RTB and .PAT, MKick's .kshd and .kick, and the patches a kick finds in an image by decode; and take AmigaOS 3.9's ROM update apart. Needs no Amiga and no serial port.")
     sub = parser.add_subparsers(dest="kickfilecommand", required=True)
     show = sub.add_parser("show", help="Say what each file holds: the image it is for, its relocation table and every patch, beside the bytes each replaces when given the image.")
-    show.add_argument("files", nargs="*", help="Files in any of the four formats, told apart by content, an .RTB from a .PAT by its name. With none, --image is shown the table --tables holds for it, the one softkick kick takes when no --table is given.")
+    show.add_argument("files", nargs="*", help="Files in any of the four formats, told apart by content, an .RTB from a .PAT by its name. With none, --image is shown the table softkick kick takes for it when no --table is given: the one --tables holds, else the one shipped with this tool.")
     show.add_argument("--image", help="The kickstart image the files are for, in any byte order, a 1 MB one as emulators lay it out.")
-    show.add_argument("--tables", metavar="DIR", default=os.environ.get("AMIGADEBUG_TABLES"), help="A directory of relocation tables, as softkick kick's --tables, for --image given no files. Defaults to $AMIGADEBUG_TABLES.")
+    show.add_argument("--tables", metavar="DIR", default=os.environ.get("AMIGADEBUG_TABLES"), help="A directory of relocation tables, as softkick kick's --tables, for --image given no files. Defaults to $AMIGADEBUG_TABLES. The tables shipped with this tool are asked after it, and alone without it.")
     show.set_defaults(run=runshow)
     convert = sub.add_parser("convert", help="Write what the files hold, merged, as one file in the format the output's name ends with: .RTB, .PAT, .kshd or .kick. Whatever the format cannot carry is named, not silently lost.")
     convert.add_argument("files", nargs="*", help="Files in any of the four formats, all for one image: for example an .RTB and its .PAT into a .kick, or a .kick into an .RTB and a .kshd.")
@@ -96,17 +97,18 @@ def showlooked(path, directory):
     print(f"{path}: {found}")
     for rom in ([image[:RomUtils.EXTROMSIZE], image[RomUtils.EXTROMSIZE:]] if len(image) == 2 * RomUtils.EXTROMSIZE else [image]):
         validate(rom)
-        table = findtable(directory, storedsum(rom))
-        if table is None:
-            print(f"{directory} holds no table for the {len(rom) // 1024}K ROM with checksum {storedsum(rom):#010x}.")
-            continue
-        data = open(os.path.join(directory, table[0]), "rb").read()
-        print(f"{table[0]}, in {directory}: {FORMATS[formatof(data, table[0])]}, for the {len(rom) // 1024}K ROM with checksum {storedsum(rom):#010x}")
-        print("\n".join(describe(read(data, table[0]), rom)))
+        for (where, said) in ((directory, f"in {directory}"), (kicktables(), f"shipped with this tool in {kicktables()}")):
+            if where and (table := findtable(where, storedsum(rom))):
+                data = open(os.path.join(where, table[0]), "rb").read()
+                print(f"{table[0]}, {said}: {FORMATS[formatof(data, table[0])]}, for the {len(rom) // 1024}K ROM with checksum {storedsum(rom):#010x}")
+                print("\n".join(describe(read(data, table[0]), rom)))
+                break
+        else:
+            print(f"{directory} holds no table for the {len(rom) // 1024}K ROM with checksum {storedsum(rom):#010x}, and none shipped with this tool is for it." if directory else f"No table shipped with this tool is for the {len(rom) // 1024}K ROM with checksum {storedsum(rom):#010x}.")
     return
 def runshow(args):
-    if not args.files and not (args.image and args.tables):
-        raise SystemExit("nothing to show: give files, or --image with --tables for the table softkick kick would take for it.")
+    if not args.files and not args.image:
+        raise SystemExit("nothing to show: give files, or --image for the table softkick kick would take for it.")
     try:
         if not args.files:
             showlooked(args.image, args.tables)

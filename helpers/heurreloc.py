@@ -1,5 +1,6 @@
 #Finds a kickstart's relocation sites, the longwords that hold an address in the ROM, from the image alone, by its 68k code and its own structures, and writes them as a table in SKick's .RTB format.
 #A table it writes can be wrong, a site missed or a constant taken for one: check a new one before a kick is trusted to it.
+#The tables in src/amigadebug/asm/kicktables are what it writes for their images, byte for byte, with capstone 5.0.9.
 #Needs capstone, which amigadebug does not depend on.
 import argparse, collections, os, struct, sys
 import capstone

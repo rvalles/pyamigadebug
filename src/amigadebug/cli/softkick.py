@@ -4,7 +4,7 @@ from ..hunkfile import HUNK_BSS, HUNK_HEADER, MEMF_KICK, flatten, memflags, pars
 from ..kickfile import findtable, read, readtable, resolve
 from ..kickimage import EXTBASE, SUMOFFSET, execentry, imageversion, isaros, placeexec, relocate, relocatepair, storedsum, validate
 from ..kickpatch import EXTROMBASE, mmuwrites, rebootpatches, rebootsites, WACKBANNER, applypatches, c0patches, c0sites, extrompatches, extromsites, insized, keymappatches, keymapsites, maskpatches, masksites, ovlpatches, wackmaskpatches, wackmasksites, ovlsites, resetpatches, resetsites, romfixpatches, romfixsites, warmgatepatches, warmgatesites
-from ..resources import asmdata
+from ..resources import asmdata, kicktables
 from ..romutils import RomUtils, readrom, residents
 from ..softkick import ECSDENISEID, ESCAPECHAR, ESCAPEFRAMES, KICKWINDOW, LISAID, MEMTYPES, RAWIOSERPER, RETRIES, RETRYFRAMES, SETPATCHADVICE, Refused, SoftKick, earlyram, kickidentity, overlaid
 from ..stublayout import KICKMMU68030, KICKMMU68040, KICKMMU_ENTRY, KICKMMU_HEADERSIZE, KICKMMU_ROOT, KICKMMU_SIZE, CHECKCRC32, CHECKFLETCHER, KICKBLOCK_TAGS, KICKGUARDENTRIES, KICKGUARDPROGRESS, KICKGUARD_CAPTURE, KICKGUARD_ROMTAG, KICKMASK, MEMLIST_ME, COLDKICKPROGRESS, COLDKICKSTEP, COLDKICKTRAIL, KICKBLOCKSIZE, KICKCLAIMASIDEBIT, KICKCLAIMEARLYBIT, KICKCLAIMENTRIES, KICKCLAIMFAILMARK, KICKCLAIMMARK, KICKCLAIMPRI, KICKCLAIMPROGRESS, KICKRESIDENTEARLYPRI, KICKRESIDENTPROGRESS, MEMHEADERSIZE, KICKCLAIMLATEPRI, KICKCLAIMLATEBIT, KICKCLAIM_LATETAG
@@ -40,10 +40,10 @@ def register(subparsers):
     common.add_argument("--dry-run", action="store_true", help=DRYRUNHELP)
     kick = sub.add_parser("kick", parents=[common], help="Put a kickstart image in RAM, mapped by a 68030's MMU over the ROM or relocated, and arm ColdCapture so the next reset boots it.")
     kick.add_argument("image", nargs="?", help="Kickstart image: 256K or 512K as it would be burnt into a ROM, or 1 MB as emulators take it, the extended ROM first and the kickstart ROM second, kicked as IMAGE with --ext would be; a byte-swapped or word-swapped file is put back in the Amiga's order first. Or a hunk ROM such as AROS's aros.rom.gz, gzipped or not, which its own relocations place. AROS is kicked only in that form. Left out with --exec, the physical ROM's own modules run on exec 45.20 instead.")
-    kick.add_argument("--table", help="Relocation table for exactly this image, an SKick .RTB or an MKick .kick. A ROM image needs one unless --tables holds one for it, and a hunk ROM refuses one. Its header names the image checksum it belongs to and a mismatch is refused.")
+    kick.add_argument("--table", help="Relocation table for exactly this image, an SKick .RTB or an MKick .kick. A ROM image needs one unless --tables or the tables shipped with this tool hold one for it, and a hunk ROM refuses one. Its header names the image checksum it belongs to and a mismatch is refused.")
     kick.add_argument("--ext", metavar="FILE", help="The extended ROM of a 1 MB ROM, built for $E00000, kicked together with IMAGE as its kickstart ROM: one 1 MB image with this one first, each relocated by its own table, entered through this one's header as a 1 MB ROM is.")
-    kick.add_argument("--ext-table", metavar="FILE", help="Relocation table for the extended ROM, from --ext or a 1 MB IMAGE, an SKick .RTB or an MKick .kick, needed unless --tables holds one for it.")
-    kick.add_argument("--tables", metavar="DIR", default=os.environ.get("AMIGADEBUG_TABLES"), help="A directory of relocation tables, SKick .RTB and MKick .kick files, to take the table from for each ROM given no --table or --ext-table: the one whose checksum is that ROM's, as C:softkick finds one in DEVS:Kickstarts. Defaults to $AMIGADEBUG_TABLES.")
+    kick.add_argument("--ext-table", metavar="FILE", help="Relocation table for the extended ROM, from --ext or a 1 MB IMAGE, an SKick .RTB or an MKick .kick, needed unless --tables or the tables shipped with this tool hold one for it.")
+    kick.add_argument("--tables", metavar="DIR", default=os.environ.get("AMIGADEBUG_TABLES"), help="A directory of relocation tables, SKick .RTB and MKick .kick files, to take the table from for each ROM given no --table or --ext-table: the one whose checksum is that ROM's, as C:softkick finds one in DEVS:Kickstarts. Defaults to $AMIGADEBUG_TABLES. The tables shipped with this tool are asked after it, and alone without it.")
     kick.add_argument("--patch", action="append", default=[], help="A patch set for exactly this image, an SKick .PAT or an MKick .kshd or .kick, applied after relocation and before the checksum is recomputed. Repeatable, and later sets win where they overlap. No kickstart needs one: the patches a kick depends on, 1.2's and 1.3's ExecBase gate among them, are found in the image and applied without a file. A .kshd's patch1 and patch2 are conditional on the HOST kickstart, not the image, so the running one decides.")
     kick.add_argument("--exec", metavar="FILE", help="BoingBag 2's exec 45.20, for a 3.1 IMAGE to run on in place of its own exec 40, every other module still the image's: this machine's build of it alone, or BoingBag 2's DEVS:AmigaOS ROM Update, whose entry holding that build is taken. A machine whose socket ROM tests the A3000/A4000 cold-boot flag takes the A4000 build where AGA's Lisa answers DENISEID, the A3000 build where ECS Denise does, and is refused where neither does; any other machine takes the A600 and A1200 build, which serves 3.1's 40.63, the A500's, A600's and A2000's, and 40.68, the A1200's. An A4000T is given the A4000 build, as BoingBag 2's own update does there. Untested though not refused: another kickstart 40, and an A3000 on a boot ROM without that test, 34.5, 36.16, 36.143 or 36.207, which is given the A600 and A1200 build. Its header's version.revision is set as BoingBag 2's SetPatch sets it, so Version says Kickstart 45.57. It goes in the highest-ranked memory the stub reaches at a reset, as --memtype ranks it, wherever the image goes; its range table names the image where it named the physical ROM and ends there, its alert.hook joins KickTagPtr's list, and at every reset the stub checks it after the image and enters it in the image's stead. The image itself is left as it is, so --save writes the same file with or without it. Without IMAGE it runs the physical ROM's own modules, where the stub checks the ROM's header too and softkick loadmodule adds modules on top. Another build, another machine's, a copy whose CRC-32 is not its build's file's, or an image or physical ROM other than a 512K kickstart 40, is refused before anything on the Amiga changes.")
     kick.add_argument("--force", action="store_true", help="Kick even when the running kick holds this image already, with the same --patch files and --nofix, which otherwise leaves it running and resets nothing.")
@@ -716,16 +716,16 @@ def _mmumode(args, kicker, image, hunks, aros, base):
         return ("protect", f"the image loads the MMU's registers itself, {len(sites)} time(s), so it is not mapped under its feet")
     return ("map", None)
 def looked(args, rom, name, kind):
-    #The table --tables holds for this kickstart or extended ROM, by the checksum every table names.
+    #The table for this kickstart or extended ROM, by the checksum every table names: --tables' where it holds one, else the one shipped with this tool.
     (what, option) = (f"{len(rom) // 1024}K {kind} ROM", "--ext-table" if kind == "extended" else "--table")
-    if not args.tables:
-        raise SystemExit(f"{name} needs a relocation table for its {what}: give {option}, or --tables naming a directory that holds one for checksum {storedsum(rom):#010x}.")
-    found = fromfile(findtable, args.tables, storedsum(rom))
-    if found is None:
-        raise SystemExit(f"{args.tables} holds no table for {name}'s {what}, checksum {storedsum(rom):#010x}: give its table with {option}.")
-    (filename, (checksum, sites, bptrs)) = found
-    print(f"{name}: the {what}'s table from {args.tables}: {filename}, {len(sites)} sites" + (f" and {len(bptrs)} BCPL ones" if bptrs else ""))
-    return (checksum, sites, bptrs)
+    for (directory, where) in ((args.tables, args.tables), (kicktables(), "those shipped with this tool")):
+        if directory and (found := fromfile(findtable, directory, storedsum(rom))):
+            (filename, (checksum, sites, bptrs)) = found
+            print(f"{name}: the {what}'s table from {where}: {filename}, {len(sites)} sites" + (f" and {len(bptrs)} BCPL ones" if bptrs else ""))
+            return (checksum, sites, bptrs)
+    if args.tables:
+        raise SystemExit(f"{args.tables} holds no table for {name}'s {what}, checksum {storedsum(rom):#010x}, and none shipped with this tool is for it: give its table with {option}.")
+    raise SystemExit(f"{name} needs a relocation table for its {what}, and none shipped with this tool is for checksum {storedsum(rom):#010x}: give {option}, or --tables naming a directory that holds one.")
 def _execplace(args, session, kicker, chosen, dest, size, block, extrom, targetversion, walk):
     #Where exec 45.20 goes, laid out there for the kickstart at dest with its cold-start patches, printed; answers its address and bytes. The stub checks it after the kickstart and enters its header instead.
     #The image's own automatic choice, whatever placed the image, since the stub's check of exec refuses memory that does not answer as it refuses an image there.

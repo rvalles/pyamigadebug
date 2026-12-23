@@ -8,13 +8,13 @@ import sys
 import threading
 import wx
 import zlib
-from importlib import resources
 from ..arossad import NoFrame
 from ..callproxy import ProxyMismatch
 from ..cli import softkick as verbs
 from ..hunkfile import HUNK_HEADER
 from ..kickfile import findtable, readtable
 from ..kickimage import imageversion, storedsum, validate
+from ..resources import kicktables
 from ..romutils import RomUtils, readrom
 from ..session import Session
 from ..softkick import MEMTYPES, Refused
@@ -31,14 +31,10 @@ class Told(object):
     def flush(self):
         self.under.flush()
         return
-def owntables():
-    #The directory of relocation tables the package carries, or None where it carries none.
-    where = resources.files(__package__.rpartition(".")[0]) / "asm" / "kicktables"
-    return str(where) if where.is_dir() else None
 class SoftkickFrame(wx.Frame):
     METHODS = [u"Automatic", u"MMU-mapped", u"Relocated", u"MapROM"]
     (AUTOMATIC, MAPPED, RELOCATED, MAPROM) = range(4)
-    HINT = "Pick a kickstart image for what it is and where its relocation table comes from; with DryRun ticked, Kick and Load modules then ask the Amiga and change nothing.\n\nAutomatic maps the image over the ROM where a 68030's MMU translates and relocates it anywhere else, which takes a table for exactly that image: an SKick .RTB or an MKick .kick, named in Table or found in Tables. MMU-mapped kicks only where the image is mapped, and Relocated leaves the MMU alone. MapROM writes the image into the ROM window of a Blizzard board with MapROM on.\n\nA module is an Amiga executable or a flat position-independent binary that holds a Resident.\n\nThe CLI's softkick verbs do more: patch sets, exec 45.20 under a 3.1 image (--exec), an extended ROM in a file of its own (--ext), an image saved for flash and kicked in place (--save, --inplace), a write-protected relocation (--relocate), the escape and retry settings, a module's priority, type and memory, and prepare, unkick, restoremem and status.\n"
+    HINT = "Pick a kickstart image for what it is and where its relocation table comes from; with DryRun ticked, Kick and Load modules then ask the Amiga and change nothing.\n\nAutomatic maps the image over the ROM where a 68030's MMU translates and relocates it anywhere else, which takes a table for exactly that image: one of amigaXfer's own, or an SKick .RTB or an MKick .kick named in Table or found in Tables. MMU-mapped kicks only where the image is mapped, and Relocated leaves the MMU alone. MapROM writes the image into the ROM window of a Blizzard board with MapROM on.\n\nA module is an Amiga executable or a flat position-independent binary that holds a Resident.\n\nThe CLI's softkick verbs do more: patch sets, exec 45.20 under a 3.1 image (--exec), an extended ROM in a file of its own (--ext), an image saved for flash and kicked in place (--save, --inplace), a write-protected relocation (--relocate), the escape and retry settings, a module's priority, type and memory, and prepare, unkick, restoremem and status.\n"
     def __init__(self):
         (self.endcallback, self.session, self.link, self.adopt, self.hostset, self.woke) = (None, None, None, None, False, False)
         (self.busy, self.wantclose, self.gone, self.hush, self.moduledir) = (False, False, False, False, "")
@@ -229,7 +225,9 @@ class SoftkickFrame(wx.Frame):
                 said.append(f"the Table file is for checksum {named:#010x}")
             except (OSError, ValueError, struct.error) as error:
                 said.append(f"the Table file does not read as a table ({error})")
-        for (directory, what) in ((self.m_tables.GetPath(), "the Tables directory"), (os.environ.get("AMIGADEBUG_TABLES"), "$AMIGADEBUG_TABLES"), (owntables(), "amigaXfer's own tables")):
+        #A Table file passed over is still named beside the table taken in its place.
+        passed = f"; {said[0]}" if said else ""
+        for (directory, what) in ((self.m_tables.GetPath(), "the Tables directory"), (os.environ.get("AMIGADEBUG_TABLES"), "$AMIGADEBUG_TABLES"), (kicktables(), "amigaXfer's own tables")):
             if not directory:
                 continue
             try:
@@ -238,9 +236,9 @@ class SoftkickFrame(wx.Frame):
                 said.append(f"{what} could not be looked through ({error})")
                 continue
             if found:
-                return (os.path.join(directory, found[0]), f"{found[0]}, from {what}, {len(found[1][1])} sites")
-            said.append(f"{what} holds none")
-        return (None, "; ".join(said) if said else "no Table file, no Tables directory")
+                return (os.path.join(directory, found[0]), f"{found[0]}, from {what}, {len(found[1][1])} sites{passed}")
+            said.append(f"none in {what}")
+        return (None, "; ".join(said))
     def Look(self):
         #The image file as read on this computer: (lines on what it is and where its tables come from, the table options a kick of it takes, whether it is a hunk ROM). The options are None for a file that is no kickstart image.
         path = self.m_rom.GetValue()

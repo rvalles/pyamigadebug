@@ -8,6 +8,7 @@
 !*.i
 !*.x68
 !*.desc
+!kicktables/*.RTB
 !nativeobjs.list
 #Other people's sources are kept whole under thirdparty/, their licences beside them, whatever the files are called.
 !thirdparty/**

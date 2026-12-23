@@ -34,6 +34,7 @@ version = {attr = "amigadebug.__version__"}
 
 [tool.setuptools.package-data]
 amigadebug = [
-    #One entry, because the Makefile now sends every artifact to asm/out and nothing else lives there.
+    #The Makefile sends every artifact to asm/out and nothing else lives there; the relocation tables are not built, so they ship from a directory of their own.
     "asm/out/*",
+    "asm/kicktables/*.RTB",
 ]
