@@ -51,7 +51,7 @@ htrunc:
     lea.l htruncmsg(pc),a0
     bra refuseargs
 ;a0 = a hunk file in memory, d0 = its size; g_hunks and g_nhunks = its hunks, g_nrelocs their relocations, d0 = the bytes they take laid out.
-;A hunk's size is its own length longword, not the header's, as hunkfile.parse takes it.
+;A hunk's size is the header's, as LoadSeg allocates it: a linker makes it larger than the bytes that follow for BSS merged into the hunk.
 hunkscan:
     movem.l d1-d7/a0-a3,-(sp)
     movea.l a0,a2
@@ -96,6 +96,9 @@ hunkscan:
     lea.l g_hunks(a5),a3
 .size
     bsr hlong
+    move.l d0,d1
+    lsl.l #2,d1
+    move.l d1,HK_SIZE(a3)
     move.l d0,d1
     andi.l #$C0000000,d1
     cmpi.l #$C0000000,d1
@@ -167,8 +170,11 @@ hunkscan:
 .length
     andi.l #SIZEMASK,d0
     lsl.l #2,d0
+    cmp.l HK_SIZE(a3),d0
+    bls.b .room
     move.l d0,HK_SIZE(a3)
-    add.l d0,d3
+.room
+    add.l HK_SIZE(a3),d3
     bcs htrunc
     move.l d6,HK_DATA(a3)
     clr.l HK_DATALEN(a3)
@@ -429,7 +435,7 @@ hunktags:
     beq.b .bss
     move.l d4,d0
     sub.l k_dest(a5),d0
-    add.l HK_SIZE(a3),d0
+    add.l HK_DATALEN(a3),d0
     cmp.l k_checked(a5),d0
     bls.b .bss
     move.l d0,k_checked(a5)

@@ -105,7 +105,8 @@ def parse(data):
                 reader.skipstrings() if block == HUNK_NAME else reader.block(reader.long())
             else:
                 raise HunkError(f"unsupported block {block} at {reader.pos - 4:#x}; only code, data, bss and 32-bit relocations are handled.")
-        hunks.append((kind, contents, max(length * 4, len(contents)), relocs))
+        #The header's size is what LoadSeg allocates: a linker makes it larger than the bytes that follow for BSS merged into the hunk.
+        hunks.append((kind, contents, max(size, length) * 4, relocs))
     return hunks
 def flatten(hunks, base, align=4):
     #One contiguous image at base, since nothing here needs the hunks apart. BSS is zeroed rather than merely reserved, so the image is whole wherever it lands.

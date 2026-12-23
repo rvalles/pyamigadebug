@@ -986,7 +986,7 @@ def runkick(args):
         else:
             (relocated, beyond) = ((ext + image if ext else image), []) if mode == "map" else (fromfile(relocatepair, ext, exttable, image, table, dest), []) if ext else fromfile(relocate, image, table, dest)
         #BSS is working memory every boot writes, so the check stops before it: MEASURED, AROS's .ss stack was the only hunk boot 1 changed.
-        checked = max(addresses[n] - dest + hunk[2] for (n, hunk) in enumerate(hunks) if hunk[0] != HUNK_BSS) if hunks else size
+        checked = max(addresses[n] - dest + len(hunk[1]) for (n, hunk) in enumerate(hunks) if hunk[0] != HUNK_BSS) if hunks else size
         print(f"relocated to {dest:#x}: {sum(1 for (a, b) in zip(original, relocated) if a != b)} bytes differ" + ("" if hunks else f", new checksum {storedsum(relocated):#010x}"))
         #Every patch is the kickstart ROM's, and each ROM sums alone: MEASURED, one 1 MB-wide pass put 3.2.2's keymap patch in workbench.library and exec ColdRebooted.
         (head, relocated, at) = (relocated[:len(ext)], relocated[len(ext):], dest + len(ext)) if ext else (b"", relocated, dest)
