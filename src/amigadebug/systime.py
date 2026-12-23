@@ -8,10 +8,8 @@ io_Actual = 0x20
 io_Length = 0x24
 IOF_QUICK = 1 << 0
 UNIT_VBLANK = 1
-CMD_NONSTD = 9
+(TR_GETSYSTIME, TR_SETSYSTIME) = (10, 11)
 AMIGA_EPOCH = datetime.datetime(1978, 1, 1)
-#A century of seconds: anything past it means the command number was wrong rather than the clock.
-PLAUSIBLE = 60 * 60 * 24 * 365 * 100
 #Every zone in use is a multiple of 15 minutes from UTC, +5:45 and +12:45 included, and none is further out than 14 hours.
 ZONESTEP = 15 * 60
 ZONEMAX = 14 * 60 * 60
@@ -44,7 +42,7 @@ class SysTime(object):
     #timer.device's system time as SetClock and SetDate reach it, through an IORequest of our own on UNIT_VBLANK.
     def __init__(self, session):
         self.session = session
-        (self.msgport, self.ioreq, self.opened, self.getcmd) = (0, 0, False, None)
+        (self.msgport, self.ioreq, self.opened) = (0, 0, False)
         return
     def __enter__(self):
         try:
@@ -69,13 +67,7 @@ class SysTime(object):
         if err := execlib.OpenDevice(devname, UNIT_VBLANK, ioreq, 0):
             raise SystemExit(f"OpenDevice timer.device failed: {err:#x}")
         self.opened = True
-        #TR_GETSYSTIME's command number is not the same on every kickstart, so take whichever answers with a plausible time rather than assuming one.
-        for candidate in (CMD_NONSTD + 1, CMD_NONSTD):
-            (ioerr, secs, micro) = self._do(candidate)
-            if not ioerr and 0 <= secs < PLAUSIBLE:
-                self.getcmd = candidate
-                return
-        raise SystemExit("No TR_GETSYSTIME command number answered with a plausible time.")
+        return
     def close(self):
         execlib = self.session.execlib
         #Deleting a request the device still holds corrupts its device list.
@@ -96,7 +88,9 @@ class SysTime(object):
         ioerr = self.session.execlib.DoIO(self.ioreq)
         return (ioerr, amiga.peek32(self.ioreq + io_Actual), amiga.peek32(self.ioreq + io_Length))
     def get(self):
-        (ioerr, secs, micro) = self._do(self.getcmd)
+        (ioerr, secs, micro) = self._do(TR_GETSYSTIME)
+        if ioerr:
+            raise SystemExit(f"TR_GETSYSTIME failed: {ioerr:#x}")
         return stamp(secs, micro)
     def set(self, when):
         #when is a datetime, or a function read as late as the write allows; answers the time read back.
@@ -104,7 +98,7 @@ class SysTime(object):
         when = when() if callable(when) else when
         amiga.poke32(self.ioreq + io_Actual, int((when - AMIGA_EPOCH).total_seconds()))
         amiga.poke32(self.ioreq + io_Length, when.microsecond)
-        amiga.poke16(self.ioreq + io_Command, self.getcmd + 1)
+        amiga.poke16(self.ioreq + io_Command, TR_SETSYSTIME)
         amiga.poke8(self.ioreq + io_Flags, IOF_QUICK)
         if ioerr := self.session.execlib.DoIO(self.ioreq):
             raise SystemExit(f"TR_SETSYSTIME failed: {ioerr:#x}")

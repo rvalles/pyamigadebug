@@ -54,7 +54,7 @@ def run(args):
     session = opensession(args, settime=args.settime and args.set is None and not args.load)
     try:
         with SysTime(session) as systime:
-            print(f"System clock:  {systime.get()} ({'UTC' if args.utc else 'local'} wall clock, TR_GETSYSTIME={systime.getcmd})")
+            print(f"System clock:  {systime.get()} ({'UTC' if args.utc else 'local'} wall clock)")
             clock = BattClock(session.amiga)
             _rtcreport(clock)
             if args.set is not None:
