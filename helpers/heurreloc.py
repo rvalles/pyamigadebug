@@ -204,9 +204,9 @@ class Analysis:
             for q in range(prev[0] - 8, prev[0], 2):
                 j = img.decode(q)
                 if j is not None and j.mnemonic[:1] == "b" and j.mnemonic.split(".")[0] not in ("bra", "bsr", "btst", "bset", "bclr", "bchg") and q + j.size in (prev[0], prev[0] - 2):
-                    t = flowtarget(j) - img.base
-                    if t > base:
-                        first = min(first, t)
+                    t = flowtarget(j)
+                    if t is not None and t - img.base > base:
+                        first = min(first, t - img.base)
             while k < 512 and base + 2 * k < min(first, img.size - 1):
                 t = base + struct.unpack_from(">h", rom, base + 2 * k)[0]
                 if t & 1 or not 0 <= t < img.size or img.decode(t) is None:
@@ -539,7 +539,7 @@ class Analysis:
             if branchword(img, p) or p >= 2 and (W(rom, p - 2) & 0xF1FF) == 0xC07C and codestart(img, p - 2):
                 continue
             #A locale record, {UWORD id, UWORD length, text ending its NUL at that length}: 3.2's extended workbench.library strings.
-            if 2 <= lo < 0x200 and not lo & 1 and 32 <= rom[p + 4] < 127 and p + 4 + lo <= img.size and rom[p + 3 + lo] == 0:
+            if 2 <= lo < 0x200 and not lo & 1 and p + 4 + lo <= img.size and 32 <= rom[p + 4] < 127 and rom[p + 3 + lo] == 0:
                 continue
             #Its low word under other high words 4 or 8 bytes off, those outside the ROM, is a record's field and no pointer (NCR scsi.device's SCRIPTS jumps read two bytes off: $E0808C, $F8808C, $20808C).
             if 8 <= p <= img.size - 12 and any(W(rom, p + d + 2) == lo and not img.inrom(L(rom, p + d)) and L(rom, p + d) >> 16 != v >> 16 for d in (-8, -4, 4, 8)):
