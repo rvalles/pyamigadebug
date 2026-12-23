@@ -1141,9 +1141,9 @@ class SoftKick(object):
         if len(stub) != COLDKICKSTUBSIZE:
             raise ValueError(f"coldkick.o is {len(stub)} bytes, not the {COLDKICKSTUBSIZE} the layout records.")
         struct.pack_into(">II", stub, COLDKICK_BASE, dest, size)
-        struct.pack_into(">HHHH", stub, COLDKICK_SERPER, serper, frames, escape, 0)
+        #Neither count is ever zero, whatever was asked for: the stub's counter is decrement-then-test, so a zero would spin for 65536.
+        struct.pack_into(">HHHH", stub, COLDKICK_SERPER, serper, max(frames, 1), escape, 0)
         struct.pack_into(">H", stub, COLDKICK_DEBUG, 1 if stubdebug else 0)
-        #Never zero, whatever was asked for: the delay counter is decrement-then-test, so a zero would spin for 65536 frames.
         struct.pack_into(">HH", stub, COLDKICK_RETRIES, retries, max(retryframes, 1))
         struct.pack_into(">I", stub, COLDKICK_MEMLIST, memlist)
         #A prepare boot takes no image and hands the machine straight back to the ROM, so base and size are unread.

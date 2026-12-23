@@ -494,6 +494,11 @@ armstub:
 ;The whole slot, as softkick.py's span: a 1 MB image's two ROMs and the MMU's area under them, which the resident takes out of a board the kicked exec lists itself.
     move.l k_total(a5),COLDKICK_OFF_SPAN(a2)
     move.w d0,COLDKICK_OFF_SERPER(a2)
+;Never zero, nor the retries' below: the stub counts down before it tests, so a zero is 65536.
+    tst.w d1
+    bne.b .window
+    moveq.l #1,d1
+.window
     move.w d1,COLDKICK_OFF_FRAMES(a2)
     move.w d2,COLDKICK_OFF_ESCAPE(a2)
     clr.w COLDKICK_OFF_PROGRESS(a2)
