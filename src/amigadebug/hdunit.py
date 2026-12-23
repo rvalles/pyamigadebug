@@ -609,16 +609,17 @@ class Disk(object):
         refusals = []
         try:
             with open(path + ".json") as f:
-                found = json.load(f)
+                found = json.load(f) or {}
         except FileNotFoundError:
-            found = None
             refusals.append("it has no sidecar, so nothing says which disk it is of")
-        if found:
+        else:
             if hashlib.sha256(image).hexdigest() != found.get("sha256"):
                 refusals.append("its SHA-256 is not the one its sidecar holds: the file is damaged or another")
             if found.get("blocksize") != self.bd.blocksize:
                 refusals.append(f"its blocks are of {found.get('blocksize')} bytes, this disk's of {self.bd.blocksize}")
-            if found.get("gayle") == self.gayle:
+            if bool(found.get("gayle")) != self.gayle:
+                refusals.append(f"it was made {'without' if self.gayle else 'with'} --gayle, which names a disk differently, so nothing says it is of this one")
+            else:
                 here = json.loads(json.dumps(self.about()["identity"]))
                 if not self.gayle and not (self.probe and found.get("probe", True)):
                     refusals.append("a driver's disk goes unasked for its identity under --no-probe, so nothing tells this one from the backup's")
