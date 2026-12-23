@@ -23,6 +23,8 @@ DIRPINNED = 3
 #The ports the ROMs, SetPatch and our shells add sit at 0 or below, so AddPort, which keeps exec's list in priority order, puts the directory's first, where finddirectory() looks.
 DIRPRI = 1
 DIRBLOCKSIZE = 1024
+#Of its 76 entries, those a string or a tag list leaves to code and buffers, which every later session of the boot would allocate anew once they find no room.
+DIRKEPT = 40
 #Where the snippet transport starts beating AROS SAD's own memory commands, measured on a local port 2026-09-02.
 #Both paths pay about 0.8s to start a snippet, so the crossover is wherever the debugger's own cost passes that: reads cost about 0.9ms per byte through RA and cross at ~930, writes about 15.7ms per byte through WL and cross at ~50.
 (AROSSAD_READ_THRESHOLD, AROSSAD_WRITE_THRESHOLD) = (896, 48)
@@ -179,7 +181,7 @@ class AmigaSnippets(object):
     def amigacompare(self, first, second, size):
         #0 when the two are equal, else the bytes up to and including the first longword that differs; size a multiple of 4.
         return self.amiga.callargs(addr=self.getaddrasm("compare.o"), a0=first, a1=second, d0=size, result="d0")
-    def getaddr(self, data):
+    def getaddr(self, data, keep=0):
         keysum = self.keysum(data)
         key = str(keysum)
         if key in self.snips:
@@ -211,7 +213,7 @@ class AmigaSnippets(object):
             if self.debug:
                 print("Upload verified.", file=sys.stderr)
         self.snips[key] = (addr, len(data))
-        self._dirrecord(keysum, addr, len(data))
+        self._dirrecord(keysum, addr, len(data), keep)
         return addr
     def upload(self, data):
         addr = self.allocmem(len(data), 0)
@@ -301,12 +303,12 @@ class AmigaSnippets(object):
         #Published last, whole and checked, so nothing can find a half-made one.
         self.execlib.AddPort(block)
         return
-    def _dirrecord(self, keysum, addr, size):
+    def _dirrecord(self, keysum, addr, size, keep=0):
         #The count is bumped LAST, so a session that dies between the two leaves an entry nothing counts rather than a claim on memory it never wrote.
         if self.dirport is None:
             return
         count = self.amiga.peek32(self.dirport + DIRHEADOFF + 4)
-        if count >= (DIRBLOCKSIZE - DIRENTRYOFF) // DIRENTRYSIZE:
+        if count >= (DIRBLOCKSIZE - DIRENTRYOFF) // DIRENTRYSIZE - keep:
             return
         self.amiga._writemem(self.dirport + DIRENTRYOFF + count * DIRENTRYSIZE, struct.pack(">III", keysum, addr, size))
         self.amiga.poke32(self.dirport + DIRHEADOFF + 4, count + 1)
@@ -344,8 +346,7 @@ class AmigaSnippets(object):
             print(f'snip getaddrfile() @ {hex(addr)} path: {path}', file=sys.stderr)
         return addr
     def getaddrstr(self, strdata):
-        bdata = strdata.encode("latin-1") + b"\0"
-        addr = self.getaddr(bdata)
+        addr = self.getaddr(strdata.encode("latin-1") + b"\0", DIRKEPT)
         if self.debug:
             if len(strdata) < 40:
                 print(f'snip getaddrstr() @ {hex(addr)} len {len(strdata)} str {strdata}.', file=sys.stderr)

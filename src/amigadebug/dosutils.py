@@ -2,6 +2,7 @@ import sys
 import functools, re, struct, time
 from .executils import ExecUtils
 from .expansionlibrary import ExpansionLibrary
+from .snippets import DIRKEPT
 def norequesters(fn):
     #A volume DOS believes in but cannot find puts up a modal requester, and nothing under the debugger can answer one, so the call never returns. -1 in pr_WindowPtr is AmigaDOS's own "do not ask, return the error".
     #Around the operation rather than each dos call, since two pokes cost a round trip apiece and a listing makes dozens of calls.
@@ -173,7 +174,7 @@ class DosUtils(object):
                 (self.doslib.NP_StackSize, stacksize), (self.doslib.NP_Priority, priority),
                 (self.doslib.TAG_DONE, 0))
         packed = b"".join(struct.pack(">II", tag, value) for (tag, value) in tags)
-        process = self.doslib.CreateNewProc(self.snip.getaddr(packed))
+        process = self.doslib.CreateNewProc(self.snip.getaddr(packed, DIRKEPT))
         if not process:
             raise IOError(f"CreateNewProc() refused to start {name}.")
         return process
