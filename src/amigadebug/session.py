@@ -117,6 +117,10 @@ class Session(object):
         self.serial = serial.serial_for_url(port, baudrate=9600, timeout=None, exclusive=True)
         prompttcp(self.serial)
         promptusb(self.serial)
+        #A hires screen of 8 or 16 colours can keep a 68000 off the chip bus for longer than a character lasts. Said before the Amiga is spoken to, as a connect it spoils may go no further.
+        fastest = min(each for each in (serper if rate is None else serperforrate(rate, True), readserper, writeserper) if each is not None)
+        if (snippets or proxy) and fastest < serperforrate(115200, True):
+            print("WARNING: in some video modes, serial above 115200 might be unreliable.", file=sys.stderr)
         #Nothing below has an owner until __init__ returns: a caller that never receives the object cannot close() it.
         #The sync is INSIDE this, not before it, because a failed attach is the common case rather than the rare one: whoever is probing whether a machine is parked reaches it every time the machine is running.
         #Leaving it outside kept the port locked for the rest of the process. The traceback holds the frame that holds the half-built session that holds the serial object, and that cycle outlives refcounting, so the fd survived until a gc pass. MEASURED 2026-09-19 on a pty: reopening failed straight after the failure and succeeded after gc.collect(). Over rfc2217 the exclusive open protects nothing and none of this showed.
