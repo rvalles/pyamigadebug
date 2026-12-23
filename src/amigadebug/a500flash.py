@@ -229,7 +229,7 @@ class A500Flash(object):
             done = 0
             while done < words:
                 block = data[done * 2:done * 2 + blocksize]
-                self.amiga.writemem(buffer, block)
+                self.snippets.verifiedwritemem(buffer, block)
                 status = self.amiga.callargs(addr=self.flashprog, a0=buffer, a1=self.cpuaddr(chipoffset + done), d0=len(block) // 2, d1=window, d2=delay, result="d0")
                 if status:
                     failed = self.amiga.getreg("d1")
