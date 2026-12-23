@@ -624,13 +624,6 @@ class Analysis:
                     self.sites[p] = "run"
             if not new:
                 return
-def wordy(rom, t):
-    #A string as text goes: opened by a NUL, three or more characters, mostly letters.
-    if t == 0 or rom[t - 1] != 0:
-        return False
-    n = rom.find(b"\0", t)
-    text = rom[t:n]
-    return len(text) >= 3 and sum(chr(c).isalpha() or c == 32 for c in text) * 4 >= len(text) * 3
 def isstring(rom, t):
     k = 0
     while t + k < len(rom) and (32 <= rom[t + k] < 127 or rom[t + k] in (9, 10, 13, 0x9B, 0xA9)):
