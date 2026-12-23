@@ -81,6 +81,18 @@ def closeatexit(session):
     sessions.append(session)
     atexit.register(closeleft, session)
     return
+def closefailed():
+    #A Connect that failed with its session up still holds the port. Left to the next one, since over a dead link the close takes over a minute, which the error message would wait for.
+    for session in sessions:
+        if session.serial.is_open:
+            print("Closing the failed connection.")
+        try:
+            closeleft(session)
+        except Exception as error:
+            print(f"It did not close cleanly: {error}")
+        finally:
+            session.serial.close()
+    return
 class SetupDialog(wx.Frame):
     #Targets behind the Xfer Baudrate choice, in its order; each serper is derived from the machine's own clock.
     XFERRATES = [9600, 19200, 38400, 57600, 115200, 512000]
@@ -325,6 +337,7 @@ class SetupDialog(wx.Frame):
         return
     def DebuggerConnectWorker(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock, wake):
         try:
+            closefailed()
             self._connect(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock, wake)
         except BaseException as error:
             self.Failed(error, debugger, wake)
@@ -376,6 +389,7 @@ class SetupDialog(wx.Frame):
         return
     def ResetFirstWorker(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock):
         try:
+            closefailed()
             self._resetfirst(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock)
         except BaseException as error:
             self.Failed(error, debugger, False)
