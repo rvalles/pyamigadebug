@@ -644,7 +644,7 @@ class FloppyFrame(wx.Frame):
                 wx.CallAfter(self.Stop)
                 return
         else:
-            adfdir = os.path.dirname(adf)
+            adfdir = os.path.dirname(os.path.abspath(adf))
             if os.path.exists(adfdir):
                 if not os.access(adfdir, os.W_OK):
                     wx.CallAfter(self.UpdateStatus, "DirPerm?")

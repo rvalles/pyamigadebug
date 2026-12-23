@@ -197,7 +197,7 @@ class RomFrame(wx.Frame):
                 wx.CallAfter(self.Stop)
                 return
         else:
-            localpathdir = os.path.dirname(localpath)
+            localpathdir = os.path.dirname(os.path.abspath(localpath))
             if os.path.exists(localpathdir):
                 if not os.access(localpathdir, os.W_OK):
                     wx.CallAfter(self.UpdateStatus, "DirPerm?")
