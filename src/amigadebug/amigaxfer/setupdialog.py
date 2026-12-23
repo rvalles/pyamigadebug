@@ -13,8 +13,8 @@ from ..resources import asmpresent, asmtext
 from ..session import Session
 #USB serial bridges by vendor and product ID, each under the name its family shares; a product text that names the very chip says more.
 BRIDGES = {(0x0403, 0x6001): "FT232", (0x0403, 0x6010): "FT2232", (0x0403, 0x6011): "FT4232", (0x0403, 0x6014): "FT232H", (0x0403, 0x6015): "FT-X", (0x10C4, 0xEA60): "CP210x", (0x10C4, 0xEA70): "CP2105", (0x10C4, 0xEA71): "CP2108", (0x1A86, 0x7523): "CH340", (0x1A86, 0x5523): "CH341", (0x1A86, 0x55D4): "CH9102", (0x067B, 0x2303): "PL2303"}
-#Chips good for the 512k choice: the CP2104 as measured, the rest of its family by their datasheets. Windows tells no more than CP210x.
-FASTCHIPS = ("CP210x", "CP2102", "CP2102N", "CP2103", "CP2104", "CP2105", "CP2108", "CP2109")
+#Chips good for the 512k choice: FTDI's, and the CP210x family but for the CP2101. Windows names most of that family only as CP210x.
+FASTCHIPS = re.compile(r"FT|CP210(?!1)")
 def chipname(port):
     #The chip behind a port: by its USB IDs, and by what its text names where a family shares them. None for a port that is no known bridge.
     family = BRIDGES.get((port.vid, port.pid))
@@ -227,7 +227,7 @@ class SetupDialog(wx.Frame):
         adapter = self.Adapter()
         if self.lastrate is not None and (adapter or self.m_port.GetValue()) == self.lastport:
             return self.lastrate
-        return self.XFERRATES.index(512000 if self.chips.get(adapter) in FASTCHIPS else 115200)
+        return self.XFERRATES.index(512000 if FASTCHIPS.match(self.chips.get(adapter) or "") else 115200)
     def onPort(self, event):
         if not self.ratepicked:
             self.m_baudrate.SetSelection(self.PortRate())
