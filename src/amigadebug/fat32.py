@@ -115,21 +115,27 @@ class Fat32:
                     longparts = {}
                     continue
                 if entry[11] == ATTRLONGNAME:
-                    longparts[entry[0] & ~LASTLONG] = "".join(
-                        entry[start:start + length].decode("utf-16-le", "replace") for (start, length) in LONGCHARS)
+                    #A name's last part comes first, so whatever is held by then has lost its own entry.
+                    longparts = {} if entry[0] & LASTLONG else longparts
+                    longparts[entry[0] & ~LASTLONG] = (entry[13], "".join(
+                        entry[start:start + length].decode("utf-16-le", "replace") for (start, length) in LONGCHARS))
                     continue
                 if entry[11] & ATTRVOLUME:
                     longparts = {}
                     continue
-                name = self._longname(longparts) or self._shortname(entry)
+                name = self._longname(longparts, entry[:11]) or self._shortname(entry)
                 (cluster_, size) = (struct.unpack_from("<H", entry, 20)[0] << 16 | struct.unpack_from("<H", entry, 26)[0],
                                     struct.unpack_from("<I", entry, 28)[0])
                 longparts = {}
                 yield (name, entry[11], cluster_, size)
-    def _longname(self, parts):
-        if not parts or sorted(parts) != list(range(1, len(parts) + 1)):
+    def _longname(self, parts, short):
+        #Each part carries a checksum of the 8.3 name it belongs to: a system without long names renames or deletes that entry alone and leaves the parts to whatever takes its place.
+        total = 0
+        for byte in short:
+            total = ((total << 7 | total >> 1) + byte) & 0xff
+        if not parts or sorted(parts) != list(range(1, len(parts) + 1)) or any(checksum != total for (checksum, text) in parts.values()):
             return None
-        name = "".join(parts[n] for n in sorted(parts))
+        name = "".join(parts[n][1] for n in sorted(parts))
         return name.split("\x00")[0]
     def _shortname(self, entry):
         (stem, extension) = (entry[0:8].decode("cp437").rstrip(), entry[8:11].decode("cp437").rstrip())
