@@ -679,6 +679,7 @@ class Disk(object):
             inner.close()
             raise
         export = Export(inner, bd, name, self.snip, self.data, BUFFERSIZE, self.scratch)
+        export.inhibited += self.hold.inhibited if self.hold else []
         #Every one still standing was taken over on the way here.
         self.leftover = []
         return export
