@@ -294,7 +294,7 @@ def runedit(args, edit):
                 (backup, written) = disk.commit(table, force=args.force, backup=args.backup, command=" ".join(sys.argv))
                 print(f"backup: {backup}, and its sidecar {backup}.json")
                 print(f"written: blocks {', '.join(str(block) for block in written)}")
-                for line in disk.rebootnote(table):
+                for line in disk.rebootnote(table, nodes):
                     print(line)
     except (IOError, ValueError, DebuggerCallError) as error:
         raise SystemExit(str(error)) from None
@@ -417,7 +417,7 @@ def runrestore(args):
                 (saved, written) = disk.restore(args.source, force=args.force, backup=args.backup, command=" ".join(sys.argv))
                 print(f"backup of what the disk held: {saved}, and its sidecar {saved}.json")
                 print(f"written: blocks {', '.join(str(block) for block in written)}")
-                for line in disk.rebootnote(old):
+                for line in disk.rebootnote(old, nodes):
                     print(line)
     except (IOError, ValueError, DebuggerCallError) as error:
         raise SystemExit(str(error)) from None

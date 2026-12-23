@@ -34,8 +34,13 @@ def _bounds(env):
     #A vector's partition as (first byte, end byte, DosType or None).
     cylinder = env[3] * env[5] * env[1] * 4
     return (env[9] * cylinder, (env[10] + 1) * cylinder, env[16] if env[0] >= 16 else None)
-def disks(machine):
-    #Every partition AmigaOS knows, from memory alone, so no command reaches a drive: expansion's boot nodes, there at a park too, and with dos.library running DOS's devices and their volumes. machine is anything with amiga, execlib and snip, a session or a Disk.
+def _devicelist(dosutil, doslist):
+    #DOS's device list, walked for the first to ask and kept in doslist for the rest: a walk is about ten reads an entry.
+    if not doslist:
+        doslist += dosutil.devicelist()[0]
+    return doslist
+def disks(machine, doslist=None):
+    #Every partition AmigaOS knows, from memory alone, so no command reaches a drive: expansion's boot nodes, there at a park too, and with dos.library running DOS's devices and their volumes. machine is anything with amiga, execlib and snip, a session or a Disk; doslist is _devicelist()'s.
     (amiga, execlib, snip) = (machine.amiga, machine.execlib, machine.snip)
     versions = {execlib.nodeheaderwithname(header)[5].decode("latin-1"): f"{amiga.peek16(node + 20)}.{amiga.peek16(node + 22)}" for (node, header) in execlib.nodeheaders(execlib.base + execlib.DeviceList)}
     (found, bydevnode) = ({}, {})
@@ -54,7 +59,7 @@ def disks(machine):
     if dosbase:
         try:
             dosutil = DosUtils(debugger=amiga, execlib=execlib, doslib=DosLibrary(debugger=amiga, base=dosbase, execlib=execlib), snippets=snip)
-            entries = dosutil.devicelist()[0]
+            entries = _devicelist(dosutil, [] if doslist is None else doslist)
             volumes = {entry["task"]: entry["name"] for entry in entries if entry["type"] == dosutil.doslib.DLT_VOLUME and entry["task"]}
             for entry in entries:
                 if entry["type"] != dosutil.doslib.DLT_DEVICE or not (startup := _startup(amiga, execlib, dosutil, entry["node"])):
@@ -227,12 +232,14 @@ class BlockReader(object):
         return self.data[(block - self.first) * size:(block - self.first + 1) * size]
 class Mounted(object):
     #DOS's devices on one disk while dos.library runs, for whatever moves blocks under them: found by their startup messages, and inhibited meanwhile.
-    def __init__(self, snippets, execlib, dosdevice, stuck=None, leftover=()):
+    def __init__(self, snippets, execlib, dosdevice, stuck=None, leftover=(), doslist=None):
         #dosdevice: (exec device name, unit) as DOS's mounts of the disk name it, which is what tells them from another disk's.
         #stuck: the caller's set, which takes each name whose Inhibit a lift did not take back.
         #leftover: the names a dropped link may have left inhibited.
+        #doslist: _devicelist()'s.
         (self.snippets, self.execlib, self.dosdevice, self.leftover, self.dosutil, self.inhibited, self.ports) = (snippets, execlib, dosdevice, leftover, None, [], {})
         self.stuck = set() if stuck is None else stuck
+        self.doslist = [] if doslist is None else doslist
         return
     def _opendos(self, what):
         (snip, execlib) = (self.snippets, self.execlib)
@@ -248,7 +255,7 @@ class Mounted(object):
     def _mounts(self):
         #(name, unit, first byte, end byte) of each of DOS's devices on this disk's exec device, any unit of it. By their startup messages, not by a PART's name: a second DH0 is mounted under another.
         (amiga, doslib, found) = (self.dosutil.amiga, self.dosutil.doslib, [])
-        for entry in self.dosutil.devicelist()[0]:
+        for entry in _devicelist(self.dosutil, self.doslist):
             if entry["type"] != doslib.DLT_DEVICE:
                 continue
             #A handler's Startup may be a number or a string instead, so only a BPTR into memory exec knows is followed.
@@ -286,11 +293,14 @@ class Mounted(object):
             self.ports[name] = port
         return
     def _port(self, name):
-        #The handler's port from DOS's entry for the device; a handler not running yet is started by DeviceProc, as an Inhibit by name would start it.
-        found = lambda: next((entry["task"] for entry in self.dosutil.devicelist()[0] if entry["type"] == self.dosutil.doslib.DLT_DEVICE and entry["name"] == name), 0)
-        if not found():
-            self.dosutil.doslib.DeviceProc(self.snippets.getaddrstr(f"{name}:"))
-        return found()
+        #The handler's port as the device's node has it now; a handler not running yet is started by DeviceProc, as an Inhibit by name would start it.
+        doslib = self.dosutil.doslib
+        entry = next(entry for entry in _devicelist(self.dosutil, self.doslist) if entry["type"] == doslib.DLT_DEVICE and entry["name"] == name)
+        port = lambda: self.dosutil.amiga.peek32(entry["node"] + doslib.dol_Task)
+        if not port():
+            doslib.DeviceProc(self.snippets.getaddrstr(f"{name}:"))
+        entry["task"] = port()
+        return entry["task"]
     def _release(self):
         #Lifts the Inhibits by the ports they went to, each filesystem reading its disk again; wanted whatever became of the rest.
         #Stuck until answered, so a link that dies here leaves the rest named.
@@ -323,7 +333,7 @@ class PartitionDevice(Mounted):
             if not key in kwargs:
                 raise ValueError(f"PartitionDevice needs {key}")
         (self.disk, self.held) = (kwargs["disk"], kwargs.get("held", False))
-        Mounted.__init__(self, self.disk.snippets, self.disk.execlib, kwargs.get("dosdevice"), kwargs.get("stuck"), kwargs.get("leftover", ()))
+        Mounted.__init__(self, self.disk.snippets, self.disk.execlib, kwargs.get("dosdevice"), kwargs.get("stuck"), kwargs.get("leftover", ()), kwargs.get("doslist"))
         self.partition = kwargs["partition"]
         (part, inner) = (self.partition, self.disk.backend)
         if part.count is None or part.first + part.count > self.disk.blocks:
@@ -368,7 +378,7 @@ class DiskDevice(Mounted):
         if not "disk" in kwargs:
             raise ValueError("DiskDevice needs disk")
         (self.disk, self.held) = (kwargs["disk"], kwargs.get("held", False))
-        Mounted.__init__(self, self.disk.snippets, self.disk.execlib, kwargs.get("dosdevice"), kwargs.get("stuck"), kwargs.get("leftover", ()))
+        Mounted.__init__(self, self.disk.snippets, self.disk.execlib, kwargs.get("dosdevice"), kwargs.get("stuck"), kwargs.get("leftover", ()), kwargs.get("doslist"))
         inner = self.disk.backend
         (self.blocks, self.blocksize, self.gayle, self.chs, self.fullsize, self.maxblocks, self.mask) = (self.disk.blocks, self.disk.blocksize, inner.gayle, inner.chs, inner.fullsize, inner.maxblocks, inner.mask)
         return
@@ -385,9 +395,9 @@ class DiskDevice(Mounted):
         return self.disk.backend.writeblocks(addr, count, block)
     def flush(self):
         return self.disk.backend.flush()
-def _put(reader, plan, extents, dosdevice, stuck=None, held=()):
+def _put(reader, plan, extents, dosdevice, stuck=None, held=(), doslist=None):
     #Writes plan's (block, bytes) in order through reader's disk, each read back. While dos.library runs, DOS's devices on the disk are inhibited for it, and one whose blocks are not among extents, the partitions the disk is about to have, is a refusal: its filesystem would go on writing where the table no longer puts it.
-    (bd, dos) = (reader.bd, Mounted(reader.bd.snippets, reader.bd.execlib, dosdevice, stuck))
+    (bd, dos) = (reader.bd, Mounted(reader.bd.snippets, reader.bd.execlib, dosdevice, stuck, doslist=doslist))
     try:
         if dos._opendos("the disk"):
             #Our own driver beside a running one shares the port with it, the other unit's requests included.
@@ -405,7 +415,7 @@ def _put(reader, plan, extents, dosdevice, stuck=None, held=()):
         dos._release()
         reader.forget()
     return [block for (block, data) in plan]
-def commit(table, backup, dosdevice=None, force=False, about=None, stuck=None, held=()):
+def commit(table, backup, dosdevice=None, force=False, about=None, stuck=None, held=(), doslist=None):
     #An edited table onto the disk it was read from through a BlockReader. Refused with a problem in it, unless force has it written all the same. Before any write the disk's blocks from 0 to the last one either table uses go to the host file backup, which restore() puts back. Returns the blocks written.
     #What reading the table found counts as much as check()'s problems: a broken chain's blocks look free to _free().
     problems = table.faults + table.check()[0]
@@ -429,7 +439,7 @@ def commit(table, backup, dosdevice=None, force=False, about=None, stuck=None, h
         sidecar(backup, dict(about, first=0, last=top))
     else:
         syncdir(backup)
-    written = _put(reader, plan, {(part.first * size, (part.first + part.count) * size) for part in table.partitions if part.count}, dosdevice, stuck, held)
+    written = _put(reader, plan, {(part.first * size, (part.first + part.count) * size) for part in table.partitions if part.count}, dosdevice, stuck, held, doslist)
     left = [block for (block, data) in table.changes()]
     if left:
         raise IOError(f"written, and blocks {left} do not read back as the table has them")
@@ -446,12 +456,12 @@ def restoreplan(reader, image):
             (clear if data == empty else plan).append((n, data))
     past = [(n, empty) for n in sorted(set(now.inuse) - set(old.inuse)) if n >= count and reader(n) != empty]
     return (old, plan + sorted(clear) + past)
-def restore(reader, backup, dosdevice=None, stuck=None, held=()):
+def restore(reader, backup, dosdevice=None, stuck=None, held=(), doslist=None):
     #A commit's backup back onto the disk, in restoreplan()'s order. Returns the blocks written.
     reader.forget()
     (old, plan) = restoreplan(reader, open(backup, "rb").read())
     size = reader.bd.blocksize
-    return _put(reader, plan, {(part.first * size, (part.first + part.count) * size) for part in old.partitions if part.count}, dosdevice, stuck, held)
+    return _put(reader, plan, {(part.first * size, (part.first + part.count) * size) for part in old.partitions if part.count}, dosdevice, stuck, held, doslist)
 def sidecar(path, about):
     #The JSON beside a backup or an image: about, with the image's SHA-256; never over an existing one. On the disk with its directory before it returns, as the restore point for a write that follows.
     digest = sha256(path)
@@ -474,13 +484,13 @@ class Disk(object):
         #statefile: the state file of the read or write to come, for the Inhibits it names where an earlier run left one.
         (self.amiga, self.execlib, self.snip) = (session.amiga, session.execlib, session.snip)
         (self.device, self.unit, self.gayle, self.route, self.mode64, self.verifyreads, self.probe) = (device, unit, gayle, route, mode64, verifyreads, probe)
-        (self.buffers, self.port, self.io, self.opened, self.table, self.hold, self.handlers, self.stuck, self.leftover, self.statefile) = ([], None, None, False, None, None, {}, set(), leftinhibited(statefile, device, unit), None)
+        (self.buffers, self.port, self.io, self.opened, self.table, self.hold, self.handlers, self.stuck, self.leftover, self.statefile, self.doslist) = ([], None, None, False, None, None, {}, set(), leftinhibited(statefile, device, unit), None, [])
         try:
             #The scratch is also where a chunk is packed for the line, between BlockDevice's own uses of it.
             (self.scratch, self.data) = (self._alloc(packedsize(BUFFERSIZE)), self._alloc(BUFFERSIZE))
             if gayle:
                 #Our own driver shares Gayle's port with the OS's: DOS's devices through that one, on either unit, are inhibited before our first command and until close().
-                self.hold = Port(self.snip, self.execlib, (device, unit), self.stuck, self.leftover)
+                self.hold = Port(self.snip, self.execlib, (device, unit), self.stuck, self.leftover, self.doslist)
                 self.hold.hold()
                 backend = GayleIDE(debugger=self.amiga, snippets=self.snip).device(unit)
             else:
@@ -561,7 +571,7 @@ class Disk(object):
         return self.hold.inhibited if self.hold else []
     def nodes(self):
         #This disk's partitions as AmigaOS holds them, from disks(), each DOS device whose handler answers ACTION_DISK_INFO with BUSY marked inhibited: an Inhibit a dropped link left behind looks so. Those this command's own hold inhibited are left unasked.
-        found = disks(self).get((self.device, self.unit), {"partitions": []})["partitions"]
+        found = disks(self, self.doslist).get((self.device, self.unit), {"partitions": []})["partitions"]
         held = self.held()
         asked = [part for part in found if part["port"] and part["name"] not in held]
         if asked:
@@ -606,7 +616,7 @@ class Disk(object):
         path = backup or self.backupname()
         if os.path.exists(path) or os.path.exists(path + ".json"):
             raise IOError(f"{path} exists, and a backup never goes over another: --backup names another")
-        return (path, commit(table, path, (self.device, self.unit), force, self.about(command), self.stuck, self.held()))
+        return (path, commit(table, path, (self.device, self.unit), force, self.about(command), self.stuck, self.held(), self.doslist))
     def restoreplan(self, path):
         #What restoring a backup would do: (the image's table, the blocks to write, what refuses it unless forced).
         image = open(path, "rb").read()
@@ -650,14 +660,14 @@ class Disk(object):
         table = self.rdb()
         top = max(os.path.getsize(path) // self.bd.blocksize - 1, max(list(table.inuse) + [table.rdsk.highrdskblock]) if table.rdsk else LOCATIONLIMIT - 1)
         saved = self.backup(backup, top=top, command=command)
-        return (saved, restore(table.read, path, (self.device, self.unit), self.stuck, self.held()))
-    def rebootnote(self, table):
-        #After a table write: AmigaOS reads the table only at its boot, so whatever it holds now that the table no longer says, a line each.
+        return (saved, restore(table.read, path, (self.device, self.unit), self.stuck, self.held(), self.doslist))
+    def rebootnote(self, table, nodes):
+        #After a table write: AmigaOS reads the table only at its boot, so whatever it holds now that the table no longer says, a line each. nodes: nodes() from before the write, which moves none of them.
         dosbase = self.execlib.OldOpenLibrary(self.snip.getaddrstr("dos.library"))
         if dosbase:
             self.execlib.CloseLibrary(dosbase)
         note = "AmigaOS reads the table only at boot: reboot (amigadebug reboot); " + ("DOS keeps the old partitions until then" if dosbase else "booting on from this park mounts the OLD layout")
-        return [note] + [f"  {line}" for line in stalenodes(self.nodes(), table, self.bd.blocksize)]
+        return [note] + [f"  {line}" for line in stalenodes(nodes, table, self.bd.blocksize)]
     def rdb(self):
         if self.table is None:
             self.table = RDB(BlockReader(self.bd, self.snip, self.data, BUFFERSIZE // self.bd.blocksize, self.scratch), self.bd.blocks, self.bd.blocksize)
@@ -667,14 +677,14 @@ class Disk(object):
         #DOS's mounts of this disk are found by the exec device and unit they name: the OS driver's, also where ours drives Gayle's port; at a park there are none.
         dosdevice = (self.device, self.unit)
         if whole:
-            (name, inner) = ("disk", DiskDevice(disk=self.bd, dosdevice=dosdevice, held=self.gayle, stuck=self.stuck, leftover=self.leftover))
+            (name, inner) = ("disk", DiskDevice(disk=self.bd, dosdevice=dosdevice, held=self.gayle, stuck=self.stuck, leftover=self.leftover, doslist=self.doslist))
             first = 0
         else:
             table = self.rdb()
             found = [p for p in table.partitions if p.name.lower() == partition.lower()]
             if not found:
                 raise IOError(f"the RDB has no partition {partition}: it has {', '.join(p.name for p in table.partitions) or 'none'}" + ("" if table.rdsk else f" ({'; '.join(table.problems)})"))
-            inner = PartitionDevice(disk=self.bd, partition=found[0], dosdevice=dosdevice, held=self.gayle, stuck=self.stuck, leftover=self.leftover)
+            inner = PartitionDevice(disk=self.bd, partition=found[0], dosdevice=dosdevice, held=self.gayle, stuck=self.stuck, leftover=self.leftover, doslist=self.doslist)
             (name, first) = (found[0].name, inner.first)
         #Refused here, before the first transfer, rather than half way through by SCSIDevice.
         self.checkreach(first * self.bd.blocksize + (inner.blocks * self.bd.blocksize if end is None else end), "the disk" if whole else name if end is None else f"the range of {name}")
@@ -802,7 +812,7 @@ class Disk(object):
                 export.close()
             return [f"{part.name}: NDOS written into its first block, so FFS 34.85 starts on it; 1.3's own Format makes the volume"]
         dostype = dostype if dostype is not None else part.env.get("DosType", node["dostype"])
-        mounted = Mounted(self.snip, self.execlib, (self.device, self.unit), self.stuck)
+        mounted = Mounted(self.snip, self.execlib, (self.device, self.unit), self.stuck, doslist=self.doslist)
         try:
             mounted._opendos(part.name)
             if node["name"] not in self.held():
