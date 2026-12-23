@@ -62,7 +62,6 @@ class FloppyXferUtils(object):
             self.fxio.freebuf(self.buffersize)
         if self.fxio is not None:
             self.fxio.exit()
-            self.snip.amiga.sync()
         if self.dosbase:
             #Put back what was there rather than cleared: the field belongs to whatever process the session borrowed.
             self.snip.amiga.poke32(self.process + DosLibrary.pr_WindowPtr, self.windowptr)
@@ -102,7 +101,6 @@ class FloppyXferUtils(object):
             self.fxio.release(self.dosbase, self.dosname, self.trackbuffer)
         self.fxio.freebuf(self.buffersize)
         self.fxio.exit()
-        self.snip.amiga.sync()
         if self.dosbase:
             self.snip.amiga.poke32(self.process + DosLibrary.pr_WindowPtr, self.windowptr)
             self.snip.execlib.CloseLibrary(self.dosbase)
