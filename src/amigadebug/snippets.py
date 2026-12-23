@@ -344,7 +344,7 @@ class AmigaSnippets(object):
             print(f'snip getaddrfile() @ {hex(addr)} path: {path}', file=sys.stderr)
         return addr
     def getaddrstr(self, strdata):
-        bdata = strdata.encode("ascii") + b"\0"
+        bdata = strdata.encode("latin-1") + b"\0"
         addr = self.getaddr(bdata)
         if self.debug:
             if len(strdata) < 40:

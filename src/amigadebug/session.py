@@ -450,7 +450,7 @@ class Session(object):
         #All the library-call subcommands want from the snippet transport is a NUL-terminated string in the Amiga's memory, which needs no transport at all.
         if self.snip is not None:
             return self.snip.getaddrstr(text)
-        data = text.encode("ascii") + b"\0"
+        data = text.encode("latin-1") + b"\0"
         addr = self.execlib.AllocMem(len(data), self.execlib.MEMF_PUBLIC)
         self.amiga.writemem(addr, data)
         self.strings.append((addr, len(data)))

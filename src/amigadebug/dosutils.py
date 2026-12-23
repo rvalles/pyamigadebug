@@ -183,7 +183,7 @@ class DosUtils(object):
         #Seglist header, code, command line, then the CLI structure and the BSTRs it points at: one allocation, so reap() has one thing to give back.
         #Every offset is derived rather than fixed, since the block holds absolute pointers into itself and a change to the code's length would otherwise silently move what they name.
         #A BSTR is a length byte then the characters, addressed as a BPTR, so each one starts on a longword.
-        linebytes = line.encode("ascii") + b"\0"
+        linebytes = line.encode("latin-1") + b"\0"
         argsoff = 8 + len(self._wrappercode(0, seglist, exitcode, linebytes, slot))
         clioff = (argsoff + len(linebytes) + 3) & ~3
         (setnameoff, nameoff, promptoff, fileoff) = (clioff + 64 + n * self.CLIBSTRSIZE for n in range(4))
@@ -198,7 +198,7 @@ class DosUtils(object):
         block[clioff:setnameoff] = struct.pack(">16I", 0, (base + setnameoff) >> 2, 0, 0, (base + nameoff) >> 2, 10, (base + promptoff) >> 2,
                                                0, 0, (base + fileoff) >> 2, self.doslib.DOSFALSE, self.doslib.DOSTRUE,
                                                fh, stacksize // 4, fh, seglist)
-        block[nameoff:nameoff + len(name) + 1] = bytes([len(name)]) + name.encode("ascii")
+        block[nameoff:nameoff + len(name) + 1] = bytes([len(name)]) + name.encode("latin-1")
         #The prompt 1.3's own CLIs start with, so a shell run in this one numbers its prompt as theirs do.
         block[promptoff:promptoff + 5] = b"\x04%N> "
         return (bytes(block), clioff)
