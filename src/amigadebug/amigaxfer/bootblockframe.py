@@ -6,6 +6,7 @@ from ..trackdiskdevice import TrackdiskDevice
 from ..resources import asmdata, asmnames, asmtext
 class BootblockFrame(wx.Frame):
     tracksize = 512 * 11
+    MAXDRIVES = 4
     def __init__(self):
         self.endcallback = None
         self.ser = None
@@ -18,7 +19,7 @@ class BootblockFrame(wx.Frame):
         self.wantclose = False
         self.busy = False
         self.installcolor = None
-        self.drives = 4 #maximum we test for
+        self.drives = self.MAXDRIVES
         self.bbdesc = asmnames(".desc")
         self.bbname = [os.path.splitext(bb)[0] for bb in self.bbdesc]
         self.bbimg = [name+".dd" for name in self.bbname]
@@ -328,7 +329,7 @@ class BootblockFrame(wx.Frame):
                 wx.CallAfter(self.UpdateStatus, "NoBuffer")
                 wx.CallAfter(self.CleanUp)
                 return
-            self.drives = self._initdrives(self.drives)
+            self.drives = self._initdrives(self.MAXDRIVES)
             if self.drives == 0:
                 print("Couldn't open DF0. Aborting.")
                 wx.CallAfter(self.UpdateStatus, "NoDrives")

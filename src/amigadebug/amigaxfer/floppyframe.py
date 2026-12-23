@@ -6,6 +6,7 @@ from ..doslibrary import DosLibrary
 from ..floppyxferio import FloppyXferIO
 class FloppyFrame(wx.Frame):
     tracksize = 512 * 11
+    MAXDRIVES = 4
     def __init__(self):
         self.endcallback = None
         self.ser = None
@@ -15,7 +16,7 @@ class FloppyFrame(wx.Frame):
         self.abort = threading.Event()
         self.wantclose = False
         self.busy = False
-        self.drives = 4 #maximum we test for
+        self.drives = self.MAXDRIVES
         self.dosbase = None
         self.timerperiod = 50
         self.disk2adfmaxretries = 5
@@ -263,7 +264,7 @@ class FloppyFrame(wx.Frame):
                 self.process = self.amiga.peek32(self.execlib.base + self.execlib.CurTask)
                 self.windowptr = self.amiga.peek32(self.process + self.doslib.pr_WindowPtr)
                 self.amiga.poke32(self.process + self.doslib.pr_WindowPtr, 0xFFFFFFFF)
-                self.dosnames = [self.snip.getaddrstr(f"DF{drive}:") for drive in range(0, self.drives)]
+                self.dosnames = [self.snip.getaddrstr(f"DF{drive}:") for drive in range(0, self.MAXDRIVES)]
             wx.CallAfter(self.UpdateStatus, "Call")
             self.fxio = FloppyXferIO(self.snip) #from here, floppyxfer is running exclusively.
             wx.CallAfter(self.UpdateStatus, "Buffer")
@@ -289,7 +290,7 @@ class FloppyFrame(wx.Frame):
             print("CRC Test Successful.")
             self.settles = True
             self.fxio.setlength(self.tracksize)
-            self.drives = self._initdrives(self.drives)
+            self.drives = self._initdrives(self.MAXDRIVES)
             #AFTER the drives are known, never before: this loop used to find the end by inhibiting until one failed, which asks DOS about a drive that is not there, and on 1.3 DeviceProc for such a name never returns.
             #_initdrives already answers the same question with an opendev that fails cleanly.
             for drive in range(0, self.drives if self.dosbase else 0):
