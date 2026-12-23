@@ -6,8 +6,7 @@ tokenize:
     lea.l g_argv(a5),a2
     moveq.l #0,d2
     cmpi.l #ARGSIZE/2-1,d0
-    bls.b .skip
-    move.l #ARGSIZE/2-1,d0
+    bhi.b .toolong
 .skip
     subq.l #1,d0
     bmi.b .done
@@ -65,6 +64,12 @@ tokenize:
 .toomany
     lea.l toomanymsg(pc),a0
     bra refuse0
+.toolong
+    lea.l g_args(a5),a1
+    move.l d0,(a1)+
+    move.l #ARGSIZE/2-1,(a1)
+    lea.l toolongmsg(pc),a0
+    bra refuseargs
 ;a0 and a1 = two NUL-ended words; Z set when they are equal, ASCII case ignored.
 sameword:
 .byte
@@ -277,6 +282,8 @@ parseopts:
     bra refuse
 toomanymsg:
     dc.b "too many words on the command line",10,0
+toolongmsg:
+    dc.b "the command line is %ld characters, and softkick reads %ld",10,0
 unknownmsg:
     dc.b "%s is not an option of this verb",10,0
 novaluemsg:
