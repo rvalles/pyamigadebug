@@ -23,7 +23,7 @@ def run(args):
     try:
         if args.cli is None:
             #The process the debugger interrupted. At a maybedebug entry that IS the shell running the startup-sequence, since an AmigaDOS command runs inside the shell's own process rather than one of its own.
-            task = session.amiga.getmachinestate()["task"]
+            task = session.execlib.calltaskvictim or session.amiga.peek32(session.execlib.base + session.execlib.CurTask)
         else:
             (dosutil, dosbase) = _opendos(session)
             try:
