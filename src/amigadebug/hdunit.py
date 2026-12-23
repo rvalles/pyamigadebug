@@ -293,13 +293,16 @@ class Mounted(object):
         return found()
     def _release(self):
         #Lifts the Inhibits by the ports they went to, each filesystem reading its disk again; wanted whatever became of the rest.
+        #Stuck until answered, so a link that dies here leaves the rest named.
+        self.stuck.update(self.inhibited)
         while self.inhibited:
             name = self.inhibited.pop()
             (answer, error) = self.dosutil.inhibitport(self.ports.pop(name), self.dosutil.doslib.DOSFALSE)
-            if not answer:
+            if answer:
+                self.stuck.discard(name)
+            else:
                 words = self.dosutil.doslib.ERRORWORDS.get(error)
                 print(f"WARNING: DOS's {name}: did not take back its Inhibit (error {error}{f', {words}' if words else ''}): its filesystem stays stopped.", file=sys.stderr)
-                self.stuck.add(name)
         if self.dosutil:
             self.execlib.CloseLibrary(self.dosutil.doslib.base)
             self.dosutil = None
@@ -470,7 +473,7 @@ class Disk(object):
         #statefile: the state file of the read or write to come, for the Inhibits it names where an earlier run left one.
         (self.amiga, self.execlib, self.snip) = (session.amiga, session.execlib, session.snip)
         (self.device, self.unit, self.gayle, self.route, self.mode64, self.verifyreads, self.probe) = (device, unit, gayle, route, mode64, verifyreads, probe)
-        (self.buffers, self.port, self.io, self.opened, self.table, self.hold, self.handlers, self.stuck, self.leftover) = ([], None, None, False, None, None, {}, set(), leftinhibited(statefile, device, unit))
+        (self.buffers, self.port, self.io, self.opened, self.table, self.hold, self.handlers, self.stuck, self.leftover, self.statefile) = ([], None, None, False, None, None, {}, set(), leftinhibited(statefile, device, unit), None)
         try:
             #The scratch is also where a chunk is packed for the line, between BlockDevice's own uses of it.
             (self.scratch, self.data) = (self._alloc(packedsize(BUFFERSIZE)), self._alloc(BUFFERSIZE))
@@ -675,7 +678,10 @@ class Disk(object):
         except BaseException:
             inner.close()
             raise
-        return Export(inner, bd, name, self.snip, self.data, BUFFERSIZE, self.scratch)
+        export = Export(inner, bd, name, self.snip, self.data, BUFFERSIZE, self.scratch)
+        #Every one still standing was taken over on the way here.
+        self.leftover = []
+        return export
     def formatplan(self, part, volume=None):
         #How a partition would be formatted, as (way, its DOS device or None, what refuses it unless forced or None): "handler", by dos.library 37's Format(), its own handler writing the volume; "ndos" under 1.3, the placeholder FFS 34.85 needs to start, 1.3's own Format then making the volume. Refused outright where neither can be.
         node = next((p for p in self.nodes() if p["dos"] and p["name"].lower() == part.name.lower()), None)
@@ -822,6 +828,8 @@ class Disk(object):
         if self.hold:
             self.hold.close()
             self.hold = None
+        if self.statefile and os.path.exists(self.statefile):
+            released(self.statefile, self.stuck.union(self.leftover))
         return
 STATUSES = "?*/-+"
 class BlockMap(object):
@@ -867,10 +875,18 @@ def leftinhibited(statefile, device, unit):
     with open(statefile) as f:
         was = json.load(f)
     return was.get("inhibited", []) if (was.get("device"), was.get("unit")) == (device, unit) else []
+def samerun(was, state, *more):
+    #Whether the run a state file holds was of this one's disk, place and file.
+    mine = json.loads(json.dumps({key: state[key] for key in ("device", "unit", "identity", "blocksize", "export", "start", "first", "count") + more}))
+    return {key: was.get(key) for key in mine} == mine
 def released(statefile, stuck=()):
-    #After the export's close(): the state names the Inhibits still held, none unless a lift was refused. A dropped link never gets here, so the next run finds them all named and lifts them.
+    #After a Disk's last lift: the state names the Inhibits still held, none unless a lift was refused or the run ended before its export. A dropped link never gets here, so the next run finds them all named.
     with open(statefile) as f:
         state = json.load(f)
+    #A finished write's goes, or the same command would find nothing left to write.
+    if state.get("done") == state["count"] and not stuck:
+        os.remove(statefile)
+        return
     state["inhibited"] = sorted(stuck)
     _checkpoint(statefile, state)
 def _checkpoint(path, state):
@@ -880,19 +896,26 @@ def _checkpoint(path, state):
         out.flush()
         os.fsync(out.fileno())
     os.replace(path + ".tmp", path)
-def readimage(disk, export, path, first, count, about, retries=0, checkpoint=30, progress=None):
-    #After GNU ddrescue: chunks copied, a failed one marked and passed, failed chunks split block by block, failed blocks retried; path.json holds the map at every checkpoint, so the same call again goes on from it.
-    (size, sidecar) = (export.bd.blocksize, path + ".json")
-    state = dict(about, export=export.name, first=first, count=count, blocksize=size)
+def readstate(disk, path, name, start, first, count, command=None):
+    #A read's state, made before its export: new, or gone on with from the path.json an unfinished run of the same left. start: the export's first block on the disk.
+    sidecar = path + ".json"
+    state = dict(disk.about(command), export=name, start=start, first=first, count=count)
     if os.path.exists(sidecar):
         with open(sidecar) as f:
             was = json.load(f)
-        mine = {key: state[key] for key in ("export", "first", "count", "blocksize", "identity")}
-        if {key: was.get(key) for key in mine} != json.loads(json.dumps(mine)) or not os.path.exists(path):
-            raise ValueError(f"{sidecar} is of another read, or its image is gone: another DESTINATION is the way")
-        blocks = BlockMap(count, was["map"])
-    else:
-        blocks = BlockMap(count)
+        if not samerun(was, state) or not os.path.exists(path) or os.path.getsize(path) != count * state["blocksize"]:
+            raise ValueError(f"{sidecar} is of another read, or its image is gone or cut short: another DESTINATION is the way")
+        #One that died after its last block still has its Inhibits to lift.
+        if "sha256" in was and not was["inhibited"]:
+            raise ValueError(f"{path} was read to its end on {was['time'].replace('T', ' ')}" + (f", {was['counts']['-']} of its blocks bad" if was["counts"]["-"] else "") + ": another DESTINATION reads it again")
+        state.update(map=was["map"], counts=was["counts"])
+    disk.statefile = sidecar
+    return state
+def readimage(export, path, state, retries=0, checkpoint=30, progress=None):
+    #After GNU ddrescue: chunks copied, a failed one marked and passed, failed chunks split block by block, failed blocks retried; path.json holds the map at every checkpoint, so the same read again goes on from it.
+    (size, sidecar, first, count) = (export.bd.blocksize, path + ".json", state["first"], state["count"])
+    blocks = BlockMap(count, state.get("map"))
+    if "map" not in state:
         with open(path, "xb") as image:
             image.truncate(count * size)
     state["inhibited"] = list(export.inhibited)
@@ -943,19 +966,22 @@ def readimage(disk, export, path, first, count, about, retries=0, checkpoint=30,
     finally:
         save(True)
     return blocks
-def writeimage(disk, export, source, first, about, retries=0, checkpoint=30, progress=None):
-    #Each chunk read back; one that will not write or read back after retries stops it there, as writing past a bad block would scatter the data. source.write.json holds how far it got, so the same call again goes on from there.
-    (size, statefile) = (export.bd.blocksize, source + ".write.json")
-    count = os.path.getsize(source) // size
-    state = dict(about, export=export.name, first=first, count=count, blocksize=size, source=os.path.basename(source), sha256=sha256(source))
-    done = 0
+def writestate(disk, source, name, start, first, count, command=None):
+    #A write's state, made before its export: new, or gone on with from the source.write.json an unfinished run of the same left. start: the export's first block on the disk.
+    statefile = source + ".write.json"
+    state = dict(disk.about(command), export=name, start=start, first=first, count=count, source=os.path.basename(source), sha256=sha256(source), done=0)
     if os.path.exists(statefile):
         with open(statefile) as f:
             was = json.load(f)
-        mine = {key: state[key] for key in ("export", "first", "count", "blocksize", "identity", "sha256")}
-        if {key: was.get(key) for key in mine} != json.loads(json.dumps(mine)):
+        if not samerun(was, state, "sha256"):
             raise ValueError(f"{statefile} is of another write, or {source} changed since: move it aside to start afresh")
-        done = was.get("done", 0)
+        #One that died after its last block starts over.
+        state["done"] = was["done"] % count
+    disk.statefile = statefile
+    return state
+def writeimage(export, source, state, retries=0, checkpoint=30, progress=None):
+    #Each chunk read back; one that will not write or read back after retries stops it there, as writing past a bad block would scatter the data. source.write.json holds how far it got, so the same write again goes on from there.
+    (size, statefile, first, count, done) = (export.bd.blocksize, source + ".write.json", state["first"], state["count"], state["done"])
     state["inhibited"] = list(export.inhibited)
     last = time.time()
     try:

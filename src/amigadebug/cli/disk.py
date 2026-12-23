@@ -1,7 +1,7 @@
 import os, re, sys, time
 from ._common import left, opensession
 from ..debugger import DebuggerCallError, DebuggerLinkError
-from ..hdunit import NAMED, Disk, disks, readimage, released, stalenodes, writeimage
+from ..hdunit import NAMED, Disk, disks, readimage, readstate, stalenodes, writeimage, writestate
 from ..nbdserver import NBDServer
 from ..rdb import ENVEC, GAYLEMAXTRANSFER, LOCATIONLIMIT, dostypename, handlerversion, parsedostype, signed, size
 #A partition's place is resize's to change, never a vector value's.
@@ -436,6 +436,7 @@ def runread(args):
             count = total - args.first if args.count is None else args.count
             if args.first < 0 or count <= 0 or args.first + count > total:
                 raise ValueError(f"blocks {args.first} to {args.first + count - 1} are not within {name}'s {total}")
+            state = readstate(disk, args.destination, name, start, args.first, count, " ".join(sys.argv))
             export = disk.export(partition=args.partition, whole=args.whole, end=(args.first + count) * disk.bd.blocksize)
             began = time.time()
             def progress(blocks):
@@ -443,11 +444,9 @@ def runread(args):
                 print(f"read: {counts['+']} of {nblocks(count)} done, {counts['*'] + counts['/']} to try again, {counts['-']} bad, {time.time() - began:.0f}s", file=sys.stderr)
             try:
                 print(f"reading {name}'s blocks {args.first} to {args.first + count - 1} ({size(count, disk.bd.blocksize)}) into {args.destination}" + (f"; DOS's {', '.join(n + ':' for n in export.inhibited)} inhibited until it ends" if export.inhibited else ""))
-                blocks = readimage(disk, export, args.destination, args.first, count, disk.about(" ".join(sys.argv)), retries=args.retries, checkpoint=args.checkpoint, progress=progress)
+                blocks = readimage(export, args.destination, state, retries=args.retries, checkpoint=args.checkpoint, progress=progress)
             finally:
                 export.close()
-                if os.path.exists(sidecar):
-                    released(sidecar, disk.stuck)
             counts = blocks.counts()
             print(f"read: {counts['+']} of {nblocks(count)}" + (f", {counts['-']} bad, left zeros in the image: " + ", ".join(f"{first + args.first}" + (f" to {first + args.first + length - 1}" if length > 1 else "") for (first, length) in blocks.of("-")) if counts["-"] else ""))
             status = 1 if counts["-"] else 0
@@ -489,14 +488,13 @@ def runwrite(args):
                     print(f"{statefile} is there: if it is of this write, it goes on after what it says was written")
                 print("nothing written: --yes writes it")
                 return 0
+            state = writestate(disk, args.source, name, start, args.first, count, " ".join(sys.argv))
             export = disk.export(partition=args.partition, whole=args.whole, end=(args.first + count) * bs)
             began = time.time()
             try:
-                done = writeimage(disk, export, args.source, args.first, disk.about(" ".join(sys.argv)), retries=args.retries, checkpoint=args.checkpoint, progress=lambda done, count: print(f"written: {done} of {nblocks(count)}, {time.time() - began:.0f}s", file=sys.stderr))
+                done = writeimage(export, args.source, state, retries=args.retries, checkpoint=args.checkpoint, progress=lambda done, count: print(f"written: {done} of {nblocks(count)}, {time.time() - began:.0f}s", file=sys.stderr))
             finally:
                 export.close()
-                if os.path.exists(statefile):
-                    released(statefile, disk.stuck)
             print(f"written: {nblocks(done)} onto {name} from block {args.first}, every chunk read back")
     except KeyboardInterrupt:
         print(f"interrupted: {statefile} holds how far it got, and the same command goes on from there")

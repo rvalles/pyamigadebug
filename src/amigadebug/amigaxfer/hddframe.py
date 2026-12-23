@@ -1,12 +1,11 @@
 import collections
-import json
 import os
 import threading
 import time
 import wx
 from ..cli.disk import commandlines, describepart, identitylines, reachlines
 from ..debugger import DebuggerCallError
-from ..hdunit import Disk, disks, gayleport, readimage, released, stalenodes
+from ..hdunit import Disk, disks, gayleport, readimage, readstate, stalenodes
 from ..rdb import dostypename, signed, size
 class Stopped(Exception):
     pass
@@ -420,13 +419,11 @@ class HddFrame(wx.Frame):
                         route = "scsi"
                         continue
                     print(disk.describe())
+                    state = readstate(disk, path, name, first, 0, count, f"amigaXfer HDD tool: backup partition {name}")
                     export = disk.export(partition=name)
                     try:
                         print(f"reading {name}'s {count} blocks ({size(count, blocksize)}) into {path}" + (f"; DOS's {', '.join(n + ':' for n in export.inhibited)} inhibited until it ends" if export.inhibited else ""))
-                        done = 0
-                        if os.path.exists(sidecar):
-                            with open(sidecar) as f:
-                                done = json.load(f).get("counts", {}).get("+", 0) * blocksize
+                        done = state.get("counts", {}).get("+", 0) * blocksize
                         (self.began, self.samples) = (time.monotonic(), collections.deque([(time.monotonic(), done)]))
                         told = [done, 0.0]
                         def tell(length):
@@ -435,11 +432,9 @@ class HddFrame(wx.Frame):
                             if time.monotonic() - told[1] >= 0.2:
                                 told[1] = time.monotonic()
                                 wx.CallAfter(self.Meter, (told[0], count * blocksize, told[1]))
-                        blocks = readimage(disk, Watched(export, tell, lambda: self.stop), path, 0, count, disk.about(f"amigaXfer HDD tool: backup partition {name}"))
+                        blocks = readimage(Watched(export, tell, lambda: self.stop), path, state)
                     finally:
                         export.close()
-                        if os.path.exists(sidecar):
-                            released(sidecar, disk.stuck)
                     counts = blocks.counts()
                     print(f"read: {counts['+']} of {count} blocks" + (f", {counts['-']} bad, left zeros in the image: " + ", ".join(f"{start}" + (f" to {start + length - 1}" if length > 1 else "") for (start, length) in blocks.of("-")) if counts["-"] else "") + f"; {path}, and its sidecar {sidecar}")
                     wx.CallAfter(self.Meter, (counts["+"] * blocksize, count * blocksize, time.monotonic()))
