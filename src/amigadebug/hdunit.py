@@ -992,6 +992,8 @@ def writeimage(export, source, state, retries=0, checkpoint=30, progress=None):
                 n = min(chunk, count - at)
                 f.seek(at * size)
                 data = f.read(n * size)
+                if len(data) != n * size:
+                    raise IOError(f"{source} got shorter while it was written: stopped there, {at} of {count} blocks written")
                 #The chunk after this one, for a packer that works ahead of the line.
                 export.snip.packahead(f.read(min(chunk, count - at - n) * size))
                 for attempt in range(retries + 1):
