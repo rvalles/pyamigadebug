@@ -1,6 +1,6 @@
 #A hard disk on the running Amiga for the host: the OS's driver by its own commands or HD_SCSICMD, or Gayle's port by ours; its RDB read and written; a partition or the whole disk exported, DOS kept off it.
 import hashlib, json, os, re, struct, sys, time
-from .blockdevice import BlockDevice
+from .blockdevice import BlockDevice, reaches
 from .blockpack import packedsize
 from .bootshell import BootList
 from .debugger import DebuggerCallError, DebuggerLinkError
@@ -513,8 +513,8 @@ class Disk(object):
         if self.stuck and not exc[0]:
             raise IOError(f"DOS's {', '.join(name + ':' for name in sorted(self.stuck))} {'is' if len(self.stuck) == 1 else 'are'} still inhibited: the lift was refused")
         return False
-    def _alloc(self, length):
-        addr = self.execlib.AllocMem(length, self.execlib.MEMF_PUBLIC)
+    def _alloc(self, length, kind=0):
+        addr = self.execlib.AllocMem(length, self.execlib.MEMF_PUBLIC | kind)
         if not addr:
             raise MemoryError(f"no {length} bytes on the Amiga for a buffer")
         self.buffers.append((addr, length))
@@ -688,12 +688,16 @@ class Disk(object):
             (name, first) = (found[0].name, inner.first)
         #Refused here, before the first transfer, rather than half way through by SCSIDevice.
         self.checkreach(first * self.bd.blocksize + (inner.blocks * self.bd.blocksize if end is None else end), "the disk" if whole else name if end is None else f"the range of {name}")
+        (scratch, data) = (self.scratch, self.data)
         try:
-            bd = BlockDevice(backend=inner, snippets=self.snip, execlib=self.execlib, scratch=self.scratch, scratchsize=BUFFERSIZE, verifyreads=self.verifyreads)
+            #A 24-bit controller's Mask leaves out fast memory above 16 MB, where ours may lie, but never chip memory.
+            if not all(reaches(inner.mask, addr, BUFFERSIZE) for addr in (scratch, data)):
+                (scratch, data) = (self._alloc(packedsize(BUFFERSIZE), self.execlib.MEMF_CHIP), self._alloc(BUFFERSIZE, self.execlib.MEMF_CHIP))
+            bd = BlockDevice(backend=inner, snippets=self.snip, execlib=self.execlib, scratch=scratch, scratchsize=BUFFERSIZE, verifyreads=self.verifyreads)
         except BaseException:
             inner.close()
             raise
-        export = Export(inner, bd, name, self.snip, self.data, BUFFERSIZE, self.scratch)
+        export = Export(inner, bd, name, self.snip, data, BUFFERSIZE, scratch)
         export.inhibited += self.held()
         #Every one still standing was taken over on the way here.
         self.leftover = []

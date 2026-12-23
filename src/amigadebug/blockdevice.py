@@ -1,5 +1,9 @@
 class ReadBackError(IOError):
     pass
+def reaches(mask, addr, size):
+    #A DosEnvec-style mask: its clear high bits are memory the device cannot reach, its clear low bits the alignment it needs.
+    low = (mask & -mask) - 1
+    return not (addr & ~mask & 0xffffffff) and not ((addr + size - 1) & ~(mask | low) & 0xffffffff)
 class BlockDevice(object):
     #A disk's blocks in Amiga memory, through a backend driver: any count and any byte offset, split into requests the backend takes. Moving data to or from the host is the caller's, explicitly.
     #A backend offers prepare(buffer), then blocksize, blocks, maxblocks, mask, gayle (whether the disk is on Gayle's IDE port or the A4000's, None when it cannot say), chs (the drive's own cylinders, heads and sectors, or None), fullsize (whether blocks is the disk's own end, not only what its driver reaches), readblocks(addr, count, block), writeblocks(addr, count, block) and flush(); it allocates nothing.
@@ -26,10 +30,7 @@ class BlockDevice(object):
         self.scratchblocks = self.scratchsize // self.blocksize
         return
     def reaches(self, addr, size):
-        #A DosEnvec-style mask: its clear high bits are memory the device cannot reach, its clear low bits the alignment it needs.
-        mask = self.backend.mask
-        low = (mask & -mask) - 1
-        return not (addr & ~mask & 0xffffffff) and not ((addr + size - 1) & ~(mask | low) & 0xffffffff)
+        return reaches(self.backend.mask, addr, size)
     def _checkscratch(self, need):
         if self.scratchsize < need:
             raise ValueError(f"the scratch buffer has {self.scratchsize} bytes, less than one block of {need}")
