@@ -4,7 +4,7 @@ import os
 import re
 from ..doslibrary import DosLibrary
 from ..dosutils import DosUtils
-from ._common import left, opensession
+from ._common import left, opensession, refusetwins
 def register(subparsers):
     parser = subparsers.add_parser("file", help="Move files to and from the Amiga's filesystem.")
     sub = parser.add_subparsers(dest="filecommand", required=True)
@@ -62,14 +62,15 @@ def runget(args):
     destisdir = os.path.isdir(destination)
     if len(sources) > 1 and not destisdir:
         raise SystemExit(f"destination must be an existing directory when downloading multiple files: {destination}")
+    #An Amiga name is what follows the path's last ':' or '/'.
+    targets = [(source, os.path.join(destination, re.split("[:/]", source)[-1]) if destisdir else destination) for source in sources]
+    refusetwins(targets)
     missed = []
     session = opensession(args)
     try:
         (dosutil, dosbase) = _opendos(session)
         try:
-            for source in sources:
-                #An Amiga name is what follows the path's last ':' or '/'.
-                dest = os.path.join(destination, re.split("[:/]", source)[-1]) if destisdir else destination
+            for (source, dest) in targets:
                 print(f"Downloading {source} -> {dest}", file=sys.stderr)
                 try:
                     data = dosutil.readfile(source)
@@ -106,6 +107,7 @@ def runput(args):
     for source in sources:
         with open(source, "rb") as fh:
             payloads.append((source, destination + os.path.basename(source) if destisdir else destination, fh.read()))
+    refusetwins([(source, dest) for (source, dest, data) in payloads], str.lower)
     session = opensession(args)
     try:
         (dosutil, dosbase) = _opendos(session)

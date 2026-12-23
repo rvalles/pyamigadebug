@@ -2,7 +2,7 @@ import sys
 import os
 from ..fat32 import ATTRDIR
 from ..hxcda import CMD_NOP, CMD_SELECT_IMAGE, CMD_SELECT_NAME, DACYL, DISKLINES, MAXNAME, PROBECYL, RDY, UNITS, currentname, directaccess, mountedpath, pranames, parts, probedrive, probeready, readstatus, selectimage, selectpath, sendcommand, unselectable, volume
-from ._common import left, opensession
+from ._common import left, opensession, refusetwins
 def register(subparsers):
     parser = subparsers.add_parser("hxcda", help="Talk to a Gotek through HxC Direct Access, the in-band command channel it exposes on a cylinder past the end of the disk.")
     sub = parser.add_subparsers(dest="hxcdacommand", required=True)
@@ -198,6 +198,7 @@ def runget(args):
         if os.path.exists(dest):
             raise SystemExit(f"{dest} already exists; refusing to overwrite it")
         targets.append((source, dest))
+    refusetwins(targets)
     session = _open(args)
     (files, total) = (0, 0)
     try:
