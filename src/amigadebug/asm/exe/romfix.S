@@ -1,15 +1,12 @@
 ;romfix [STATUS] [QUIET] [NOAGA]: our own fixes for faults in Commodore's kickstarts 1.2 to 3.1, and on later ones the AA chip set and a 68030's stale TT registers, run from a startup-sequence where SetPatch would be.
-;It copies the resident's body, out/romfixmodule.o, into memory and runs its init with a request; the copy stays once a fix is in, as the fixes run from it, except after 3.1, where what it does leaves nothing in it.
+;It runs the init of the resident's body, out/romfixmodule.o, where the command was loaded, with a request: a fix whose code stays copies it out, so nothing points here once the command is unloaded.
 ;STATUS names what is in: rc 0 when romfix is, WARN when it is not. A run that does nothing (a kickstart before 1.2, a SetPatch or romfix already in, or after 3.1 nothing for it to do) is WARN; one that finds nothing to fix still plants the markers, rc 0.
 ;NOAGA leaves an AA machine on the chip set it booted with. Run with romfix already in, as after romfixmodule-noaga.o, it still turns AA on unless given NOAGA.
 ;After 3.1 romfix plants no markers, so a later SetPatch still runs and turns AA on unless it is given NOAGA too.
 ;CLI only. It runs on a stack of its own, since the 1.3 Initial CLI has 1600 bytes and 1.3's dos frames every call 1500 below sp.
     include "romfix.i"
-_LVOSupervisor equ -30
 _LVOForbid equ -132
 _LVOPermit equ -138
-_LVOAllocMem equ -198
-_LVOFreeMem equ -210
 _LVOGetMsg equ -372
 _LVOReplyMsg equ -378
 _LVOWaitPort equ -384
@@ -18,19 +15,14 @@ _LVOCloseLibrary equ -414
 _LVORawDoFmt equ -522
 _LVOOpenLibrary equ -552
 _LVOFindSemaphore equ -594
-_LVOCopyMem equ -624
-_LVOCacheClearU equ -636
 _LVOWrite equ -48
 _LVOOutput equ -60
-LIB_VERSION equ 20
 ThisTask equ 276
-AttnFlags equ 296
 TC_SPLOWER equ 58
 TC_SPUPPER equ 62
 PR_MSGPORT equ 92
 PR_CLI equ 172
 RT_INIT equ 22
-MEMF_PUBLIC equ 1
 RETURN_WARN equ 5
 RETURN_ERROR equ 10
 RETURN_FAIL equ 20
@@ -45,7 +37,6 @@ g_oldsp rs.l 1
 g_splower rs.l 1
 g_spupper rs.l 1
 g_rc rs.l 1
-g_copy rs.l 1
 g_args rs.l 4
 g_status rs.w 1
 g_quiet rs.w 1
@@ -143,25 +134,12 @@ exit:
     jsr _LVOCloseLibrary(a6)
     move.l g_rc(a5),d0
     rts
-;Copies the body, runs its init on our request and reports; d0 = the return code.
+;Runs the body's init on our request and reports; d0 = the return code.
 install:
     movem.l d2-d3/a2-a3,-(sp)
-    move.l #bodyend-body,d0
-    moveq.l #MEMF_PUBLIC,d1
-    jsr _LVOAllocMem(a6)
-    move.l d0,g_copy(a5)
-    beq .nomem
-    lea.l body(pc),a0
-    movea.l d0,a1
-    move.l #bodyend-body,d0
-    jsr _LVOCopyMem(a6)
-    bsr cacheclear
-    movea.l g_copy(a5),a1
-    addq.l #6,a1
-    movea.l a1,a0
-    adda.l RT_INIT(a1),a0
-    lea.l g_request(a5),a1
-    exg.l a0,a1
+    lea.l body+6(pc),a1
+    adda.l RT_INIT(a1),a1
+    lea.l g_request(a5),a0
     jsr (a1)
     moveq.l #0,d3
     lea.l g_request+RFQ_FIXES(a5),a2
@@ -206,31 +184,26 @@ install:
     cmpi.w #RF_AAONLY,d0
     beq.b .aaonly
     cmpi.w #RF_NOMEM,d0
-    beq.b .freenomem
+    beq.b .nomem
     moveq.l #0,d2
     tst.w g_request+RFQ_INSTALLED(a5)
-    bne.b .kept
+    bne.b .code
     lea.l nothingmsg(pc),a0
-    bsr quiet
-    bra.b .free
+    bra.b .result
 .ours
     bsr quiet
     tst.w g_request+RFQ_INSTALLED(a5)
-    beq.b .free
+    beq.b .code
     moveq.l #0,d2
-    bra.b .kept
+    bra.b .code
 .aaonly
     tst.w g_request+RFQ_INSTALLED(a5)
     beq.b .result
     moveq.l #0,d2
-    bra.b .free
+    bra.b .code
 .result
     bsr quiet
-.free
-    movea.l g_copy(a5),a1
-    move.l #bodyend-body,d0
-    jsr _LVOFreeMem(a6)
-.kept
+.code
     move.l d2,d0
     tst.l d3
     beq.b .done
@@ -238,10 +211,6 @@ install:
 .done
     movem.l (sp)+,d2-d3/a2-a3
     rts
-.freenomem
-    movea.l g_copy(a5),a1
-    move.l #bodyend-body,d0
-    jsr _LVOFreeMem(a6)
 .nomem
     lea.l nomemmsg(pc),a0
     bsr puts
@@ -380,27 +349,6 @@ sayend:
 putch:
     move.b d0,(a3)+
     rts
-;Clears the CPU's caches over the copied body: CacheClearU from 2.04, by hand on a 68020/030 before it.
-cacheclear:
-    cmpi.w #37,LIB_VERSION(a6)
-    blo.b .old
-    jmp _LVOCacheClearU(a6)
-.old
-    btst.b #1,AttnFlags+1(a6)
-    beq.b .done
-    move.l a5,-(sp)
-    lea.l .clear(pc),a5
-    jsr _LVOSupervisor(a6)
-    movea.l (sp)+,a5
-.done
-    rts
-.clear
-    machine 68020
-    movec cacr,d0
-    ori.w #$0808,d0
-    movec d0,cacr
-    machine 68000
-    rte
 dosname:
     dc.b "dos.library",0
 semname:
@@ -448,10 +396,8 @@ insemmsg:
 nodemsg:
     dc.b "  %s",10,0
     even
-;The resident's body, run from a copy: this one goes when the command is unloaded.
 body:
     incbin "romfixmodule.o"
-bodyend:
     section globals,bss
 globals:
     ds.b g_size

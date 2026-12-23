@@ -44,14 +44,18 @@ ae_gate:
 .notfaulty
     moveq.l #FX_NOTFAULTY,d0
     rts
-;The replacement keeps no data, so the vector points into the body, which is never freed or written.
 ae_install:
+    lea.l ae_alloc(pc),a0
+    moveq.l #ae_allocend-ae_alloc,d0
+    bsr rf_copy
+    beq.b .nomem
     movea.l a6,a1
     movea.w #_LVOAllocEntry,a0
-    lea.l ae_alloc(pc),a2
-    move.l a2,d0
     jsr _LVOSetFunction(a6)
     moveq.l #FX_INSTALLED,d0
+    rts
+.nomem
+    moveq.l #FX_NOMEM,d0
     rts
 ;a0 = the MemList asked for, a6 = ExecBase as the ROM's relies on: d0 = a new MemList, or the requirements that failed with bit 31 set and nothing kept; d2-d7/a2-a6 kept.
 ae_alloc:
@@ -100,3 +104,4 @@ ae_alloc:
     move.l d3,d0
     bset.l #31,d0
     bra.b .out
+ae_allocend:
