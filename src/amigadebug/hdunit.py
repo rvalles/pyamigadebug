@@ -938,7 +938,9 @@ def readimage(export, path, state, retries=0, checkpoint=30, progress=None):
             raise
         except IOError:
             return False
-        if any(data):
+        #Zeros are left as holes, but not over what a run cut off before its checkpoint wrote there.
+        image.seek(start * size)
+        if any(data) or any(image.read(length * size)):
             image.seek(start * size)
             image.write(data)
             #Out of the buffer before the map counts it done: a host killed outright loses what the buffer holds.
