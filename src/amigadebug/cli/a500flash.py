@@ -15,7 +15,7 @@ def hexint(text):
 def register(subparsers):
     parser = subparsers.add_parser("a500flash", help="Identify and reprogram an A500Flash board. Needs Mode I, the board booted from its own kickstart ROM.")
     parser.add_argument("--allow-mode2", action="store_true", help="Permit Mode II, where the die is mapped over the kickstart. Only safe when the CPU is not fetching from the die at all, e.g. a soft-kicked machine running its kickstart from RAM. An erase or program stops the whole chip returning array data, both banks at once.")
-    parser.add_argument("--chip", action="store_true", help="Put the snippets and the programming buffer in chip RAM, so every instruction fetch and buffer read contends with DMA.")
+    parser.add_argument("--chip", action="store_true", help="Put the snippets and the programming buffer in chip RAM, so every instruction fetch and buffer read contends with DMA. write and erase need it on a 68020 or better.")
     parser.add_argument("--delay", type=int, default=0, help="Delay count between flash bus cycles, in custom register reads. Default 0, enough for a 7MHz 68000.")
     sub = parser.add_subparsers(dest="flashcommand", required=True)
     identify = sub.add_parser("identify", help="Report the flash device, board mode and sector map.")
@@ -76,8 +76,9 @@ def _describe(data):
     (sig, entry) = struct.unpack(">II", data[:8])
     (ver, rev) = struct.unpack(">HH", data[12:16])
     return f"sig {sig:08x} entry {entry:08x} version {ver}.{rev}"
-def _checkcaches(session, args):
+def _checkcaches(session, args, programs):
     #CACR is restored on every debugger entry, so it cannot be changed from here: all this can do is refuse a state the flash routine cannot survive.
+    #programs: the command writes or erases.
     execlib = session.execlib
     amiga = session.amiga
     attnflags = amiga.peek16(execlib.base + execlib.AttnFlags)
@@ -89,17 +90,15 @@ def _checkcaches(session, args):
     if cacr & CACR_ED:
         #Status polling would read stale data and the loop either hangs or falsely reports success.
         raise SystemExit(f"CACR {cacr:08x}: the data cache is enabled and the flash window is not marked cache-inhibited. Status polling would read stale data. Refusing.")
-    if cacr & CACR_EI and not args.chip:
-        #Measured on a 68030 accelerator: from fast RAM this dies within a word or two at any --delay, from chip RAM it completes a bank at --delay 0.
-        print("Note: the instruction cache is on and the snippets will land in fast RAM, so the", file=sys.stderr)
-        print("      programming loop runs with no intervening bus cycles and will outrun the", file=sys.stderr)
-        print("      device. Pass --chip to put the code and buffer in chip RAM.", file=sys.stderr)
+    if programs and not args.chip:
+        #Measured on a 68030 accelerator: from fast RAM a write dies within a word or two at any --delay and an erase misses most sectors, from chip RAM both complete at --delay 0. Reads work from either.
+        raise SystemExit("On a 68020 or better, write and erase need --chip: run from fast RAM, they outrun the device. Refusing.")
     return True
-def _openflash(args):
+def _openflash(args, programs=False):
     memflags = ExecLibrary.MEMF_CHIP if args.chip else 0
     session = opensession(args, memflags=memflags)
     try:
-        cached = _checkcaches(session, args)
+        cached = _checkcaches(session, args, programs)
         if args.chip:
             print(f"snippets and buffer in chip RAM (MEMF_CHIP), chip free {hex(session.execlib.AvailMem(ExecLibrary.MEMF_CHIP))}", file=sys.stderr)
         flash = A500Flash(debugger=session.amiga, snippets=session.snip, execlib=session.execlib, debug=args.debug, allowmode2=args.allow_mode2, memflags=memflags)
@@ -202,7 +201,7 @@ def runwrite(args):
     _targets(args, image)
     if args.block_size is not None and (args.block_size < 2 or args.block_size % 2):
         raise SystemExit(f"--block-size must be a whole number of words; {args.block_size:#x} programs nothing and never advances")
-    (session, flash, cached) = _openflash(args)
+    (session, flash, cached) = _openflash(args, programs=True)
     try:
         note = flash.headernote(image if len(image) != (BANKSIZE * 2) else image[:BANKSIZE])
         if note:
@@ -221,7 +220,7 @@ def runwrite(args):
         _closeflash(session, cached)
     return 0 if matched else 1
 def runerase(args):
-    (session, flash, cached) = _openflash(args)
+    (session, flash, cached) = _openflash(args, programs=True)
     try:
         if args.all:
             print("Erasing the whole device...", file=sys.stderr)
