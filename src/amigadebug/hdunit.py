@@ -385,7 +385,7 @@ class DiskDevice(Mounted):
         return self.disk.backend.writeblocks(addr, count, block)
     def flush(self):
         return self.disk.backend.flush()
-def _put(reader, plan, extents, dosdevice, stuck=None):
+def _put(reader, plan, extents, dosdevice, stuck=None, held=()):
     #Writes plan's (block, bytes) in order through reader's disk, each read back. While dos.library runs, DOS's devices on the disk are inhibited for it, and one whose blocks are not among extents, the partitions the disk is about to have, is a refusal: its filesystem would go on writing where the table no longer puts it.
     (bd, dos) = (reader.bd, Mounted(reader.bd.snippets, reader.bd.execlib, dosdevice, stuck))
     try:
@@ -396,7 +396,8 @@ def _put(reader, plan, extents, dosdevice, stuck=None):
             stranded = [name for (name, unit, low, high) in mounts if unit == dosdevice[1] and (low, high) not in extents]
             if stranded:
                 raise ValueError(f"DOS has {', '.join(stranded)} mounted on blocks the table to be written gives to no partition as they are: write it before DOS has started, or with them unmounted")
-            dos._inhibit([mount[0] for mount in mounts], "the disk")
+            #Not one the caller holds already: its handler says BUSY all along, which an Inhibit and its lift each wait out.
+            dos._inhibit([mount[0] for mount in mounts if mount[0] not in held], "the disk")
         for (block, data) in plan:
             reader.snippets.verifiedwritemem(reader.buffer, data)
             bd.writeblocks(reader.buffer, 1, block)
@@ -404,7 +405,7 @@ def _put(reader, plan, extents, dosdevice, stuck=None):
         dos._release()
         reader.forget()
     return [block for (block, data) in plan]
-def commit(table, backup, dosdevice=None, force=False, about=None, stuck=None):
+def commit(table, backup, dosdevice=None, force=False, about=None, stuck=None, held=()):
     #An edited table onto the disk it was read from through a BlockReader. Refused with a problem in it, unless force has it written all the same. Before any write the disk's blocks from 0 to the last one either table uses go to the host file backup, which restore() puts back. Returns the blocks written.
     #What reading the table found counts as much as check()'s problems: a broken chain's blocks look free to _free().
     problems = table.faults + table.check()[0]
@@ -428,7 +429,7 @@ def commit(table, backup, dosdevice=None, force=False, about=None, stuck=None):
         sidecar(backup, dict(about, first=0, last=top))
     else:
         syncdir(backup)
-    written = _put(reader, plan, {(part.first * size, (part.first + part.count) * size) for part in table.partitions if part.count}, dosdevice, stuck)
+    written = _put(reader, plan, {(part.first * size, (part.first + part.count) * size) for part in table.partitions if part.count}, dosdevice, stuck, held)
     left = [block for (block, data) in table.changes()]
     if left:
         raise IOError(f"written, and blocks {left} do not read back as the table has them")
@@ -445,12 +446,12 @@ def restoreplan(reader, image):
             (clear if data == empty else plan).append((n, data))
     past = [(n, empty) for n in sorted(set(now.inuse) - set(old.inuse)) if n >= count and reader(n) != empty]
     return (old, plan + sorted(clear) + past)
-def restore(reader, backup, dosdevice=None, stuck=None):
+def restore(reader, backup, dosdevice=None, stuck=None, held=()):
     #A commit's backup back onto the disk, in restoreplan()'s order. Returns the blocks written.
     reader.forget()
     (old, plan) = restoreplan(reader, open(backup, "rb").read())
     size = reader.bd.blocksize
-    return _put(reader, plan, {(part.first * size, (part.first + part.count) * size) for part in old.partitions if part.count}, dosdevice, stuck)
+    return _put(reader, plan, {(part.first * size, (part.first + part.count) * size) for part in old.partitions if part.count}, dosdevice, stuck, held)
 def sidecar(path, about):
     #The JSON beside a backup or an image: about, with the image's SHA-256; never over an existing one. On the disk with its directory before it returns, as the restore point for a write that follows.
     digest = sha256(path)
@@ -555,10 +556,13 @@ class Disk(object):
         if self.gayle:
             return {"model": backend.model, "serial": backend.serial, "firmware": backend.firmware, "chs": backend.geometry, "lba28": backend.lba28blocks if backend.lba else None, "lba48": backend.lba48blocks if backend.lba48 else None}
         return {"interface": backend.interface, "chs": backend.chs, "inquiry": commands and commands["inquiry"]}
+    def held(self):
+        #The names --gayle's hold keeps inhibited until close().
+        return self.hold.inhibited if self.hold else []
     def nodes(self):
         #This disk's partitions as AmigaOS holds them, from disks(), each DOS device whose handler answers ACTION_DISK_INFO with BUSY marked inhibited: an Inhibit a dropped link left behind looks so. Those this command's own hold inhibited are left unasked.
         found = disks(self).get((self.device, self.unit), {"partitions": []})["partitions"]
-        held = set(self.hold.inhibited) if self.hold else set()
+        held = self.held()
         asked = [part for part in found if part["port"] and part["name"] not in held]
         if asked:
             dosbase = self.execlib.OldOpenLibrary(self.snip.getaddrstr("dos.library"))
@@ -602,7 +606,7 @@ class Disk(object):
         path = backup or self.backupname()
         if os.path.exists(path) or os.path.exists(path + ".json"):
             raise IOError(f"{path} exists, and a backup never goes over another: --backup names another")
-        return (path, commit(table, path, (self.device, self.unit), force, self.about(command), self.stuck))
+        return (path, commit(table, path, (self.device, self.unit), force, self.about(command), self.stuck, self.held()))
     def restoreplan(self, path):
         #What restoring a backup would do: (the image's table, the blocks to write, what refuses it unless forced).
         image = open(path, "rb").read()
@@ -646,7 +650,7 @@ class Disk(object):
         table = self.rdb()
         top = max(os.path.getsize(path) // self.bd.blocksize - 1, max(list(table.inuse) + [table.rdsk.highrdskblock]) if table.rdsk else LOCATIONLIMIT - 1)
         saved = self.backup(backup, top=top, command=command)
-        return (saved, restore(table.read, path, (self.device, self.unit), self.stuck))
+        return (saved, restore(table.read, path, (self.device, self.unit), self.stuck, self.held()))
     def rebootnote(self, table):
         #After a table write: AmigaOS reads the table only at its boot, so whatever it holds now that the table no longer says, a line each.
         dosbase = self.execlib.OldOpenLibrary(self.snip.getaddrstr("dos.library"))
@@ -680,7 +684,7 @@ class Disk(object):
             inner.close()
             raise
         export = Export(inner, bd, name, self.snip, self.data, BUFFERSIZE, self.scratch)
-        export.inhibited += self.hold.inhibited if self.hold else []
+        export.inhibited += self.held()
         #Every one still standing was taken over on the way here.
         self.leftover = []
         return export
@@ -801,7 +805,8 @@ class Disk(object):
         mounted = Mounted(self.snip, self.execlib, (self.device, self.unit), self.stuck)
         try:
             mounted._opendos(part.name)
-            mounted._inhibit([node["name"]], part.name)
+            if node["name"] not in self.held():
+                mounted._inhibit([node["name"]], part.name)
             doslib = mounted.dosutil.doslib
             if not doslib.Format(self.snip.getaddrstr(f"{node['name']}:"), self.snip.getaddrstr(volume), dostype):
                 error = doslib.IoErr()
