@@ -96,7 +96,7 @@ $(out)/debug: debug.S vbrhold.i
 $(out)/maybedebug: maybedebug.S vbrhold.i
 	@echo "* assembling maybedebug (cli tool for s:startup-sequence: enters the debugger only if address 0 was armed)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/setrbf: setrbf.S stublayout.i vbrhold.i
+$(out)/setrbf: setrbf.S stublayout.i vbrhold.i cacheclear.i
 	@echo "* assembling setrbf (cli tool to install a serial-triggered debugger entry, then exit)..."
 	$(as) $(hunkflags) $< -o $@
 $(out)/unsetrbf: unsetrbf.S stublayout.i
@@ -114,10 +114,10 @@ $(out)/softreset: softreset.S
 $(out)/hardreset: hardreset.S
 	@echo "* assembling hardreset (cli/wb tool to force a cold reboot via corrupting execbase)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/setnmi: setnmi.S stublayout.i arosdetect.i getvbr.i vecput.i $(out)/arossad.o $(out)/nmiprobe.o $(out)/nmiarm.o
+$(out)/setnmi: setnmi.S stublayout.i arosdetect.i getvbr.i vecput.i cacheclear.i $(out)/arossad.o $(out)/nmiprobe.o $(out)/nmiarm.o
 	@echo "* assembling setnmi (cli/wb tool to point the level-7 vector at this ROMs debugger NMI entry, RomWack stub or SADs own)..."
 	$(as) $(hunkflags) $< -o $@
-$(out)/settrap: settrap.S stublayout.i arosdetect.i getvbr.i vecput.i
+$(out)/settrap: settrap.S stublayout.i arosdetect.i getvbr.i vecput.i cacheclear.i
 	@echo "* assembling settrap (cli/wb tool to point the fault vectors at the debugger, so a crash keeps its frame)..."
 	$(as) $(hunkflags) $< -o $@
 $(out)/unsettrap: unsettrap.S stublayout.i getvbr.i vecput.i

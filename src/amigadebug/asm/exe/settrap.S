@@ -115,6 +115,9 @@ start:
     move.l d2,TRAP_OFF_CAUSE(a1)
     move.l a3,TRAP_OFF_ENTRY(a1)
     move.l d3,TRAP_OFF_ORIG(a1)
+    move.l d0,-(sp)
+    bsr cacheclear
+    move.l (sp)+,d0
     ;The vector last, so a fault part way through cannot land on a half-built stub.
     move.l d2,d1
     lsl.l #2,d1
@@ -147,3 +150,4 @@ stubend:
     include "arosdetect.i"
     include "getvbr.i"
     include "vecput.i"
+    include "cacheclear.i"

@@ -334,7 +334,6 @@ def hooktraps(session, vectors, force):
             continue
         if kind == "sad":
             #SAD's crash entry pushes its own cause, so nothing is allocated and the causes cannot be told apart afterwards.
-            putvector(amiga, base, vector * 4, entry)
             hooked.append((vector, entry))
             continue
         stub = execlib.AllocMem(TRAPSTUBSIZE, execlib.MEMF_PUBLIC)
@@ -342,8 +341,11 @@ def hooktraps(session, vectors, force):
         amiga.writemem(stub, image)
         if amiga.readmem(stub, TRAPSTUBSIZE) != image:
             raise SystemExit(f"the stub for vector {vector} at {stub:#x} did not land intact; not installing it")
-        putvector(amiga, base, vector * 4, stub)
         hooked.append((vector, stub))
+    if kind != "sad" and hooked:
+        execlib.ClearCacheU()
+    for (vector, stub) in hooked:
+        putvector(amiga, base, vector * 4, stub)
     return (kind, hooked, base)
 def unhooktraps(session, vectors):
     vectors = checkvectors(vectors)

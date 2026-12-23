@@ -69,6 +69,7 @@ start:
     lea.l SEGOFF+DATAOFF(a3),a0
     move.l a3,RBF_OFF_BLOCK(a0)
     move.l #BLOCKSIZE,RBF_OFF_SIZE(a0) ;recorded rather than recomputed: the data area sits inside the block, and unsetrbf reaches it from the vector alone
+    bsr cacheclear
     lea.l miscname(pc),a1
     jsr _LVOOpenResource(a6)
     tst.l d0
@@ -139,6 +140,7 @@ start:
 .nomem
     move.l #ERROR_NO_FREE_STORE,d7
     bra.b .failed
+    include "cacheclear.i"
 miscname:
     dc.b "misc.resource",0
 dosname:
