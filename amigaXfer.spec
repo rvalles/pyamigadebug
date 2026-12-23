@@ -3,6 +3,9 @@ import glob
 import importlib.metadata
 import os
 import re
+import sys
+sys.path.insert(0, 'src')
+import amigadebug
 #The m68k objects are package data now, found through importlib.resources, so they have to land under amigadebug/asm/out/ in the bundle rather than beside the executable.
 ASMSRC = os.path.join('src', 'amigadebug', 'asm', 'out')
 ASMDST = os.path.join('amigadebug', 'asm', 'out')
@@ -36,6 +39,17 @@ files.append(('wxWidgets-notices.txt', os.path.join('thirdparty', 'wxPython')))
 files.append(('docs', 'docs'))
 #serial_for_url imports a URL's handler by its name at run time, where the analysis does not see it.
 URLHANDLERS = ['serial.urlhandler.protocol_socket', 'serial.urlhandler.protocol_rfc2217']
+#What Windows shows of a program under Properties.
+def details(name, what):
+    if sys.platform != 'win32':
+        return None
+    from PyInstaller.utils.win32.versioninfo import FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo
+    version = amigadebug.__version__
+    numbers = tuple((list(map(int, re.findall(r'\d+', version))) + [0] * 4)[:4])
+    owner = 'Roc Vallès i Domènech'
+    fields = {'CompanyName': owner, 'FileDescription': what, 'FileVersion': version, 'InternalName': name, 'LegalCopyright': f'(C) 2021-2026 {owner}', 'OriginalFilename': f'{name}.exe', 'ProductName': 'amigaXfer', 'ProductVersion': version}
+    #US English, Unicode.
+    return VSVersionInfo(ffi=FixedFileInfo(filevers=numbers, prodvers=numbers), kids=[StringFileInfo([StringTable('040904B0', [StringStruct(*field) for field in fields.items()])]), VarFileInfo([VarStruct('Translation', [0x409, 1200])])])
 block_cipher = None
 a = Analysis([os.path.join('src', 'amigadebug', 'amigaxfer', '__main__.py')],
              pathex=['src'],
@@ -61,6 +75,7 @@ exe = EXE(pyz,
           bootloader_ignore_signals=False,
           strip=False,
           upx=True,
+          version=details('amigaXfer', 'Data transfer and tools for an Amiga on the serial port'),
           console=False )
 #The CLI beside the GUI, as a console program sharing its files.
 cli = Analysis([os.path.join('src', 'amigadebug', '__main__.py')],
@@ -86,6 +101,7 @@ cliexe = EXE(clipyz,
           bootloader_ignore_signals=False,
           strip=False,
           upx=True,
+          version=details('amigadebug', 'Drives an Amiga through its kickstart ROM debugger'),
           console=True )
 coll = COLLECT(exe,
                a.binaries,
