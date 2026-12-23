@@ -707,6 +707,8 @@ class Disk(object):
         node = next((p for p in self.nodes() if p["dos"] and p["name"].lower() == part.name.lower()), None)
         if self.execlib.version < 36:
             return ("ndos", node, self.formatrisk(part, node))
+        if self.gayle:
+            raise ValueError(f"from 2.0 on a partition is formatted by its own handler, through {self.device}: leave --gayle out")
         dosbase = self.execlib.OldOpenLibrary(self.snip.getaddrstr("dos.library"))
         if not dosbase:
             raise ValueError(f"no handler runs at a park, and from 2.0 on a partition is formatted by its own: boot on, then format {part.name} through DOS")
