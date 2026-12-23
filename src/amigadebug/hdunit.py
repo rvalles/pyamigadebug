@@ -923,8 +923,8 @@ def readimage(export, path, state, retries=0, checkpoint=30, progress=None):
     last = [time.time()]
     def save(force=False):
         if force or time.time() - last[0] >= checkpoint:
-            #The image on the disk before the map that counts its blocks done; fsync is the file's, whichever handle asks.
-            with open(path, "rb") as image:
+            #The image on the disk before the map that counts its blocks done; fsync is the file's, whichever handle asks, and Windows wants one that may write.
+            with open(path, "r+b") as image:
                 os.fsync(image.fileno())
             state.update(map=blocks.runs, counts=blocks.counts())
             _checkpoint(sidecar, state)
