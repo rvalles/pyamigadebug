@@ -257,7 +257,13 @@ class BootblockFrame(wx.Frame):
                 wx.CallAfter(self.InstallCleanup)
                 return
         wx.CallAfter(self.UpdateStatus, "Clear")
-        ioerr = floppy.clear()
+        #Without it the read-back can come from trackdisk's buffer of what was just written.
+        if ioerr := floppy.clear():
+            print(f"The bootblock was written, but not checked: CMD_CLEAR before the read-back failed. IO Error {ioerr:02X}h.")
+            wx.CallAfter(self.UpdateStatus, f"CrErr: {ioerr:02X}h")
+            floppy.motoroff()
+            wx.CallAfter(self.InstallCleanup)
+            return
         wx.CallAfter(self.UpdateStatus, "Read")
         ioerr = floppy.read(bufaddr, 1024, 0)
         if ioerr==floppy.TDERR_DiskChanged:
