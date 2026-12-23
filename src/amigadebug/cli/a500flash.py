@@ -81,14 +81,10 @@ def _checkcaches(session, args):
     execlib = session.execlib
     amiga = session.amiga
     attnflags = amiga.peek16(execlib.base + execlib.AttnFlags)
-    if not attnflags & 0xFE: #68020 and up; bit 0 is the 68010, which has no cache and no CACR to read.
+    #A 68000 or 68010 has no cache and no CACR to read.
+    if execlib.cputype() in ("68000", "68010"):
         return False
-    usp = amiga.getmachinestate()["usp"]
-    addr = usp - 256
-    amiga.writemem(addr, READCACR)
-    if amiga.readmem(addr, len(READCACR)) != READCACR:
-        raise SystemExit("CACR probe did not land intact; refusing to touch the flash.")
-    cacr = amiga.callargs(addr=execlib.base - 30, a5=addr, a6=execlib.base, result="d0")
+    cacr = amiga.callargs(addr=execlib.base - 30, a5=session.snip.getaddr(READCACR), a6=execlib.base, result="d0")
     print(f"AttnFlags {attnflags:#x}, CACR {cacr:08x}: instruction cache {'on' if cacr & CACR_EI else 'off'}, data cache {'ON' if cacr & CACR_ED else 'off'}", file=sys.stderr)
     if cacr & CACR_ED:
         #Status polling would read stale data and the loop either hangs or falsely reports success.
