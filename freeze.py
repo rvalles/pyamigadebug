@@ -46,7 +46,7 @@ build_options = {
     "include_msvcr": True,
     "optimize": 2,
     }
-base = "Win32GUI" if sys.platform == "win32" else None
+base = "gui" if sys.platform == "win32" else None
 #The CLI beside the GUI, as a console program.
 executables = [Executable("src/amigadebug/amigaxfer/__main__.py", base=base, target_name="amigaXfer"), Executable("src/amigadebug/__main__.py", target_name="amigadebug")]
 setup(name="amigaXfer",
