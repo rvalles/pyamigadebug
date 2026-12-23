@@ -1086,9 +1086,9 @@ class SoftKick(object):
                 extra["accessed"] = struct.unpack_from(">I", frame, 16)[0]
         elif not longframe:
             (sr, pc) = struct.unpack_from(">HI", frame, 0)
-            extra = {"frameshape": f"68010 format {marker >> 12}" if marker >> 12 or vector not in (2, 3) else "68000 short"}
+            extra = {"frameshape": "68000 short"}
             if self.execlib.cputype() != "68000" or marker >> 12 == 8:
-                extra["format"] = marker
+                (extra["frameshape"], extra["format"]) = (f"68010 format {marker >> 12}", marker)
                 #The format word names the vector outright, so the record can be checked against itself rather than believed. A mismatch means the frame is not the one the hooked vector belongs to, which is what a vector installed at the wrong address looks like from here, and is how kickfault's own 10-vs-12 byte entry stride was caught after it had faked 32 identical records.
                 extra["vectoragrees"] = (marker & 0xFFF) // 4 == vector
                 #A 68010 bus or address error carries the special status word and the address that faulted, which is the one number that says WHAT was dereferenced.
