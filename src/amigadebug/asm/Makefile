@@ -23,7 +23,7 @@ faultyvectors = 0 2 3 4 5 6 7 10 11 14
 descs = $(patsubst boot/%,$(out)/%,$(wildcard boot/*.desc))
 artifacts = $(addsuffix .o,$(addprefix $(out)/,$(blobs))) $(addprefix $(out)/,$(commands)) $(addsuffix .dd,$(addprefix $(out)/bootblock_,$(bootblocks))) $(descs) $(out)/nativeobjs.list
 #All the -Fbin; they get copied/run at arbitrary addr w/o relocation. The hunk tools are relocated by the loader.
-picsources = $(addprefix snippet/,arossad.S nmiprobe.S nmiarm.S coldkick.S kickresident.S mmukick.S kickmark.S kickgary.S kickclaim.S kickguard.S kickfault.S coolcapture.S bootahead.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc16_020.S crc32_nolut.S crc32.S crc32_020.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S compare.S blockpack.S blockunpack.S lz4pack.S lz4unpack_unsafe.S zx0unpack_unsafe.S deflateunpack_unsafe.S lz4unpack.S zx0unpack.S adler32.S adler32_020.S memrecv.S memsend.S memsend_bne.S memsend_simple.S callproxy.S runexit.S floppyxfer.S fxsend.S fxrecv.S flashid.S flashprog.S flasherase.S ataio.S floppystep.S vbrmodule.S vbr.S mmuprobe.S mmutest.S socketsnap.S romfixmodule.S beamtop.S maprom.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
+picsources = $(addprefix snippet/,arossad.S nmiprobe.S nmiarm.S coldkick.S kickresident.S mmukick.S kickmark.S kickgary.S kickclaim.S kickguard.S kickfault.S coolcapture.S bootahead.S orange.S debugloop.S crc16.S crc16_xmodem.S crc16_1lut.S crc16_xmodem_1lut.S crc16_020.S crc32_nolut.S crc32.S crc32_020.S crc32_1lut.S fletcher16.S fletcher32.S fletcher64w.S compare.S blockpack.S blockunpack.S lz4pack.S lz4unpack_unsafe.S zx0unpack_unsafe.S deflateunpack_unsafe.S lz4unpack.S zx0unpack.S adler32.S adler32_020.S memrecv.S memsend.S memsend_bne.S memsend_simple.S callproxy.S runexit.S floppyxfer.S fxsend.S fxrecv.S flashid.S flashprog.S flasherase.S ataio.S floppystep.S vbrmodule.S vbr.S mmuprobe.S mmutest.S socketsnap.S romfixmodule.S beamtop.S maprom.S) $(addprefix boot/,bootblock_dos.S bootblock_debug.S bootblock_optdebug.S bootblock_debugstrap.S bootblock_strapexit.S bootblock_warmdos.S bootblock_noboot.S) exe/debug.S
 .PHONY: all piccheck layoutcheck faultymodules inflatetest clean
 #all leads because the first target is what a bare make builds: with piccheck first, make ran the checks and built nothing.
 all: piccheck $(artifacts)
@@ -42,7 +42,7 @@ layoutcheck: include/stublayout.i $(out)/setnmi $(out)/arossad.o $(out)/nmiprobe
 	@echo "* checking the stub layouts agree with the host's and with the assembled stubs..."
 	@python3 $(checkstublayout) --include include/stublayout.i --module ../stublayout.py --artifact $(out)/setnmi --arossad $(out)/arossad.o --nmiprobe $(out)/nmiprobe.o --nmiarm $(out)/nmiarm.o --coldkick $(out)/coldkick.o --kickresident $(out)/kickresident.o --kickgary $(out)/kickgary.o --kickclaim $(out)/kickclaim.o --kickguard $(out)/kickguard.o --kickfault $(out)/kickfault.o --runexit $(out)/runexit.o --kickpatch ../kickpatch.py --softkick $(out)/softkick --kickimage ../kickimage.py --romutils ../romutils.py
 faultymodules: $(addsuffix .o,$(addprefix $(out)/faulty,$(faultyvectors)))
-$(out)/faulty%.o: snippet/faultymodule.S
+$(out)/faulty%.o: snippet/faultymodule.S stublayout.i
 	@echo "* assembling faultymodule for vector $*..."
 	$(as) $(asflags) -DFAULTVEC=$* $< -o $@
 $(out)/%.desc: boot/%.desc
@@ -66,7 +66,7 @@ $(out)/kickmark.o: kickmark.S stublayout.i
 $(out)/kickgary.o: kickgary.S stublayout.i
 	@echo "* assembling kickgary (the late resident that clears the A3000/A4000 cold-boot flag an A600 image's Gayle probe sets)..."
 	$(as) $(asflags) $< -o $@
-$(out)/kickclaim.o: kickclaim.S stublayout.i
+$(out)/kickclaim.o: kickclaim.S stublayout.i fletcher64w.i
 	@echo "* assembling kickclaim (the module that claims a loadmodule body KickMemPtr cannot name, so a body can live in fast RAM)..."
 	$(as) $(asflags) $< -o $@
 $(out)/kickguard.o: kickguard.S stublayout.i fletcher64w.i crc32sliced_cpu.i crc32sliced_020.i crc32sliced.i
@@ -160,12 +160,13 @@ $(out)/vbrstatus: vbrstatus.S vbr.i getvbr.i
 	@echo "* assembling vbrstatus (cli tool to print where the vector table is and how it differs from the table at 0)..."
 	$(as) $(hunkflags) $< -o $@
 #-Iexe for softkick's own parts in exe/softkick, which only it includes; its code is past 32K, so a far branch becoming an absolute jump, which LoadSeg relocates, is expected and not warned of.
-$(out)/softkick: softkick.S stublayout.i mmuprobe.i socketsnap.i mmutest.i $(out)/mmukick.o $(out)/kickmark.o $(out)/romfixmodule.o $(out)/maprom.o fletcher64w.i crc32sliced_cpu.i crc32sliced_020.i crc32sliced.i $(wildcard exe/softkick/*.i) $(out)/coldkick.o $(out)/kickresident.o $(out)/kickgary.o $(out)/coolcapture.o $(out)/kickclaim.o $(out)/kickguard.o
+softkickparts = softkick.S stublayout.i mmuprobe.i socketsnap.i mmutest.i $(out)/mmukick.o $(out)/kickmark.o $(out)/romfixmodule.o $(out)/maprom.o fletcher64w.i crc32sliced_cpu.i crc32sliced_020.i crc32sliced.i $(wildcard exe/softkick/*.i) $(out)/coldkick.o $(out)/kickresident.o $(out)/kickgary.o $(out)/coolcapture.o $(out)/kickclaim.o $(out)/kickguard.o
+$(out)/softkick: $(softkickparts)
 	@echo "* assembling softkick (cli tool that soft-kicks an image from the Amiga itself, arming the stubs the host would)..."
 	$(as) $(hunkflags) -nowarn=2047 -Iexe $< -o $@
 #softkick with an INFLATE verb for the inflater's corpus, a fixture like the faulty modules and not shipped.
 inflatetest: $(out)/inflatetest
-$(out)/inflatetest: softkick.S stublayout.i fletcher64w.i crc32sliced_cpu.i crc32sliced_020.i crc32sliced.i $(wildcard exe/softkick/*.i) $(out)/coldkick.o $(out)/kickresident.o $(out)/kickgary.o $(out)/coolcapture.o $(out)/kickclaim.o $(out)/kickguard.o
+$(out)/inflatetest: $(softkickparts)
 	@echo "* assembling inflatetest (softkick with an INFLATE verb, for the inflater's corpus test)..."
 	$(as) $(hunkflags) -nowarn=2047 -Iexe -Dinflatetest $< -o $@
 $(out)/vbrmodule.o: vbrmodule.S stublayout.i vbr.i getvbr.i
