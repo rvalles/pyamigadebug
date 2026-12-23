@@ -68,7 +68,7 @@ class _Either(object):
         return any(event.is_set() for event in self.events)
 class Session(object):
     #Everything a script needs before it can do anything: the serial port, a synced debugger, exec.library, and the snippet transport.
-    def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=29, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False, wake=False, rejoin=False, settime=True, syncabort=None, verbose=False):
+    def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=30, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False, wake=False, rejoin=False, settime=True, syncabort=None, verbose=False):
         #The rate arithmetic these feed runs inside _startsnippets, by which point exec is Disabled and a raise leaves no object to close.
         for (name, value) in (("serper", serper), ("readserper", readserper), ("writeserper", writeserper)):
             if value is not None and not 0 <= value <= 0xFFFF:

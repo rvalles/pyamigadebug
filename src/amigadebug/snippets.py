@@ -80,7 +80,7 @@ class AmigaSnippets(object):
         if "serper" in kwargs:
             self.serper = kwargs["serper"]
         else:
-            self.serper = 29
+            self.serper = 30
         if "baudrate" in kwargs:
             self.baudrate = kwargs["baudrate"]
         else:
