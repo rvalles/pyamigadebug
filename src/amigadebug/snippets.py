@@ -58,6 +58,8 @@ class AmigaSnippets(object):
         #Matches FloppyFrame.disk2adfmaxretries: a bad dongle usually gets the same transfer through on the next attempt.
         self.retries = kwargs["retries"] if "retries" in kwargs else 5
         self.snips = {}
+        #The keys of what only this session's transfers need, for disown().
+        self.passing = set()
         self.reusing = False
         #The CRC routine its checks run, which the session picks by CPU.
         self.crcname = kwargs.get("crcname", "crc32.o")
@@ -181,9 +183,11 @@ class AmigaSnippets(object):
     def amigacompare(self, first, second, size):
         #0 when the two are equal, else the bytes up to and including the first longword that differs; size a multiple of 4.
         return self.amiga.callargs(addr=self.getaddrasm("compare.o"), a0=first, a1=second, d0=size, result="d0")
-    def getaddr(self, data, keep=0):
+    def getaddr(self, data, keep=0, passing=False):
         keysum = self.keysum(data)
         key = str(keysum)
+        if passing:
+            self.passing.add(key)
         if key in self.snips:
             (addr, allocsize) = self.snips[key]
         else:
@@ -322,9 +326,11 @@ class AmigaSnippets(object):
         self.amiga._writemem(self.dirport + DIRPINOFF, b"".join(struct.pack(">III", *entry) for entry in entries))
         self.pinned = list(entries)
         return
-    def getbuffer(self, name, size):
+    def getbuffer(self, name, size, passing=False):
         #Scratch memory kept in the directory as a snippet is, but found by its name and size, since its content changes with every use and is never checked.
         keysum = self.bufferkey(name, size)
+        if passing:
+            self.passing.add(str(keysum))
         if str(keysum) in self.snips:
             return self.snips[str(keysum)][0]
         addr = self.allocmem(size, 0)
@@ -527,7 +533,7 @@ class AmigaSnippets(object):
             head = addr & 1 if size else 0
             body = (size - head) // blockpack.UNIT * blockpack.UNIT
             try:
-                stream = self.getbuffer("blockstream", blockpack.packedsize(self.CHUNK)) if body else 0
+                stream = self.getbuffer("blockstream", blockpack.packedsize(self.CHUNK), True) if body else 0
             except BufferError:
                 return self.verifiedreadmem(addr, size)
             data = self.verifiedreadmem(addr, head) if head else b""
@@ -555,7 +561,7 @@ class AmigaSnippets(object):
                 else:
                     #Placed before the call is timed: the first use uploads the cruncher and allocates its slots.
                     try:
-                        (packer, cruncher, slots) = (self.getaddrasm("blockpack.o"), self._build("lz4pack") if way == "lz4" else 0, self.getbuffer("lz4pack", 16384) if way == "lz4" else 0)
+                        (packer, cruncher, slots) = (self.getaddrasm("blockpack.o"), self._build("lz4pack") if way == "lz4" else 0, self.getbuffer("lz4pack", 16384, True) if way == "lz4" else 0)
                     except BufferError:
                         #No memory for them: this session reads another way from here on.
                         for chooser in self.readways.values():
@@ -628,7 +634,7 @@ class AmigaSnippets(object):
         #(the way's unpacker to call, the memory for its a3): the trusting one where the line has vouched for the stream, else the one no stream can lead astray.
         (trusting, safe) = self.UNPACKERS[way]
         (name, room) = trusting if trusting and checked else safe
-        return (self._build(name), self.getbuffer(*room) if room else 0)
+        return (self._build(name), self.getbuffer(*room, True) if room else 0)
     def packahead(self, data):
         #A chunk a coming packedwritemem will be given. salvador takes a quarter of a second over one, so where it is at hand and ZX0 is near the cheapest way it packs the chunk meanwhile, on a thread of its own: the library's call leaves Python free.
         if "zx0" not in self.writeways.ways or not data or len(data) % blockpack.UNIT or not self.writeways.near("zx0"):
@@ -659,7 +665,7 @@ class AmigaSnippets(object):
             head = addr & 1 if data else 0
             body = (len(data) - head) // blockpack.UNIT * blockpack.UNIT
             try:
-                stream = self.getbuffer("blockstream", blockpack.packedsize(self.CHUNK)) if body else 0
+                stream = self.getbuffer("blockstream", blockpack.packedsize(self.CHUNK), True) if body else 0
             except BufferError:
                 return self.verifiedwritemem(addr, data)
             if head:
@@ -725,6 +731,22 @@ class AmigaSnippets(object):
                 problem = str(e)
             print(f"packedwritemem {hex(addr)}+{hex(len(data))}: {problem} (attempt {attempt + 1} of {self.retries})", file=sys.stderr)
         raise BufferError(f"CRC doesn't match after transfer, {self.retries} attempts writing {hex(len(data))} packed at {hex(addr)}.")
+    def disown(self):
+        #What only the transfers needed, out of the directory: (address, size) of each block, for the caller to free. The code stays, as its upload is what takes the time.
+        keys = self.passing & self.snips.keys()
+        if keys and self.dirport is not None:
+            count = self.amiga.peek32(self.dirport + DIRHEADOFF + 4)
+            entries = list(struct.iter_unpack(">III", self.amiga._readmem(self.dirport + DIRENTRYOFF, count * DIRENTRYSIZE)))
+            #Moved behind the rest and only then left out of the count, so that a session dying in between leaves no entry astray.
+            entries.sort(key=lambda entry: str(entry[0]) in keys)
+            self.amiga._writemem(self.dirport + DIRENTRYOFF, b"".join(struct.pack(">III", *entry) for entry in entries))
+            self.amiga.poke32(self.dirport + DIRHEADOFF + 4, sum(str(entry[0]) not in keys for entry in entries))
+        self.passing.clear()
+        return [self.snips.pop(key) for key in keys]
+    def freebuffers(self):
+        for (addr, size) in self.disown():
+            self.execlib.FreeMem(addr, size)
+        return
     def freeall(self):
         self.amiga.execdebug = self.amiga.peek32(0x4) - 114
         #Unbind before freeing, or the FreeMem calls themselves route through memsend and memrecv while those are being released.

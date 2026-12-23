@@ -246,6 +246,16 @@ class Session(object):
             #Never allowed to stop the close, which has the Enable still to do.
             print(f"NOTE: the system time could not be set: {error}", file=sys.stderr)
         return
+    def _givebuffers(self):
+        #The transfers' memory, 50 KB of it, back to an Amiga about to run on, where the call proxy makes that a matter of milliseconds.
+        if not (self.snip and self.proxy and self.amiga.live):
+            return
+        try:
+            self.snip.freebuffers()
+        except (Exception, SystemExit) as error:
+            #As _givetime(): never allowed to stop the close.
+            print(f"NOTE: the transfers' buffers could not be freed: {error}", file=sys.stderr)
+        return
     @heldterm
     def _unwind(self):
         #Each step guarded so one failure hides neither the rest nor the exception on its way out.
@@ -473,6 +483,8 @@ class Session(object):
         #While the proxy still answers, so its calls cost milliseconds.
         if resume:
             self._givetime()
+            if not free:
+                self._givebuffers()
         #While the proxy still answers, where this session has one; a session without one may free a block an earlier session's proxy left setrbf aimed at.
         if self.snip and free:
             untargetinto(self.amiga, self.snip.snips.values())

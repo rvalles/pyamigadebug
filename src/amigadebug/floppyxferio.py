@@ -85,9 +85,12 @@ class FloppyXferIO(object):
         #Placed while the debugger still has the wire. usr is the caller's routine and current what floppyxfer has: recvbuffer() puts an entry of fxsend.o there, sendbuffer() one of fxrecv.o, and callusr() the caller's back.
         #Only where the call proxy runs: through it the two and what they call are placed in under a second, by a debugger's own calls in minutes, so without it every buffer goes as it did before them.
         (self.fxsend, self.fxrecv, self.readways, self.writeways) = (None, {}, None, {})
+        #What they need besides, for floppyxfer to free as it goes: a call then is the debugger's own, seconds long.
+        self.owed = []
         if getattr(self.amiga, "live", False):
             #fxrecv.o twice, checked and not, since each buffer's verify picks one and nothing can be placed once floppyxfer has the wire.
             (self.fxsend, self.fxrecv) = (self._fxsend(), {checked: self._fxrecv(checked) for checked in (False, True)})
+            self.owed = self.snip.disown()
         (self.usr, self.current, self.switch, self.empty) = (None, None, 0.0, False)
         ser = self.serial
         serper = self.snip.serper | (self.amiga.serper << 16)
@@ -158,10 +161,21 @@ class FloppyXferIO(object):
         self.amiga._readuntil(b'?', "floppyxfer prompt", self.quiet, "floppyxfer")
         self.pending = None
         return
+    def _giveback(self):
+        (owed, self.owed) = (self.owed, [])
+        try:
+            for (addr, size) in owed:
+                self.setbuffer(addr)
+                self.freebuf(size)
+        except DebuggerLinkError:
+            #What is left stays taken until a reboot.
+            self._recover(self.IOTIMEOUT)
+        return
     def exit(self):
         try:
             if self.pending:
                 self._recover(self.IOTIMEOUT)
+            self._giveback()
             #cmdexit answers A before it restores SERPER, so the port's rate changes only once the byte has gone and been taken: an rfc2217 flush only reaches the network.
             #Unanswered, it is sent once more and nothing else is: a snippet whose A was lost takes whatever comes for its last character, and a NUL after it would be the debugger's.
             for attempt in range(2):
@@ -224,11 +238,11 @@ class FloppyXferIO(object):
         #With no memory for the packer the first six are 0, which makes both entries send every buffer as it lies; there is then nothing to choose.
         snip = self.snip
         try:
-            pack = (snip.getaddrasm("blockpack.o"), snip._build("lz4pack"), snip.getbuffer("lz4pack", 16384), snip.packstep, snip.getbuffer("blockstream", blockpack.packedsize(snip.CHUNK)), snip.CHUNK)
+            pack = (snip.getaddrasm("blockpack.o"), snip._build("lz4pack"), snip.getbuffer("lz4pack", 16384, True), snip.packstep, snip.getbuffer("blockstream", blockpack.packedsize(snip.CHUNK), True), snip.CHUNK)
         except BufferError:
             pack = None
         self.readways = snip.readchoosers(("lz4", "raw"), snip.baudrate) if pack else None
-        return snip.getaddr(asmdata("fxsend.o")[:-32] + struct.pack(">8I", *(pack or (0,) * 6), snip.amigacrc, snip.amigacrc + crctable(snip.crcname)))
+        return snip.getaddr(asmdata("fxsend.o")[:-32] + struct.pack(">8I", *(pack or (0,) * 6), snip.amigacrc, snip.amigacrc + crctable(snip.crcname)), passing=True)
     def _fxrecv(self, checked):
         #fxrecv.o with its slots filled: for each entry an unpacker and the memory for its a3; room for a stream and how much; the CRC routine and the first of its tables.
         #Checked, the CRC routine checks each stream before the unpackers that trust it take it; unchecked, there is none and the unpackers are the ones no stream can lead astray, for a caller whose check comes after the transfer.
@@ -238,8 +252,8 @@ class FloppyXferIO(object):
         self.writeways[checked] = blockpack.Chooser(tuple(self.FXRECV) + ("raw",), lean="raw")
         try:
             unpackers = [snip._unpacker(way, checked) for way in self.FXRECV]
-            room = snip.getbuffer("blockstream", blockpack.packedsize(snip.CHUNK))
-            return snip.getaddr(asmdata("fxrecv.o")[:-32] + struct.pack(">8I", *(each for pair in unpackers for each in pair), room, blockpack.packedsize(snip.CHUNK), snip.amigacrc if checked else 0, snip.amigacrc + crctable(snip.crcname)))
+            room = snip.getbuffer("blockstream", blockpack.packedsize(snip.CHUNK), True)
+            return snip.getaddr(asmdata("fxrecv.o")[:-32] + struct.pack(">8I", *(each for pair in unpackers for each in pair), room, blockpack.packedsize(snip.CHUNK), snip.amigacrc if checked else 0, snip.amigacrc + crctable(snip.crcname)), passing=True)
         except BufferError:
             return None
     def settrack(self, track):
