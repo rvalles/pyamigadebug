@@ -4,6 +4,7 @@ import gzip
 import os
 import shlex
 import struct
+import subprocess
 import sys
 import threading
 import wx
@@ -340,7 +341,8 @@ class SoftkickFrame(wx.Frame):
         parser = argparse.ArgumentParser(prog="amigadebug")
         verbs.register(parser.add_subparsers(dest="command", required=True))
         words = words + ["--dry-run"] * dry
-        print("amigadebug softkick " + " ".join(shlex.quote(word) for word in words))
+        #cmd.exe takes double quotes alone.
+        print("amigadebug softkick " + (subprocess.list2cmdline(words) if os.name == "nt" else shlex.join(words)))
         args = parser.parse_args(["softkick"] + words)
         link = self.link
         for (name, value) in (("serial", link["port"]), ("debugger", link["debugger"]), ("debug", link["debug"]), ("sync_timeout", None), ("serper", link["serper"]), ("rate", link["rate"]), ("proxy", True), ("wake", False), ("rejoin", False), ("settime", True), ("verbose", False), ("berry84_url", None)):
