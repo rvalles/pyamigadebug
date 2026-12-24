@@ -2,6 +2,7 @@ import argparse
 import os
 import sys
 import signal
+from .. import __version__
 from ..arossad import NoFrame
 from ..callproxy import ProxyMismatch
 from ..session import DEBUGGERS
@@ -23,6 +24,7 @@ def main(argv=None):
     #A line at a time even into a pipe, so a reader taking both streams together sees them in the order written.
     sys.stdout.reconfigure(line_buffering=True)
     parser = argparse.ArgumentParser(prog="amigadebug", description="Drive an Amiga through its kickstart ROM debugger over a serial port. The Amiga must already be halted in the debugger, which is what crashstrap is for when nothing else can put it there.")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}", help="Print the version and exit.")
     #No fallback device: with two adapters plugged in, /dev/ttyUSB0 can be another machine's console.
     parser.add_argument("-s", "--serial", default=os.environ.get("AMIGADEBUG_SERIAL"), help="Serial device, or an rfc2217:// or socket:// URL. Defaults to $AMIGADEBUG_SERIAL; every group but berry and kickfile needs one of the two.")
     parser.add_argument("--debugger", choices=sorted(DEBUGGERS), default="romwack", help="Which debugger is listening. romwack and sad are the Commodore ROMs; arossad is AROS's own, which is unrelated and runs at 115200. Defaults to romwack.")
