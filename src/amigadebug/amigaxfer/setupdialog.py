@@ -10,6 +10,7 @@ from ..crashstrap import DELCHAR, armcoolcapture, disablestrap, waitforentry
 from ..debugentry import strappark
 from ..debugger import DebuggerLinkError
 from ..resources import asmpresent, asmtext
+from ..serialrate import serperforrate
 from ..session import Session
 #USB serial bridges by vendor and product ID, each under the name its family shares; a product text that names the very chip says more.
 BRIDGES = {(0x0403, 0x6001): "FT232", (0x0403, 0x6010): "FT2232", (0x0403, 0x6011): "FT4232", (0x0403, 0x6014): "FT232H", (0x0403, 0x6015): "FT-X", (0x10C4, 0xEA60): "CP210x", (0x10C4, 0xEA70): "CP2105", (0x10C4, 0xEA71): "CP2108", (0x1A86, 0x7523): "CH340", (0x1A86, 0x5523): "CH341", (0x1A86, 0x55D4): "CH9102", (0x067B, 0x2303): "PL2303"}
@@ -104,6 +105,8 @@ class SetupDialog(wx.Frame):
     OTHERS = ["RomWack was the debugger chosen. Kickstart 3.0 and 3.1 have SAD instead.", "SAD was the debugger chosen. Kickstart 1.x, 2.x, 3.1.4 and 3.2 have RomWack instead."]
     #What it says of the Wake box, unticked and ticked.
     WAKES = ["Wake was not ticked. An Amiga that is running is at no debugger's prompt: where setrbf has been run on it, Wake takes it over.", "Wake was ticked. A running Amiga answers it only where setrbf has been run on it since its last reset."]
+    #What it says of a rate the session warns of, in the session's words.
+    FAST = "In some video modes, serial above 115200 might be unreliable."
     def __init__(self, endcallback, version):
         self.endcallback = endcallback
         self.version = version
@@ -251,11 +254,14 @@ class SetupDialog(wx.Frame):
         app = wx.GetApp()
         app.ShowAboutDialog()
         return
-    def Failed(self, error, debugger, wake):
+    def Failed(self, error, debugger, wake, baudrate):
         text = f"{type(error).__name__}: {error}"
         #A link error is the debugger not answering as the chosen one would, which the other choice is the likeliest cure for, and the Wake box the next.
         if isinstance(error, DebuggerLinkError):
             text += f"\n\n{self.OTHERS[debugger]}\n\n{self.WAKES[wake]}"
+            (serper, rate) = self.rates[baudrate]
+            if (serper if rate is None else serperforrate(rate, True)) < serperforrate(115200, True):
+                text += f"\n\n{self.FAST}"
         self.ConnectFailed(text)
         return
     def ConnectFailed(self, text):
@@ -340,7 +346,7 @@ class SetupDialog(wx.Frame):
             closefailed()
             self._connect(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock, wake)
         except BaseException as error:
-            self.Failed(error, debugger, wake)
+            self.Failed(error, debugger, wake, baudrate)
         return
     def _report(self, session):
         amiga = session.amiga
@@ -392,7 +398,7 @@ class SetupDialog(wx.Frame):
             closefailed()
             self._resetfirst(port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock)
         except BaseException as error:
-            self.Failed(error, debugger, False)
+            self.Failed(error, debugger, False, baudrate)
         return
     def _resetfirst(self, port, baudrate, debugger, paranoid, debug, resetfirst, crashstrap, setclock):
         name = self.DEBUGGERS[debugger]
