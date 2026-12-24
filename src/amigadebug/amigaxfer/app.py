@@ -6,7 +6,10 @@ import os
 import signal
 import sys
 import threading
-import wx
+try:
+    import wx
+except ModuleNotFoundError:
+    raise SystemExit("amigaXfer needs wxPython: pip install \"amigadebug[gui]\"") from None
 import wx.adv
 from .. import __version__
 from .setupdialog import SetupDialog, closeleft, sessions
