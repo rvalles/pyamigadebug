@@ -2,7 +2,7 @@ Raw floppy track recovery (helpers/rawdisk.py, helpers/adfcheck.py)
 =======================================================================
 
 Reference
-- Laurent Clevy's ADF FAQ (local copy scratch/adf_info.txt), quoting the RKRM directly on the raw track format and recovery algorithm.
+- Laurent Clevy's ADF FAQ, quoting the RKRM directly on the raw track format and recovery algorithm.
 - Tested on real hardware running Kickstart 37.175 (exec 37.132).
 
 Raw track format
