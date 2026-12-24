@@ -46,7 +46,7 @@ Turn Amiga on, without a floppy inserted. Wait for the video output to show the 
 
 >**Ensure your version of amigaXfer is current.**
 
-Select CrashEntry on amigaXfer, and click connect. LogWindow is recommended to be left on, in order to easily follow what is going on.
+Select CrashStrap on amigaXfer, and click connect. LogWindow is recommended to be left on, in order to easily follow what is going on.
 
 Calmly connect BERR into GND for just an instant. If contact lasts for too long, it may require a reboot (Control-Amiga-Amiga) and retry.
 
@@ -54,6 +54,6 @@ Once the brief connection is properly executed, the Amiga will reboot to a white
 
 As the speed of the serial port is locked at 9600 for the bootstrap case, it is recommended to now use the Bootblock Tool to install a debug bootblock into one or more floppies. Tick the Format checkbox, as the floppies aren't necessarily Amiga formatted to begin with. Write protect the floppy and exit. The Amiga will reboot normally.
 
-Amiga should be able to boot this floppy, and normal (non-CrashEntry) usage of amigaXfer should be possible at this point. This means fast transfer speeds are available, as fast as 512kbit/s on a plain A500, therefore writing floppies from images should be fast.
+Amiga should be able to boot this floppy, and normal (non-CrashStrap) usage of amigaXfer should be possible at this point. This means fast transfer speeds are available, as fast as 512kbit/s on a plain A500, therefore writing floppies from images should be fast.
 
 Once a Workbench floppy has been written, the loadwb -debug method can be used to enter amigaXfer thereon, thus this last-resort BERR-based bootstrap method should not be needed again.
