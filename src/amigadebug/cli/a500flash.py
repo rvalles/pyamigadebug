@@ -102,7 +102,10 @@ def _openflash(args, programs=False):
         if args.chip:
             print(f"snippets and buffer in chip RAM (MEMF_CHIP), chip free {hex(session.execlib.AvailMem(ExecLibrary.MEMF_CHIP))}", file=sys.stderr)
         flash = A500Flash(debugger=session.amiga, snippets=session.snip, execlib=session.execlib, debug=args.debug, allowmode2=args.allow_mode2, memflags=memflags)
-        flash.detect()
+        try:
+            flash.detect()
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
         print(f"Board in Mode {'II' if flash.mode == 2 else 'I'}")
         print(f"Device: {flash.name} ({flash.id:08x}), {sum(flash.sectormap)*2//1024} KB, {len(flash.sectormap)} sectors")
     except BaseException:
@@ -216,6 +219,8 @@ def runwrite(args):
             print(f"Writing {len(data)//1024} KB to bank{bank}: {_describe(data)}", file=sys.stderr)
             flash.program(bank * A500Flash.BANKWORDS, flash.bankdata(data), delay=args.delay, blocksize=args.block_size)
         matched = _report(session, flash, args, image)
+    except (ValueError, IOError) as error:
+        raise SystemExit(str(error)) from None
     finally:
         _closeflash(session, cached)
     return 0 if matched else 1
@@ -241,6 +246,8 @@ def runerase(args):
             verify = [(args.bank * A500Flash.BANKWORDS, A500Flash.BANKWORDS, f"bank{args.bank}")]
         _bankcrcs(session, flash)
         _verifyblank(session, flash, verify)
+    except (ValueError, IOError) as error:
+        raise SystemExit(str(error)) from None
     finally:
         _closeflash(session, cached)
     return 0
