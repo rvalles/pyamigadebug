@@ -16,24 +16,24 @@ class Berry84:
     def __init__(self, url=None, timeout=10.0):
         if url is None:
             url = os.environ.get("BERRY84_URL")
-        if url is None:
-            raise Berry84Error("no rig URL: pass url= or set BERRY84_URL, e.g. http://localhost:8084/api/")
+        if not url:
+            raise Berry84Error("no 84berry address: set --berry84-url or $BERRY84_URL, e.g. http://localhost:8084/api/")
         self.url = url.rstrip("/")
         self.timeout = timeout
         return
     def _request(self, method, path, body=None):
         data = json.dumps(body).encode("ascii") if body is not None else None
-        request = urllib.request.Request(f"{self.url}/{path}", data=data, method=method)
-        if data is not None:
-            request.add_header("Content-Type", "application/json")
         try:
+            request = urllib.request.Request(f"{self.url}/{path}", data=data, method=method)
+            if data is not None:
+                request.add_header("Content-Type", "application/json")
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 return json.load(response)
         except urllib.error.HTTPError as error:
             #The status code alone loses the MCU's own reason, and 422 covers everything from an already-asserted line to an out-of-range width.
             detail = error.read().decode("ascii", "replace").strip()
             raise Berry84Error(f"{method} {path}: HTTP {error.code}: {detail}") from None
-        except OSError as error:
+        except (OSError, ValueError) as error:
             raise Berry84Error(f"{method} {path}: {error}") from None
     def version(self):
         return self._request("GET", "version")
