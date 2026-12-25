@@ -78,9 +78,10 @@ bootable disk, touch BERR to GND for an instant, and the contact's own bounce
 faults exec's alert handler and reboots the machine; the command breaks in over
 serial while that happens, plants `CoolCapture` so the next boot calls the
 debugger, reboots, takes `strap` out of the resident walk so it runs to its end,
-and hands back a clean session. Pass `--berry84-url`, or set `$BERRY84_URL`, and
-the 84berry rig makes the contact instead of a human. From that session a debug
-bootblock can go onto a blank disk, after which none of this is needed again:
+and hands back a clean session. With `--sendberr` an 84berry, found through
+`--berry84-url` or `$BERRY84_URL`, makes the contact instead of a human. From
+that session a debug bootblock can go onto a blank disk, after which none of
+this is needed again:
 
     python -m amigadebug floppy bootblock write --format src/amigadebug/asm/out/bootblock_debug.dd
 
