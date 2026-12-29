@@ -68,6 +68,8 @@ class _Either(object):
         return any(event.is_set() for event in self.events)
 class Session(object):
     #Everything a script needs before it can do anything: the serial port, a synced debugger, exec.library, and the snippet transport.
+    #The warning about a fast line is said once, however many times a command connects; amigaXfer clears this at each Connect.
+    fastwarned = False
     def __init__(self, port, debugger="romwack", debug=False, synctimeout=None, execlib=True, snippets=True, serper=30, rate=None, readserper=None, writeserper=None, verifyupload=True, paranoid=False, memflags=0, proxy=False, wake=False, rejoin=False, settime=True, syncabort=None, verbose=False):
         #The rate arithmetic these feed runs inside _startsnippets, by which point exec is Disabled and a raise leaves no object to close.
         for (name, value) in (("serper", serper), ("readserper", readserper), ("writeserper", writeserper)):
@@ -119,7 +121,8 @@ class Session(object):
         promptusb(self.serial)
         #A hires screen of 8 or 16 colours can keep a 68000 off the chip bus for longer than a character lasts. Said before the Amiga is spoken to, as a connect it spoils may go no further.
         fastest = min(each for each in (serper if rate is None else serperforrate(rate, True), readserper, writeserper) if each is not None)
-        if (snippets or proxy) and fastest < serperforrate(115200, True):
+        if (snippets or proxy) and fastest < serperforrate(115200, True) and not Session.fastwarned:
+            Session.fastwarned = True
             print("WARNING: in some video modes, serial above 115200 might be unreliable.", file=sys.stderr)
         #Nothing below has an owner until __init__ returns: a caller that never receives the object cannot close() it.
         #The sync is INSIDE this, not before it, because a failed attach is the common case rather than the rare one: whoever is probing whether a machine is parked reaches it every time the machine is running.
