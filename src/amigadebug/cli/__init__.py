@@ -9,7 +9,7 @@ from ..callproxy import ProxyMismatch
 from ..session import DEBUGGERS
 from ..softkick import Refused
 from ._common import NotAttached
-from . import a500flash, assign, berry, boot, breakcmd, clock, crashstrap, disk, dshell, files, hxcda, floppy, gdb, info, inputcmd, kickfile, memory, mount, nmi, power, regs, resident, rom, run, screen, screenshot, softkick, traps
+from . import a500flash, assign, berry, boot, breakcmd, clock, crashstrap, disk, dshell, files, hxcda, floppy, gdb, info, inputcmd, kickfile, memory, mount, nmi, power, regs, resident, rom, run, screen, softkick, traps
 def hangup(signum, frame):
     #Once: a shell passes the terminal's hangup on to its jobs, and a second would cut short the close the first began.
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
@@ -41,7 +41,7 @@ def main(argv=None):
     parser.add_argument("--verbose", action="store_true", help="Also show what a session finds and sets up: the video standard, the transfer rate, the snippets, the system time. These go to stderr, with every note and warning, so stdout holds a command's answer alone.")
     parser.add_argument("--debug", action="store_true", help="Verbose debugger protocol output.")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for module in (info, memory, regs, resident, boot, assign, mount, breakcmd, inputcmd, screenshot, screen, power, crashstrap, nmi, traps, floppy, hxcda, files, disk, rom, run, dshell, softkick, kickfile, clock, gdb, a500flash, berry):
+    for module in (info, memory, regs, resident, boot, assign, mount, breakcmd, inputcmd, screen, power, crashstrap, nmi, traps, floppy, hxcda, files, disk, rom, run, dshell, softkick, kickfile, clock, gdb, a500flash, berry):
         module.register(subparsers)
     args = parser.parse_args(argv)
     if args.serial is None and args.command not in ("berry", "kickfile"):
