@@ -555,7 +555,7 @@ class Disk(object):
         if end <= reach[way]:
             return
         if way == "device" and end > 1 << 32 and self.bd.backend.can64 is None and not self.probe:
-            raise IOError(f"{what} ends {end:#x} bytes into the disk, past 4 GB, and --no-probe leaves {self.device} unasked whether it has TD64 or NSD: --mode64 names the one it has")
+            raise IOError(f"{what} ends {end:#x} bytes into the disk, past 4 GB, and --noprobe leaves {self.device} unasked whether it has TD64 or NSD: --mode64 names the one it has")
         if way == "device" and end > 1 << 32 and not self.bd.backend.can64:
             raise IOError(f"{what} ends {end:#x} bytes into the disk, past 4 GB, and {self.device} has neither TD64 nor NSD to reach that: --route scsi reaches it through HD_SCSICMD")
         others = [f"--route {other}" for other in ("device", "scsi") if other != way and end <= reach.get(other, 0)]
@@ -636,7 +636,7 @@ class Disk(object):
             else:
                 here = json.loads(json.dumps(self.about()["identity"]))
                 if not self.gayle and not (self.probe and found.get("probe", True)):
-                    refusals.append("a driver's disk goes unasked for its identity under --no-probe, so nothing tells this one from the backup's")
+                    refusals.append("a driver's disk goes unasked for its identity under --noprobe, so nothing tells this one from the backup's")
                 elif found.get("identity") != here:
                     refusals.append(f"its disk was {found.get('identity')}, this one is {here}")
                 elif found.get("route") == self.route and found.get("blocks") != self.bd.blocks:
@@ -777,7 +777,7 @@ class Disk(object):
             if self.gayle:
                 found.append((False, f"with --gayle {self.device} is not asked whether it has TD64 or NSD", "gayle"))
             elif backend.can64 is None and not self.probe:
-                found.append((False, f"--no-probe leaves {self.device} unasked whether it has TD64 or NSD", "noprobe"))
+                found.append((False, f"--noprobe leaves {self.device} unasked whether it has TD64 or NSD", "noprobe"))
             elif not (backend.can64 if backend.can64 is not None else backend.detect64(self.data)):
                 found.append((True, f"{self.device} has neither TD64 nor NSD", "driver"))
         if ffs:

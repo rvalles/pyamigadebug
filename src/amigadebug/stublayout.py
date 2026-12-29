@@ -4,7 +4,7 @@
 #MAGIC leads the data in both stubs, so a field added later appends at the end and no tool's identity check moves.
 #A kickstart image is 512K and 512K aligned, in ROM or soft-kicked into RAM.
 KICKMASK = 0xFFF80000
-#'K', the byte --stub-debug makes the stub send the moment ColdCapture is entered.
+#'K', the byte --stubdebug makes the stub send the moment ColdCapture is entered.
 COLDKICKMARK = 0x4B
 #'H', sent at handover, once the image has checksummed and the stub is jumping into it.
 COLDKICKHANDMARK = 0x48

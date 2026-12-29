@@ -253,7 +253,7 @@ class SoftkickFrame(wx.Frame):
             (image, found) = readrom(image)
             lines = [f"{name}: {found}"]
             whole = len(image) == 2 * RomUtils.EXTROMSIZE
-            halves = [("kickstart", "--table", image[RomUtils.EXTROMSIZE:]), ("extended", "--ext-table", image[:RomUtils.EXTROMSIZE])] if whole else [("kickstart", "--table", image)]
+            halves = [("kickstart", "--table", image[RomUtils.EXTROMSIZE:]), ("extended", "--exttable", image[:RomUtils.EXTROMSIZE])] if whole else [("kickstart", "--table", image)]
             (options, missing) = ([], [])
             for (kind, option, rom) in halves:
                 (base, size, entry) = validate(rom)
@@ -310,7 +310,7 @@ class SoftkickFrame(wx.Frame):
             return
         words = ["kick", rom, "--force"]
         if method == self.RELOCATED:
-            words.append("--no-mmu")
+            words.append("--nommu")
         #A kick that may only be a mapped one takes no table.
         words += ["--mmumap"] if method == self.MAPPED else tables
         if self.m_memory.GetSelection():
@@ -340,12 +340,12 @@ class SoftkickFrame(wx.Frame):
         #One softkick verb as the CLI's main() runs it, the connection's facts where main() has its own options. Answers its exit status; a refusal is printed as the CLI prints one and is status 1.
         parser = argparse.ArgumentParser(prog="amigadebug")
         verbs.register(parser.add_subparsers(dest="command", required=True))
-        words = words + ["--dry-run"] * dry
+        words = words + ["--dryrun"] * dry
         #cmd.exe takes double quotes alone.
         print("amigadebug softkick " + (subprocess.list2cmdline(words) if os.name == "nt" else shlex.join(words)))
         args = parser.parse_args(["softkick"] + words)
         link = self.link
-        for (name, value) in (("serial", link["port"]), ("debugger", link["debugger"]), ("debug", link["debug"]), ("sync_timeout", None), ("serper", link["serper"]), ("rate", link["rate"]), ("proxy", True), ("wake", False), ("rejoin", False), ("settime", True), ("verbose", False), ("berry84_url", None)):
+        for (name, value) in (("serial", link["port"]), ("debugger", link["debugger"]), ("debug", link["debug"]), ("synctimeout", None), ("serper", link["serper"]), ("rate", link["rate"]), ("proxy", True), ("wake", False), ("rejoin", False), ("settime", True), ("verbose", False), ("berry84url", None)):
             setattr(args, name, value)
         #Each table is named by its option, so the environment's directory is not looked through a second time.
         if words[0] == "kick":

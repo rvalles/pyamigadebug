@@ -26,7 +26,7 @@ def register(subparsers):
     rescue = sub.add_parser("rescue", help="Recover the floppy from raw MFM track by track and save it as an ADF, for disks a normal read cannot get through.")
     rescue.add_argument("destination", help="Local path to write the ADF to.")
     rescue.add_argument("--unit", type=int, default=0, help="trackdisk.device unit number. Defaults to 0.")
-    rescue.add_argument("--max-attempts", type=int, default=20, help="Raw reads of a track before giving up on it. Defaults to 20.")
+    rescue.add_argument("--maxattempts", type=int, default=20, help="Raw reads of a track before giving up on it. Defaults to 20.")
     rescue.add_argument("--nofloppyxfer", action="store_true", help="Read each raw track through trackdisk.device instead of the resident floppyxfer command loop. A genuinely different path on the Amiga side, and about as fast.")
     rescue.set_defaults(run=runrescue)
     pcwrite = sub.add_parser("pcwrite", help="Write a 720K PC disk image to the floppy in the drive, as the IBM MFM tracks a PC would have laid down.")
@@ -208,7 +208,7 @@ def runrescue(args):
                     try:
                         #A rescue cut short must not leave the drive spinning: nothing else stops it.
                         try:
-                            (diskdump, badtracks, unconfirmed) = _rescuetracks(floppyutil, floppy, args.max_attempts, bufaddr)
+                            (diskdump, badtracks, unconfirmed) = _rescuetracks(floppyutil, floppy, args.maxattempts, bufaddr)
                         finally:
                             floppy.motoroff()
                     finally:
@@ -227,7 +227,7 @@ def runrescue(args):
                             raise SystemExit(f"no {RAWTRACKBYTES} bytes of chip memory for the raw track buffer")
                         try:
                             try:
-                                (diskdump, badtracks, unconfirmed) = _rescuetracks(floppyutil, None, args.max_attempts, bufaddr, fxio=fxio)
+                                (diskdump, badtracks, unconfirmed) = _rescuetracks(floppyutil, None, args.maxattempts, bufaddr, fxio=fxio)
                             finally:
                                 fxio.motoroff()
                         finally:

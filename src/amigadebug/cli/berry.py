@@ -27,10 +27,10 @@ def register(subparsers):
     configset = configsub.add_parser("set", help="Change the button's actions or widths. This writes the MCU's EEPROM, so it outlives a power cycle. Anything not given is left as it is.")
     actions = sorted(Berry84.ACTIONS.values())
     configset.add_argument("--short", choices=actions, help="What a short press does.")
-    configset.add_argument("--short-us", type=int, help="Width a short press asserts for.")
+    configset.add_argument("--shortus", type=int, help="Width a short press asserts for.")
     configset.add_argument("--long", choices=actions, help="What a long press does.")
-    configset.add_argument("--long-us", type=int, help="Width a long press asserts for.")
-    configset.add_argument("--longpress-ms", type=int, help="How long a press must be held to count as long.")
+    configset.add_argument("--longus", type=int, help="Width a long press asserts for.")
+    configset.add_argument("--longpressms", type=int, help="How long a press must be held to count as long.")
     configset.set_defaults(run=runconfigset)
     configreset = configsub.add_parser("reset", help="Put the button config back to the firmware's own defaults, which are not necessarily what was there before.")
     configreset.set_defaults(run=runconfigreset)
@@ -41,7 +41,7 @@ def register(subparsers):
     events.set_defaults(run=runevents)
     return parser
 def _rig(args):
-    return Berry84(url=args.berry84_url)
+    return Berry84(url=args.berry84url)
 def _actionname(letter):
     return Berry84.ACTIONS.get(letter, letter)
 def _actionletter(name):
@@ -95,10 +95,10 @@ def runconfigset(args):
     current = rig.getconfig()
     wanted = {
         "shortaction": _actionletter(args.short) if args.short else current["short_action"],
-        "shortus": current["short_us"] if args.short_us is None else args.short_us,
+        "shortus": current["short_us"] if args.shortus is None else args.shortus,
         "longaction": _actionletter(args.long) if args.long else current["long_action"],
-        "longus": current["long_us"] if args.long_us is None else args.long_us,
-        "longpressms": current["longpress_ms"] if args.longpress_ms is None else args.longpress_ms}
+        "longus": current["long_us"] if args.longus is None else args.longus,
+        "longpressms": current["longpress_ms"] if args.longpressms is None else args.longpressms}
     _printconfig(rig.setconfig(**wanted))
     return 0
 def runconfigreset(args):

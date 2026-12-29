@@ -36,11 +36,11 @@ def register(subparsers):
     for leaf in (identify, status, nop, selectcmd, lscmd, pwd, get, put):
         leaf.add_argument("--force", action="store_true", help=f"Go to cylinder {DACYL} even when the drive looks real. A real drive has nowhere to put its head past about cylinder 80 and grinds against the stop for the rest of the way.")
         leaf.add_argument("--batch", action="store_true", help="Drive the visit from inside the floppyxfer snippet rather than one library call per operation. Worth it for several operations in one visit and not for one, since entering costs a call of its own.")
-        leaf.add_argument("--slow-probe", action="store_true", help=f"Decide by stepping instead: {PROBECYL} cylinders in, then count the steps back out to track 0. Moves a real drive's head against its stop and takes a few hundred round trips, but depends on nothing but STEP and TRK0.")
+        leaf.add_argument("--slowprobe", action="store_true", help=f"Decide by stepping instead: {PROBECYL} cylinders in, then count the steps back out to track 0. Moves a real drive's head against its stop and takes a few hundred round trips, but depends on nothing but STEP and TRK0.")
     return parser
 def _probe(session, args, unit):
     #The ready test is the default because it is quick and moves nothing: a real drive needs hundreds of milliseconds to spin up before it reports ready, an emulator has no motor and answers at once.
-    if not args.slow_probe:
+    if not args.slowprobe:
         (emulated, pra) = probeready(session.amiga, unit)
         lines = pranames(pra)
         if emulated:
@@ -78,9 +78,9 @@ def _report(status):
     return 0
 def runidentify(args):
     #Every unit by default: naming one would assume the answer this command exists to find.
-    #Reads a status line, or with --slow-probe steps no further in than PROBECYL, so this is the safe thing to run against a drive whose nature is unknown.
-    if args.slow_probe and args.unit is None:
-        raise SystemExit("--slow-probe moves a real head against its stop, so it needs an explicit --unit.")
+    #Reads a status line, or with --slowprobe steps no further in than PROBECYL, so this is the safe thing to run against a drive whose nature is unknown.
+    if args.slowprobe and args.unit is None:
+        raise SystemExit("--slowprobe moves a real head against its stop, so it needs an explicit --unit.")
     session = opensession(args, snippets=False)
     try:
         found = [unit for unit in (range(UNITS) if args.unit is None else (args.unit,)) if _probe(session, args, unit)]
@@ -135,7 +135,7 @@ def _open(args):
     session = opensession(args)
     if not _probe(session, args, args.unit) and not args.force:
         session.close()
-        raise SystemExit(f"Refusing to step it to cylinder {DACYL}. A Gotek told to emulate a motor spin-up answers the same way, so try --slow-probe before --force.")
+        raise SystemExit(f"Refusing to step it to cylinder {DACYL}. A Gotek told to emulate a motor spin-up answers the same way, so try --slowprobe before --force.")
     return session
 def runstatus(args):
     session = _open(args)

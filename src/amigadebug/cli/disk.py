@@ -12,8 +12,8 @@ def diskoptions(sub):
     sub.add_argument("--route", choices=("device", "scsi"), default="device", help="device: the driver's own CMD_READ and CMD_WRITE, with TD64 or NSD past 4 GB where it has either; scsi: READ(10) and WRITE(10) through HD_SCSICMD, which reach past 4 GB without them. Defaults to device.")
     sub.add_argument("--mode64", choices=("td64", "nsd", "none"), help="With the device route on a disk past 4 GB: the 64-bit commands to use, instead of asking the driver; none keeps to the first 4 GB.")
     sub.add_argument("--gayle", action="store_true", help="Drive Gayle's IDE port (an A600's, an A1200's, a TF534's) with our own code instead of --device. While dos.library runs, DOS's devices through --device, on either unit, are inhibited first and stay so until the command ends, the boot volume among them.")
-    sub.add_argument("--verify-reads", action="store_true", help="Read every chunk a second time and compare the two on the Amiga, which catches a transfer that ends clean with the data wrong; it costs a second disk read and a compare a chunk. Writes are always read back.")
-    sub.add_argument("--no-probe", action="store_true", help="Ask the driver for the disk's size alone, for one that might not survive more: no NSD query, TD64 test, MODE SENSE or INQUIRY, and READ CAPACITY only where TD_GETGEOMETRY gives no size, as on Commodore's scsi.device. What they would tell goes unknown: show leaves out the commands, reach and identity; past 4 GB the device route needs --mode64 to name the 64-bit commands; a MaxTransfer too large for Gayle only warns; create needs --heads and --sectors; restore cannot tell the backup's disk from another. The device route only.")
+    sub.add_argument("--verifyreads", action="store_true", help="Read every chunk a second time and compare the two on the Amiga, which catches a transfer that ends clean with the data wrong; it costs a second disk read and a compare a chunk. Writes are always read back.")
+    sub.add_argument("--noprobe", action="store_true", help="Ask the driver for the disk's size alone, for one that might not survive more: no NSD query, TD64 test, MODE SENSE or INQUIRY, and READ CAPACITY only where TD_GETGEOMETRY gives no size, as on Commodore's scsi.device. What they would tell goes unknown: show leaves out the commands, reach and identity; past 4 GB the device route needs --mode64 to name the 64-bit commands; a MaxTransfer too large for Gayle only warns; create needs --heads and --sectors; restore cannot tell the backup's disk from another. The device route only.")
     return sub
 def register(subparsers):
     parser = subparsers.add_parser("disk", help="Hard disks on the Amiga: the ones AmigaOS knows, one disk with its partition table, a partition or the whole disk served over NBD.")
@@ -40,7 +40,7 @@ def register(subparsers):
     sub.add_argument("--cylinders", metavar="LO-HI", help="Its first and last cylinder, of the RDSK's, instead of SIZE.")
     sub.add_argument("--dostype", default="DOS\\3", help="Its DosType: DOS\\3, DOS3, 0x444F5303, or four characters. Defaults to DOS\\3, the fast filesystem with international names.")
     sub.add_argument("--bootable", action="store_true", help="Let it boot.")
-    sub.add_argument("--no-mount", action="store_true", help="Set NOMOUNT: no boot node is made for it at boot.")
+    sub.add_argument("--nomount", action="store_true", help="Set NOMOUNT: no boot node is made for it at boot.")
     sub.set_defaults(run=runadd)
     sub = editoptions(diskoptions(commands.add_parser("resize", help="Change a partition's place in the table, keeping its start with SIZE or exactly with --cylinders. Only the table changes: what is inside it is not moved, resized or cleared.")))
     sub.add_argument("name", metavar="NAME", help="The partition, by its name in the RDB.")
@@ -55,9 +55,9 @@ def register(subparsers):
     sub.add_argument("--name", dest="newname", metavar="NEW", help="Rename it.")
     sub.add_argument("--dostype", help="Its DosType: DOS\\3, DOS3, 0x444F5303, or four characters.")
     sub.add_argument("--bootable", dest="bootable", action="store_true", default=None, help="Let it boot.")
-    sub.add_argument("--no-bootable", dest="bootable", action="store_false", help="Stop it booting.")
+    sub.add_argument("--nobootable", dest="bootable", action="store_false", help="Stop it booting.")
     sub.add_argument("--mount", dest="mount", action="store_true", default=None, help="Clear NOMOUNT, so a boot node is made for it at boot.")
-    sub.add_argument("--no-mount", dest="mount", action="store_false", help="Set NOMOUNT.")
+    sub.add_argument("--nomount", dest="mount", action="store_false", help="Set NOMOUNT.")
     sub.set_defaults(run=runset)
     sub = diskoptions(commands.add_parser("backup", help="Save the RDB's blocks, 0 to the highest the table uses, into a file with a sidecar beside it naming the disk and the file's SHA-256, as every table write does before it writes."))
     sub.add_argument("destination", metavar="DESTINATION", nargs="?", help="The file. Defaults to rdb-DEVICE-UNIT-TIME.img in the current directory; an existing file is never overwritten.")
@@ -123,9 +123,9 @@ def partoptions(sub):
     sub.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="Any other environment vector value by its NDK name, e.g. Interleave=0; repeatable. Its place is resize's.")
     return sub
 def opendisk(session, args, statefile=None):
-    if args.no_probe and args.route == "scsi":
-        raise ValueError("--no-probe keeps HD_SCSICMD from the driver, and the scsi route reads by it")
-    return Disk(session, device=args.device, unit=args.unit, gayle=args.gayle, route=args.route, mode64=args.mode64, verifyreads=args.verify_reads, probe=not args.no_probe, statefile=statefile)
+    if args.noprobe and args.route == "scsi":
+        raise ValueError("--noprobe keeps HD_SCSICMD from the driver, and the scsi route reads by it")
+    return Disk(session, device=args.device, unit=args.unit, gayle=args.gayle, route=args.route, mode64=args.mode64, verifyreads=args.verifyreads, probe=not args.noprobe, statefile=statefile)
 def describepart(part, blocksize):
     words = [dostypename(part["dostype"]) if part["dostype"] is not None else "no DosType", size((part["end"] - part["first"]) // blocksize, blocksize), f"bytes {part['first']:#x} to {part['end']:#x}"]
     if part["boot"]:
@@ -199,8 +199,8 @@ def runshow(args):
     try:
         with opendisk(session, args) as disk:
             print(disk.describe())
-            if args.no_probe and not disk.gayle:
-                print("commands, reach and identity: not asked, --no-probe given")
+            if args.noprobe and not disk.gayle:
+                print("commands, reach and identity: not asked, --noprobe given")
             else:
                 commands = disk.commands()
                 for line in commandlines(disk, commands) + reachlines(disk, commands) + identitylines(disk, commands):
@@ -322,7 +322,7 @@ def runadd(args):
         env = {key: source.env[key] for key in ("Mask", "BufMemType") if source and key in source.env}
         env.update(envvalues(args))
         part = table.addpartition(args.name, first, count, dostype, bootable=args.bootable, **env)
-        part.nomount = args.no_mount
+        part.nomount = args.nomount
         cylinder = table.rdsk.cylblocks
         lines = [f"partition {part.name}: cylinders {first // cylinder} to {(first + count) // cylinder - 1}, blocks {first} to {first + count - 1} ({size(count, table.blocksize)}), {dostypename(dostype)}" + (f", Mask and BufMemType as {source.name}'s" if source else "")]
         if disk.execlib.version < 36:

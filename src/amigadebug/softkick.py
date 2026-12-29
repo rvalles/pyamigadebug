@@ -397,7 +397,7 @@ class SoftKick(object):
         for (addr, span, what) in ((dest, size, "the image"), (block, KICKBLOCKSIZE, "the kick block")) + ((execrange + ("kick --exec's exec",),) if execrange else ()):
             if any(base <= addr and addr + span <= base + length for (base, length) in live):
                 if self.dry:
-                    raise Refused(f"{what} at {addr:#x} would go in memory the running kick holds, which a real run writes over in place and --dry-run does not touch.")
+                    raise Refused(f"{what} at {addr:#x} would go in memory the running kick holds, which a real run writes over in place and --dryrun does not touch.")
                 continue
             #Memory in no MemHeader cannot be handed out, so there is nothing to take it out of, and AllocAbs there fails on memory that is perfectly good.
             if not self.covered(addr, span):

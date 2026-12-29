@@ -37,7 +37,7 @@ def register(subparsers):
     write.add_argument("image", help="Image to program. A byte-swapped or word-swapped file is put back in the Amiga's order first, and a 1 MB one is taken extended ROM first, as emulators lay it out, the two ROMs exchanged if their RomTags show them the other way round.")
     write.add_argument("--bank", type=int, choices=(0, 1), help="Target bank. Not used with a 1 MB image, which fills both.")
     write.add_argument("--readback", action="store_true", help="After verifying by CRC, also pull the flash back over serial and compare byte for byte.")
-    write.add_argument("--block-size", type=hexint, help="Bytes buffered on the Amiga per programming pass. Defaults to half the largest free block, capped at the image size and floored at 32768.")
+    write.add_argument("--blocksize", type=hexint, help="Bytes buffered on the Amiga per programming pass. Defaults to half the largest free block, capped at the image size and floored at 32768.")
     write.add_argument("--yes", action="store_true", required=True, help="Required to confirm a write.")
     write.set_defaults(run=runwrite)
     erase = sub.add_parser("erase", help="Erase a bank, one sector, or the whole device.")
@@ -202,8 +202,8 @@ def runverify(args):
 def runwrite(args):
     image = _loadimage(args.image)
     _targets(args, image)
-    if args.block_size is not None and (args.block_size < 2 or args.block_size % 2):
-        raise SystemExit(f"--block-size must be a whole number of words; {args.block_size:#x} programs nothing and never advances")
+    if args.blocksize is not None and (args.blocksize < 2 or args.blocksize % 2):
+        raise SystemExit(f"--blocksize must be a whole number of words; {args.blocksize:#x} programs nothing and never advances")
     (session, flash, cached) = _openflash(args, programs=True)
     try:
         note = flash.headernote(image if len(image) != (BANKSIZE * 2) else image[:BANKSIZE])
@@ -217,7 +217,7 @@ def runwrite(args):
                 raise SystemExit(f"bank{bank} is not blank. Erase it first: a500flash erase --bank {bank} --yes")
         for (bank, data) in targets:
             print(f"Writing {len(data)//1024} KB to bank{bank}: {_describe(data)}", file=sys.stderr)
-            flash.program(bank * A500Flash.BANKWORDS, flash.bankdata(data), delay=args.delay, blocksize=args.block_size)
+            flash.program(bank * A500Flash.BANKWORDS, flash.bankdata(data), delay=args.delay, blocksize=args.blocksize)
         matched = _report(session, flash, args, image)
     except (ValueError, IOError) as error:
         raise SystemExit(str(error)) from None

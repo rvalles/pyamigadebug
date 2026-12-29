@@ -19,7 +19,7 @@ def opensession(args, **kwargs):
     kwargs.setdefault("settime", getattr(args, "settime", True))
     kwargs.setdefault("verbose", getattr(args, "verbose", False))
     try:
-        return Session(port=args.serial, debugger=args.debugger, debug=args.debug, synctimeout=args.sync_timeout, serper=args.serper, rate=args.rate, proxy=proxy, **kwargs)
+        return Session(port=args.serial, debugger=args.debugger, debug=args.debug, synctimeout=args.synctimeout, serper=args.serper, rate=args.rate, proxy=proxy, **kwargs)
     except SerialException as error:
         raise SystemExit(str(error)) from None
     except (DebuggerLinkError, TimeoutError) as error:

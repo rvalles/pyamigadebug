@@ -81,7 +81,7 @@ faults exec's alert handler and reboots the machine; the command breaks in over
 serial while that happens, plants `CoolCapture` so the next boot calls the
 debugger, reboots, takes `strap` out of the resident walk so it runs to its end,
 and hands back a clean session. With `--sendberr` an 84berry, found through
-`--berry84-url` or `$BERRY84_URL`, makes the contact instead of a human. From
+`--berry84url` or `$BERRY84_URL`, makes the contact instead of a human. From
 that session a debug bootblock can go onto a blank disk, after which none of
 this is needed again:
 
@@ -91,7 +91,7 @@ this is needed again:
 connector that can assert and read the bus lines: reset, NMI, BERR, halt, int6,
 and reset+halt together. It is the one group that talks to no Amiga at all, so
 it needs neither a serial port nor a machine sitting in the debugger, only
-`--berry84-url` or `$BERRY84_URL`. With it an NMI or a crash can be provoked
+`--berry84url` or `$BERRY84_URL`. With it an NMI or a crash can be provoked
 from the host, the lines read back, the rig's own button reprogrammed, and its
 reset and halt events watched as they happen:
 
@@ -109,7 +109,7 @@ cylinder 255, past the end of any real disk, so before going near it `identify`
 works out whether the drive is emulated at all: it stops the motor, starts it
 again and reads the ready line straight away. A real drive needs hundreds of
 milliseconds of spin-up before it answers; an emulator has no motor and answers
-at once. `--slow-probe` decides by stepping instead, 90 cylinders in and back
+at once. `--slowprobe` decides by stepping instead, 90 cylinders in and back
 out again, which needs nothing but STEP and TRK0: an emulator counts pulses and
 returns the same number, while a real drive's head stops around cylinder 80 and
 loses the rest. `status` then reads the firmware's own status sector. It

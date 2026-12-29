@@ -17,7 +17,7 @@ class Berry84:
         if url is None:
             url = os.environ.get("BERRY84_URL")
         if not url:
-            raise Berry84Error("no 84berry address: set --berry84-url or $BERRY84_URL, e.g. http://localhost:8084/api/")
+            raise Berry84Error("no 84berry address: set --berry84url or $BERRY84_URL, e.g. http://localhost:8084/api/")
         self.url = url.rstrip("/")
         self.timeout = timeout
         return
