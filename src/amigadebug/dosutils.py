@@ -442,6 +442,53 @@ class DosUtils(object):
             node = amiga.peek32(node + self.doslib.dol_Next) << 2
         #A list that points back into itself is memory damage, which is exactly the state this gets pointed at, so say so rather than walking it forever.
         return (entries, bool(node))
+    def _assignlocks(self, entry):
+        #Each directory's lock, its handler's port and its volume's node. The ones ADDed to it hang off dol_List as struct AssignList, al_Next and al_Lock, which 1.x does not have.
+        (locks, more) = ([entry["lock"]], self.amiga.peek32(entry["node"] + self.doslib.dol_List) if self.doslib.version >= 36 else 0)
+        while more:
+            (more, lock) = struct.unpack(">2L", self.amiga.readmem(more, 8))
+            locks.append(lock)
+        return [(lock, *struct.unpack(">2L", self.amiga.readmem((lock << 2) + self.doslib.fl_Task, 8))) for lock in locks if lock]
+    def _assignpath(self, name, lock, room):
+        #None where DOS cannot say, as of a disk that is in no drive.
+        if self.doslib.version >= 36:
+            return self.cstr(room, self.doslib.FIB_SIZEOF) if self.doslib.NameFromLock(lock, room, self.doslib.FIB_SIZEOF) else None
+        #1.x has no NameFromLock, so the path is climbed to, by a lock of our own, since nothing there holds the assign's while the machine runs.
+        (lock, names) = (self.doslib.Lock(self.snip.getaddrstr(f"{name}:"), self.doslib.ACCESS_READ), [])
+        while lock:
+            names.append(self._fibentry(room)["name"] if self.doslib.Examine(lock, room) else None)
+            parent = self.doslib.ParentDir(lock) if names[-1] else 0
+            self.doslib.UnLock(lock)
+            lock = parent
+        return f"{names[-1]}:{'/'.join(reversed(names[:-1]))}" if names and names[-1] else None
+    @norequesters
+    def assignlist(self):
+        #devicelist() with every plain assign's directories by name, under "targets".
+        (doslib, flags) = (self.doslib, self.doslib.LDF_READ | self.doslib.LDF_ASSIGNS)
+        room = self.execlib.AllocMem(doslib.FIB_SIZEOF, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)
+        if not room:
+            raise BufferError(f"could not allocate {doslib.FIB_SIZEOF} bytes for a FileInfoBlock.")
+        try:
+            #Held as C:Assign holds it, since naming a lock lets the machine run and dos frees an assign's locks with it.
+            if doslib.version >= 36:
+                doslib.LockDosList(flags)
+            try:
+                (entries, looped) = self.devicelist()
+                volumes = {entry["node"]: entry["name"] for entry in entries if entry["type"] == doslib.DLT_VOLUME}
+                #Every lock read before the first is named, for 1.x, where nothing holds the list.
+                assigns = [(entry, self._assignlocks(entry)) for entry in entries if entry["type"] == doslib.DLT_DIRECTORY]
+                for (entry, locks) in assigns:
+                    #A lock of 0 is the boot volume's root.
+                    entry["targets"] = [self._assignpath(entry["name"], lock, room) or f"{volumes.get(volume << 2, '?')}: (not mounted)" for (lock, _, volume) in locks] or ["SYS:"]
+            finally:
+                if doslib.version >= 36:
+                    doslib.UnLockDosList(flags)
+            #Naming one may start a floppy's motor, which its handler stops only while the machine runs.
+            for port in {port for (_, locks) in assigns for (_, port, _) in locks}:
+                self.flush(None, port, ask=True)
+        finally:
+            self.execlib.FreeMem(room, doslib.FIB_SIZEOF)
+        return (entries, looped)
     def residentlist(self):
         #Peeks only, like devicelist(): the shell finds a command here before it looks at the path, and this
         #is the only way to see that from outside, since nothing answers a "list them all" call.
@@ -533,10 +580,12 @@ class DosUtils(object):
                     raise IOError(f"dos refused to assign {name}: to {target}, IoErr {self.doslib.IoErr()}.")
                 return
             lock = self._lock(target)
-            call = self.doslib.AssignLock if kind == "directory" else self.doslib.AssignAdd
+            #ADD on a name nobody assigned makes it, as C:Assign's does.
+            adding = kind == "add" and self._findentry(name, (self.doslib.DLT_DIRECTORY, self.doslib.DLT_LATE, self.doslib.DLT_NONBINDING))
+            call = self.doslib.AssignAdd if adding else self.doslib.AssignLock
             if not call(self.snip.getaddrstr(name), lock):
                 self.doslib.UnLock(lock)
-                raise IOError(f"dos refused to assign {name}: to {target}, IoErr {self.doslib.IoErr()}.")
+                raise IOError(f"dos refused to add {target} to {name}:." if adding else f"dos refused to assign {name}: to {target}, IoErr {self.doslib.IoErr()}.")
             return
         if kind != "directory":
             raise ValueError(f"dos v{self.doslib.version} has directory assigns only; LATE, PATH and ADD came with dos 36.")

@@ -36,8 +36,9 @@ A command line tool covers the basic operations:
     python -m amigadebug file ls RAM:
     python -m amigadebug file get RAM:foo ./foo
     python -m amigadebug file put ./foo RAM:
-    python -m amigadebug assign add WORK: DH0:work
-    python -m amigadebug assign remove WORK:
+    python -m amigadebug assign list
+    python -m amigadebug assign set WORK: DH0:work
+    python -m amigadebug assign unset WORK:
     python -m amigadebug mount RAD:
     python -m amigadebug disk list
     python -m amigadebug disk show
@@ -51,7 +52,8 @@ value a script wants is the last line whatever the debugger said on the way in.
 
 `file ls` with a path lists a directory; with none it prints what DOS itself
 knows about, its devices, volumes and assigns, which is peeks only and so
-answers even where dos.library cannot be called at all.
+answers even where dos.library cannot be called at all. `assign list` shows
+where each assign points.
 
 `nmi` and `traps` install the entry points the debugger is reached through, so
 getting one in place no longer needs a tool sitting on an Amiga-side disk.

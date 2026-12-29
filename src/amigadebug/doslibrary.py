@@ -21,7 +21,9 @@ class DosLibrary(Library):
     LVOLoadSeg = -150
     LVOUnLoadSeg = -156
     LVODeviceProc = -174
+    LVOParentDir = -210
     #v36+
+    LVONameFromLock = -402
     LVOCreateNewProc = -498
     LVOSystemTagList = -606
     LVOAssignLock = -612
@@ -29,6 +31,8 @@ class DosLibrary(Library):
     LVOAssignPath = -624
     LVOAssignAdd = -630
     LVORemAssignList = -636
+    LVOLockDosList = -654
+    LVOUnLockDosList = -660
     LVOFormat = -714
     LVOInhibit = -726
     #A leading * is a comment in an FD and not an entry; counting two of them as entries shifts every later LVO by 12.
@@ -172,6 +176,7 @@ class DosLibrary(Library):
     dol_List = 20
     #struct FileLock, which a lock BPTR names. fl_Task is the port of the handler that owns it, and a 1.3 assign's dol_Task is that same port.
     fl_Task = 12
+    fl_Volume = 16
     #DeviceNode, the DLT_DEVICE shape of the same node; its dn_Handler is dol_Handler. dn_Startup is a BPTR to a FileSysStartupMsg for a filesystem, and whatever the MountList's Startup says for a handler.
     dn_StackSize = 20
     dn_Priority = 24
@@ -184,6 +189,8 @@ class DosLibrary(Library):
     DLT_LATE = 3
     DLT_NONBINDING = 4
     DEVICETYPES = {0: "device", 1: "assign", 2: "volume", 3: "late", 4: "nonbinding"}
+    LDF_READ = 1 << 0
+    LDF_ASSIGNS = 1 << 4
     #What ExNext answers IoErr with once a directory is exhausted, as opposed to having failed part way.
     ERROR_NO_MORE_ENTRIES = 232
     #What Open answers IoErr with for a file another handle holds exclusively.
@@ -291,6 +298,16 @@ class DosLibrary(Library):
     #Unlocks the entry's own lock, not the one passed in, which stays the caller's to give back.
     def RemAssignList(self, name, lock):
         return self.libcall(lvo=self.LVORemAssignList, d1=name, d2=lock, result="d0")
+    def LockDosList(self, flags):
+        return self.libcall(lvo=self.LVOLockDosList, d1=flags, result="d0")
+    def UnLockDosList(self, flags):
+        self.libcall(lvo=self.LVOUnLockDosList, d1=flags)
+        return
+    def NameFromLock(self, lock, buffer, size):
+        return self.libcall(lvo=self.LVONameFromLock, d1=lock, d2=buffer, d3=size, result="d0")
+    #0 at the root, as well as on an error.
+    def ParentDir(self, lock):
+        return self.libcall(lvo=self.LVOParentDir, d1=lock, result="d0")
     def SetVar(self, name, buffer, size, flags):
         return self.libcall(lvo=self.LVOSetVar, d1=name, d2=buffer, d3=size, d4=flags, result="d0")
     #Neither GVF_LOCAL_ONLY nor GVF_GLOBAL_ONLY reads a local first and an ENV: file second, which is the order the shell's Get takes.
