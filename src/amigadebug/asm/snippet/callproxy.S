@@ -23,7 +23,7 @@ REP_NAK equ 2
 REP_BADCMD equ 3
 REP_WAKE equ 4
 REP_HOOK equ 5
-PROTOCOL equ 0
+PROTOCOL equ 1
 ;setrbf's magic byte, which a proxy still waiting for its first request answers by greeting again.
 MAGIC equ $ED
 GREET_WAKE equ 1

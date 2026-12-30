@@ -11,7 +11,7 @@ from .stublayout import RBFMAGIC, RBF_BLOCK, RBF_ENTRY, RBF_ENTRYDATA, RBF_IVECT
 (PING, CALL, READ8, READ16, READ32, WRITE8, WRITE16, WRITE32, EXIT, DEBUG, RATE, PUT) = range(12)
 (OK, ACCEPTED, NAK, BADCMD, WAKE, HOOK) = range(6)
 #Moves when what goes over the line changes; callproxy.S has the same number.
-PROTOCOL = 0
+PROTOCOL = 1
 #What a call entry fills in before anything else, which a run's exit needs of a workspace no call has used.
 (WSERPER, WLIMIT) = (0, 4)
 #From here to the frame buffer is what the entries keep between them: who is in, whether the line is taken, which greeting, whose record.
