@@ -14,7 +14,6 @@ def hexint(text):
     return int(text, 0)
 def register(subparsers):
     parser = subparsers.add_parser("a500flash", help="Identify and reprogram an A500Flash board. (from mode I)")
-    parser.add_argument("--allow-mode2", action="store_true", help="Permit Mode II, where the die is mapped over the kickstart. Only safe when the CPU is not fetching from the die at all, e.g. a soft-kicked machine running its kickstart from RAM. An erase or program stops the whole chip returning array data, both banks at once.")
     parser.add_argument("--chip", action="store_true", help="Put snippets and buffer in chip RAM. Write and erase need it on 020+.")
     parser.add_argument("--delay", type=int, default=0, help="Delay count between flash bus cycles, in custom register reads.")
     sub = parser.add_subparsers(dest="flashcommand", required=True)
@@ -101,12 +100,12 @@ def _openflash(args, programs=False):
         cached = _checkcaches(session, args, programs)
         if args.chip:
             print(f"snippets and buffer in chip RAM (MEMF_CHIP), chip free {hex(session.execlib.AvailMem(ExecLibrary.MEMF_CHIP))}", file=sys.stderr)
-        flash = A500Flash(debugger=session.amiga, snippets=session.snip, execlib=session.execlib, debug=args.debug, allowmode2=args.allow_mode2, memflags=memflags)
+        flash = A500Flash(debugger=session.amiga, snippets=session.snip, execlib=session.execlib, debug=args.debug, memflags=memflags)
         try:
             flash.detect()
         except ValueError as error:
             raise SystemExit(str(error)) from None
-        print(f"Board in Mode {'II' if flash.mode == 2 else 'I'}")
+        print("Board in Mode I")
         print(f"Device: {flash.name} ({flash.id:08x}), {sum(flash.sectormap)*2//1024} KB, {len(flash.sectormap)} sectors")
     except BaseException:
         session.close()
@@ -136,10 +135,7 @@ def _bankcrcs(session, flash):
 def runidentify(args):
     (session, flash, cached) = _openflash(args)
     try:
-        if flash.mode == 2:
-            print("Mode II: flash bank0 at $F80000 over the kickstart, bank1 at $E00000, $F00000 unmapped")
-        else:
-            print("Mode I: kickstart ROM at $F80000, flash bank0 at $E00000, bank1 at $F00000")
+        print("Mode I: kickstart ROM at $F80000, flash bank0 at $E00000, bank1 at $F00000")
         for bank in range(len(A500Flash.BANKS)):
             sectors = flash.sectors(bank)
             last = sectors[-1][0] + sectors[-1][1] - 1

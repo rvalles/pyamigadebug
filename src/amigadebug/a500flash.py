@@ -15,9 +15,7 @@ class A500Flash(object):
     #Flash bank1 in Mode I, unmapped in Mode II.
     #The kickstart window cannot tell the modes apart: Mode II write protects it, so autoselect reads as array data.
     MODEWINDOW = 0xf00000
-    BANKS_MODEI = ((0xe00000, 0x00000), (0xf00000, 0x40000))
-    BANKS_MODEII = ((0xf80000, 0x00000), (0xe00000, 0x40000))
-    BANKS = BANKS_MODEI
+    BANKS = ((0xe00000, 0x00000), (0xf00000, 0x40000))
     BANKWORDS = 0x40000
     #Floor for the derived block size: what the fixed default used to be, so a full machine is never worse off.
     MINBLOCK = 0x8000
@@ -55,10 +53,8 @@ class A500Flash(object):
         self.snippets = kwargs["snippets"]
         self.execlib = kwargs["execlib"]
         self.debug = kwargs["debug"] if "debug" in kwargs else False
-        self.allowmode2 = kwargs["allowmode2"] if "allowmode2" in kwargs else False
         #MEMF_CHIP puts the buffer where every access contends with DMA, which is what the vendor tool's eatfastmem trick achieves.
         self.memflags = kwargs["memflags"] if "memflags" in kwargs else 0
-        self.mode = None
         self.flashid = self.snippets.getaddrasm("flashid.o")
         self.flashprog = self.snippets.getaddrasm("flashprog.o")
         self.flasherase = self.snippets.getaddrasm("flasherase.o")
@@ -88,20 +84,11 @@ class A500Flash(object):
         return (mfr << 16) | dev
     def detect(self):
         #Only a real device answers autoselect with a known code: an unmapped window returns whatever was last prefetched.
-        if self.probe(self.MODEWINDOW) in self.devices:
-            self.mode = 1
-            self.BANKS = self.BANKS_MODEI
-        else:
-            self.mode = 2
-            self.BANKS = self.BANKS_MODEII
-            #An erase or program stops the whole chip returning array data, so the CPU has to be fetching from elsewhere entirely: a soft-kicked machine running its kickstart from RAM.
-            if not self.allowmode2:
-                raise ValueError("The board is in Mode II: bank0 is write protected. Hold reset for ~2.5 seconds to switch to Mode I, or pass --allow-mode2 to enable work on bank1 from a soft-kicked machine.")
+        if self.probe(self.MODEWINDOW) not in self.devices:
+            #An erase or program stops the whole chip returning array data, and in Mode II the kickstart the CPU runs from is on it.
+            raise ValueError("The board is in Mode II: bank0 is write protected. Hold reset for ~2.5 seconds to switch to Mode I.")
         ids = []
         for bank in range(len(self.BANKS)):
-            #Mode II's bank0 window is write protected, so it can be neither identified nor written.
-            if self.mode == 2 and bank == 0:
-                continue
             window = self.window(bank)
             flashid = self.probe(window)
             if flashid is None:
@@ -120,11 +107,6 @@ class A500Flash(object):
         #Only one window layout is implemented, so a device of another size would be written through addresses reaching some other part of it.
         if sum(self.sectormap) != self.addressablewords():
             raise ValueError(f"{self.name} holds {sum(self.sectormap)*2//1024} KB, but the only window layout implemented reaches {self.addressablewords()*2//1024} KB. Identification works; erase and program do not, as this board's windows are unknown.")
-        return
-    def _checkwritable(self, chipoffset):
-        self._checkaddressable()
-        if self.mode == 2 and chipoffset < self.BANKWORDS:
-            raise ValueError("Bank0 is the kickstart window in Mode II and the board write protects it. Switch to Mode I to write bank0.")
         return
     def sectors(self, bank=None):
         allsectors = []
@@ -180,7 +162,7 @@ class A500Flash(object):
                 self.reset(window)
                 raise IOError(f"Erase at {hex(cpuaddr)} did not finish within {timeout}s.")
     def erasesector(self, chipoffset, delay=0):
-        self._checkwritable(chipoffset)
+        self._checkaddressable()
         (window, base) = self._bankfor(chipoffset)
         cpuaddr = self.cpuaddr(chipoffset)
         #The six command cycles run from a snippet: as host poke16 traffic they land milliseconds apart.
@@ -196,10 +178,7 @@ class A500Flash(object):
             print(f"erased chip words {offset:05x}-{offset+size-1:05x} ({size*2//1024} KB) in {time.monotonic()-start:.1f}s", file=sys.stderr)
         return
     def erasechip(self, delay=0):
-        #The board's write protect stops the CPU reaching bank0, not the chip's own device-wide erase, which in Mode II would wipe an unrewritable kickstart.
         self._checkaddressable()
-        if self.mode == 2:
-            raise ValueError("Chip erase wipes bank0 too, and bank0 cannot be reprogrammed in Mode II. Erase bank1 by sector, or switch to Mode I.")
         window = self.window(0)
         #Chip erase carries word $555 in the last cycle where sector erase carries the sector.
         self.amiga.callargs(addr=self.flasherase, a0=window, a1=window + self.UNLOCK1 * 2, d2=delay, d3=self.CMD_ERASECHIP)
@@ -213,7 +192,7 @@ class A500Flash(object):
     def program(self, chipoffset, data, delay=0, blocksize=None):
         if len(data) % 2:
             raise ValueError("Image length must be even: a whole number of words.")
-        self._checkwritable(chipoffset)
+        self._checkaddressable()
         (window, base) = self._bankfor(chipoffset)
         words = len(data) // 2
         if (chipoffset + words) > (base + self.BANKWORDS):
