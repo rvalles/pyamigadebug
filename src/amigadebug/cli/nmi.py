@@ -7,13 +7,13 @@ DESCRIPTIONS = {"unset": "unset", "ours": "our own stub", "sadnmi": "SAD's own N
                 "rte": "a bare RTE in this kickstart, so NMI does nothing (3.x's default, or SetPatch's NMI patch on 2.0x)",
                 "foreign": "something we do not recognise"}
 def register(subparsers):
-    parser = subparsers.add_parser("nmi", help="Install the level-7 entry an NMI reaches the debugger through.")
+    parser = subparsers.add_parser("nmi", help="Make an NMI enter the debugger.")
     sub = parser.add_subparsers(dest="nmicommand", required=True)
     status = sub.add_parser("status", help="Report what the level-7 vector points at.")
     status.set_defaults(run=runstatus)
-    install = sub.add_parser("install", help="Point the level-7 vector at this kickstart's debugger, allocating a stub and a call stack where one is needed.")
+    install = sub.add_parser("install", help="Point the level-7 vector at the debugger.")
     install.set_defaults(run=runinstall)
-    remove = sub.add_parser("remove", help="Put the level-7 vector back as it was and free whatever install allocated.")
+    remove = sub.add_parser("remove", help="Restore the level-7 vector.")
     remove.set_defaults(run=runremove)
     return parser
 def runstatus(args):

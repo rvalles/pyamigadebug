@@ -144,7 +144,7 @@ class DosUtils(object):
             inuse = self.doslib.IoErr() == self.doslib.ERROR_OBJECT_IN_USE
             if ours:
                 self.doslib.UnLoadSeg(seglist)
-            raise IOError(f"Open() failed on {outpath}" + (", which is in use: a program an earlier run started may still be writing it, so name another file with --output." if inuse else "."))
+            raise IOError(f"Open() failed on {outpath}" + (", which is in use. Set another file as output." if inuse else "."))
         name = path.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
         #The shell's own line, arguments then a newline: ReadArgs and every C startup look for that newline, and d0 counts it.
         line = args + "\n"
@@ -630,7 +630,7 @@ class DosUtils(object):
                 raise IOError(f"dos refused to remove {name}:{f' {target}' if target else ''}, IoErr {self.doslib.IoErr()}.")
             return
         if target is not None:
-            raise ValueError(f"dos v{self.doslib.version} has no multi-directory assigns to take one directory out of.")
+            raise ValueError(f"dos v{self.doslib.version} has no multi-directory assigns to remove a directory from.")
         (node, link) = found
         #Unlinked before anything is given back, so nothing reaches a node that is being freed.
         self.amiga.poke32(link, self.amiga.peek32(node + self.doslib.dol_Next))
@@ -662,7 +662,7 @@ class DosUtils(object):
             raise ValueError(f"{name}:'s entry names both a Device and a Handler, which this does not handle.")
         missing = [key for key in ("surfaces", "blockspertrack", "lowcyl", "highcyl") if key not in entry] if "device" in entry else []
         if missing:
-            raise ValueError(f"{name}:'s entry has no {', '.join(missing)}, which a filesystem cannot do without.")
+            raise ValueError(f"{name}:'s entry has no {', '.join(missing)}, which filesystems require.")
         def number(key, default=0):
             text = entry.get(key)
             return default if text is None else int(text, 16) if text.lower().startswith("0x") else int(text)

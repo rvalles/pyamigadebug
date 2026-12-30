@@ -6,16 +6,16 @@ SCREEN = "A screen: its number in screen list, 0 being the front one, or a piece
 def register(subparsers):
     parser = subparsers.add_parser("screen", help="List, dump, move or reorder Intuition's screens.")
     sub = parser.add_subparsers(dest="screencommand", required=True)
-    sub.add_parser("list", help="List the screens from the front back: number, title, place on the display, size, depth and mode, and which holds the pointer and which the active window.").set_defaults(run=runlist)
+    sub.add_parser("list", help="List the screens, front to back.").set_defaults(run=runlist)
     dump = sub.add_parser("dump", help="Save an Intuition screen as a PNG. (without the mouse pointer)")
     dump.add_argument("destination", help="The PNG to write. Pixels are as they are, with no aspect correction.")
     dump.add_argument("--screen", help="Screen to save: a number from 'screen list', or part of its title. Defaults to the front one.")
     dump.set_defaults(run=rundump)
-    for (name, run, text) in (("front", runfront, "Bring a screen to the front, as its depth gadget or ScreenToFront() does."), ("back", runback, "Send a screen to the back, behind every other.")):
+    for (name, run, text) in (("front", runfront, "Bring a screen to the front, like depth gadget or ScreenToFront() do."), ("back", runback, "Send a screen to the back.")):
         verb = sub.add_parser(name, help=text)
         verb.add_argument("screen", help=SCREEN)
         verb.set_defaults(run=run)
-    move = sub.add_parser("move", help="Put a screen's top left corner at X, Y on the display, as dragging its title bar does; Intuition may hold it short.")
+    move = sub.add_parser("move", help="Move a screen to X, Y on the display.")
     move.add_argument("screen", help=SCREEN)
     move.add_argument("x", type=int)
     move.add_argument("y", type=int)

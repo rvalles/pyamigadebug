@@ -240,11 +240,11 @@ class RDB(object):
                 warnings.append(f"partition {part.name}: ends at block {part.first + part.count - 1}, past 4 GiB, out of the standard 32-bit commands' reach: it needs a filesystem using TD64, NSD or SCSI commands, and a driver that takes them")
             #The strap reads boot blocks by a 32-bit byte offset, whatever the driver takes.
             if part.count and part.env.get("BootBlocks") and part.first * self.blocksize >= 1 << 32:
-                warnings.append(f"partition {part.name}: BootBlocks is {part.env['BootBlocks']} and the partition starts at block {part.first}, past 4 GiB, where Kickstart 2.04 to 3.2.2 read no boot block: block {(part.first * self.blocksize & 0xFFFFFFFF) // self.blocksize} is read instead, so the partition's own never run" + (", and it is passed over at boot unless that block passes for a boot block" if part.bootable else ""))
+                warnings.append(f"partition {part.name}: BootBlocks is {part.env['BootBlocks']} and the partition starts at block {part.first}, above 4 GiB; no known Kickstart's strap will read the boot block: block {(part.first * self.blocksize & 0xFFFFFFFF) // self.blocksize} would be read instead." + (", and skipped at boot unless it happens to look like a boot block" if part.bootable else ""))
             if part.count and chsblocks and part.first + part.count > chsblocks:
                 warnings.append(f"partition {part.name}: ends at block {part.first + part.count - 1}, past the drive's CHS size of {chsblocks} blocks, the most Commodore's IDE scsi.device (Kickstart 2.05 to 3.1) reaches on it")
             if part.env.get("MaxTransfer", 0) > GAYLEMAXTRANSFER:
-                (problems if self.gayle else warnings).append(f"partition {part.name}: MaxTransfer {part.env['MaxTransfer']:#x} is above {GAYLEMAXTRANSFER:#x}: asked for more than 256 blocks at once, Commodore's IDE scsi.device (Kickstart 2.05 to 3.1 on an A600, A1200 or A4000) moves the wrong blocks on a drive that does not update its address registers, and reports no error" + ("; this disk is on such a port" if self.gayle else ""))
+                (problems if self.gayle else warnings).append(f"partition {part.name}: MaxTransfer {part.env['MaxTransfer']:#x} is above {GAYLEMAXTRANSFER:#x}: asked for more than 256 blocks at once, Commodore's IDE scsi.device will silently corrupt on most drives by moving the wrong blocks" + ("; disk is on a gayle port thus affected" if self.gayle else ""))
         return (problems, warnings)
     badblocks = property(lambda self: [pair for block in self.badblockblocks for pair in block.pairs])
     def _chain(self, head, kind, label=None):

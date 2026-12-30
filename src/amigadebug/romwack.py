@@ -7,8 +7,7 @@ import re
 import struct
 import time
 class RomWack(AmigaDebugger):
-    #ROM-Wack restores the opcode, backs the PC over the trap and frees the slot before the prompt.
-    autoclears = True
+    autoclears = True #ROM-Wack restores the opcode, backs the PC over the trap and frees the slot before the prompt.
     maxbreaks = 16
     CALLPADCAUSE = 0x2F
     #The ROM's 1.3 on a 7 MHz A500: a peek 74 ms, a call 1.7s, the move 2.7s; a kicked 37.175 within 6% of each.

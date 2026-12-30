@@ -8,10 +8,8 @@ ROMWACKENTRY = bytes.fromhex("2f3cf1e2d3c4")
 SADNMI = bytes.fromhex("2f3c534144bf")
 SADCRASH = bytes.fromhex("2f3c53414421")
 RTE = bytes.fromhex("4e73")
-#The distance back from exec's own rt_EndSkip, which tracks the end of the module far more stably than its start; setnmi.S walks the same words.
-SCANBYTES = 0x2000
-#And past it: 3.0's exec keeps SAD behind its resident, its entries $130 and $19A above rt_EndSkip (39.106 and 39.65), where every other kickstart's lie below.
-SCANPAST = 0x400
+SCANBYTES = 0x2000 #The distance back from exec's own rt_EndSkip, which tracks the end of the module far more stably than its start; setnmi.S walks the same words.
+SCANPAST = 0x400 #And past it: 3.0's exec keeps SAD behind its resident, its entries $130 and $19A above rt_EndSkip (39.106 and 39.65), where every other kickstart's lie below.
 NMIVECTOR = 0x7C
 LEVEL3VECTOR = 0x6C
 def heldvbr(amiga):

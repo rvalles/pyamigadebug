@@ -3,14 +3,14 @@ from ..doslibrary import DosLibrary
 from ._common import left, opensession
 from .files import _opendos
 def register(subparsers):
-    parser = subparsers.add_parser("resident", help="The commands DOS finds before it looks at the path: the shell's ROM built-ins, the handlers, and whatever has been made resident since boot.")
+    parser = subparsers.add_parser("resident", help="DOS's resident commands.")
     sub = parser.add_subparsers(dest="residentcommand", required=True)
-    listing = sub.add_parser("list", help="List them. Peeks only, so it answers even when ThisTask is not a Process.")
+    listing = sub.add_parser("list", help="List them.")
     listing.set_defaults(run=runlist)
-    add = sub.add_parser("add", help="Load a command and make it resident, as the shell's own 'resident' does.")
+    add = sub.add_parser("add", help="Load a command and make it resident.")
     add.add_argument("path", help="Amiga-side path of the command, e.g. C:list.")
-    add.add_argument("--name", help="Name to make it resident under. Defaults to the file's own.")
-    add.add_argument("--force", action="store_true", help="Skip the pure check and add it regardless. A command that is not re-entrant misbehaves on its second use, which is what the pure bit exists to say.")
+    add.add_argument("--name", help="Name to give it. Defaults to the file's.")
+    add.add_argument("--force", action="store_true", help="Add it even if its pure bit isn't set.")
     add.set_defaults(run=runadd)
     return parser
 def _printresidents(entries):

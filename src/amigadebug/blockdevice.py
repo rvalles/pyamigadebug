@@ -35,13 +35,13 @@ class BlockDevice(object):
         if self.scratchsize < need:
             raise ValueError(f"the scratch buffer has {self.scratchsize} bytes, less than one block of {need}")
         if not self.reaches(self.scratch, self.scratchsize):
-            raise ValueError(f"the scratch buffer at {self.scratch:#x}, {self.scratchsize} bytes, is not memory the device reaches (mask {self.backend.mask:#010x})")
+            raise ValueError(f"the scratch buffer at {self.scratch:#x}, {self.scratchsize} bytes, is not reachable by the device (mask {self.backend.mask:#010x})")
         return
     def _span(self, addr, count, block):
         if block < 0 or count < 0 or block + count > self.blocks:
-            raise ValueError(f"blocks {block} to {block + count - 1} are not on the device's {self.blocks}")
+            raise ValueError(f"blocks {block} to {block + count - 1} are not within device's {self.blocks}")
         if count and not self.reaches(addr, count * self.blocksize):
-            raise ValueError(f"the buffer at {addr:#x} is not memory the device reaches (mask {self.backend.mask:#010x})")
+            raise ValueError(f"the buffer at {addr:#x} is not reachable by the device (mask {self.backend.mask:#010x})")
         return
     def readblocks(self, addr, count, block):
         self._span(addr, count, block)

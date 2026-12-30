@@ -8,13 +8,13 @@ def longword(text):
         raise argparse.ArgumentTypeError(f"{text} does not fit in a longword")
     return value & 0xFFFFFFFF
 def register(subparsers):
-    resume = subparsers.add_parser("resume", help="Let the Amiga run again, peeling any pending debugger entries first.")
-    resume.add_argument("--d0", type=longword, help="Hand the interrupted code this d0 instead of the one it had, decimal or hex, negative allowed: -1 gives $FFFFFFFF. It is what a Debug() caller gets back as the call's result, which maybedebug returns to the startup-sequence.")
+    resume = subparsers.add_parser("resume", help="Let the Amiga run again.")
+    resume.add_argument("--d0", type=longword, help="Value for d0, decimal or hex. It is Debug()'s return value.")
     resume.set_defaults(run=runresume)
-    debug = subparsers.add_parser("debug", help="Leave the Amiga halted in its debugger, for amigaXfer's Connect or any command without --wake to attach to, until resume lets it run again. With --wake this takes a running Amiga there through setrbf: where the call proxy answers the magic byte in the debugger's place, it is told to send setrbf on into Debug().")
+    debug = subparsers.add_parser("debug", help="Leave the Amiga halted in its debugger, until resume.")
     debug.set_defaults(run=rundebug)
     reboot = subparsers.add_parser("reboot", help="Reboot the Amiga.")
-    reboot.add_argument("--hard", action="store_true", help="Invalidate ExecBase's checksum first, so the kickstart rebuilds it from scratch instead of reusing it. That is what clears CoolCapture, and with it whatever crashstrap left behind, since no ordinary reboot does.")
+    reboot.add_argument("--hard", action="store_true", help="Invalidate ExecBase; kills anything reset-resident.")
     reboot.set_defaults(run=runreboot)
     return None
 def runresume(args):
@@ -48,7 +48,7 @@ def rundebug(args):
     session.close(resume=False)
     print(f"Amiga left halted in its debugger, {name}.")
     if name == "SAD":
-        print("NOTE: SAD lets the Amiga run again by itself once ten of its prompts have gone unanswered, which is about a minute.", file=sys.stderr)
+        print("NOTE: SAD times out and resumes the Amiga after it sends ten prompts without answer (about a minute).", file=sys.stderr)
     return 0
 def runreboot(args):
     session = opensession(args, execlib=args.hard, snippets=False, proxy=False)

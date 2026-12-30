@@ -121,7 +121,7 @@ class SCSIDevice(object):
         if self.route not in ("device", "scsi"):
             raise ValueError(f"route {self.route!r} is neither 'device' nor 'scsi'")
         if self.route == "scsi" and (self.cmdbuffer is None or self.cmdbuffer & ~self.mask & 0xffffffff):
-            raise ValueError(f"the scsi route needs a cmdbuffer the device reaches (mask {self.mask:#010x})")
+            raise ValueError(f"the scsi route needs a cmdbuffer reachable by the device (mask {self.mask:#010x})")
         (self.blocksize, self.blocks) = (None, None)
         return
     def cmd_read(self, addr, length, offset):

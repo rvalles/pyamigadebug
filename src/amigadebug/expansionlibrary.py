@@ -3,8 +3,7 @@ class ExpansionLibrary(Library):
     LVOFindConfigDev = -72
     LVOMakeDosNode = -144
     LVOAddDosNode = -150
-    #Start the handler at once rather than at the first reference, which is what a MountList's Mount = 1 asks for.
-    ADNF_STARTPROC = 1
+    ADNF_STARTPROC = 1 #Start the handler at once rather than at the first reference, which is what a MountList's Mount = 1 asks for.
     #struct ExpansionBase's Flags, and the bit a 2.0+ Install boot block sets there: the initial shell's window waits for its first output.
     eb_Flags = 34
     EBF_SILENTSTART = 0x40

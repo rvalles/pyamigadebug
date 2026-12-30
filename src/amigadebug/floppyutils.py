@@ -9,7 +9,7 @@ SECTORRAWBYTES = 1080 #payload following the sync mark, up to the next sector's 
 SECTORSPERTRACK = 11
 SECTORSIGNATURE = 0xFF
 RAWTRACKBYTES = 0x3200 #one revolution per the ADF FAQ
-#The IBM System 34 format the same drive reads, and what FlashFloppy's direct access track is built as. 512-byte sectors, an ID field naming each one and a data field following it, both CRC-16/IBM-3740 with the sync run and mark included in the cover.
+#The IBM System 34 format the same drive reads, and what HxC's direct access track is built as. 512-byte sectors, an ID field naming each one and a data field following it, both CRC-16/IBM-3740 with the sync run and mark included in the cover.
 IBMSECTORSIZE = 512
 #The raw MFM word every IBM sync run is made of, an encoding violation so it cannot occur in data.
 IBMSYNCWORD = b"\x44\x89"
@@ -480,7 +480,7 @@ class FloppyUtils(object):
         try:
             ioerr = floppy.read(bufaddr, 1024, 0)
             if ioerr:
-                raise BufferError("bootblock on target can't be read. Is this floppy formatted?")
+                raise BufferError("bootblock on target can't be read. Is this floppy amiga-formatted?")
             bbhdr = self.amiga.readmem(bufaddr, 12)
             if bbhdr[0:3] != b"DOS":
                 raise NotImplementedError("Floppy's current bootblock lacks DOS signature. Guessing flags/root block is not supported.")

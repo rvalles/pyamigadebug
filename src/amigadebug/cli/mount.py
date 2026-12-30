@@ -3,10 +3,10 @@ from ._common import left, opensession
 from .files import _opendos
 from ..dosutils import parsemountlist
 def register(subparsers):
-    parser = subparsers.add_parser("mount", help="Mount a MountList entry as the Amiga's own Mount does, without running it. 'file ls' with no path lists the result.")
-    parser.add_argument("name", help="The entry's name, with or without its colon, e.g. RAD:.")
-    parser.add_argument("--from", dest="source", default="DEVS:MountList", help="The MountList to take the entry from, an Amiga-side path as Mount's own FROM takes. Defaults to DEVS:MountList.")
-    parser.add_argument("--host", action="store_true", help="Take --from as a file on THIS machine instead, for an entry no Amiga-side MountList carries.")
+    parser = subparsers.add_parser("mount", help="Mount a MountList entry.")
+    parser.add_argument("name", help="The entry's name, e.g. RAD:.")
+    parser.add_argument("--from", dest="source", default="DEVS:MountList", help="MountList to use. Defaults to DEVS:MountList.")
+    parser.add_argument("--host", action="store_true", help="Take --from as a file on this machine.")
     parser.set_defaults(run=runmount)
     return parser
 def findentry(text, name, source):

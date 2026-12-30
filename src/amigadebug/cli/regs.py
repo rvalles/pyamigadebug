@@ -8,9 +8,9 @@ def regname(text):
         raise argparse.ArgumentTypeError(f"{text!r} is not a register: one of {', '.join(REGNAMES)}.")
     return text.lower()
 def register(subparsers):
-    parser = subparsers.add_parser("reg", help="Read or write one register of the halted machine. 'info' prints them all at once.")
-    parser.add_argument("name", type=regname, metavar="NAME", help=f"Register to read or write: {', '.join(REGNAMES)}.")
-    parser.add_argument("value", type=number, nargs="?", help="Value to write: 0x1234, $1234, or plain decimal. Without it the register is only read.")
+    parser = subparsers.add_parser("reg", help="Read or write a register. (info dumps all)")
+    parser.add_argument("name", type=regname, metavar="NAME", help=f"Register: {', '.join(REGNAMES)}.")
+    parser.add_argument("value", type=number, nargs="?", help="Value to write, e.g. 0x1234, $1234 or decimal.")
     parser.set_defaults(run=run)
     return parser
 def run(args):

@@ -38,8 +38,7 @@ class FloppyXferIO(object):
     FX_MOTOROFF = 0x40
     FX_DOSPACKET = 0x50
     FX_DELAY = 0x51
-    #What the snippet answers for a zero dosbase, "NDOS" as a longword. Checked rather than returned, because it is TRUE and every caller tests the result for truth.
-    FXDOS_NOBASE = 0x4e444f53
+    FXDOS_NOBASE = 0x4e444f53 #What the snippet answers for a zero dosbase, "NDOS" as a longword. Checked rather than returned, because it is TRUE and every caller tests the result for truth.
     TDERR_NotSpecified = 20
     TDERR_NoSecHdr = 21
     TDERR_BadSecPreamble = 22

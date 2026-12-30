@@ -4,13 +4,13 @@ from ._common import left, opensession
 from ..battclock import BattClock
 from ..systime import SysTime
 def register(subparsers):
-    parser = subparsers.add_parser("clock", help="Report the Amiga's system time and its battery-backed clock, and optionally set them.")
+    parser = subparsers.add_parser("clock", help="Report/set the Amiga's system time and its battery-backed clock.")
     parser.add_argument("--set", nargs="?", const="now", metavar="WHEN", help="Set the system time, or with --rtc the battery-backed clock, to the host's time or to a given 'YYYY-MM-DD HH:MM:SS'. Without this, --load or --save the clocks are only reported.")
     which = parser.add_mutually_exclusive_group()
-    which.add_argument("--rtc", action="store_true", help="Work on the battery-backed clock alone. Every form drives the chip at $DC0000 directly, but this one needs neither timer.device nor the snippets, so it is quicker.")
-    which.add_argument("--load", action="store_true", help="Set the system time from the battery-backed clock, as SetClock LOAD, after any --set.")
-    which.add_argument("--save", action="store_true", help="Set the battery-backed clock from the system time, as SetClock SAVE, after any --set.")
-    parser.add_argument("--utc", action="store_true", help="Work in UTC rather than the host's local time. The Amiga stores wall clock either way.")
+    which.add_argument("--rtc", action="store_true", help="Work on the battery-backed clock alone.")
+    which.add_argument("--load", action="store_true", help="Set the system time from the battery-backed clock, like SetClock LOAD.")
+    which.add_argument("--save", action="store_true", help="Set the battery-backed clock from the system time, like SetClock SAVE.")
+    parser.add_argument("--utc", action="store_true", help="UTC rather than host's localtime.")
     parser.set_defaults(run=run)
     return parser
 def _when(args):

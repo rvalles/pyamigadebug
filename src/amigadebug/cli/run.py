@@ -25,16 +25,16 @@ def deadline(text):
     #"none" rather than 0, since a zero timeout reads as "do not wait" and this means the opposite.
     return None if text.strip().lower() == "none" else float(text)
 def register(subparsers):
-    parser = subparsers.add_parser("run", help="Run an Amiga executable and print what it printed. The machine runs while it does, and comes back on its own when it exits.")
-    parser.add_argument("path", help="Amiga-side path of the executable, e.g. C:rbfstatus or DF1:WhichAmiga.")
-    parser.add_argument("--output", help=f"Send its output to this Amiga-side path and leave it there, instead of the temporary {DEFAULTOUTPUT} that is deleted once read.")
-    parser.add_argument("--timeout", type=deadline, default=60.0, help="Seconds to wait for it to exit, or 'none' to wait for as long as it takes, which is what a program you quit yourself needs. Defaults to 60. Past it the program runs on, and when it does exit the Amiga waits there until a host answers, which any --wake command does.")
-    parser.add_argument("--detach", action="store_true", help="Launch it and leave the machine running, instead of waiting for it at all. For something that never exits on its own: a demo, an intro, anything that takes the machine over. Nothing is read back, its output goes to NIL: unless --output names a file, and its exit stops nothing.")
-    parser.add_argument("--stack", type=int, default=8192, help="Stack for the new process. Defaults to 8192.")
-    parser.add_argument("--resident", action="store_true", help="Take the path as the NAME of a resident command rather than a file to load, which is what the shell does before it looks at the path. LoadSeg never consults that list, so a ROM command has no file to load.")
-    parser.add_argument("--cli", action="store_true", help="Give it a CLI structure. Our own tools do not need one, but a program written as a shell command blocks without it, taking itself for Workbench-launched. As a shell does, what cli_Module names at its exit is unloaded, so a program that zeroes it to stay resident, as SetPatch does, stays loaded (with --detach, nothing is judged).")
-    parser.add_argument("--host", action="store_true", help="Take the path as a file on THIS machine: a hunk executable the debugger relocates and writes into Amiga memory itself, instead of LoadSeg on an Amiga path. For running something that is not on any Amiga disk.")
-    parser.add_argument("--args", default="", help="The command line to hand it, as a shell would, e.g. 'x RAM:file.lha'. Most programs read it only when given --cli.")
+    parser = subparsers.add_parser("run", help="Run an Amiga executable and print its output.")
+    parser.add_argument("path", help="Amiga-side path, e.g. C:rbfstatus.")
+    parser.add_argument("--output", help=f"Send the output to this Amiga-side file. Defaults to {DEFAULTOUTPUT}, deleted once read.")
+    parser.add_argument("--timeout", type=deadline, default=60.0, help="Seconds to wait for it to exit, or 'none'. Defaults to 60.")
+    parser.add_argument("--detach", action="store_true", help="Launch it and don't wait, e.g. for a demo. The output defaults to NIL:.")
+    parser.add_argument("--stack", type=int, default=8192, help="Stack size. Defaults to 8192.")
+    parser.add_argument("--resident", action="store_true", help="Run a resident command, by name.")
+    parser.add_argument("--cli", action="store_true", help="Give it a CLI, like a shell would. Most shell commands need it.")
+    parser.add_argument("--host", action="store_true", help="Run an executable from this machine.")
+    parser.add_argument("--args", default="", help="Arguments, e.g. 'x RAM:file.lha'. Most programs only see args with --cli.")
     parser.set_defaults(run=run)
     return parser
 def _rbfresident(session):
@@ -117,7 +117,7 @@ def run(args):
         (dosutil, dosbase) = _opendos(session)
         seglist = None
         if args.resident and args.host:
-            raise SystemExit("--resident names something already in the machine and --host something on this one, so only one of them can say where the code comes from.")
+            raise SystemExit("--resident and --host cannot be used together.")
         hostdata = open(args.path, "rb").read() if args.host else None
         if args.resident:
             entry = dosutil.findresident(args.path)

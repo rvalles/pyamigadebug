@@ -3,7 +3,7 @@ from ..doslibrary import DosLibrary
 from ._common import left, opensession
 from .files import _opendos
 def register(subparsers):
-    parser = subparsers.add_parser("assign", help="List, set and unset DOS logical names, as AmigaDOS CLI Assign command does.")
+    parser = subparsers.add_parser("assign", help="List, set and unset DOS logical names.")
     sub = parser.add_subparsers(dest="assigncommand", required=True)
     listing = sub.add_parser("list", help="List volumes, assigns with their targets, and devices.")
     listing.set_defaults(run=runlist)

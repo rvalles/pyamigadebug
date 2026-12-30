@@ -4,14 +4,14 @@ from ._common import left, opensession
 #What the GUI's RomFrame reads per verified block.
 STEPSIZE = 0x8000
 def register(subparsers):
-    parser = subparsers.add_parser("rom", help="Read the kickstart ROM out of the Amiga.")
+    parser = subparsers.add_parser("rom", help="Identify or dump the kickstart ROM.")
     sub = parser.add_subparsers(dest="romcommand", required=True)
-    dump = sub.add_parser("dump", help="Dump the kickstart ROM, and the extended ROM too if there is one.")
-    dump.add_argument("destination", help="Local path to write the image to.")
-    dump.add_argument("--extrom", choices=["yes", "no"], help="Override the extended ROM detection.")
+    dump = sub.add_parser("dump", help="Dump the kickstart ROM, extended ROM included.")
+    dump.add_argument("destination", help="Local path for the image.")
+    dump.add_argument("--extrom", choices=["yes", "no"], help="Override extended ROM detection.")
     dump.set_defaults(run=rundump)
     info = sub.add_parser("info", help="Report the ROM's address, size, version and layout.")
-    info.add_argument("--extrom", choices=["yes", "no"], help="Override the extended ROM detection.")
+    info.add_argument("--extrom", choices=["yes", "no"], help="Override extended ROM detection.")
     info.set_defaults(run=runinfo)
     return parser
 def _romutils(session, args):

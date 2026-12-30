@@ -10,7 +10,6 @@ class DosLibrary(Library):
     LVOLock = -84
     LVOUnLock = -90
     LVOIoErr = -132
-    #From amitools' own dos_lib.fd rather than memory: two guesses at these landed on NewLoadSeg and ParsePattern.
     LVOFindCliProc = -546
     LVOAddSegment = -774
     LVOFindSegment = -780
@@ -35,7 +34,6 @@ class DosLibrary(Library):
     LVOUnLockDosList = -660
     LVOFormat = -714
     LVOInhibit = -726
-    #A leading * is a comment in an FD and not an entry; counting two of them as entries shifts every later LVO by 12.
     LVOSetVar = -900
     LVOGetVar = -906
     LVODeleteVar = -912
@@ -50,7 +48,7 @@ class DosLibrary(Library):
     pr_CLI = 172
     pr_ReturnAddr = 176
     pr_WindowPtr = 184
-    #struct CommandLineInterface, which pr_CLI is a BPTR to. Same on every version: 1.3 through 3.2.
+    #struct CommandLineInterface, which pr_CLI is a BPTR to. Same on every version from 1.3.
     cli_Result2 = 0
     cli_SetName = 4
     cli_CommandDir = 8

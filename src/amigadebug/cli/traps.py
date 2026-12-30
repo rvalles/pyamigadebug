@@ -9,16 +9,16 @@ def vectorlist(text):
     except ValueError as error:
         raise argparse.ArgumentTypeError(str(error)) from None
 def register(subparsers):
-    parser = subparsers.add_parser("traps", help="Point the CPU's fault vectors at the debugger, so a crash parks with its own frame instead of reaching Alert.")
+    parser = subparsers.add_parser("traps", help="Check or set exception vectors.")
     sub = parser.add_subparsers(dest="trapscommand", required=True)
-    status = sub.add_parser("status", help="Report what every exception vector points at.")
+    status = sub.add_parser("status", help="Report what each exception vector points at.")
     status.set_defaults(run=runstatus)
-    hook = sub.add_parser("hook", help="Point the fault vectors at the debugger. Defaults to every fault vector exec leaves on its generic ladder.")
-    hook.add_argument("--vectors", type=vectorlist, metavar="N,N", help="Comma separated vector numbers instead of the default group.")
-    hook.add_argument("--force", action="store_true", help="Hook a vector even when something other than exec's default is using it.")
+    hook = sub.add_parser("hook", help="Point the exception vectors at the debugger.")
+    hook.add_argument("--vectors", type=vectorlist, metavar="N,N", help="Vectors to hook, separated by commas. Defaults to those of ordinary crashes.")
+    hook.add_argument("--force", action="store_true", help="Hook a vector even if set to an unknown handler.")
     hook.set_defaults(run=runhook)
-    unhook = sub.add_parser("unhook", help="Put back whatever hook replaced, and free its stubs.")
-    unhook.add_argument("--vectors", type=vectorlist, metavar="N,N", help="Comma separated vector numbers instead of every vector of ours.")
+    unhook = sub.add_parser("unhook", help="Restore the exception vectors.")
+    unhook.add_argument("--vectors", type=vectorlist, metavar="N,N", help="Vectors to restore, separated by commas. Defaults to all of ours.")
     unhook.set_defaults(run=rununhook)
     return parser
 def _note(amiga, table, defaults, region, vector):

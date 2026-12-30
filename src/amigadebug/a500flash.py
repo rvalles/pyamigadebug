@@ -96,7 +96,7 @@ class A500Flash(object):
             self.BANKS = self.BANKS_MODEII
             #An erase or program stops the whole chip returning array data, so the CPU has to be fetching from elsewhere entirely: a soft-kicked machine running its kickstart from RAM.
             if not self.allowmode2:
-                raise ValueError("The board is in Mode II, where bank0 is write protected and flashing it is impossible. Hold reset for 2.5 seconds to switch to Mode I, or pass --allow-mode2 to work on bank1 from a soft-kicked machine.")
+                raise ValueError("The board is in Mode II: bank0 is write protected. Hold reset for ~2.5 seconds to switch to Mode I, or pass --allow-mode2 to enable work on bank1 from a soft-kicked machine.")
         ids = []
         for bank in range(len(self.BANKS)):
             #Mode II's bank0 window is write protected, so it can be neither identified nor written.
@@ -124,7 +124,7 @@ class A500Flash(object):
     def _checkwritable(self, chipoffset):
         self._checkaddressable()
         if self.mode == 2 and chipoffset < self.BANKWORDS:
-            raise ValueError("Bank0 is the kickstart window in Mode II and the board write protects it: commands sent there are swallowed. Switch to Mode I to write bank0.")
+            raise ValueError("Bank0 is the kickstart window in Mode II and the board write protects it. Switch to Mode I to write bank0.")
         return
     def sectors(self, bank=None):
         allsectors = []
@@ -206,13 +206,13 @@ class A500Flash(object):
         self._pollerase(window, window, self.CHIPERASETIMEOUT)
         return
     def blockfor(self, size):
-        #One block programs 512 KB in 25s against 50s in sixteen, so buffer the whole image unless there is nowhere to put it.
+        #512 KB at once is 25s, 50s when done in 16 blocks: buffer the whole image unless there is nowhere to put it.
         #Half the largest free block leaves as much room as it takes, and the floor keeps the old fixed default.
         largest = self.execlib.AvailMem(self.memflags | self.execlib.MEMF_LARGEST)
         return max(self.MINBLOCK, min(size, (largest // 2) & ~0xfff))
     def program(self, chipoffset, data, delay=0, blocksize=None):
         if len(data) % 2:
-            raise ValueError("Image length must be a whole number of words.")
+            raise ValueError("Image length must be even: a whole number of words.")
         self._checkwritable(chipoffset)
         (window, base) = self._bankfor(chipoffset)
         words = len(data) // 2

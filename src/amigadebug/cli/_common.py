@@ -7,7 +7,7 @@ class NotAttached(DebuggerLinkError):
     #Still a DebuggerLinkError, as run takes a failed attach for an Amiga that is running.
     pass
 #What a failed attach says of the debugger chosen.
-OTHERS = {"romwack": " Kickstart 3.0 and 3.1 have SAD in place of RomWack: --debugger sad.", "sad": " Kickstart 1.x, 2.x, 3.1.4 and 3.2 have RomWack in place of SAD: --debugger romwack."}
+OTHERS = {"romwack": " Kickstart 3.0, 3.1 have SAD in place of RomWack: --debugger sad.", "sad": " Kickstart 1.x, 2.x, 3.1.4 and 3.2 have RomWack in place of SAD: --debugger romwack."}
 def opensession(args, **kwargs):
     #A verb that needs the debugger itself passes proxy=False. Any other uses the proxy unless --noproxy: one without snippets keeps the proxy a wake finds, and installs nothing where there is none.
     proxy = kwargs.pop("proxy", True) and args.proxy
@@ -25,7 +25,7 @@ def opensession(args, **kwargs):
     except (DebuggerLinkError, TimeoutError) as error:
         if args.debug:
             raise
-        hints = "" if kwargs["wake"] or kwargs.get("rejoin") else " An Amiga that is running is at no debugger's prompt: where setrbf has been run on it, --wake takes it over." + OTHERS.get(args.debugger, "")
+        hints = "" if kwargs["wake"] or kwargs.get("rejoin") else " A running Amiga means it isn't frozen at the debugger's prompt: if setrbf was set up, use --wake to take over." + OTHERS.get(args.debugger, "")
         raise NotAttached(f"{error}{hints}") from None
 def left(session):
     #A session that woke the machine lets it run on, where one that attached leaves it parked.

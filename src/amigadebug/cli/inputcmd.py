@@ -29,36 +29,36 @@ for (first, plain, shifted) in ROWS:
 for (index, char) in enumerate("abcdefghijklmnopqrstuvwxyz"):
     RAWKEY.setdefault(chr(index + 1), (RAWKEY[char][0], IEQUALIFIER_CONTROL))
 def register(subparsers):
-    parser = subparsers.add_parser("input", help="Drive the Amiga's own input stream, as its keyboard and mouse do.")
+    parser = subparsers.add_parser("input", help="Simulate the keyboard and mouse.")
     sub = parser.add_subparsers(dest="inputcommand", required=True)
-    keys = sub.add_parser("keys", help="Type on the Amiga's keyboard. Reaches a program blocked on console input, which a break cannot when the program clears the break signals itself.")
-    keys.add_argument("text", help=r"What to type. Python escapes are honoured, so '\n' is Return, '\t' Tab, '\b' Backspace and '\x03' Ctrl-C. Keys are the US layout, which is what a boot with no keymap loaded uses.")
+    keys = sub.add_parser("keys", help="Type on the Amiga's keyboard.")
+    keys.add_argument("text", help="Text to type. Takes Python escapes, e.g. '\\n' for Return or '\\x03' for Ctrl-C. (US keymap)")
     keys.set_defaults(run=runkeys)
-    pointer = sub.add_parser("pointer", help="Say where the mouse pointer is, in the pixels of the screen it is on, which are a screenshot's, or of --screen.")
+    pointer = sub.add_parser("pointer", help="Report where the mouse pointer is.")
     pointer.set_defaults(run=runpointer)
-    move = sub.add_parser("move", help="Put the mouse pointer on a pixel of the front screen, or of --screen, in a screenshot's coordinates.")
+    move = sub.add_parser("move", help="Move the mouse pointer.")
     move.add_argument("x", type=int)
     move.add_argument("y", type=int)
     move.set_defaults(run=runmove)
-    click = sub.add_parser("click", help="Click a mouse button where the pointer is, or with --at where it is put first.")
+    click = sub.add_parser("click", help="Click a mouse button.")
     click.add_argument("button", nargs="?", choices=sorted(BUTTONS), default="left", help="Defaults to left.")
-    click.add_argument("--double", action="store_true", help="Click twice, close enough together for Workbench and Intuition to take it as a double-click.")
-    press = sub.add_parser("press", help="Press a mouse button and leave it held, as for a drag or a screen's menus, until a release.")
-    release = sub.add_parser("release", help="Let go of a mouse button a press left held.")
+    click.add_argument("--double", action="store_true", help="Double-click.")
+    press = sub.add_parser("press", help="Press a mouse button and hold it.")
+    release = sub.add_parser("release", help="Release a held mouse button.")
     for (verb, run) in ((press, runpress), (release, runrelease)):
         verb.add_argument("button", choices=sorted(BUTTONS))
         verb.set_defaults(run=run)
     click.set_defaults(run=runclick)
     for verb in (click, press, release):
-        verb.add_argument("--at", type=int, nargs=2, metavar=("X", "Y"), help="Put the pointer on this pixel first.")
-    drag = sub.add_parser("drag", help="Press a button on the first point, move through the others with it held, and let go on the last: a window by its bar, or a menu, its title and then its item, with the right button.")
-    drag.add_argument("points", type=int, nargs="+", metavar="X Y", help="Pixels, two numbers each, at least two points.")
+        verb.add_argument("--at", type=int, nargs=2, metavar=("X", "Y"), help="Move the pointer here first.")
+    drag = sub.add_parser("drag", help="Drag from the first point through the others, e.g. a window by its title bar, or a menu with the right button.")
+    drag.add_argument("points", type=int, nargs="+", metavar="X Y", help="X Y pairs, at least two.")
     drag.add_argument("--button", choices=sorted(BUTTONS), default="left", help="Defaults to left.")
     drag.set_defaults(run=rundrag)
     for verb in (pointer, move, click, press, release, drag):
-        verb.add_argument("--screen", help="Count pixels on this screen instead of the front one, which reaches a screen behind where it shows, as one dragged down shows those behind it: its number in screen list, 0 being the front one, or a piece of its title.")
+        verb.add_argument("--screen", help="Use this screen's coordinates instead of the front one's: a number from screen list, or part of its title.")
     for verb in (keys, move, click, press, release, drag):
-        verb.add_argument("--settle", type=int, default=25, metavar="TICKS", help="Ticks of Delay() after each step, at 50 per second, to let the machine act on it. The Amiga only runs while a call of ours is in flight, so without this what was sent goes unread. 0 skips it, and dos.library with it. Defaults to 25.")
+        verb.add_argument("--settle", type=int, default=25, metavar="TICKS", help="Ticks to let the Amiga run after each step, at 50 per second. Defaults to 25.")
     return parser
 class InputStream(object):
     #input.device opened once for a verb's events. Each goes in its own IND_WRITEEVENT, which takes the first event of a chain and no other, whatever 1.3's autodoc said.

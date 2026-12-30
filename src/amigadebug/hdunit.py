@@ -615,7 +615,7 @@ class Disk(object):
         #commit() with this disk's DOS device, its backup at backup or a name of its own that no file has yet, with the sidecar. Returns (backup, blocks written).
         path = backup or self.backupname()
         if os.path.exists(path) or os.path.exists(path + ".json"):
-            raise IOError(f"{path} exists, and a backup never goes over another: --backup names another")
+            raise IOError(f"{path} exists, and a backup is never overwritten: pass another name via --backup")
         return (path, commit(table, path, (self.device, self.unit), force, self.about(command), self.stuck, self.held(), self.doslist))
     def restoreplan(self, path):
         #What restoring a backup would do: (the image's table, the blocks to write, what refuses it unless forced).
@@ -636,7 +636,7 @@ class Disk(object):
             else:
                 here = json.loads(json.dumps(self.about()["identity"]))
                 if not self.gayle and not (self.probe and found.get("probe", True)):
-                    refusals.append("a driver's disk goes unasked for its identity under --noprobe, so nothing tells this one from the backup's")
+                    refusals.append("a driver's disk is unknown under --noprobe, so we cannot confirm this disk is the backup's")
                 elif found.get("identity") != here:
                     refusals.append(f"its disk was {found.get('identity')}, this one is {here}")
                 elif found.get("route") == self.route and found.get("blocks") != self.bd.blocks:

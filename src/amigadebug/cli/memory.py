@@ -1,15 +1,15 @@
 from ._common import number, opensession
 SIZES = (8, 16, 32)
 def register(subparsers):
-    peek = subparsers.add_parser("peek", help="Read memory and print it, one value per line, as 0x with the width of the read.")
-    peek.add_argument("addr", type=number, help="Address to read: 0x1234, $1234, or plain decimal.")
-    peek.add_argument("count", type=int, nargs="?", default=1, help="How many consecutive reads. Defaults to 1.")
-    peek.add_argument("--size", type=int, choices=SIZES, default=32, metavar="BITS", help="Bits per read: 8, 16 or 32. Defaults to 32.")
+    peek = subparsers.add_parser("peek", help="Read memory.")
+    peek.add_argument("addr", type=number, help="Address, e.g. 0x1234, $1234 or decimal.")
+    peek.add_argument("count", type=int, nargs="?", default=1, help="How many to read. Defaults to 1.")
+    peek.add_argument("--size", type=int, choices=SIZES, default=32, metavar="BITS", help="8, 16 or 32 bits. Defaults to 32.")
     peek.set_defaults(run=runpeek)
-    poke = subparsers.add_parser("poke", help="Write memory. Prints nothing, so the exit status is the whole answer.")
-    poke.add_argument("addr", type=number, help="Address to write: 0x1234, $1234, or plain decimal.")
-    poke.add_argument("values", type=number, nargs="+", metavar="VALUE", help="Values to write consecutively from addr. Negatives are taken as the bit pattern, so -1 is all ones.")
-    poke.add_argument("--size", type=int, choices=SIZES, default=32, metavar="BITS", help="Bits per write: 8, 16 or 32. Defaults to 32.")
+    poke = subparsers.add_parser("poke", help="Write to memory.")
+    poke.add_argument("addr", type=number, help="Address, e.g. 0x1234, $1234 or decimal.")
+    poke.add_argument("values", type=number, nargs="+", metavar="VALUE", help="Values to write, one after another. Negatives are fine.")
+    poke.add_argument("--size", type=int, choices=SIZES, default=32, metavar="BITS", help="8, 16 or 32 bits. Defaults to 32.")
     poke.set_defaults(run=runpoke)
     return peek
 def _access(session, size, write):

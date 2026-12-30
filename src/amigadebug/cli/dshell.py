@@ -23,12 +23,12 @@ RXCOMM = 0x01000000
 #Long enough for a shell idle at its prompt to have answered before the machine is asked back.
 POLL = 1.0
 def register(subparsers):
-    parser = subparsers.add_parser("dshell", help="Drive a running dshell through its control port.")
+    parser = subparsers.add_parser("dshell", help="Drive a running dshell.")
     sub = parser.add_subparsers(dest="dshellcommand", required=True)
-    send = sub.add_parser("send", help="Run a command line in a running dshell as if typed at its prompt, print the return code it answers, and exit with it: 255 for one outside 0 to 255, and 1 is also this tool's own failure. What the command prints goes to the shell's own console, so redirect it to a file to read it back with 'file get'. Needs setrbf resident, which is how the machine is asked back for the answer.")
-    send.add_argument("command", nargs="*", help="The command line, e.g. 'echo >RAM:x hello'. None at all is an empty line, which brings an iconified shell's window back.")
-    send.add_argument("--port", help="The shell's port, as its portname variable holds it: DSHELL.<CLI number>, or DSHELL.<n>.A to .Z when that was taken. Defaults to the one CLI's, its latest letter when it has several.")
-    send.add_argument("--timeout", type=deadline, default=60.0, help="Seconds to wait for the answer, or 'none'. A shell answers between lines, so a long command delays it. Defaults to 60.")
+    send = sub.add_parser("send", help="Run a command in a running dshell, and exit with its return code. The output stays on the Amiga: redirect it to a file to get it back. Needs setrbf.")
+    send.add_argument("command", nargs="*", help="Command line, e.g. 'echo >RAM:x hello'. An empty one reopens an iconified window.")
+    send.add_argument("--port", help="The shell's port, e.g. DSHELL.1. Defaults to the only shell's.")
+    send.add_argument("--timeout", type=deadline, default=60.0, help="Seconds to wait for the command to end, or 'none'. Defaults to 60.")
     send.set_defaults(run=runsend)
     return parser
 def findport(session, name):

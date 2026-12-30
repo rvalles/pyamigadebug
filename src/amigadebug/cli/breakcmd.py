@@ -8,9 +8,9 @@ from .files import _opendos
 SIGNALS = {"C": DosLibrary.SIGBREAKF_CTRL_C, "D": DosLibrary.SIGBREAKF_CTRL_D,
            "E": DosLibrary.SIGBREAKF_CTRL_E, "F": DosLibrary.SIGBREAKF_CTRL_F}
 def register(subparsers):
-    parser = subparsers.add_parser("break", help="Send a CLI break to a process, as the shell's own Break command does.")
-    parser.add_argument("--signal", choices=sorted(SIGNALS), default="C", help="Which break to send. C stops the running command; D aborts a script, which is what ends a startup-sequence and releases the lock the shell holds on it. Defaults to C, as Break does.")
-    parser.add_argument("--cli", type=int, metavar="N", help="Signal CLI number N through FindCliProc instead of the process the debugger interrupted.")
+    parser = subparsers.add_parser("break", help="Send a CLI break to a process.")
+    parser.add_argument("--signal", choices=sorted(SIGNALS), default="C", help="Break type. C stops the running command; D aborts a script.")
+    parser.add_argument("--cli", type=int, metavar="N", help="Signal CLI number N through FindCliProc instead of debugged process.")
     parser.set_defaults(run=run)
     return parser
 def _taskname(session, task):

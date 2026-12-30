@@ -14,7 +14,7 @@ RAWIOSERPER = 372
 #Deliberately above $80: 0x7f is poked at boot to catch optdebug and 0xed to wake setrbf, and neither may abort a kick by being mistaken for the escape.
 ESCAPECHAR = 0xE7
 #SetPatch 44's own switch; SKIPROMUPDATES exec.library leaves the update's other modules installed, and a kicked 3.2.2 rebooted over and over behind it.
-SETPATCHADVICE = "Give SetPatch NOROMUPDATE in S:Startup-Sequence, switch the Amiga off and on, and kick then."
+SETPATCHADVICE = "Give SetPatch NOROMUPDATE in S:Startup-Sequence, then powercycle or hardreset before kicking."
 #An autoconfig board is not necessarily answering when ColdCapture runs, so a checksum failure there means "not there yet" more often than "bad image". Five attempts a quarter second apart, counted as the window is, are enough for a board that is merely slow; one that has no address at all is a different fault, which stubinfo's autocfg field names.
 (RETRIES, RETRYFRAMES) = (5, 25)
 class Refused(Exception):
@@ -693,7 +693,7 @@ class SoftKick(object):
         auto = image[offset + self.execlib.rt_Flags] & self.RTF_AUTOINIT
         table = offset + struct.unpack_from(">I", image, offset + self.execlib.rt_Init)[0]
         if auto and table + 16 > len(image):
-            raise Refused(f"the module is a BlizKick auto-init one whose init table, at offset {table:#x}, lies outside its {len(image):#x} bytes: the file is damaged.")
+            raise Refused(f"the module is a BlizKick auto-init one whose init table, at offset {table:#x}, lies outside its {len(image):#x} bytes: the file seems damaged.")
         for field in (self.execlib.rt_MatchTag, self.execlib.rt_EndSkip, self.execlib.rt_Name, self.execlib.rt_IdString, self.execlib.rt_Init):
             (value,) = struct.unpack_from(">I", image, offset + field)
             struct.pack_into(">I", image, offset + field, value + base + offset)

@@ -16,7 +16,7 @@ class ExecUtils(object):
         #The allocation size at +0, a null next-segment BPTR at +4, code from +8, which is what UnLoadSeg and NP_FreeSeglist expect to be handed back.
         #Answers the address of that null longword; dosutils.loadhunk shifts it into the BPTR LoadSeg answers.
         if self.snip is None:
-            raise ValueError("relocating a segment needs the snippet transport, because the write has to be verified: code written wrong does not fail here, it crashes when run.")
+            raise ValueError("relocating a segment needs the snippet transport, because the write has to be verified: code written wrong may later run and crash (or worse).")
         hunks = hunkfile.parse(data)
         #One block for every hunk, so one that asks for chip memory takes the others there with it.
         chip = self.execlib.MEMF_CHIP if any(flags & hunkfile.MEMF_CHIP for flags in hunkfile.memflags(data)) else 0

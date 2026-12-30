@@ -11,40 +11,28 @@ class DebuggerCallError(RuntimeError):
 class AmigaDebugger(object):
     WRITECHUNK = 2048 #2.1s of wire at 9600, inside any socket send timeout, and free on a local port
     BITSPERBYTE = 10 #8N1: a start bit and a stop bit around the byte
-    #A halted debugger answers in milliseconds or never, and this bounds the gap between bytes rather than the whole read, so no size-aware budget is needed.
-    iotimeout = 5.0
+    iotimeout = 5.0 #A halted debugger answers in milliseconds or never, and this bounds the gap between bytes rather than the whole read, so no size-aware budget is needed.
     #syncabort is armed for the attach and cancelled once it lands, so the sync loops need a bound of their own.
     syncdeadline = 60.0
     syncabort = False
-    #Set once a drain has met a silence, which a machine that only ever sends never grants.
-    paused = False
-    #Every marker read is a prompt, an echo or one line; this far past one the stream is not what the caller thinks.
-    readlimit = 4096
+    paused = False #Set once a drain has met a silence, which a machine that only ever sends never grants.
+    readlimit = 4096 #Every marker read is a prompt, an echo or one line; this far past one the stream is not what the caller thinks.
     BREAKOPCODE = 0x4E4F
-    #Return address plus the TRAP #15 pair it points at, see startcall().
-    CALLPADSIZE = 8
-    #How far below the pc an abandoned pad can hide: four bytes for a later attach that made a call, and two per resume that missed the strand.
-    PADWINDOW = 32
-    #Cause the debugger reports when the return pad traps.
-    CALLPADCAUSE = None
-    #Top of a stack the debugger owns, or None to build the pad on the interrupted task's.
-    callstack = None
-    #Bottom of that stack, so a captured context can be recognised by where its stack pointer lands.
-    callstackbase = None
+    CALLPADSIZE = 8 #Return address plus the TRAP #15 pair it points at, see startcall().
+    PADWINDOW = 32 #How far below the pc an abandoned pad can hide: four bytes for a later attach that made a call, and two per resume that missed the strand.
+    CALLPADCAUSE = None #Cause the debugger reports when the return pad traps.
+    callstack = None #Top of a stack the debugger owns, or None to build the pad on the interrupted task's.
+    callstackbase = None #Bottom of that stack, so a captured context can be recognised by where its stack pointer lands.
     #ExecBase ThisTask, and the TCB fields exec saves a switched-out context into.
     CURTASK = 276
     TC_SPREG = 54
     #The mask a synchronous call runs at. Nothing it needs can arrive as an interrupt, since the caller is waiting for the pad, and letting the scheduler in is what takes the hijacked context away mid-call.
     #3 is the least that does it, the scheduler running off VBlank at level 3. Masking higher would also block the disk and serial levels for no gain.
     SYNCIPL = 3
-    #Session-wide override of that rule, None to follow it.
-    callipl = None
-    #Finishing a call is worth insisting on, see endcall().
-    callretries = 3
-    #Set at attach when a previous session left the machine parked on a pad it never finished with, or with a frame only half put back from one.
-    strandedpad = False
-    #A call proxy that would not end is a snippet still running, so the machine is not at a prompt.
-    strandedsnippet = False
+    callipl = None #Session-wide override of that rule, None to follow it.
+    callretries = 3 #Finishing a call is worth insisting on, see endcall().
+    strandedpad = False #Set at attach when a previous session left the machine parked on a pad it never finished with, or with a frame only half put back from one.
+    strandedsnippet = False #A call proxy that would not end is a snippet still running, so the machine is not at a prompt.
     #A drain that never meets a pause is an endless dump (#335), which nothing sent can stop: give up after this long, and fail every later drain at once rather than wait it out again.
     DRAINLIMIT = 60.0
     flooded = None
@@ -53,19 +41,15 @@ class AmigaDebugger(object):
     INTENAR = 0xDFF01C
     INTEN = 0x4000
     INTENA_SET = 0x8000
-    #Set while a backend holds INTEN off from its attach to its hand-back.
-    _intenheld = False
+    _intenheld = False #Set while a backend holds INTEN off from its attach to its hand-back.
     #For a session that may move onto a transport it finds: the debugger exchanges that buy the move, the bytes of a read or write that cost one more exchange, and the exchanges a call costs. Measured per debugger; None never moves.
     (MOVEAFTER, EXCHANGEBYTES, CALLEXCHANGES) = (None, 16, 1)
-    #jsr _LVODebug(a6), as a task calls exec's Debug().
-    DEBUGCALL = 0x4EAEFF8E
+    DEBUGCALL = 0x4EAEFF8E #jsr _LVODebug(a6), as a task calls exec's Debug().
     IDNESTCNT = 294
     TDNESTCNT = 295
     nestcounts = None
-    #True when the debugger itself restores the opcode and backs the PC up before we see the stop.
-    autoclears = False
-    #True when the debugger's own writes already clear the CPU caches, so a planted breakpoint needs nothing more.
-    clearsonwrite = False
+    autoclears = False #True when the debugger itself restores the opcode and backs the PC up before we see the stop.
+    clearsonwrite = False #True when the debugger's own writes already clear the CPU caches, so a planted breakpoint needs nothing more.
     maxbreaks = None
     def __init__(self):
         self.readmem = self._fallbackreadmem
@@ -301,7 +285,7 @@ class AmigaDebugger(object):
         #Only answerable while the stack range is still known, which releasecallstack() forgets.
         if captured := self._capturedtask():
             owned = self._ownedstackrange()
-            raise DebuggerCallError(f"{self.debugger}: refusing to resume: exec captured one of our calls into task {hex(captured[0])}, whose saved stack pointer {hex(captured[1])} now points into the call stack at {hex(owned[0])}..{hex(owned[1])}. That task no longer has a context to return to, and dispatching it is what gurus the machine seconds after a resume. Reboot the Amiga.")
+            raise DebuggerCallError(f"{self.debugger}: refusing to resume: exec captured one of our calls into task {hex(captured[0])}, whose saved stack pointer {hex(captured[1])} now points into the call stack at {hex(owned[0])}..{hex(owned[1])}. That task no longer has a context to return to, and dispatching it would guru the machine after a resume. Reboot the Amiga.")
         return
     def _ownedstackrange(self):
         if self.callstackbase is None or self.callstack is None:

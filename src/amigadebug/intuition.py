@@ -38,7 +38,7 @@ class Intuition(object):
         #A number counts from the front, as screen list prints them; anything else is a piece of either title, which must pick out one screen.
         screens = self.screens()
         if not screens:
-            raise LookupError("Intuition has no screen open.")
+            raise LookupError("Intuition has no screens open.")
         if name is None:
             return screens[0]
         if name.isdigit():

@@ -6,29 +6,29 @@ from ..doslibrary import DosLibrary
 from ..dosutils import DosUtils
 from ._common import left, opensession, refusetwins
 def register(subparsers):
-    parser = subparsers.add_parser("file", help="Move files to and from the Amiga's filesystem.")
+    parser = subparsers.add_parser("file", help="Transfer, list and delete files on the Amiga.")
     sub = parser.add_subparsers(dest="filecommand", required=True)
-    get = sub.add_parser("get", help="Download one or more files from the Amiga.")
-    get.add_argument("paths", nargs="+", help="One or more Amiga-side paths (e.g. RAM:foo or DH0:s/startup-sequence), followed by the local destination. With several sources the destination must be an existing directory, imitating cp; a file lands in a directory under its Amiga name. A source that will not open is reported and skipped.")
+    get = sub.add_parser("get", help="Download files from the Amiga.")
+    get.add_argument("paths", nargs="+", help="Amiga-side paths, e.g. RAM:foo, then the target (directory if multi source).")
     get.set_defaults(run=runget)
-    put = sub.add_parser("put", help="Upload one or more local files to the Amiga.")
-    put.add_argument("paths", nargs="+", help="One or more local files, followed by the Amiga-side destination (e.g. RAM: or RAM:blah/foo). With multiple sources the destination must be a volume or directory, ending in ':' or '/', imitating cp.")
+    put = sub.add_parser("put", help="Upload files to the Amiga.")
+    put.add_argument("paths", nargs="+", help="Local files, then the Amiga-side destination, like RAM: or RAM:blah/foo. For multiple files it must end in ':' or '/'.")
     put.set_defaults(run=runput)
-    delete = sub.add_parser("delete", help="Delete files or empty directories on the Amiga.")
-    delete.add_argument("paths", nargs="+", help="One or more Amiga-side paths, e.g. RAM:foo or DH0:t/scratch. A directory must already be empty, and a file whose d bit is clear is refused, just as the Amiga's own Delete refuses them without its FORCE keyword.")
+    delete = sub.add_parser("delete", help="Delete files or empty directories.")
+    delete.add_argument("paths", nargs="+", help="Amiga-side paths, e.g. RAM:foo. Delete-protected files are refused.")
     delete.set_defaults(run=rundelete)
-    ls = sub.add_parser("ls", help="List a directory, or with no path what DOS itself knows about: its devices, volumes and assigns.")
-    ls.add_argument("path", nargs="?", help="Amiga-side path, e.g. RAM: or DH0:s. Without it the device list is printed instead, which needs no dos.library call and so answers even when ThisTask is not a Process.")
+    ls = sub.add_parser("ls", help="List a directory. Without a path, list devices, volumes and assigns.")
+    ls.add_argument("path", nargs="?", help="Amiga-side path, e.g. RAM: or DH0:s.")
     ls.set_defaults(run=runls)
-    flush = sub.add_parser("flush", help="Make a filesystem write out everything it still has buffered, and wait until it says it has.")
-    flush.add_argument("volume", nargs="?", default="SYS:", help="Amiga-side volume or device, e.g. SYS: or DF0:. Defaults to SYS:.")
+    flush = sub.add_parser("flush", help="Make a filesystem write out its buffers.")
+    flush.add_argument("volume", nargs="?", default="SYS:", help="Volume or device, e.g. SYS: or DF0:. Defaults to SYS:.")
     flush.set_defaults(run=runflush)
     return parser
 def _opendos(session, needprocess=True):
     #dos.library works through the current process: Open() reaches for pr_MsgPort and friends, so calling it with a plain task, or with none at all, takes an address error and gurus the machine. The GUI greys its DOS tool out on the same test.
     #Opening the library is an exec call and reading its lists is peeks, so a caller doing only those can say it needs no Process.
     if needprocess and not session.execlib.is_process():
-        raise SystemExit("ThisTask is not a Process, so dos.library cannot be called; break in from running program code in user mode, rather than from exec's idle loop, a device task, or a supervisor entry where a call task stands in ThisTask's place")
+        raise SystemExit("ThisTask is not a Process, so dos.library cannot be called; break in from a running program, rather than from exec's idle loop, a device task, or a supervisor entry")
     dosname = session.snip.getaddrstr("dos.library")
     dosbase = session.execlib.OldOpenLibrary(dosname)
     if not dosbase:
@@ -51,7 +51,7 @@ def runflush(args):
     finally:
         session.close()
     #The answer is said and the exit status left alone: 1.3's, 2.04's and 3.1's file systems answer FALSE and flush all the same.
-    print(f"{args.volume} is validating, so nothing waits to be written; no flush was sent, as it would wait out the validation." if result is None else "Done." if result else f"{args.volume}'s handler answered FALSE, which does not say it refused: 1.3's, 2.04's and 3.1's file systems answer so and flush all the same.")
+    print(f"{args.volume} is validating, so nothing waits to be written; no flush was sent, as it would wait out the validation." if result is None else "Done." if result else f"{args.volume}'s handler answered FALSE; note that 1.3's, 2.04's and 3.1's file systems answer so and flush all the same.")
     print(left(session), file=sys.stderr)
     return 0
 def runget(args):

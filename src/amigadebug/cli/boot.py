@@ -4,23 +4,23 @@ from ..rdb import ENVEC, dostypename, size
 from ._common import left, number, opensession
 #AROS's dos is its own, which neither route was read from.
 AROS = 50
-#dos.library 47, 3.2's, whose first startup-sequence command waits for the keyboard where the boot block asked for no silent start.
+#dos.library 47, 3.2's, whose first startup-sequence command waits for the keyboard where the bootblock asked for no silent start.
 NEEDSSILENT = 47
 def register(subparsers):
-    parser = subparsers.add_parser("boot", help="Change how the machine boots, from a Debug() entry made before dos.library has started: a bootblock's, or one in place of the strap.")
+    parser = subparsers.add_parser("boot", help="Change how the machine boots, from a Debug() entry made before dos.library has started.")
     sub = parser.add_subparsers(dest="bootcommand", required=True)
-    status = sub.add_parser("status", help="Report the kickstart, whether dos.library has started yet, on 2.0 and up the module that names the boot shell, expansion.library's boot list, with the volume the strap is booting marked at a bootblock's Debug(), and whether the initial shell's window waits for its first output.")
+    status = sub.add_parser("status", help="Report relevant information.")
     status.set_defaults(run=runstatus)
-    shell = sub.add_parser("shell", help="Make a shell build on the host the boot shell, the one that runs the startup-sequence. On 2.0 and up the machine stays where it is; on 1.2 and 1.3 the boot CLI's seglist can only be swapped as dos creates it, so this resumes the boot and swaps it on the way, and should be the last boot change made.")
+    shell = sub.add_parser("shell", help="Set the boot shell; for 1.2/1.3 it must be the last boot change made.")
     what = shell.add_mutually_exclusive_group(required=True)
-    what.add_argument("file", nargs="?", help="The shell's executable on the host. On 2.0 and up it must start as both a C and a BCPL entry, as dshell does; on 1.2 and 1.3 it replaces the ROM CLI's segment, so it must take the boot CLI's packetless start on its 1600-byte stack, as dshell does and Workbench 1.3's L:Shell-Seg does not.")
-    what.add_argument("--restore", type=number, metavar="ADDR", help="2.0 and up: put back the RomTag a boot shell install replaced, which it printed.")
-    shell.add_argument("--timeout", type=float, default=120, metavar="SECONDS", help="1.2 and 1.3: how long the boot may take to reach dos's boot CLI. Defaults to 120.")
+    what.add_argument("file", nargs="?", help="The shell's executable on the host.")
+    what.add_argument("--restore", type=number, metavar="ADDR", help="2.0+: restore the RomTag a boot shell install replaced.")
+    shell.add_argument("--timeout", type=float, default=120, metavar="SECONDS", help="1.2/1.3: seconds to wait for the boot to reach dos. Defaults to 120.")
     shell.set_defaults(run=runshell)
-    volume = sub.add_parser("volume", help="From the bootblock the strap is booting: make another volume of expansion.library's boot list the one dos.library boots from, in place of the strap's or the boot menu's choice. 2.0 and up: by pointing the strap's own record of the drive it is booting at that volume's node. 1.3, whose strap makes the floppy's node only as the boot block returns: by a routine the boot block is made to hand the strap in dos.library's place, which heads the list with the volume's node; a floppy drive the list has no node for (DF1 to DF3) gets one. For this boot only: a reset gives the ROM's choice back.")
-    volume.add_argument("name", help="The node's DOS device name as boot status lists it, such as DH0; a colon after it is ignored.")
+    volume = sub.add_parser("volume", help="Set boot volume for dos.")
+    volume.add_argument("name", help="Device name as boot status lists it, such as DH0.")
     volume.set_defaults(run=runvolume)
-    silent = sub.add_parser("silent", help="2.0 and up, from the bootblock the strap is booting: have the initial shell's window wait for its first output, the silent start a 2.0+ Install's boot block asks for. Kickstart 3.2 and 3.2.2 need it: without it the startup-sequence's first command reads its arguments from the keyboard. For this boot only.")
+    silent = sub.add_parser("silent", help="2.0+, dos opens no screen until text output. (needed by 3.2.x)")
     silent.set_defaults(run=runsilent)
     return parser
 def _before(session, what):
@@ -46,7 +46,7 @@ def runstatus(args):
         if execlib.version >= AROS:
             print("AROS: boot shell does not apply.")
         elif execlib.version < 36:
-            print("1.2 and 1.3: dos builds the boot CLI from its own seglist array, which boot shell swaps as dos adds the process.")
+            print("1.2 and 1.3: dos builds the boot CLI from its own seglist, which boot shell swaps as dos adds the process.")
         else:
             rom = BootShell(debugger=amiga, execlib=execlib, snippets=None).romshell()
             (bcpl, c) = (amiga.peek32(rom["init"]), amiga.peek32(rom["init"] + 4))
@@ -60,16 +60,16 @@ def runstatus(args):
             for node in nodes:
                 print(f"  {_described(node)}" + (", which the strap is booting" if choice is not None and choice[1] == node["node"] else ""))
             if choice is None and not started and execlib.version >= 36:
-                print("No boot block's call from the strap is on the stack here, so the strap has chosen no volume yet.")
+                print("No bootblock's call from the strap is on the stack here, so the strap has chosen no volume yet.")
             if not started and execlib.version == 34:
-                print("1.3's strap boots DF0 and makes its node only as the boot block returns, so the floppy is not in this list yet.")
+                print("1.3's strap boots DF0 and makes its node only as the bootblock returns, so the floppy is not in this list yet.")
             if not started and execlib.version >= 36:
                 silent = boot.silent()
                 print("The initial shell's window " + ("waits for its first output." if silent else "opens at boot."))
-                #dos.library's own version, as our boot blocks test it: 3.2's modules loaded over an older ROM put dos 47 under an older exec.
+                #dos.library's own version, as our bootblocks test it: 3.2's modules loaded over an older ROM put dos 47 under an older exec.
                 dos = execlib.FindResident(session.getaddrstr("dos.library"))
                 if not silent and dos and session.amiga.peek8(dos + execlib.rt_Version) == NEEDSSILENT:
-                    print("WARNING: under dos.library 47, 3.2's in ROM or loaded, that leaves the startup-sequence's first command reading its arguments from the keyboard, and the boot waiting for Return: boot silent sets the silent start.")
+                    print("WARNING: under buggy dos.library 47, 3.2's, that leaves the startup-sequence's first command reading its arguments from the keyboard, and the boot waiting for Return. Use 'boot silent' as a workaround.")
     finally:
         session.close()
     print(left(session), file=sys.stderr)
@@ -81,7 +81,7 @@ def runshell(args):
         _before(session, "shell")
         if session.execlib.version < 36:
             if data is None:
-                raise SystemExit("1.2 and 1.3 keep nothing to restore: the swap is made in the boot CLI itself, and a reset gives back the ROM's.")
+                raise SystemExit("1.2 and 1.3 keep nothing to restore: the swap is made in the boot CLI itself.")
             prepared = BootCLI(debugger=session.amiga, execlib=session.execlib, snippets=session.snip).prepare(data)
         elif data is None:
             was = BootShell(debugger=session.amiga, execlib=session.execlib, snippets=session.snip).restore(args.restore)
@@ -111,7 +111,7 @@ def runvolume(args):
                 raise SystemExit(f"{len(mine)} nodes named {args.name.rstrip(':')} in expansion's boot list, which has {', '.join(node['name'] for node in nodes) or 'nothing'}.")
             choice = boot.strapchoice()
             if choice is None:
-                raise SystemExit("No boot block's call from the strap is on the stack here, so the strap holds no choice to change: enter the debugger from the boot block of the disk it is booting.")
+                raise SystemExit("No bootblock's call from the strap is on the stack here, so the strap holds no choice to change: enter the debugger from a bootblock.")
             (record, chosen) = choice
             if chosen == mine[0]["node"]:
                 print(f"The strap is booting {mine[0]['name']} already.")
@@ -119,7 +119,7 @@ def runvolume(args):
                 boot.choose(record, mine[0]["node"])
                 if session.amiga.peek32(record + boot.STRAPBOOTNODE) != mine[0]["node"]:
                     raise SystemExit(f"The strap's record at {record:#x} did not read back as written: reset the machine rather than boot it on.")
-                print(f"The strap now boots {mine[0]['name']} in place of {next(node['name'] for node in nodes if node['node'] == chosen)}: as the boot block returns it puts that node at the head of expansion's boot list, which dos.library boots. A reset gives the ROM's choice back.")
+                print(f"The strap now boots {mine[0]['name']} in place of {next(node['name'] for node in nodes if node['node'] == chosen)}: as the bootblock returns it puts that node at the head of expansion's boot list, which dos.library boots. A reset gives the ROM's choice back.")
     finally:
         session.close()
     if version == 34:
@@ -137,7 +137,7 @@ def _volume13(session, name):
     mine = [node["node"] for node in nodes if node["name"].upper() == name]
     try:
         if name == "DF0":
-            print("The boot block hands the strap dos.library again: DF0 boots, as 1.3's strap has it." if boot.floppy13() else "1.3's strap is booting DF0 already.")
+            print("The bootblock hands the strap dos.library again: DF0 boots, as 1.3's strap has it." if boot.floppy13() else "1.3's strap is booting DF0 already.")
             return
         if not mine and name in ("DF1", "DF2", "DF3"):
             made = boot.floppynode(session.snip, int(name[2]))
@@ -149,7 +149,7 @@ def _volume13(session, name):
         boot.ahead(session.snip, mine[0])
     except ValueError as error:
         raise SystemExit(f"Not from here: {error}") from None
-    print(f"dos.library will boot {name}: the boot block now hands the strap a routine of ours in dos.library's place, which takes the strap's own DF0 node off expansion's boot list, puts {name}'s at its head and goes on into dos.library. A reset undoes it.")
+    print(f"dos.library will boot {name}: the bootblock now hands the strap a routine of ours in dos.library's place, which takes the strap's own DF0 node off expansion's boot list, puts {name}'s at its head and goes on into dos.library. A reset undoes it.")
     return
 def runsilent(args):
     session = opensession(args, snippets=False)
@@ -162,14 +162,14 @@ def runsilent(args):
             raise SystemExit("1.3 and before have no silent start: their initial CLI's window opens at boot.")
         boot = BootList(debugger=session.amiga, execlib=session.execlib)
         if boot.strapchoice() is None:
-            raise SystemExit("No boot block's call from the strap is on the stack here, and the strap clears this flag before it makes one: set it from the boot block's own Debug().")
+            raise SystemExit("No bootblock's call from the strap is on the stack here, and the strap clears this flag before it makes one: set it from the bootblock's own Debug().")
         if boot.silent():
             print("The initial shell's window was set to wait for its first output already.")
         else:
             boot.silentstart()
             if not boot.silent():
                 raise SystemExit("The flag did not read back as set.")
-            print("The initial shell's window now waits for its first output, as a 2.0+ boot block asks.")
+            print("The initial shell's window now waits for its first output, as a 2.0+ bootblock asks.")
     finally:
         session.close()
     print(left(session), file=sys.stderr)

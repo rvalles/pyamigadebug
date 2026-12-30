@@ -1,8 +1,8 @@
-#An Intuition screen read out of memory, its bitmap's planes and the palette its ColorMap holds, since the colour registers cannot be read back.
+#An Intuition screen read from memory: bitmap planes and ColorMap.
 import struct
 import zlib
 from .intuition import Intuition
-#As the NDK lays them out, the same from 1.3 to 3.2.
+#As the NDK lays them out, stays the same 1.3+
 sc_ViewPort = 44
 (vp_ColorMap, vp_RasInfo) = (4, 36)
 (LACE, SUPERHIRES, EXTRA_HALFBRITE, DUALPF, HAM, HIRES) = (0x4, 0x20, 0x80, 0x400, 0x800, 0x8000)
@@ -58,14 +58,14 @@ def grab(session, name=None):
         intuition.close()
 def _read(amiga, snip, screen, graphics):
     if screen.modes & DUALPF:
-        raise ValueError(f"Screen {screen.number}, \"{screen.title}\", is a dual-playfield one, which this does not convert.")
+        raise ValueError(f"Screen {screen.number}, \"{screen.title}\", is dual-playfield, which we do not handle yet.")
     viewport = amiga.readmem(screen.address + sc_ViewPort, vp_RasInfo + 4)
     (colormap, rasinfo) = (struct.unpack_from(">I", viewport, at)[0] for at in (vp_ColorMap, vp_RasInfo))
     #The RasInfo's bitmap is the one shown, which a double-buffered screen swaps while it draws into the other.
     (bitmap, rx, ry) = struct.unpack(">4xIhh", amiga.readmem(rasinfo, 12))
     #BMF_STANDARD is graphics 39's flag for planar data in chip memory, which an RTG system leaves clear on a graphics card's bitmap.
     if amiga.peek16(graphics + lib_Version) >= 39 and not amiga.libcall(base=graphics, lvo=LVOGetBitMapAttr, a0=bitmap, d1=BMA_FLAGS, result="d0") & BMF_STANDARD:
-        raise ValueError(f"Screen {screen.number}, \"{screen.title}\", is a graphics card's, not planes in chip memory, which this does not convert.")
+        raise ValueError(f"Screen {screen.number}, \"{screen.title}\", isn't planes in chip memory, thus likely RTG, which we do not handle yet.")
     bm = amiga.readmem(bitmap, 40)
     (stride, depth) = (struct.unpack_from(">H", bm)[0], bm[5])
     planes = struct.unpack_from(f">{depth}I", bm, 8)

@@ -2,9 +2,9 @@ import sys
 from ..gdbserver import GDBServer
 from ._common import opensession
 def register(subparsers):
-    parser = subparsers.add_parser("gdbserver", help="Serve the halted Amiga to gdb over the remote serial protocol.")
-    parser.add_argument("--listen", default="127.0.0.1", help="Address to listen on. Defaults to 127.0.0.1: the protocol has no authentication and grants whoever connects full memory access.")
-    parser.add_argument("--port", type=int, default=2159, help="TCP port to listen on. Defaults to 2159.")
+    parser = subparsers.add_parser("gdbserver", help="Serve the halted Amiga to gdb.")
+    parser.add_argument("--listen", default="127.0.0.1", help="Address to listen on. Defaults to 127.0.0.1; gdb's protocol has no auth.")
+    parser.add_argument("--port", type=int, default=2159, help="TCP port. Defaults to 2159.")
     parser.set_defaults(run=run)
     return parser
 def run(args):

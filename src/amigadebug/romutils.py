@@ -78,7 +78,7 @@ def wordswap(data):
     (out[0::4], out[1::4], out[2::4], out[3::4]) = (data[2::4], data[3::4], data[0::4], data[1::4])
     return bytes(out)
 #The orders a ROM file comes in, and what puts each back; both swaps are their own inverse.
-BYTEORDERS = (("in the Amiga's byte order", None), ("byte-swapped (swabbed), as a 16-bit EPROM programmer takes it", swab), ("word-swapped, the two words of every longword exchanged", wordswap))
+BYTEORDERS = (("in the Amiga's byte order", None), ("byte-swapped (swabbed), as a 16-bit PROM programmer takes it", swab), ("word-swapped, the two words of every longword exchanged", wordswap))
 def residents(image, base):
     #Every RomTag in an image placed at base: RTC_MATCHWORD and an rt_MatchTag naming its own address.
     (found, at) = ([], image.find(RTC_MATCHWORD))
@@ -117,4 +117,4 @@ def readrom(data):
         return (image, f"a 1 MB ROM in the emulators' layout, the extended ROM for $E00000 ({romname(first)}) first and the kickstart ROM for $F80000 ({romname(second)}) second, {order}: {done}")
     if residents(first, BASEROMADDR) or residents(second, RomUtils.EXTROMADDR):
         return (second + first, f"a 1 MB ROM with the kickstart ROM for $F80000 ({romname(first)}) first and the extended ROM for $E00000 ({romname(second)}) second, the reverse of the emulators' layout, {order}: {done}, and the two exchanged into that layout")
-    return (image, f"a 1 MB ROM whose RomTags name neither $E00000 nor $F80000 ({romname(first)}, then {romname(second)}), {order}: {done}, and taken as the emulators lay it out, extended ROM first")
+    return (image, f"a 1 MB ROM whose RomTags name neither $E00000 nor $F80000 ({romname(first)}, then {romname(second)}), {order}: {done}, and taken as the emulators map it, extended ROM first")
