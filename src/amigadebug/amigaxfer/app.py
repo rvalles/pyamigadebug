@@ -48,7 +48,7 @@ class AmigaXfer(wx.App):
         info.SetName("amigaXfer")
         info.SetVersion(self.version)
         info.SetDescription("Data transfer and tools for an Amiga on the serial port.")
-        info.SetCopyright("(C) 2021-2026 Roc Vallès i Domènech")
+        info.SetCopyright("(C) 2021-2026 Roc Vallès Domènech")
         wx.adv.AboutBox(info)
         return
     def SetupDialogDone(self, session, resetfirst, crashstrap, strap, link):

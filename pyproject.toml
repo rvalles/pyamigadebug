@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "amigadebug"
 dynamic = ["version"]
-description = "Control an Amiga remotely through its kickstart ROM debugger, over a serial port."
+description = "Instrument and control an Amiga over serial, through its kickstart ROM's debugger."
 readme = "README.md"
 #The 68000 decoders under asm/thirdparty (MIT, zlib, the Unlicense) are built into asm/out: the expression names their licences beside ours, and their texts travel with every copy.
 license = "MIT AND Zlib AND Unlicense"
 license-files = ["LICENSE", "src/amigadebug/asm/thirdparty/*/LICENSE*", "src/amigadebug/asm/thirdparty/*/COPYING"]
-authors = [{name = "Roc Vallès i Domènech", email = "vallesroc@gmail.com"}]
+authors = [{name = "Roc Vallès Domènech", email = "vallesroc@gmail.com"}]
 requires-python = ">=3.9"
 dependencies = ["pyserial"]
 

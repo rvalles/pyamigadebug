@@ -46,7 +46,7 @@ def details(name, what):
     from PyInstaller.utils.win32.versioninfo import FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo
     version = amigadebug.__version__
     numbers = tuple((list(map(int, re.findall(r'\d+', version))) + [0] * 4)[:4])
-    owner = 'Roc Vallès i Domènech'
+    owner = 'Roc Vallès Domènech'
     fields = {'CompanyName': owner, 'FileDescription': what, 'FileVersion': version, 'InternalName': name, 'LegalCopyright': f'(C) 2021-2026 {owner}', 'OriginalFilename': f'{name}.exe', 'ProductName': 'amigaXfer', 'ProductVersion': version}
     #US English, Unicode.
     return VSVersionInfo(ffi=FixedFileInfo(filevers=numbers, prodvers=numbers), kids=[StringFileInfo([StringTable('040904B0', [StringStruct(*field) for field in fields.items()])]), VarFileInfo([VarStruct('Translation', [0x409, 1200])])])

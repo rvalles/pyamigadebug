@@ -37,6 +37,6 @@ init:
 name:
     dc.b "setvbr.resident",0
 idstring:
-    dc.b "setvbr.resident 1.0 (14.10.2026)",13,10,0
+    dc.b "setvbr.resident 1.0 (30.12.2026)",13,10,0
     even
     include "vbr.i"

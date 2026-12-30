@@ -1,5 +1,5 @@
 #The one place the version is written: pyproject.toml, freeze.py and amigaXfer's windows read it from here.
-__version__ = "1.1.3.dev0"
+__version__ = "1.2.0"
 from .debugger import AmigaDebugger, DebuggerCallError, DebuggerLinkError
 from .romwack import RomWack
 from .sad import SAD

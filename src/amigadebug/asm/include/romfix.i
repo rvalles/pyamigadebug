@@ -4,7 +4,7 @@ ROMFIX_VERSION equ 1
 ROMFIX_REVISION equ 0
 ;The id string; the module puts $VER: before it, so `version` finds it in the resident and, through the incbin, in C:romfix.
 romfixid macro
-    dc.b "romfix \<ROMFIX_VERSION>.\<ROMFIX_REVISION> (8.11.2026)",13,10,0
+    dc.b "romfix \<ROMFIX_VERSION>.\<ROMFIX_REVISION> (30.12.2026)",13,10,0
     endm
 ROMFIX_PRI equ -30
 ;The request: its result, then one entry per fix the installer looked at.
