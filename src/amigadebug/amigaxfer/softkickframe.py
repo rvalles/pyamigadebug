@@ -35,7 +35,7 @@ class Told(object):
 class SoftkickFrame(wx.Frame):
     METHODS = [u"Automatic", u"MMU-mapped", u"Relocated", u"MapROM"]
     (AUTOMATIC, MAPPED, RELOCATED, MAPROM) = range(4)
-    HINT = "Pick a kickstart image for what it is and where its relocation table comes from; with DryRun ticked, Kick and Load modules then ask the Amiga and change nothing.\n\nAutomatic maps the image over the ROM where a 68030's MMU translates and relocates it anywhere else, which takes a table for exactly that image: one of amigaXfer's own, or an SKick .RTB or an MKick .kick named in Table or found in Tables. MMU-mapped kicks only where the image is mapped, and Relocated leaves the MMU alone. MapROM writes the image into the ROM window of a Blizzard board with MapROM on.\n\nA module is an Amiga executable or a flat position-independent binary that holds a Resident.\n\nThe CLI's softkick verbs do more: patch sets, exec 45.20 under a 3.1 image (--exec), an extended ROM in a file of its own (--ext), an image saved for flash and kicked in place (--save, --inplace), a write-protected relocation (--relocate), the escape and retry settings, a module's priority, type and memory, and prepare, unkick, restoremem and status.\n"
+    HINT = "Pick a kickstart image for what it is and where its relocation table comes from.\n\nAutomatic maps the image over the ROM where a 68030's MMU can do so. Otherwise, a relocation table is needed: one of the bundled ones, or an SKick .RTB or an MKick .kick, specified in Table or found in Tables. MapROM uses a Blizzard board's own MapROM, and only when picked.\n\nA module is an Amiga executable or a flat position-independent binary that holds a Resident.\n\nMore functionality is reachable via the CLI, such as: patch sets, exec 45.20 under a 3.1 image (--exec), an extended ROM in a file of its own (--ext), an image saved for flash and kicked in place (--save, --inplace), a write-protected relocation (--relocate), the escape and retry settings, a module's priority, type and memory, and prepare, unkick, restoremem and status.\n"
     def __init__(self):
         (self.endcallback, self.session, self.link, self.adopt, self.hostset, self.woke) = (None, None, None, None, False, False)
         (self.busy, self.wantclose, self.gone, self.hush, self.moduledir) = (False, False, False, False, "")
@@ -62,13 +62,13 @@ class SoftkickFrame(wx.Frame):
             return (field, button)
         row = wx.BoxSizer(wx.HORIZONTAL)
         label(row, u"ROM image")
-        (self.m_rom, self.m_rombrowse) = picker(row, u"256K, 512K or 1 MB as emulators take it, in any byte order, or a hunk ROM such as AROS's aros.rom.gz")
+        (self.m_rom, self.m_rombrowse) = picker(row, u"256/512/1024KB, in any byte order, or a hunk ROM such as AROS's aros.rom.gz")
         sizer.Add(row, 0, wx.EXPAND, 5)
         row = wx.BoxSizer(wx.HORIZONTAL)
         label(row, u"Method")
         self.m_method = wx.Choice(self, wx.ID_ANY, wx.DefaultPosition, wx.DefaultSize, self.METHODS, 0)
         self.m_method.SetSelection(self.AUTOMATIC)
-        self.m_method.SetToolTip(u"Automatic: mapped by a 68030's MMU where it translates, relocated anywhere else")
+        self.m_method.SetToolTip(u"Automatic: mapped by 68030 MMU where possible, else relocated")
         row.Add(self.m_method, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         label(row, u"Memory")
         self.m_memory = wx.Choice(self, wx.ID_ANY, wx.DefaultPosition, wx.DefaultSize, [u"Automatic"] + list(MEMTYPES), 0)
@@ -78,10 +78,10 @@ class SoftkickFrame(wx.Frame):
         sizer.Add(row, 0, wx.EXPAND, 5)
         row = wx.BoxSizer(wx.HORIZONTAL)
         label(row, u"Table")
-        (self.m_table, self.m_tablebrowse) = picker(row, u"A relocation table for exactly this image: an SKick .RTB or an MKick .kick, told apart by what the file holds")
+        (self.m_table, self.m_tablebrowse) = picker(row, u"A relocation table for the image: an SKick .RTB or an MKick .kick")
         label(row, u"Tables")
         self.m_tables = wx.DirPickerCtrl(self, wx.ID_ANY, wx.EmptyString, u"Select a directory of relocation tables", wx.DefaultPosition, wx.DefaultSize, wx.DIRP_DIR_MUST_EXIST | wx.DIRP_USE_TEXTCTRL)
-        self.m_tables.SetToolTip(u"A directory of relocation tables, where the one whose checksum is the image's is taken")
+        self.m_tables.SetToolTip(u"A directory of relocation tables, auto searched")
         row.Add(self.m_tables, 1, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         sizer.Add(row, 0, wx.EXPAND, 5)
         row = wx.BoxSizer(wx.HORIZONTAL)
@@ -105,18 +105,18 @@ class SoftkickFrame(wx.Frame):
         self.m_status.SetInitialSize(self.m_status.GetSizeFromTextSize(self.m_status.GetTextExtent("A" * 9)))
         row.Add(self.m_status, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_dryrun = wx.CheckBox(self, wx.ID_ANY, u"DryRun", wx.DefaultPosition, wx.DefaultSize, 0)
-        self.m_dryrun.SetToolTip(u"Goes through every check and computation on the Amiga and stops short of anything the next reset reads")
+        self.m_dryrun.SetToolTip(u"Does every check without actually softkicking")
         row.Add(self.m_dryrun, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_reset = wx.CheckBox(self, wx.ID_ANY, u"Reset", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_reset.SetValue(True)
-        self.m_reset.SetToolTip(u"Resets the Amiga once the work is done, which ends amigaXfer's connection; unticked, the Amiga stays in its debugger and the next reset boots what was armed")
+        self.m_reset.SetToolTip(u"Resets the Amiga when done, which ends the connection. Unticked, the next reset boots the image")
         row.Add(self.m_reset, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         row.Add((0, 0), 1, wx.EXPAND, 5)
         self.m_kick = wx.Button(self, wx.ID_ANY, u"Kick", wx.DefaultPosition, wx.DefaultSize, 0)
         self.m_kick.SetToolTip(u"Puts the image in place for the next reset to boot, then loads the modules listed")
         row.Add(self.m_kick, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_load = wx.Button(self, wx.ID_ANY, u"Load modules", wx.DefaultPosition, wx.DefaultSize, 0)
-        self.m_load.SetToolTip(u"Registers the modules listed with the kickstart running now, or with a kick that is armed")
+        self.m_load.SetToolTip(u"Loads the modules for the running kickstart, or the one just kicked")
         row.Add(self.m_load, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_exit = wx.Button(self, wx.ID_ANY, u"Exit", wx.DefaultPosition, wx.DefaultSize, 0)
         row.Add(self.m_exit, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
@@ -297,7 +297,7 @@ class SoftkickFrame(wx.Frame):
         elif hunks and method in (self.MAPPED, self.MAPROM):
             refusal = f"{self.METHODS[method]} takes an image built for the ROM's own address, and a hunk ROM is placed by its relocations: Automatic kicks it."
         elif method == self.MAPROM and modules:
-            refusal = "MapROM resets as soon as the image is written, so it takes no modules with it: empty the list, and after the reset load them with Load modules."
+            refusal = "MapROM resets as soon as the image is written, so it takes no modules with it: empty the list, and load them after the reset via Load modules."
         if refusal:
             print(refusal)
             self.m_report.ChangeValue("\n".join(lines + [refusal]) + "\n")

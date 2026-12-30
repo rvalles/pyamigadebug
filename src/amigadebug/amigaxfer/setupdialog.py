@@ -104,7 +104,7 @@ class SetupDialog(wx.Frame):
     #What a failed connect says of the other choice, in the same order.
     OTHERS = ["RomWack was the debugger chosen. Kickstart 3.0 and 3.1 have SAD instead.", "SAD was the debugger chosen. Kickstart 1.x, 2.x, 3.1.4 and 3.2 have RomWack instead."]
     #What it says of the Wake box, unticked and ticked.
-    WAKES = ["Wake was not ticked. An Amiga that is running is at no debugger's prompt: where setrbf has been run on it, Wake takes it over.", "Wake was ticked. A running Amiga answers it only where setrbf has been run on it since its last reset."]
+    WAKES = ["Wake was not ticked. A running Amiga on which setrbf has been run needs it.", "Wake was ticked. It needs setrbf, run since the Amiga's last reset."]
     #What it says of a rate the session warns of, in the session's words.
     FAST = "In some video modes, serial above 115200 might be unreliable."
     def __init__(self, endcallback, version):
@@ -173,11 +173,11 @@ class SetupDialog(wx.Frame):
         self.m_crashstrap.Bind(wx.EVT_CHECKBOX, self.onCheckBox)
         wSizer1.Add(self.m_crashstrap, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_resetfirst = wx.CheckBox(self, wx.ID_ANY, u"ResetFirst", wx.DefaultPosition, wx.DefaultSize, 0)
-        self.m_resetfirst.SetToolTip(u"Reboots for cleaner env")
+        self.m_resetfirst.SetToolTip(u"Reboots the Amiga first, for a clean start")
         self.m_resetfirst.Bind(wx.EVT_CHECKBOX, self.onCheckBox)
         wSizer1.Add(self.m_resetfirst, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_wake = wx.CheckBox(self, wx.ID_ANY, u"Wake", wx.DefaultPosition, wx.DefaultSize, 0)
-        self.m_wake.SetToolTip(u"Takes over a running Amiga through setrbf, where that has been run on it")
+        self.m_wake.SetToolTip(u"Takes over a running Amiga on which setrbf has been run")
         self.m_wake.SetValue(saved.get("wake") is True)
         wSizer1.Add(self.m_wake, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         bSizer1.Add(wSizer1, 0, wx.EXPAND, 5)
@@ -188,11 +188,11 @@ class SetupDialog(wx.Frame):
         self.m_paranoid.SetValue(saved.get("paranoid") is True)
         wSizer2.Add(self.m_paranoid, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_debug = wx.CheckBox(self, wx.ID_ANY, u"Debug", wx.DefaultPosition, wx.DefaultSize, 0)
-        self.m_debug.SetToolTip(u"Extra debug text")
+        self.m_debug.SetToolTip(u"Logs every exchange with the Amiga")
         self.m_debug.SetValue(saved.get("debug") is True)
         wSizer2.Add(self.m_debug, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_logwindow = wx.CheckBox(self, wx.ID_ANY, u"LogWindow", wx.DefaultPosition, wx.DefaultSize, 0)
-        self.m_logwindow.SetToolTip(u"Redirect log to a window")
+        self.m_logwindow.SetToolTip(u"Shows the log in a window")
         self.m_logwindow.SetValue(saved.get("logwindow") is not False)
         wSizer2.Add(self.m_logwindow, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_setclock = wx.CheckBox(self, wx.ID_ANY, u"SetClock", wx.DefaultPosition, wx.DefaultSize, 0)

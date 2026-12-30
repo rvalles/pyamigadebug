@@ -67,7 +67,7 @@ def partlines(disk, commands, table, nodes, lines):
     return out
 class HddFrame(wx.Frame):
     #A disk is named (device, unit, gayle), gayle for Gayle's IDE port through our own code, as the CLI's --gayle.
-    HINT = "Pick a disk for what the CLI's disk show says of it: the commands its driver answers and how far each reaches, its RDB's partitions and handlers with their warnings, and AmigaOS's view of them. Pick a partition for the same of it alone. The CLI's disk verbs do more: restoring, editing and formatting among it."
+    HINT = "Pick a disk or a partition. Currently read-only; use the CLI (amigadebug disk) for write functionality."
     def __init__(self):
         (self.endcallback, self.session, self.busy, self.wantclose, self.stop, self.filling) = (None, None, False, False, False, False)
         (self.reports, self.listing, self.samples, self.began) = ({}, [], collections.deque(), 0.0)
@@ -78,7 +78,7 @@ class HddFrame(wx.Frame):
         sizer = wx.BoxSizer(wx.VERTICAL)
         top = wx.BoxSizer(wx.HORIZONTAL)
         self.m_tree = wx.TreeCtrl(self, wx.ID_ANY, wx.DefaultPosition, wx.DefaultSize, wx.TR_HAS_BUTTONS | wx.TR_HIDE_ROOT | wx.TR_LINES_AT_ROOT | wx.TR_SINGLE)
-        self.m_tree.SetToolTip(u"The disks AmigaOS has partitions on, and Gayle's IDE port where there is one")
+        self.m_tree.SetToolTip(u"The disks AmigaOS has partitions on, and Gayle's IDE port where present")
         top.Add(self.m_tree, 2, wx.ALL | wx.EXPAND, 5)
         self.m_report = wx.TextCtrl(self, wx.ID_ANY, wx.EmptyString, wx.DefaultPosition, wx.DefaultSize, wx.TE_MULTILINE | wx.TE_READONLY)
         self.m_report.SetFont(font)
@@ -91,10 +91,10 @@ class HddFrame(wx.Frame):
         self.m_target = wx.FilePickerCtrl(self, wx.ID_ANY, wx.EmptyString, u"Select a file", wx.EmptyString, wx.DefaultPosition, wx.DefaultSize, wx.FLP_SAVE | wx.FLP_USE_TEXTCTRL)
         middle.Add(self.m_target, 1, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_backuprdb = wx.Button(self, wx.ID_ANY, u"Backup RDB", wx.DefaultPosition, wx.DefaultSize, 0)
-        self.m_backuprdb.SetToolTip(u"Saves the picked disk's RDB blocks, with a .json beside them naming the disk")
+        self.m_backuprdb.SetToolTip(u"Images the selected disk's RDB partition table")
         middle.Add(self.m_backuprdb, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_backuppart = wx.Button(self, wx.ID_ANY, u"Backup partition", wx.DefaultPosition, wx.DefaultSize, 0)
-        self.m_backuppart.SetToolTip(u"Saves the picked partition's blocks as an image, its .json beside it; stopped, the same again goes on from where it stopped")
+        self.m_backuppart.SetToolTip(u"Images the selected partition (resumable)")
         middle.Add(self.m_backuppart, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         sizer.Add(middle, 0, wx.EXPAND, 5)
         self.m_progress = wx.Gauge(self, wx.ID_ANY, 1000, wx.DefaultPosition, wx.DefaultSize, wx.GA_HORIZONTAL)
@@ -106,7 +106,7 @@ class HddFrame(wx.Frame):
         self.m_status.SetInitialSize(self.m_status.GetSizeFromTextSize(self.m_status.GetTextExtent("A" * 9)))
         bottom.Add(self.m_status, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_noprobe = wx.CheckBox(self, wx.ID_ANY, u"NoProbe", wx.DefaultPosition, wx.DefaultSize, 0)
-        self.m_noprobe.SetToolTip(u"Asks a driver for the disk's size alone, for one that might not survive more; its commands, reach and identity then go unknown")
+        self.m_noprobe.SetToolTip(u"Asks the driver only for the disk's size (for unreliable drivers)")
         bottom.Add(self.m_noprobe, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         bottom.Add((0, 0), 1, wx.EXPAND, 5)
         for (name, label, width) in (("m_rate", u"Rate", 12), ("m_left", u"Left", 8), ("m_time", u"Time", 8)):
@@ -119,7 +119,7 @@ class HddFrame(wx.Frame):
             bottom.Add(field, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
             setattr(self, name, field)
         self.m_rescan = wx.Button(self, wx.ID_ANY, u"Rescan", wx.DefaultPosition, wx.DefaultSize, 0)
-        self.m_rescan.SetToolTip(u"Lists the disks again and forgets what was read of each")
+        self.m_rescan.SetToolTip(u"Reads the list of disks again")
         bottom.Add(self.m_rescan, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
         self.m_stop = wx.Button(self, wx.ID_ANY, u"Stop", wx.DefaultPosition, wx.DefaultSize, 0)
         bottom.Add(self.m_stop, 0, wx.ALL | wx.ALIGN_CENTER_VERTICAL, 5)
@@ -209,7 +209,7 @@ class HddFrame(wx.Frame):
                     report["label"] += f": {disk.bd.backend.model}, {size(disk.bd.blocks, disk.bd.blocksize)}"
                 commands = None if noprobe and not gayle else disk.commands()
                 if commands is None:
-                    lines.append("commands, reach and identity: not asked, NoProbe ticked")
+                    lines.append("commands, reach and identity: skipped (NoProbe)")
                 else:
                     lines += commandlines(disk, commands) + reachlines(disk, commands) + identitylines(disk, commands)
                 table = disk.rdb()
@@ -265,7 +265,7 @@ class HddFrame(wx.Frame):
                 listing.append(f"{device}{' ' + disk['version'] if disk['version'] else ''} unit {unit}:")
                 listing += ["  " + describepart(part, 512) for part in disk["partitions"]]
             if not found:
-                listing.append("AmigaOS knows of no partition on any disk.")
+                listing.append("AmigaOS knows no partitions.")
             (gayle, why) = gayleport(self.session)
             listing.append(f"Gayle's IDE port: {'scanned by our own code' if gayle else 'not scanned'}; {why}.")
             for unit in (0, 1) if gayle else ():
@@ -372,7 +372,7 @@ class HddFrame(wx.Frame):
             return None
         if os.path.exists(path) and not (resumable and os.path.exists(path + ".json")):
             self.UpdateStatus("Exists.")
-            print(f"{path} is there already: a backup is never written over a file.")
+            print(f"{path} exists: a backup is never overwritten.")
             return None
         return path
     def onBackupRdbPressed(self, event):
@@ -387,7 +387,7 @@ class HddFrame(wx.Frame):
         try:
             with Disk(self.session, device=device, unit=unit, gayle=gayle, probe=gayle or not noprobe) as disk:
                 print(disk.describe())
-                saved = disk.backup(path, command="amigaXfer HDD tool: backup RDB")
+                saved = disk.backup(path, command="amigaXfer HDD Tool: backup RDB")
                 print(f"backup: {saved}, and its sidecar {saved}.json")
                 status = "Done."
         except (IOError, ValueError, DebuggerCallError) as error:
@@ -419,7 +419,7 @@ class HddFrame(wx.Frame):
                         route = "scsi"
                         continue
                     print(disk.describe())
-                    state = readstate(disk, path, name, first, 0, count, f"amigaXfer HDD tool: backup partition {name}")
+                    state = readstate(disk, path, name, first, 0, count, f"amigaXfer HDD Tool: backup partition {name}")
                     export = disk.export(partition=name)
                     try:
                         print(f"reading {name}'s {count} blocks ({size(count, blocksize)}) into {path}" + (f"; DOS's {', '.join(n + ':' for n in export.inhibited)} inhibited until it ends" if export.inhibited else ""))
