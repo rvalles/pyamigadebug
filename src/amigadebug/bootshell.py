@@ -6,11 +6,11 @@ from .expansionlibrary import ExpansionLibrary
 from .node import Node
 from .resources import asmdata
 #Makes a shell build the machine's boot shell, from a bootblock's Debug() entry, before dos.library has run its rt_Init.
-#dos.library's rt_Init calls FindResident("shell") and reads that module's rt_Init as two segment addresses, not as code (37.175's ROM, #128): it MKBADDRs them into the boot process's seglist[4] (BCPL, behind "CLI") and seglist[8] (C, behind "shell" and "BootShell"), and CliInit AddSegments all three with system = -1.
+#dos.library's rt_Init calls FindResident("shell") and reads that module's rt_Init as two segment addresses, not as code (37.175's ROM): it MKBADDRs them into the boot process's seglist[4] (BCPL, behind "CLI") and seglist[8] (C, behind "shell" and "BootShell"), and CliInit AddSegments all three with system = -1.
 #So on 2.0 and up the hook is the slot naming "shell" in exec's ResModules table, which is in RAM: one poke, in time while dos.library is not yet a library.
-#1.2 and 1.3 have no exec module named "shell" (#132): BootCLI swaps the boot CLI's seglist instead, as dos adds its process (#133, #143).
+#1.2 and 1.3 have no exec module named "shell": BootCLI swaps the boot CLI's seglist instead, as dos adds its process.
 def dosstarted(amiga, execlib):
-    #Its rt_Init adds dos.library to LibList, so its absence places this entry before it; at maybedebug's, the first AddTask is a Run's and not the boot CLI's (#143).
+    #Its rt_Init adds dos.library to LibList, so its absence places this entry before it; at maybedebug's, the first AddTask is a Run's and not the boot CLI's.
     node = amiga.peek32(execlib.base + execlib.LibList)
     while (succ := amiga.peek32(node)):
         if amiga.readmem(amiga.peek32(node + Node.ln_Name), 12) == b"dos.library\0":
@@ -218,7 +218,7 @@ class BootShell(object):
         return was
 class BootCLI(object):
     #dos builds 1.2's and 1.3's boot CLI from a seglist array in its own code, so the swap is of the process's pr_SegList, between its AddTask and its first run, which is when GLOBIN binds it.
-    #Nine longwords, entry 4 the CLI's GLOBAL 1: +0x14 to +0x1c hold segments the count leaves out and dos reads by fixed offset, so the copy keeps them all and replaces entry 4 in place (#143).
+    #Nine longwords, entry 4 the CLI's GLOBAL 1: +0x14 to +0x1c hold segments the count leaves out and dos reads by fixed offset, so the copy keeps them all and replaces entry 4 in place.
     ARRAYBYTES = 0x24
     SHELLSLOT = 4
     #exec's jump table is in RAM even with the kickstart in flash, and dos adds every process through it.
@@ -265,6 +265,6 @@ class BootCLI(object):
         if written:
             amiga.poke32(task + DosLibrary.pr_SegList, prepared["array"] >> 2)
         amiga.clearbreak(slot)
-        #Not resume(): the stop is inside AddTask under its Forbid, and resume() from it left 1.3 at pc $55C (#133); startcont() is the path proven on iron (#143).
+        #Not resume(): the stop is inside AddTask under its Forbid, and resume() from it left 1.3 at pc $55C; startcont() is the path proven on iron.
         amiga.startcont()
         return {"task": task, "romarray": array, "romshell": romshell, "written": written}

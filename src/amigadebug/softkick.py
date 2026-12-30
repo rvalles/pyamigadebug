@@ -28,7 +28,7 @@ class Refused(Exception):
 #btst #7,$DE0002: an A3000 or A4000 socket ROM testing the cold-boot flag early in its cold start, before it looks at $4.
 GARYTEST = bytes.fromhex("0839000700DE0002")
 GARYCOLDBOOT = 0xDE0002
-#DENISEID's low byte: AGA's Lisa answers $F8 and ECS Denise $FC, where OCS Denise has no such register. MEASURED 2026-12-06 in fs-uae: an A4000 reads $FCF8, an A3000 $FFFC.
+#DENISEID's low byte: AGA's Lisa answers $F8 and ECS Denise $FC, where OCS Denise has no such register. MEASURED in fs-uae: an A4000 reads $FCF8, an A3000 $FFFC.
 (DENISEID, LISAID, ECSDENISEID) = (0xDFF07C, 0xF8, 0xFC)
 #The address window a kickstart ROM answers in, which is 512K whatever the image size. Only the granularity KICKMASK works at, and what findstub has to probe both halves of: a 256K image is NOT mirrored into the lower half, since nothing ever reads it, and a kicked one may share its window with other RAM.
 KICKWINDOW = 0x80000
@@ -73,7 +73,7 @@ class SoftKick(object):
         (self.dryblock, self.drymodules, self.drytags, self.savedfrom, self.savedfree) = (None, None, None, None, None)
         return
     def readmem(self, addr, size):
-        #The record and the recorded tables must be readable with NO snippet transport, because that transport is the thing under test whenever a kicked boot is being diagnosed: bringing it up to read the evidence can be killed by the very crash it exists to measure, and was. MEASURED 2026-09-16.
+        #The record and the recorded tables must be readable with NO snippet transport, because that transport is the thing under test whenever a kicked boot is being diagnosed: bringing it up to read the evidence can be killed by the very crash it exists to measure, and was.
         return self.snip.verifiedreadmem(addr, size) if self.snip else self.amiga.readmem(addr, size)
     def runningkick(self):
         return self.runningimage()[0] & KICKMASK
@@ -185,7 +185,7 @@ class SoftKick(object):
     #The top of chip and of slow is the next exec's supervisor stack. 1.3 carves 6K there by arithmetic, out of its own free list and over whatever is reserved, so a KickMem region in it fails its AllocAbs and every KickTag goes with it, silently.
     #2.04 and 3.1 allocate theirs after KickMemPtr's regions are taken (3.1 without fast RAM from the top of what is left: $76800..$78000 under a block at $78000, measured), so the image and the block, which KickMemPtr names, need the margin only under a pre-v36 target.
     #AROS takes $2000 for its own off the top of the highest-priority memory, slow before chip, ahead of the KickMem AllocAbs at RTF_COLDSTART, so its version 46 is charged too.
-    #On an A3000 or A4000 that memory is the motherboard RAM its expansion.library has found by then (MEASURED 2026-11-10: supervisor stack $07FFE000..$08000000), and on a TF534 the board's own Zorro III RAM, which AROS configures itself (MEASURED 2026-11-28: $403FE000..$40400000).
+    #On an A3000 or A4000 that memory is the motherboard RAM its expansion.library has found by then (MEASURED: supervisor stack $07FFE000..$08000000), and on a TF534 the board's own Zorro III RAM, which AROS configures itself (MEASURED: $403FE000..$40400000).
     #So an AROS image keeps the margin in any memory the kick stub does not place; the resident's AllocAbs of the image needs the whole slot free.
     #allocmodule charges it always, since a --memtype body is free memory until the claimer runs. $2000 clears the $1800 both take, and an unknown target is charged too.
     STACKMARGIN = 0x2000
@@ -267,7 +267,7 @@ class SoftKick(object):
             raise Refused("no chip or slow RAM wide enough for the kick block, and nowhere else answers when ColdCapture runs.")
         best = min(early, key=lambda head: (MEMTYPES.index(head["type"]), -head["upper"]))
         #Directly below the image when the image is in that same region, so the two are one contiguous reservation under one trimmed mh_Upper.
-        #Not merely because the image is in early memory, which is what used to decide it: an image in chip would drag the block into chip alongside it even where slow RAM existed, spending 32K of the only memory the chipset can reach and parking the block where a stale copper list can execute it. Slow is beyond the chipset entirely.
+        #Not merely because the image is in early memory: an image in chip would drag the block into chip alongside it even where slow RAM existed, spending 32K of the only memory the chipset can reach and parking the block where a stale copper list can execute it. Slow is beyond the chipset entirely.
         if dest is not None and best["lower"] <= dest < best["upper"]:
             return dest - KICKBLOCKSIZE
         top = self.blockend(best["upper"] - self.stackmargin(targetversion, aros))
@@ -327,7 +327,7 @@ class SoftKick(object):
         return reset if 32 <= at < len(self.socket()) - 1 and self.socket()[at:at + 2] == b"\x4e\x70" else None
     def sized(self, base, size):
         #The first word in this range that the socket ROM will have written before the stub runs, or None: the one blockend keeps the block off, in the last 4K of every 256K of the memory at $C00000.
-        #A 2.0 or later cold start sizes that memory before its ColdCapture call only where it cannot read ExecBase, as one on a board with no address yet. MEASURED 2026-12-07: a 3.1 image at $C80000 lost two such words and its kick was refused at the reset.
+        #A 2.0 or later cold start sizes that memory before its ColdCapture call only where it cannot read ExecBase, as one on a board with no address yet. MEASURED: a 3.1 image at $C80000 lost two such words and its kick was refused at the reset.
         if earlyram(self.execlib.base) or self.socketversion() < 36:
             return None
         return next((word for word in range(SLOWRAM[0] + 0x3F09A, SLOWRAM[1], 0x40000) if base - 1 <= word < base + size), None)
@@ -340,7 +340,7 @@ class SoftKick(object):
     def chooseexec(self, length, taken, targetversion, walk):
         #Where kick --exec's exec goes: where choosedest would put an image, the highest-ranked memory as MEMTYPES ranks it on no board the stub's walk stops short of, at the top of its highest free run clear of the spans taken, the image's slot and the block, which are not reserved yet.
         for head in sorted(self.executil.memheaders(), key=lambda head: (MEMTYPES.index(head["type"]), -head["upper"])):
-            #Outside chip and slow, which exec sizes itself, mh_Upper is AddMemList's base plus size while RAM ends on a 4K boundary: MEASURED 2026-12-05, a TF534's header 8 bytes into its 4 MB gives $40400008, 8 bytes into an alias of the board's start.
+            #Outside chip and slow, which exec sizes itself, mh_Upper is AddMemList's base plus size while RAM ends on a 4K boundary: MEASURED, a TF534's header 8 bytes into its 4 MB gives $40400008, 8 bytes into an alias of the board's start.
             top = head["upper"] - self.stackmargin(targetversion) if earlyram(head["lower"]) else head["upper"] & ~0xFFF
             free = [(base, min(base + span, top)) for (base, span) in self.freeruns(head)]
             for (lower, upper) in taken:
@@ -382,7 +382,7 @@ class SoftKick(object):
         heads = [head for head in self.executil.memheaders() if head["lower"] < dest + size and dest < head["upper"]]
         return sum(min(run + span, dest + size) - max(run, dest) for head in heads for (run, span) in self.freeruns(head) if run < dest + size and dest < run + span)
     def answers(self, addr, size):
-        #Whether memory is certain to be there, for a read nobody asked for: chip and slow as exec sized them, a MemHeader's span, or a region KickMemPtr took. An MMU that maps only what its exec lists, as AROS's does on an A3000 and on any 68040, turns one read elsewhere into a bus fault the session does not survive (MEASURED 2026-11-10 at $200004).
+        #Whether memory is certain to be there, for a read nobody asked for: chip and slow as exec sized them, a MemHeader's span, or a region KickMemPtr took. An MMU that maps only what its exec lists, as AROS's does on an A3000 and on any 68040, turns one read elsewhere into a bus fault the session does not survive (MEASURED at $200004).
         (chip, slow) = (self.amiga.peek32(self.execlib.base + self.execlib.MaxLocMem), self.amiga.peek32(self.execlib.base + self.execlib.MaxExtMem))
         return addr + size <= chip or SLOWRAM[0] <= addr and addr + size <= slow or self.covered(addr, size) or any(base <= addr and addr + size <= base + length for (base, length) in self.livekickmem())
     def covered(self, addr, size):
@@ -440,7 +440,7 @@ class SoftKick(object):
             self.execlib.CloseLibrary(base)
     def boardrecords(self):
         #Recorded from the MemHeaders while they still exist. Memory the motherboard decodes is skipped: it is sized by the ROM every boot and comes back on its own, where an autoconfig board does not.
-        #Chip and slow both, not chip alone. Slow RAM is not MEMF_CHIP, so the old test recorded it as a board -- MEASURED, "recorded board memory 0x00c00020..0x00d80000" on the first kick that ever had slow to record. That matters beyond tidiness: configboards used to match the recorded table BY SIZE, so a real Zorro II board asking for as many bytes as the slow region would be handed $C00000 and mapped over motherboard RAM.
+        #Chip and slow both, not chip alone. Slow RAM is not MEMF_CHIP, so a test for that alone would record it as a board.
         #Still recorded from the MemHeaders rather than from the ConfigDev list, because the table's other consumer is kickresident.S's AddMemList re-add, which must cover memory that has no ConfigDev at all, such as a region somebody AddMem'd.
         heads = [head for head in self.executil.memheaders() if not earlyram(head["lower"])]
         boards = self.configdevs()
@@ -706,7 +706,7 @@ class SoftKick(object):
         return offset
     #A module registered against the ROM in the socket needs no kick at all: KickMemPtr and KickTagPtr are ExecBase fields the ROM's OWN cold start processes, so one chunk of chip RAM, a RomTag and the triple are the whole mechanism. This is what LoadModule 1.1 does, and what it was written for -- loading scsi.device or a FastFileSystem into a machine whose ROM has neither.
     #The chunk carries its own MemList and KickTag array ahead of the module, so nothing outside it has to be found again: [exec's 8][MemList 24][tags 8][module].
-    #THE FIRST 8 BYTES OF A KickMem REGION ARE EXEC'S: an AllocAbs that leaves free memory above what it took writes a MemChunk header, mc_Next then mc_Bytes, at the end of the block, which is the start of the region above, and first links that remainder through the old header, which is the block's own start when the block began the chunk ($F81DAA-$F81DB2 in 37.175, $F81FBA in 40.63, $FC18E0 in 34.5). The cold start sums the nodes BEFORE that walk and never again, so with the node at offset 0 the boot after refused the whole triple. MEASURED 2026-09-22: the crasher's chunk directly below kickfault's put 0x2f8, the free bytes above it, into ln_Pred; on 40.63 kickfault's own AllocAbs put 0x1fe800 into ln_Succ as well.
+    #THE FIRST 8 BYTES OF A KickMem REGION ARE EXEC'S: an AllocAbs that leaves free memory above what it took writes a MemChunk header, mc_Next then mc_Bytes, at the end of the block, which is the start of the region above, and first links that remainder through the old header, which is the block's own start when the block began the chunk ($F81DAA-$F81DB2 in 37.175, $F81FBA in 40.63, $FC18E0 in 34.5). The cold start sums the nodes BEFORE that walk and never again, so with the node at offset 0 the boot after refused the whole triple. MEASURED: the crasher's chunk directly below kickfault's put 0x2f8, the free bytes above it, into ln_Pred; on 40.63 kickfault's own AllocAbs put 0x1fe800 into ln_Succ as well.
     (MODULECHUNK_MEMLIST, MODULECHUNK_TAGS, MODULECHUNK_IMAGE) = (8, 8 + MEMLISTENTRY, 8 + MEMLISTENTRY + 8)
     def triple(self):
         if self.pending:
@@ -779,7 +779,7 @@ class SoftKick(object):
         #The block always, and the image too when it is in memory the motherboard decodes. Both halves of that are MEASURED and they pull against each other, so this is a trade rather than a rule: naming the image is what stops an ordinary HOST boot handing that chip RAM out, which wiped a 512K image at $180000 twice; but under the KICKED image that same range is excluded from exec's free list by the image's own relocated ROM range table, so the AllocAbs cannot succeed there, and one failure means no KickTag runs at all. Surviving wins, since without the image there is nothing to kick.
         #An expansion board stays out regardless: on the boot after a kick it has no address yet.
         #And only when a MemHeader covers it: after a prepare boot the bank holding the image is in none, so the incoming exec cannot allocate it either, and naming it is the one failed AllocAbs that drops every KickTag.
-        #The exception is chip that prepare --chip hid from the host: a v36+ exec sizes all of chip itself whatever MaxLocMem it is handed (MEASURED 2026-10-13), so there it allocates.
+        #The exception is chip that prepare --chip hid from the host: a v36+ exec sizes all of chip itself whatever MaxLocMem it is handed (MEASURED), so there it allocates.
         named = earlyram(dest) and (self.covered(dest, size) or (dest + size <= 0x200000 and (targetversion or 0) >= 36))
         #kick --exec's exec too where the incoming exec lists that memory itself, chip from $4000 and slow; on a board the resident keeps it out of what it adds.
         regions = sorted([(block, KICKBLOCKSIZE)] + ([(dest, size)] if named else []) + ([execrange] if execrange and earlyram(execrange[0]) and self.covered(*execrange) else []))

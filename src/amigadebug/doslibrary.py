@@ -238,7 +238,7 @@ class DosLibrary(Library):
         self.revision = fullversion & 0xFFFF
         return
     def requireprocess(self):
-        #Every entry point here works through the current process, reaching for pr_MsgPort and friends, so a plain task takes an address error and gurus the machine. Lock() and Delay() both hung the rig this way before it was checked.
+        #Every entry point here works through the current process, reaching for pr_MsgPort and friends, so a plain task takes an address error and gurus the machine. Lock() and Delay() both hang the machine so.
         #Keyed on the call task's victim, since ThisTask changes exactly when one is installed or released; the answer costs two round trips and every dos call would otherwise pay it.
         victim = self.execlib.calltaskvictim
         if self.isprocess is None or victim != self.processcheckedfor:

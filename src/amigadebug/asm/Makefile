@@ -1,7 +1,7 @@
 as = vasmm68k_mot
 out = out
 #Sources are grouped by what the thing IS; every build product lands in one directory, which is what the package ships and what clean removes.
-#$(out) is on the include path because setnmi incbins the built arossad.o, nmiprobe.o and nmiarm.o, the first of which used to sit beside it.
+#$(out) is on the include path because setnmi incbins the built arossad.o, nmiprobe.o and nmiarm.o.
 asflags = -Fbin -phxass -Iinclude -I$(out) #-quiet
 #-nosym because vasm puts a symbol table in every hunk executable by default, and nothing on either side of the wire reads it.
 hunkflags = -Fhunkexe -kick1hunks -phxass -nosym -Iinclude -I$(out)

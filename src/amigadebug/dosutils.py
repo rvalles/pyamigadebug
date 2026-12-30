@@ -538,7 +538,7 @@ class DosUtils(object):
             raise IOError(f"AddSegment() refused {name}.")
         return (name, seglist, pure)
     #1.3 has none of dos's assign calls, and builds these nodes with BCPL's getvec: upb+1 longs after a longword holding the whole allocation's size.
-    #MEASURED 2026-09-25: C:Assign's node is getvec(10), 48 with its header, and 2.x's AllocVec lays out the same, so either side frees the other's.
+    #MEASURED: C:Assign's node is getvec(10), 48 with its header, and 2.x's AllocVec lays out the same, so either side frees the other's.
     def _getvec(self, upb):
         size = (upb + 2) * 4
         block = self.execlib.AllocMem(size, self.execlib.MEMF_PUBLIC | self.execlib.MEMF_CLEAR)
@@ -641,7 +641,7 @@ class DosUtils(object):
         if namebptr:
             self._freevec(namebptr << 2)
         self._freevec(node)
-    #A MountList keyword's DosEnvec slot, and what both ROMs' own Mount fill in for a keyword an entry leaves out, MEASURED 2026-09-25. 17 and 18 are 2.x's Baud and Control, which 1.3's filesystem never reads.
+    #A MountList keyword's DosEnvec slot, and what both ROMs' own Mount fill in for a keyword an entry leaves out, MEASURED. 17 and 18 are 2.x's Baud and Control, which 1.3's filesystem never reads.
     ENVECSLOTS = {"surfaces": 3, "blockspertrack": 5, "reserved": 6, "interleave": 8, "lowcyl": 9, "highcyl": 10, "buffers": 11, "bufmemtype": 12, "maxtransfer": 13, "mask": 14, "bootpri": 15, "dostype": 16, "baud": 17}
     ENVECDEFAULTS = (18, 128, 0, 0, 1, 0, 2, 0, 0, 0, 0, 5, 3, 0x7FFFFFFF, 0xFFFFFFFE, 0, 0x444F5300, 1200, 0)
     NODEKEYWORDS = ("device", "unit", "flags", "handler", "filesystem", "stacksize", "priority", "globvec", "mount")

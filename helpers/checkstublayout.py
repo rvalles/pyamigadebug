@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 #Fails the build when the two copies of a stub layout disagree, or when either has drifted from the stub the assembler actually emitted.
-#The asm side cannot check itself: vasm evaluates ifne while parsing, before addresses settle, so an assertion on stubend-stub fires on every field whenever code precedes the template. Measured 2026-08-23. The artifact is the better witness anyway, being what the Amiga runs.
+#The asm side cannot check itself: vasm evaluates ifne while parsing, before addresses settle, so an assertion on stubend-stub fires on every field whenever code precedes the template. The artifact is the better witness anyway, being what the Amiga runs.
 #A stale size is not cosmetic: unsetnmi.S, removenmi() and unhooktraps() all hand one to FreeMem.
 import argparse, ast, re, struct, sys
 #Each asm name and the host name holding the same value, or None where the host has no counterpart.

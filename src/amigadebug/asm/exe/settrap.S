@@ -1,6 +1,6 @@
     include "stublayout.i"
 ;Points the CPU's fault vectors at the debugger, so a crash parks the machine with its own frame still on the supervisor stack instead of reaching Alert.
-;The DEL-during-blink route cannot reach such a frame at all: a dead-end alert resets SSP to the top of the system stack before blinking. See task #35.
+;The DEL-during-blink route cannot reach such a frame at all: a dead-end alert resets SSP to the top of the system stack before blinking.
 ;The group is every fault vector exec leaves on its own generic ladder of two-byte stubs, which is what the host's traps subcommand hooks by default. Vector 24 as well as 2 because of MC68000UM 6.3.4: a BERR asserted during an interrupt acknowledge cycle takes the spurious interrupt vector, not the bus error one, and exec ignores those, which is why most BERRs at an idle prompt appear to do nothing.
 ;Each stub pushes its own vector number, so XCPT afterwards says which one happened.
 ;ROM-Wack's shared exception entry begins move.l #$F1E2D3C4,-(sp) and expects the vector number pushed already, exactly as for setnmi's level-7 stub.

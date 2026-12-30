@@ -1,7 +1,7 @@
 class TrackdiskDevice(object):
     #1760x 512 byte blocks
-    #11x blocks per sector
-    #0-10 s0, 11-22 s1, etc.
+    #11x blocks per track
+    #0-10 t0, 11-21 t1, etc.
     #ioreq: 0x20
     #iostdreq: +0x10 = 0x30
     io_Message = 0x0
@@ -106,7 +106,7 @@ class TrackdiskDevice(object):
         return ioerr
     def beginio(self):
         #DoIO writes IOF_QUICK over io_Flags before it enters the device -- "always set to IOF_QUICK", exec.library/DoIO -- so IOTDF_INDEXSYNC and IOTDF_WORDSYNC never arrive through it. The device's own vector takes the flags as given, and WaitIO collects the reply since IOF_QUICK is left clear.
-        #MEASURED 2026-09-14: through DoIO an index-synced read scatters like an unsynced one and io_Flags reads back 0; through here it lands within 8 bits every time and io_Flags still reads 0x10.
+        #MEASURED: through DoIO an index-synced read scatters like an unsynced one and io_Flags reads back 0; through here it lands within 8 bits every time and io_Flags still reads 0x10.
         device = self.amiga.peek32(self.ioreqaddr + self.io_Device)
         #Marked replied, the request reads NT_MESSAGE only once the device has taken it: an idle one can read so too.
         self.amiga.poke8(self.ioreqaddr + self.execlib.ln_Type, self.execlib.NT_REPLYMSG)

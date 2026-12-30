@@ -166,7 +166,7 @@ def parsestatus(data):
             "sectors": nrsec, "index": index}
 @contextmanager
 def directaccess(session, unit, size=CAPTUREBYTES, batch=False):
-    #trackdisk only steps when the asked-for track differs from the one it thinks it is on, so seeding that and moving the head underneath makes it DMA whatever is really there. Measured 2026-08-23.
+    #trackdisk only steps when the asked-for track differs from the one it thinks it is on, so seeding that and moving the head underneath makes it DMA whatever is really there. Measured.
     #Before either route opens the unit or allocates the capture, which could otherwise land over $8000.
     with rawlimit(session.amiga, session.execlib):
         if batch:
@@ -227,7 +227,7 @@ class _Track:
         status = parsestatus(data)
         return status if status["signature"] == DASIG else None
 class _XferTrack(_Track):
-    #The same three operations from inside the floppyxfer snippet, a serial exchange each rather than a DoIO. Measured 2026-08-25: a window costs libcall overhead, not disk or wire.
+    #The same three operations from inside the floppyxfer snippet, a serial exchange each rather than a DoIO. Measured: a window costs libcall overhead, not disk or wire.
     def __init__(self, fxio, size):
         (self.fxio, self.size) = (fxio, size)
     def read(self):

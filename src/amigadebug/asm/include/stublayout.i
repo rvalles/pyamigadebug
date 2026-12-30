@@ -76,7 +76,7 @@ COLDKICK_SUMMARK equ $53 ;'S', sent when the image did not checksum and the retr
 COLDKICK_ESCMARK equ $58 ;'X', sent when the button, ESC or the escape character stood us aside
 COLDKICK_UNDOMARK equ $45 ;'E', sent from the escape hatch itself: the kick is torn down and the host ROM gets the machine
 COLDKICK_OFF_BOOTS equ 34 ;entries counted, so a breadcrumb says WHICH boot wrote it
-;An image in fast RAM is not necessarily readable when ColdCapture runs, so a checksum failure is retried before the escape hatch is taken. On this rig the cause turned out not to be a slow board but an UNCONFIGURED one, which no amount of retrying reaches -- see COLDKICK_OFF_AUTOCFG -- but a board that is merely slow is the ordinary case the retries exist for.
+;An image in fast RAM is not necessarily readable when ColdCapture runs, so a checksum failure is retried before the escape hatch is taken. The retries are for a board that is merely slow; an UNCONFIGURED one no retry reaches, see COLDKICK_OFF_AUTOCFG.
 COLDKICK_OFF_RETRIES equ 36 ;extra attempts allowed, zero for an image the host put in chip or slow RAM
 COLDKICK_OFF_RETRYFRAMES equ 38 ;counts between attempts, and never zero: the counter is decrement-then-test
 COLDKICK_OFF_ATTEMPTS equ 40 ;how many it actually took, which is the measurement
@@ -101,7 +101,7 @@ COLDKICK_OFF_EXEC equ 88 ;the exec softkick kick --exec placed, which the stub c
 COLDKICK_OFF_EXECSIZE equ 92
 COLDKICK_OFF_EXECCHECK equ 96 ;the two longwords its check must come to, by the image's method
 COLDKICK_OFF_ACCEPT equ 104 ;the resident's last verdict on boards the socket had already placed: the low byte of that boot's count, then a KICKACCEPT code
-COLDKICK_OFF_ACCEPTS equ 106 ;entries that took the boards as the socket placed them, where they used to reset
+COLDKICK_OFF_ACCEPTS equ 106 ;entries that took the boards as the socket placed them, without a reset
 COLDKICK_OFF_IDENTITY equ 108 ;what was kicked, which the next kick compares with what it is asked to kick, or zero for none
 KICKIDENTITY_STRETCH equ $8000 ;the identity takes its image a stretch at a time, so C:softkick can stream it through this much before a slot is reserved
 KICKMMU_68030 equ 1 ;pmove to TC, TT0 and TT1
@@ -137,7 +137,7 @@ COLDKICK_WINDOWMARK equ $57 ;'W', sent once the escape window has closed with no
 COLDKICK_BOARDMARK equ $42 ;'B', sent once configboards has returned, so a fault inside it shows as its absence
 COLDKICK_RESETMARK equ $55 ;'U', sent just before the stub resets because nothing asked at $E80000 though the kick recorded boards
 COLDKICK_AGAINMARK equ $54 ;'T', sent right after K on the entry that follows that reset
-;The two above exist because the trail cannot be read after the fact: COLDKICK_TRAIL sits at $1d0, inside the exception vector table, and a host boot writes a default handler over it. Between the entry mark and the first checksum there was nothing on the wire at all, which is precisely the stretch a kick was dying in on 2026-09-18, so the steps the trail records are now also spoken.
+;The two above exist because the trail cannot be read after the fact: COLDKICK_TRAIL sits at $1d0, inside the exception vector table, and a host boot writes a default handler over it. Between the entry mark and the first checksum nothing else goes over the wire, so the steps the trail records are also spoken.
 COLDKICK_PREPMARK equ $50 ;'P', sent when a prepare boot has zeroed MaxExtMem and is handing back to the ROM
 COLDKICK_ACCEPTMARK equ $41 ;'A', sent instead of U when the boards the socket placed are taken as they stand
 ;The resident's verdicts, as COLDKICK_OFF_ACCEPT keeps them.
@@ -226,7 +226,7 @@ KICKBOARD_NAME equ 16 ;inline, because a name pointer has to stay valid and the 
 MEMHEADER_SIZE equ 32 ;exec builds the MemHeader at the base it is given, so mh_Lower is that far on
 MEMHEADER_OFF_LOWER equ 20
 MEMHEADER_OFF_UPPER equ 24
-EXEC_MEMLIST equ 322 ;SysBase->MemList, confirmed on the rig: its head walks $200000, $400 and the tail
+EXEC_MEMLIST equ 322 ;SysBase->MemList
 ;kickresident.S, the RTF_COLDSTART module the incoming exec reaches through KickTagPtr. It re-adds the autoconfig memory that a kick loses, because autoconfig answers once per power-on.
 ;Priority 109 puts it immediately below expansion.library, which is 110 in BOTH 1.3 and 2.04 and is what would normally have added that memory: the board appears at exactly the point in the sequence it should, with expansion.library already run and unable to be confused by a list it did not build.
 ;The strings live in the block rather than in the artifact, so editing the code cannot move them.

@@ -47,7 +47,7 @@ def _attached(args, **kwargs):
     #is two attaches back to back, and the probe closes its link the moment it syncs, without draining: what
     #the ROM says after that last read sits in the host's UART and is handed to the NEXT connection, ahead of
     #its own traffic. MEASURED: the second attach then read an address echo whose newline belonged to the
-    #stale line and stalled. That is #75 in a new place, and one attach cannot race itself.
+    #stale line and stalled. One attach cannot race itself.
     try:
         return opensession(args, **kwargs)
     except (DebuggerLinkError, TimeoutError):

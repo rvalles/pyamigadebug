@@ -53,7 +53,7 @@ start:
     move.l d0,(a0)
     move.w INTENAR,-(sp)
     move.w #INTF_RBF,INTENA
-;#74: a byte still pending makes the ROM's RawPutChar take it for a break-in and re-enter from inside its own banner.
+;A byte still pending makes the ROM's RawPutChar take it for a break-in and re-enter from inside its own banner.
     move.w #INTF_RBF,INTREQ
     jsr _LVODebug(a6)
     move.w (sp)+,d1

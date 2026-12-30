@@ -400,7 +400,7 @@ class DosFrame(wx.Frame):
             self.Enablement(True)
         return
     def StopFromWorker(self):
-        #Slept on the host rather than through dos.library's Delay(), which needs a Process and hung the rig when it did not have one.
+        #Slept on the host rather than through dos.library's Delay(), which needs a Process and hangs the Amiga without one.
         time.sleep(self.delay / 50)
         wx.CallAfter(self.Stop)
         return

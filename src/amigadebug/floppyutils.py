@@ -27,7 +27,7 @@ IBMSIZECODE = 2 #128 << N bytes a sector, in the ID field
 IBMIAMWORD = b"\x52\x24"
 IBMIAMMARK = 0xFC
 IBMSYNCBYTES = 12
-#A revolution at 300 RPM is 6334 decoded bytes at the PAL Amiga's 253.35 kbps (6250 at a PC's 250), so a RAWTRACKBYTES write runs about 70 past its own start and its tail lands over its head -- MEASURED 2026-09-13 at 72, the splice one byte wide. The lead is gap enough for that, for the splice, and for a spindle well off speed.
+#A revolution at 300 RPM is 6334 decoded bytes at the PAL Amiga's 253.35 kbps (6250 at a PC's 250), so a RAWTRACKBYTES write runs about 70 past its own start and its tail lands over its head -- MEASURED at 72, the splice one byte wide. The lead is gap enough for that, for the splice, and for a spindle well off speed.
 IBMLEADBYTES = 300
 #After the index mark, between a sector's ID and data fields, and after the data: the 765's own format values for nine DD sectors, so a PC rewriting one sector has the room its formatter would have left.
 (IBMGAP1, IBMGAP2, IBMGAP3) = (50, 22, 80)

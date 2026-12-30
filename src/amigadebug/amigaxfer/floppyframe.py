@@ -291,7 +291,7 @@ class FloppyFrame(wx.Frame):
             self.settles = True
             self.fxio.setlength(self.tracksize)
             self.drives = self._initdrives(self.MAXDRIVES)
-            #AFTER the drives are known, never before: this loop used to find the end by inhibiting until one failed, which asks DOS about a drive that is not there, and on 1.3 DeviceProc for such a name never returns.
+            #AFTER the drives are known, never before: inhibiting until one fails would ask DOS about a drive that is not there, and on 1.3 DeviceProc for such a name never returns.
             #_initdrives already answers the same question with an opendev that fails cleanly.
             for drive in range(0, self.drives if self.dosbase else 0):
                 wx.CallAfter(self.UpdateStatus, f"Inhibit DF{drive}:")

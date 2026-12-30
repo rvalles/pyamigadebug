@@ -124,7 +124,7 @@ good:
     move.l (sp)+,a1 ;compatibility with early ks. They need a1=ioreq.
     movem.l (sp)+,d2-d7/a2-a6 ;touches neither d0 nor a0, so the results set just above survive.
     rts
-;No graphics.library and no LoadView: the DMACON clear is what actually holds the colour, and opening graphics to null the view changes nothing on 2.04 and leaves 3.x black. Measured 2026-08-17, after the absolute lea that had silently skipped this whole block for years was fixed.
+;No graphics.library and no LoadView: the DMACON clear is what actually holds the colour, and opening graphics to null the view changes nothing on 2.04 and leaves 3.x black.
 blank:
     jsr _LVODisable(a6) ;else the vblank handler switches the copper straight back on
     move.w #$0180,DMACON ;a null view still runs gfx's copinit, which rewrites COLOR00 every frame

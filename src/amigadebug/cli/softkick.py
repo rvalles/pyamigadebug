@@ -860,7 +860,7 @@ def runkickrom(args):
     session.close()
     return 0
 def _earlygate(args, session, kicker, ext, hunks, aros, targetversion, walk):
-    #Why no RomTag goes in the image, or None. A 1.x socket validates ExecBase before any board has an address, so one on a board loses the kick at the next reset: MEASURED under 34.5 (#504).
+    #Why no RomTag goes in the image, or None. A 1.x socket validates ExecBase before any board has an address, so one on a board loses the kick at the next reset: MEASURED under 34.5.
     socketversion = kicker.socketversion()
     reasons = ((args.save or args.inplace, "--save and --inplace prepare an image for flash, before the block it would name exists"),
                (hunks or aros, "AROS's exec was not examined for it"),

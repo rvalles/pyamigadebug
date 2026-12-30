@@ -17,7 +17,7 @@ class A500Flash(object):
     MODEWINDOW = 0xf00000
     BANKS = ((0xe00000, 0x00000), (0xf00000, 0x40000))
     BANKWORDS = 0x40000
-    #Floor for the derived block size: what the fixed default used to be, so a full machine is never worse off.
+    #The least a derived block size falls to, however little memory is free.
     MINBLOCK = 0x8000
     UNLOCK1 = 0x555
     UNLOCK2 = 0x2aa
@@ -186,7 +186,7 @@ class A500Flash(object):
         return
     def blockfor(self, size):
         #512 KB at once is 25s, 50s when done in 16 blocks: buffer the whole image unless there is nowhere to put it.
-        #Half the largest free block leaves as much room as it takes, and the floor keeps the old fixed default.
+        #Half the largest free block leaves as much room as it takes, and never less than MINBLOCK.
         largest = self.execlib.AvailMem(self.memflags | self.execlib.MEMF_LARGEST)
         return max(self.MINBLOCK, min(size, (largest // 2) & ~0xfff))
     def program(self, chipoffset, data, delay=0, blocksize=None):

@@ -104,7 +104,7 @@ def findentry(session, sadsignature):
             return (kind, anchor - SCANBYTES + found)
     raise SystemExit("neither debugger's entry instruction is in this kickstart")
 #AROS is its own case throughout: findentry() scans a kickstart for the two Commodore debuggers' entry instructions and correctly finds neither, and the stub it installs is written verbatim rather than patched.
-#m68k_exception.c leaves vector 31 unset, commented "for debuggers", but a booted AROS holds a real handler there: measured 2026-09-02, an interrupt prologue inside AROS's own image rather than the bare RTE a Commodore ROM leaves.
+#m68k_exception.c leaves vector 31 unset, commented "for debuggers", but a booted AROS holds a real handler there: measured, an interrupt prologue inside AROS's own image rather than the bare RTE a Commodore ROM leaves.
 #The same region test still tells it from anything else, since AROS is soft-kicked into RAM 512K aligned exactly like a kickstart and exec's own name string lands inside it.
 def arosnmistate(amiga):
     target = amiga.peek32(NMIVECTOR)

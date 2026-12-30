@@ -39,7 +39,7 @@ class BattClock(object):
         self.chip = None if self.mirror else self._known()
         return self.chip
     def _mirrored(self):
-        #The custom chips mirrored here would pass for a clock. DMACONR, ADKCONR and INTENAR read alike here and at $DFF000 only then; 2.x's INTENA patterns are not for the host, as INTENA written through ROM-Wack landed wrong on the rig.
+        #The custom chips mirrored here would pass for a clock. DMACONR, ADKCONR and INTENAR read alike here and at $DFF000 only then; 2.x's INTENA patterns are not for the host, as INTENA written through ROM-Wack landed wrong on real hardware.
         return all(self.amiga.peek16(self.BASE + reg) == self.amiga.peek16(self.CUSTOM + reg) for reg in (0x02, 0x10, 0x1c))
     def _known(self):
         regs = self.regs()
@@ -53,7 +53,7 @@ class BattClock(object):
         self._put((13, 8))
         return self.RP5C01 if hours24 else None
     def setup(self):
-        #Only for a write of the time, as it resets the chip. Register 15's bit 0 reads back on an MSM6242, its reset bit, and reads 0 on an RP5C01, whose register 15 is write-only; the whole nibble cannot tell, the rig's MSM6242 keeping its 24 hours bit and reading back 5, nor can the MSM6242's interrupt flag, which sets itself every 1/64 s.
+        #Only for a write of the time, as it resets the chip. Register 15's bit 0 reads back on an MSM6242, its reset bit, and reads 0 on an RP5C01, whose register 15 is write-only; the whole nibble cannot tell, a real MSM6242 keeping its 24 hours bit and reading back 5, nor can the MSM6242's interrupt flag, which sets itself every 1/64 s.
         self._put((14, 0), (15, 1))
         chip = self.MSM6242 if self._get(15) & 1 else self.RP5C01
         self._put(*self.INIT[chip])

@@ -7,7 +7,7 @@ from .session import DEBUGGERS
 #RawPutChar polls for this while it prints, and calls Debug() when it sees one, which is the only way into a machine that is blinking rather than talking.
 DELCHAR = 0x7F
 POKEINTERVAL = 0.3
-#Silence a re-entry can take after a cut banner: the wild code ran 0.2 to 1.2s on the rig's 1.3, then the dead end blinks 0.92s before it looks.
+#Silence a re-entry can take after a cut banner: the wild code ran 0.2 to 1.2s on an A500+ under 1.3, then the dead end blinks 0.92s before it looks.
 REENTRYQUIET = 6.0
 #One fault alone reaches an alert only a mouse button can answer. A mechanical contact bounces, and the second fault during alert handling is what faults the alert handler itself and takes the blink-then-reboot path.
 BURSTPULSES = 2

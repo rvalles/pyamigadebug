@@ -10,7 +10,7 @@ from .stublayout import RBFMAGIC, RBF_BLOCK, RBF_ENTRY, RBF_ENTRYDATA, RBF_IVECT
 (SYNCREQ, SYNCREP) = (0xA5, 0x5A)
 (PING, CALL, READ8, READ16, READ32, WRITE8, WRITE16, WRITE32, EXIT, DEBUG, RATE, PUT) = range(12)
 (OK, ACCEPTED, NAK, BADCMD, WAKE, HOOK) = range(6)
-#Nothing but this tree speaks it and no release carries it, so it is version 0 whatever has changed since.
+#Moves when what goes over the line changes; callproxy.S has the same number.
 PROTOCOL = 0
 #What a call entry fills in before anything else, which a run's exit needs of a workspace no call has used.
 (WSERPER, WLIMIT) = (0, 4)
@@ -211,7 +211,7 @@ class CallProxy(object):
         snip.pin([(key, addr, size) for ((key, size), addr) in zip(self._needs(snip, limit), placed)])
         return
     def startpinned(self, snip, limit=4096):
-        #From the directory's head, before its table is read, so the table comes through the proxy (#339).
+        #From the directory's head, before its table is read, so the table comes through the proxy.
         if self.live or [(key, size) for (key, addr, size) in snip.pinned] != self._needs(snip, limit):
             return
         self._launch(snip, limit, *(addr for (key, addr, size) in snip.pinned))
@@ -384,7 +384,7 @@ class CallProxy(object):
         #A woken proxy's EXIT goes back to setrbf, and the machine runs on.
         if not self.live:
             return
-        #Launched from a debugger, EXIT leaves these in the frame its pad returns to, so writecontext() finds nothing to write (#339).
+        #Launched from a debugger, EXIT leaves these in the frame its pad returns to, so writecontext() finds nothing to write.
         if not self.woken:
             context = self._debugger.context
             try:
@@ -602,7 +602,7 @@ class CallProxy(object):
             self._todebugger(byte=False)
             raise DebuggerCallError("callproxy: the debugger answered where the proxy should have.")
         except KeyboardInterrupt:
-            #Its answer is still owed. Left unread it is noise to the next command, and a frame's worth of noise reads as a debugger talking, which ended the conversation with the proxy still holding the machine (#386).
+            #Its answer is still owed. Left unread it is noise to the next command, and a frame's worth of noise reads as a debugger talking, which ended the conversation with the proxy still holding the machine.
             self.unanswered = (self.seq, code, replysize)
             raise
         raise DebuggerLinkError(f"callproxy: no answer to command {code} in {self.retries} tries.")
@@ -630,7 +630,7 @@ class CallProxy(object):
     def peek16(self, addr):
         if self._ondebugger():
             return self._debugger.peek16(addr)
-        #A 68000 or 68010 takes an address error on an odd word (#337), so those go as bytes, as ROM-Wack's peek16 splits them.
+        #A 68000 or 68010 takes an address error on an odd word, so those go as bytes, as ROM-Wack's peek16 splits them.
         return struct.unpack(">H", self._fetch(addr, 2) if addr & 1 else self._transact(READ16, struct.pack(">I", addr), 2))[0]
     def peek32(self, addr):
         if self._ondebugger():

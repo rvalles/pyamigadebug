@@ -545,7 +545,7 @@ exited:
     tst.b W_WOKEN(a5)
     bne.s .woken
     sf W_BUSY(a5)
-;The host writes the interrupted context's registers there first, so the frame the pad's return leaves needs no write after (#339).
+;The host writes the interrupted context's registers there first, so the frame the pad's return leaves needs no write after.
     movem.l W_REGS(a5),d0-d7/a0-a6
     rts
 ;Woken, the F is answered, since no debugger speaks to say the exit is done.

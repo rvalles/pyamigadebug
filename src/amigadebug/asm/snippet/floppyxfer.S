@@ -737,7 +737,7 @@ doio:
     bsr sendbyte ;ioerr
     bra mainloop
 ;DoIO writes IOF_QUICK over io_Flags before entering the device -- "always set to IOF_QUICK", exec.library/DoIO -- so the raw commands, and only they, go in through the device's own vector instead and are waited for separately.
-;MEASURED 2026-09-14: through DoIO an index-synced read scatters like an unsynced one; through here it lands within 8 bits every time.
+;MEASURED: through DoIO an index-synced read scatters like an unsynced one; through here it lands within 8 bits every time.
 rawdoio:
     move.l a6,-(sp) ;exec, while a6 names the device for its own call
     move.l io_Device(a1),a6

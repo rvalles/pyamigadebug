@@ -14,7 +14,7 @@ class SAD(AmigaDebugger):
     (MOVEAFTER, EXCHANGEBYTES, CALLEXCHANGES) = (114, 18, 23)
     #Its write commands call CacheClearU between their acknowledge and their status (confirmed on the wire on 40.63).
     clearsonwrite = True
-    #SAD drops a command short of a byte after one receive wait, two when the byte was the command's own: 6 and 12 s on the rig, 7.6 and 15.2 s under fs-uae.
+    #SAD drops a command short of a byte after one receive wait, two when the byte was the command's own: 6 and 12 s on real hardware, 7.6 and 15.2 s under fs-uae.
     abortwait = 30.0
     #Two of those waits under fs-uae, the slower: after a break mid-exchange this much silence leaves SAD nothing half read and nothing of its own in flight.
     breakquiet = 16.0
@@ -115,7 +115,7 @@ class SAD(AmigaDebugger):
         deadline = None if timeout is None else time.monotonic() + timeout
         #A named timeout keeps TimeoutError, which _waitstop's pollers expect; the backstop raises the link error _insist retries on.
         backstop = time.monotonic() + self.syncdeadline if timeout is None else None
-        #An attach asks for the prompt rather than waiting up to six seconds for an idle one (#339): SAD discards an unknown command and re-prompts at once, and the pair ends in that discard whether SAD sees its $AF as the prefix or, after a lost $77, as the command byte.
+        #An attach asks for the prompt rather than waiting up to six seconds for an idle one: SAD discards an unknown command and re-prompts at once, and the pair ends in that discard whether SAD sees its $AF as the prefix or, after a lost $77, as the command byte.
         (quiet, prompts) = (time.monotonic(), self.PROMPTS if prompt else 0)
         self._beginstopscan(0.1)
         while not (len(self._stopscan) == 4 and self._stopscan[0:3] == b'SAD' and self._stopscan[3] in self.BANNERS):
@@ -201,7 +201,7 @@ class SAD(AmigaDebugger):
         self._banner("sadbug probe")
         return bugged
     def _quiet(self):
-        #A break leaves SAD short of a command's bytes, which the next command's would complete with the wrong data, as they put $AF77AF77 in a frame's d1 (#198).
+        #A break leaves SAD short of a command's bytes, which the next command's would complete with the wrong data, as they put $AF77AF77 in a frame's d1.
         self._endstopscan()
         old = self._bounded(0.5)
         try:
@@ -304,7 +304,7 @@ class SAD(AmigaDebugger):
         return buf
     def nop(self):
         self._flush()
-        #Measured on 40.63, 2026-08-16: nothing acknowledges a NOP on either generation, so there is never a reply to read.
+        #Measured on 40.63: nothing acknowledges a NOP on either generation, so there is never a reply to read.
         self.serial.write(b'\xAF' + self.sadcmd['NOP'])
         self.serial.flush()
         return
@@ -458,7 +458,7 @@ class SAD(AmigaDebugger):
         self._oldtrap15 = None
         return
     def _trap15poke(self, vbr, vector):
-        #A break inside the write leaves nobody knowing which vector is there, so the next hook writes its own again rather than take it for done: a call whose pad then traps into exec's handler is a crash (#386).
+        #A break inside the write leaves nobody knowing which vector is there, so the next hook writes its own again rather than take it for done: a call whose pad then traps into exec's handler is a crash.
         self._trap15doubt = True
         self.poke32(vbr + self.VEC_TRAP15, vector)
         self._trap15doubt = False
@@ -498,7 +498,7 @@ class SAD(AmigaDebugger):
             self._turnoffsingle(oldvec)
         return
     def _waitcall(self):
-        #A snippet short of the byte that ends it, or that took it for the byte that starts it, waits for good while this wait says nothing: a break in a transfer leaves both, and a prompt's two bytes bring either home (#386).
+        #A snippet short of the byte that ends it, or that took it for the byte that starts it, waits for good while this wait says nothing: a break in a transfer leaves both, and a prompt's two bytes bring either home.
         self._waitstop(prompt=self._callfed)
         return
     def _waitstop(self, timeout=None, prompt=False):

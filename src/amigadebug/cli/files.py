@@ -149,7 +149,7 @@ def _protection(bits):
     return "".join(letter if bits & (1 << (7 - index)) else "-" for (index, letter) in enumerate("hspa")) + "".join("-" if bits & (1 << (3 - index)) else letter for (index, letter) in enumerate("rwed"))
 def _stamp(days, minute, tick):
     #A DateStamp counts days from 1978, then minutes into the day, then fiftieths of a second into the minute.
-    #A day count before the epoch is not a date at all, so say so rather than render it. MEASURED 2026-09-16: Workbench 2.1's own List prints "<invalid> <invalid>" for c:lha, whose ds_Days is $FFFFA51C, and 1.3 refuses it too, so this is what the Amiga's own tools do and not a preference of ours. Only the day count is tested, which is the only field either of them was seen to reject.
+    #A day count before the epoch is not a date at all, so say so rather than render it. MEASURED: Workbench 2.1's own List prints "<invalid> <invalid>" for c:lha, whose ds_Days is $FFFFA51C, and 1.3 refuses it too, so this is what the Amiga's own tools do and not a preference of ours. Only the day count is tested, which is the only field either of them was seen to reject.
     if days < 0:
         return "<invalid>"
     try:

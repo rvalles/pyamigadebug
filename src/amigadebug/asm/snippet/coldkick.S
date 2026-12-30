@@ -220,7 +220,7 @@ attempt:
     move.l COLDKICK_OFF_BASE(a1),a0
     move.l COLDKICK_OFF_SIZE(a1),d0
 ;Jumping into an image that fails its check is what turns a bad upload into a machine that has to be power cycled.
-;The kickstart's own sum was the check until 2026-10-14: it misses longwords swapped or changed in pairs that cancel, and $00000000 against $FFFFFFFF.
+;Not the kickstart's own sum, which misses longwords swapped or changed in pairs that cancel, and $00000000 against $FFFFFFFF.
     bsr imagecheck
     cmp.l COLDKICK_OFF_CHECK(a1),d0
     bne.b .bad
@@ -602,7 +602,7 @@ configboards:
     lea $100.w,a4
     bra .block
 .done
-;THE RESTORE MUST MATCH THE SAVE. It read d0-d4 against a d0-d6 save, so eight bytes stayed on the stack and the rts took a1, the kick block base, for its return address: the stub jumped back into its own entry and did it for ever. MEASURED 2026-09-18, once markers were added either side of this call: K W K W with no B between. d5 and d6 came in with the board identity matching, and widening the save without the restore is what did it.
+;THE RESTORE MUST MATCH THE SAVE: with registers left on the stack the rts takes one for its return address, and a1, the kick block base, sends the stub back into its own entry for ever.
     movem.l (sp)+,d0-d7/a0-a4
     rts
 sizes:

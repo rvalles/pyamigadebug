@@ -7,7 +7,7 @@ import urllib.request
 class Berry84Error(Exception):
     pass
 class Berry84:
-    #REST client for the 84berry rig (~/projects/84berry): an ATtiny84A on the A500's side expansion connector asserting RESET/NMI/BERR/HALT/INT6 and sensing RESET/HALT/BERR/INT6/FC2.
+    #REST client for the 84berry rig: an ATtiny84A on the A500's side expansion connector asserting RESET/NMI/BERR/HALT/INT6 and sensing RESET/HALT/BERR/INT6/FC2.
     #The service also speaks MCP over the same implementation, but that surface is for agents; this is the one Python can use, and it needs nothing outside the standard library.
     #The lines the MCU can drive, from the rig's own Line enum. reset_halt is a combined atomic pulse, not two.
     LINES = ("nmi", "berr", "reset", "halt", "int6", "reset_halt")
@@ -64,7 +64,7 @@ class Berry84:
                 if line.startswith(b"data:"):
                     yield json.loads(line[5:])
     def pulse(self, line, us=None):
-        #Keep reset pulses at or below 2000000: measured 2026-08-18, 2034 ms can already switch A500Flash1M between modes, and 2035-2044 switches it while halting the CPU.
+        #Keep reset pulses at or below 2000000: measured, 2034 ms can already switch A500Flash1M between modes, and 2035-2044 switches it while halting the CPU.
         return self._request("POST", f"pulse/{line}", {} if us is None else {"us": us})
     def hold(self, line):
         #A HALT hold freezes the debugger too, since ROM-Wack runs on the same CPU, so never hold one across serial I/O.

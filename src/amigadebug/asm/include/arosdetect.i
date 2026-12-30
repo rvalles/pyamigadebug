@@ -1,6 +1,6 @@
 ;Positive AROS identification for the tools that must choose a stub layout, included rather than linked because each of these assembles to its own standalone binary.
 ;It has to be positive: "the scan found neither Commodore debugger" is an ABSENCE, and would be just as true of any ROM we do not happen to know.
-;exec's lib_IdString carries AROS's target triplet. Verified 2026-09-03 against the running machine and against every Commodore-lineage ROM in scratch: 33.192, 34.2, 37.132, 39.47, 40.10 and Hyperion 47.10 all begin "exec " and none contains "amiga-m68k", while AROS answers "exec.library amiga-m68k 51.8 (31.8.2026)".
+;exec's lib_IdString carries AROS's target triplet. Commodore's 33.192, 34.2, 37.132, 39.47 and 40.10 and Hyperion's 47.10 all begin "exec " and none contains "amiga-m68k", while AROS answers "exec.library amiga-m68k 51.8 (31.8.2026)".
 ;*** INCLUDE THIS AT THE END OF A TOOL, NEVER AT THE TOP. Unlike stublayout.i, which is only equates, this emits CODE: included before the entry point it becomes the entry point.
 ;Note the string AROS does NOT contain: "AROS". Matching that would find nothing.
 ;lib_Version would also separate them today, 51 against a highest-seen 47, but a bare number is a weaker promise about ROMs that do not exist yet.

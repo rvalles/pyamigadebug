@@ -20,7 +20,7 @@ def _access(session, size, write):
 def runpeek(args):
     if args.count < 1:
         raise SystemExit(f"count {args.count} reads nothing.")
-    #No snippets, since this is a handful of debugger commands and bootstrapping the transport would allocate memory for nothing. exec is still probed, because the attach Disables interrupts and sets the frame's address width, which #39 turned on.
+    #No snippets, since this is a handful of debugger commands and bootstrapping the transport would allocate memory for nothing. exec is still probed, because the attach Disables interrupts and sets the frame's address width.
     session = opensession(args, snippets=False)
     read = _access(session, args.size, False)
     step = args.size // 8

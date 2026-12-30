@@ -14,7 +14,7 @@ def register(subparsers):
     parser.set_defaults(run=run)
     return parser
 def run(args):
-    #No snippets, for the reasons peek gives; exec matters more here, since the frame these reach through is the one #39 was about.
+    #No snippets, for the reasons peek gives; exec matters more here, since it sets the address width of the frame these reach through.
     #And no proxy: the frame is the debugger's.
     session = opensession(args, snippets=False, proxy=False)
     try:

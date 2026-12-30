@@ -11,7 +11,7 @@ BPTRMARKER = 0xFFFFFFFF
 PASTTOP = 0x10
 #Where the extended ROM of a 1 MB ROM answers, below the gap before its kickstart ROM at $F80000.
 EXTBASE = 0x00E00000
-#BoingBag 2's exec 45.20 as AmigaOS 3.9's ROM update installs it, the builds softkick kick --exec takes, each named for the machines it was MEASURED to serve with SetPatch 44.38 as the judge (2026-12-05): the A500+, A600, A2000 and A1200 take one, the A3000 and the A4000 one each.
+#BoingBag 2's exec 45.20 as AmigaOS 3.9's ROM update installs it, the builds softkick kick --exec takes, each named for the machines it was MEASURED to serve with SetPatch 44.38 as the judge: the A500+, A600, A2000 and A1200 take one, the A3000 and the A4000 one each.
 #Each as its name, its whole file's length and zlib CRC-32, which decide, then its code hunk's length, relocations and CRC-32, unrelocated, and the offsets of its alert.hook and its range table, which pick the row a file is checked against and word its refusal.
 EXECBUILDS = (("A600 and A1200", 17264, 0xDDE3A892, 0x4238, 65, 0x95BA7825, 0x4186, 0x388),
               ("A3000", 17300, 0x150BEBD8, 0x4258, 66, 0x1B26DE36, 0x41A6, 0x378),

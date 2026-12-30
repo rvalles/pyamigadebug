@@ -19,7 +19,7 @@ header:
 ;clobbering non-scratch regs is verified to be bad.
 start:
     move.l a1,a3
-;No graphics.library and no LoadView: the DMACON clear below is what holds the colour, and nulling the view leaves 3.x black. Measured on bootblock_optdebug 2026-08-17, green either way on 2.04 and green only without this block on 3.1.
+;No graphics.library and no LoadView: the DMACON clear below is what holds the colour, and nulling the view leaves 3.x black. Measured on bootblock_optdebug, green either way on 2.04 and green only without this block on 3.1.
     jsr _LVODisable(a6) ;else the vblank handler switches the copper straight back on
     move.w #$0180,DMACON ;copper and bitplanes off. This bootblock never returns, so nothing restores it.
     move.l a3,a1

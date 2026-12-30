@@ -33,7 +33,7 @@ class AmigaDebugger(object):
     callretries = 3 #Finishing a call is worth insisting on, see endcall().
     strandedpad = False #Set at attach when a previous session left the machine parked on a pad it never finished with, or with a frame only half put back from one.
     strandedsnippet = False #A call proxy that would not end is a snippet still running, so the machine is not at a prompt.
-    #A drain that never meets a pause is an endless dump (#335), which nothing sent can stop: give up after this long, and fail every later drain at once rather than wait it out again.
+    #A drain that never meets a pause is an endless dump, which nothing sent can stop: give up after this long, and fail every later drain at once rather than wait it out again.
     DRAINLIMIT = 60.0
     flooded = None
     #exec's Disable() is move.w #$4000,$dff09a / addq.b #1,294(a6), which is where these live.
@@ -223,7 +223,7 @@ class AmigaDebugger(object):
     def _findstrandedpad(self):
         #An abandoned pad is a run of TRAP #15 words on a stack, a return longword just below the run pointing at its first word, and a pc somewhere inside it.
         #Searched from the pc, not usp: a session that died restoring the context may have put usp back already, and a pad on a call stack of our own was never near usp.
-        #Every later attach that calls from the same usp lays a pad four bytes lower, whose TRAP pair overwrites the return longword that proved the old one; and every resume that misses the strand re-executes a trap and walks the pc on by a word. So the pc names no pad after the first look, which is what #120 measured.
+        #Every later attach that calls from the same usp lays a pad four bytes lower, whose TRAP pair overwrites the return longword that proved the old one; and every resume that misses the strand re-executes a trap and walks the pc on by a word. So the pc names no pad after the first look.
         hit = self._padhit()
         #No stack is in the ROM and I/O space at $E00000-$FFFFFF, where ROM-Wack's Debug() entries stop, so most of its attaches read nothing here.
         if hit & 1 or hit < 8 or 0xE00000 <= hit < 0x1000000:
@@ -242,7 +242,7 @@ class AmigaDebugger(object):
                 return pad
         return None
     def _halfrestored(self):
-        #A session that died between a call's register writes can leave its sr or usp under the real pc, which crashed the rig on resume on 2026-10-14.
+        #A session that died between a call's register writes can leave its sr or usp under the real pc, which crashes the machine on resume.
         (sr, usp) = (self.context["sr"], self.context["usp"])
         #exec runs user mode at mask 0, so a masked user-mode frame is a call's.
         if not sr & 0x2000 and sr & 0x0700:
@@ -310,7 +310,7 @@ class AmigaDebugger(object):
         return
     def writecontext(self):
         #Without the hand-back that restorecontext() and resume() add, so the registers can go back before a session's Enable.
-        #Not when the frame holds them already, as after the proxy's EXIT or no call at all: under ROM-Wack the write is a second (#339).
+        #Not when the frame holds them already, as after the proxy's EXIT or no call at all: under ROM-Wack the write is a second.
         if self.context and self._registers(self.context) != self.frameregs:
             self._writecontext(self.context)
             self.frameregs = self._registers(self.context)
@@ -384,12 +384,12 @@ class AmigaDebugger(object):
     def startcall(self, addr, wait=True, ipl=None, carry=None):
         #The pad is the callee's return address: its rts traps into the same entry a bus error uses, so no nested Debug() and no second session.
         #Entered with sp below the pad, the callee pushes underneath it and cannot reach it.
-        #carry maps a register to data placed above the pad, out of the callee's reach in the same way, and written with it: a name for a call made before any memory of ours exists (#339).
+        #carry maps a register to data placed above the pad, out of the callee's reach in the same way, and written with it: a name for a call made before any memory of ours exists.
         if self.strandedsnippet:
             raise DebuggerCallError(f"{self.debugger}: refusing to start a call while the call proxy is still running, not having ended when told to. Writing registers into a machine that is not at a prompt is what executes garbage. Reboot the Amiga.")
         if self.context is None:
             self._snapshot()
-        #A frame that cannot be real is worth refusing here rather than later: the pad goes wherever the frame says, and the call then never returns, which surfaces minutes afterwards as a hang rather than as an error. Measured 2026-08-24, a bootblock entry that had re-entered until the supervisor stack was gone reported pc 0xb200000 on a 68010 and hung every call made from it.
+        #A frame that cannot be real is worth refusing here rather than later: the pad goes wherever the frame says, and the call then never returns, which surfaces minutes afterwards as a hang rather than as an error. Measured: a bootblock entry that had re-entered until the supervisor stack was gone reported pc 0xb200000 on a 68010 and hung every call made from it.
         if self.maxpc is not None and (self.context["pc"] > self.maxpc or self.context["pc"] & 1):
             raise DebuggerCallError(f"{self.debugger}: refusing to call from a context frame whose pc is {hex(self.context['pc'])}, which this CPU cannot have been executing. The entry is not one the machine really made, so reboot and enter again rather than trusting it.")
         if self.callstack is not None:
@@ -624,7 +624,7 @@ class AmigaDebugger(object):
             self._stopscanwait = False
         return
     def _stopped(self, expectstep=False):
-        #The same gap _snapshot had before its retry: a garble here killed a whole rig trace mid-run on 2026-09-21, answering "unknown symbol" to regs at a breakpoint stop rather than at an attach.
+        #Retried, as _snapshot is: a garbled exchange here, such as "unknown symbol" for regs, would end a whole trace at one stop.
         state = self._insist("read the machine at a stop", self.getmachinestate, fatal=DebuggerLinkError)
         pc = state["pc"]
         (reason, cause) = self._stopcause(state)

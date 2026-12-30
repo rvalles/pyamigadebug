@@ -225,7 +225,7 @@ class ExecLibrary(Library):
         return
     def sessiondisable(self):
         #A whole GUI session runs disabled for wire reliability, so the release has to be idempotent: an atexit covers the paths that never reach a menu, and the menu paths must not enable twice.
-        #exec/ables.i's DISABLE, Disable()'s own body in every ROM, as the debugger's writes: the call was 1.7s of a ROM-Wack session (#339).
+        #exec/ables.i's DISABLE, Disable()'s own body in every ROM, as the debugger's writes: the call was 1.7s of a ROM-Wack session.
         self.amiga.disableinterrupts()
         self._nest(1)
         self.sessiondisabled = True
@@ -466,7 +466,7 @@ class ExecLibrary(Library):
         return None
     def is_process(self):
         #ThisTask, because that is what dos reads: pr_MsgPort is a MsgPort EMBEDDED at offset 92, so dos uses ThisTask+92 as the reply port itself rather than following a pointer.
-        #A call task standing in ThisTask's place is therefore the answer even though it is not what was interrupted: it is 110 bytes, so that port straddles its name string and runs off its end, and PutMsg would link a packet into "pyamigadebug call" and Signal whatever follows. MEASURED, #129.
+        #A call task standing in ThisTask's place is therefore the answer even though it is not what was interrupted: it is 110 bytes, so that port straddles its name string and runs off its end, and PutMsg would link a packet into "pyamigadebug call" and Signal whatever follows. MEASURED.
         curtask = self.amiga.peek32(self.base + self.CurTask)
         if not curtask:
             #An NMI taken in exec's idle loop lands with no current task at all, and reading ln_Type off address zero would answer from the vector table.

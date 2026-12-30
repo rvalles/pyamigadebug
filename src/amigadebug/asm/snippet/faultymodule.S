@@ -47,7 +47,7 @@ init:
     jsr _LVOAlert(a6)
     endc
     ifeq FAULTVEC-2
-;Bait for the 84berry: nothing a program executes raises a bus error on this machine, so spin at a known PC with the pattern loaded and let the rig assert BERR, which the host does once 'Y' has arrived.
+;Bait for the 84berry: nothing a program executes raises a bus error on this machine, so spin at a known PC with the pattern loaded and let it assert BERR, which the host does once 'Y' has arrived.
 .bait
     bra.b .bait
     endc

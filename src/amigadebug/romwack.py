@@ -18,7 +18,7 @@ class RomWack(AmigaDebugger):
     FRAME_USP = 0x06
     FRAME_REGS = 0x16
     #Index into that movem area, which is D0-D7 then A0-A6 in order.
-    #Built from a list of pairs rather than merged displays: MicroPython does not implement ** inside a display, and this tree is kept portable to it (#84).
+    #Built from a list of pairs rather than merged displays, as MicroPython does not implement ** inside a display.
     REGINDEX = dict([(f"d{n}", n) for n in range(8)] + [(f"a{n}", 8 + n) for n in range(7)])
     #Bootstrapping a stack means calling exec for it, so the constants that needs live here, as SAD's MEMF_PUBLIC does.
     MEMF_PUBLIC = 1
@@ -52,7 +52,7 @@ class RomWack(AmigaDebugger):
     _live = True
     serper = 372 #romwack rawioinit() puts 372 in SERPER
     baudrate = 9600
-    #What to poke at a machine that will enter through a bootblock. optdebug tests SERDATR's RBF, which any byte sets, and only RawPutChar cares which: a DEL left pending when the bootblock calls Debug() is taken as a fresh request, and since it re-tests a stale D0 without ever reading the port, the entries nest a frame deeper each time until the supervisor stack is gone. Measured 2026-08-24: DEL gave pc 0xb200000.
+    #What to poke at a machine that will enter through a bootblock. optdebug tests SERDATR's RBF, which any byte sets, and only RawPutChar cares which: a DEL left pending when the bootblock calls Debug() is taken as a fresh request, and since it re-tests a stale D0 without ever reading the port, the entries nest a frame deeper each time until the supervisor stack is gone. Measured: DEL gave pc 0xb200000.
     #Not NUL either: one reaching a parked line editor faults ROM-Wack at a wild address, and the alert that follows reboots the machine. XON is the byte RawPutChar's flow control already expects to mean nothing, and a parked ROM-Wack answers it with silence.
     WAKECHAR = 0x11
     #How long sync() waits for one ping to come back before sending another, not a deadline: see _ping().
@@ -539,8 +539,8 @@ class RomWack(AmigaDebugger):
         return
     def setregs(self, regs):
         #Only the movem slots asked for, adjacent ones coalesced into one write.
-        #The cost here is bytes of hex text on the 9600 command channel, not round trips: measured 2026-08-19, writing the whole 15-register image costs 800ms whether one register was set or fifteen, where three separate slots cost 300ms.
-        #A run only ever spans slots being set, so every value written comes from the request itself. Sourcing them from the interrupted context instead, and writing the result back over it, is what used to destroy the context resume() restores from: a call's argument registers are not part of it.
+        #The cost here is bytes of hex text on the 9600 command channel, not round trips: measured, writing the whole 15-register image costs 800ms whether one register was set or fifteen, where three separate slots cost 300ms.
+        #A run only ever spans slots being set, so every value written comes from the request itself. Sourcing them from the interrupted context instead, and writing the result back over it, would destroy the context resume() restores from: a call's argument registers are not part of it.
         self.frameregs = None
         pairs = [(reg.lower(), value & 0xFFFFFFFF) for (reg, value) in regs]
         if not pairs:
@@ -614,7 +614,7 @@ class RomWack(AmigaDebugger):
         return
     def _aimonce(self, addr):
         self._setcurrent(addr)
-        #'go' too goes in whole, its CR left to _gocall: a lone 'g' answers "unknown symbol", whose 'o' once passed for the echo (#338).
+        #'go' too goes in whole, its CR left to _gocall: a lone 'g' answers "unknown symbol", whose 'o' once passed for the echo.
         self._typedwhole(b'go', "go echo", cr=False)
         return
     def _lonecr(self):
@@ -763,7 +763,7 @@ class RomWack(AmigaDebugger):
         #A base already checked against this ssp cannot change: the frame does not move while the machine is halted.
         if self._ssp is not None and self._verifiedssp == self._ssp:
             return self._verifiedbase
-        #Confirm against RomWack's own frame pointer rather than guessing where RAM is: the old range check assumed a 24-bit space and refused any accelerator with its stacks in fast RAM.
+        #Confirm against RomWack's own frame pointer rather than guessing where RAM is: a range check for a 24-bit space refuses an accelerator with its stacks in fast RAM.
         #Still catches what that check was really for, a garbage ssp from a desynced regs read.
         if self.frameptroff is not None:
             if self.peek32(self.WACKBASE + self.frameptroff) == base:
@@ -817,7 +817,7 @@ class RomWack(AmigaDebugger):
         self._waitstop(timeout)
         return
     def _waitcall(self):
-        #A call is over once its re-entry banner is. Pinging instead sends escapes into that banner while it prints, which on 2026-09-24 was 85% of call returns.
+        #A call is over once its re-entry banner is. Pinging instead sends escapes into that banner while it prints, 85% of call returns when measured.
         #A banner a stalled snippet's recovery already consumed never comes, so after a quiet spell pinging takes over, and _ping stops short of any banner that turns up meanwhile.
         try:
             self._waitstop(max(self.CALLQUIET, self.CALLQUIETRTT * self.linkrtt))

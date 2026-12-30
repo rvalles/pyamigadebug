@@ -451,7 +451,7 @@ class AROSSAD(AmigaDebugger):
                 self._oldtrap15 = self.peek32(self.stub + AROS_ORIGTRAP)
                 return
             self._oldtrap15 = current
-        #A break inside these writes, or the unhook's, leaves nobody knowing which vector is there, so the next hook writes its own again rather than take it for done, as SAD's does (#386).
+        #A break inside these writes, or the unhook's, leaves nobody knowing which vector is there, so the next hook writes its own again rather than take it for done, as SAD's does.
         self._trap15doubt = True
         #Kept in the stub as well, so a session that dies mid-call leaves the next one something to put back.
         self.poke32(self.stub + AROS_ORIGTRAP, self._oldtrap15)
@@ -464,7 +464,7 @@ class AROSSAD(AmigaDebugger):
             return
         self._trap15doubt = True
         self.poke32(self.VEC_TRAP15, self._oldtrap15)
-        #None after a failed call's re-entry found the vector at 0 rewritten, which AROS's own handler did to the moved-VBR NMI stays of #391.
+        #None after a failed call's re-entry found the vector at 0 rewritten, which AROS's own handler did to NMI stays with a moved VBR.
         if self.stub is not None:
             self.poke32(self.stub + AROS_ORIGTRAP, 0)
         self._oldtrap15 = None

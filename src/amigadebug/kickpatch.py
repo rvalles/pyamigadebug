@@ -170,7 +170,7 @@ WACKBANNER = b"\nrom-wack\0"
 #A keymap node is next.l, first.b, last.b, handler.l, and ROM-Wack lays each list out contiguously, so a node's next is its own address plus its size.
 KEYNODE = 10
 def keymapsites(image, ended=False):
-    #ROM-Wack's command keymap ends in a four-byte node whose range and handler fields are really the first bytes of the next list. On the ROM that range claims only NUL (#80); relocated below $800000 it claims every control character up to the destination's bits 16-23, and its handler is a wild jump.
+    #ROM-Wack's command keymap ends in a four-byte node whose range and handler fields are really the first bytes of the next list. On the ROM that range claims only NUL; relocated below $800000 it claims every control character up to the destination's bits 16-23, and its handler is a wild jump.
     #Scanned on the ORIGINAL image, since relocated pointers name the destination. The end is the node whose successor is a zero longword followed directly by another node: one site in each ROM-Wack image on hand, none in any SAD one.
     (base, size) = layout(image)
     def isnode(off, last=False):

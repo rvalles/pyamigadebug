@@ -1,7 +1,7 @@
     include "stublayout.i"
 ;Installs a serial-triggered debugger entry and EXITS, in the manner of setnmi and settrap: the command sets something up and gets out of the way, leaving the shell free.
-;What it leaves behind: a Paula RBF interrupt handler and a sleeping high-priority Process. On the magic byte the handler signals the Process, which calls Debug() and goes back to sleep, so AmigaOS runs normally either side of a debugger entry -- no NMI, no reset, no rig.
-;The entry is from a Process, so dos.library works there, which #73 and #76 otherwise refuse.
+;What it leaves behind: a Paula RBF interrupt handler and a sleeping high-priority Process. On the magic byte the handler signals the Process, which calls Debug() and goes back to sleep, so AmigaOS runs normally either side of a debugger entry -- no NMI, no reset, no extra hardware.
+;The entry is from a Process, so dos.library works there, as it does not from exec's idle loop or a device's task.
 ;The host can point RBF_OFF_ENTRY at code of its own, the call proxy, called in Debug()'s place with RBF_OFF_ENTRYDATA in a1; it keeps d2-d7/a2-a6, and a non-zero d0 back asks for Debug() after it.
 ;VBR is held in RBF_OFF_VBR across Debug() and put back after it where the debugger left it at 0, as a ROM-Wack entry does on 1.3 and 2.04; vbrhold's snapshot sits just past the payload, in the block but not in the file.
 ;EVERYTHING THAT OUTLIVES THIS COMMAND LIVES IN ONE AllocMem'd BLOCK: handler code, Process code, the Interrupt struct, its data, and BOTH strings. Nothing may point into this command's segment, which dos frees on exit.
@@ -188,7 +188,7 @@ payload:
     lea.l payloadend(pc),a0
     bsr vbrhold
     move.l d0,RBF_OFF_VBR(a2)
-    move.w #INTF_RBF,INTREQ ;#74: a byte still pending makes the ROM's RawPutChar treat it as a break-in and re-enter from inside its own banner
+    move.w #INTF_RBF,INTREQ ;A byte still pending makes the ROM's RawPutChar treat it as a break-in and re-enter from inside its own banner
     jsr _LVODebug(a6)
     move.l RBF_OFF_VBR(a2),d0
     lea.l payloadend(pc),a0

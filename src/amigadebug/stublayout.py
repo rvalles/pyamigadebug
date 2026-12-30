@@ -36,7 +36,7 @@ COLDKICKSTUBSIZE = 2362
 #Non-zero means PREPARE rather than kick: zero MaxExtMem and return to the ROM, leaving a machine with no external memory and the whole slow bank free for an image to occupy outright.
 COLDKICK_PREPARE = 54
 COLDKICK_CACR = 56
-#The image's check, the host's choice by AttnFlags, and what it must come to after relocation and every patch: Fletcher's a and b, or the CRC-32 and zero. The kickstart's own sum, the check until 2026-10-14, misses longwords swapped or changed in cancelling pairs.
+#The image's check, the host's choice by AttnFlags, and what it must come to after relocation and every patch: Fletcher's a and b, or the CRC-32 and zero. Not the kickstart's own sum, which misses longwords swapped or changed in cancelling pairs.
 (COLDKICK_METHOD, COLDKICK_CHECK, COLDKICK_TABLES) = (60, 62, 70)
 #Non-zero for an AROS image, whose SumKickData sums the triple its own way.
 COLDKICK_AROSSUM = 74
@@ -115,7 +115,7 @@ KICKFAULT_FRAMESIZE = 24
 KICKFAULTVECTORS = {2: "bus error", 3: "address error", 4: "illegal instruction", 5: "divide by zero", 6: "CHK", 7: "TRAPV", 8: "privilege violation", 9: "trace", 10: "line A", 11: "line F", 13: "coprocessor protocol violation", 14: "format error", 15: "uninitialised interrupt", 24: "spurious interrupt"}
 #The recorded autoconfig memory, which the incoming exec cannot rediscover because autoconfig answers once per power-on.
 KICKBOARDMAGIC = 0x424F4152
-#36 rather than 32 since the identity went in.
+#The board's identity included.
 KICKBOARDENTRY = 36
 #The entries that fit before KICKBLOCK_TAGS. Both kickers refuse a machine with more, and layoutcheck recomputes it, so a stub that grows cannot shrink the table unnoticed.
 KICKBOARDROOM = 10
@@ -126,7 +126,7 @@ KICKBOARDROOM = 10
 #exec builds the MemHeader at the base it is given, so a node reporting mh_Lower is that many bytes further on.
 MEMHEADERSIZE = 32
 (MEMHEADER_LOWER, MEMHEADER_UPPER) = (20, 24)
-#SysBase->MemList, confirmed on the rig: its head walks the board header, the chip header and the tail sentinel.
+#SysBase->MemList.
 EXECMEMLIST = 322
 #kickresident.S, the RTF_COLDSTART module the incoming exec reaches through KickTagPtr. Priority 109 puts it immediately below expansion.library, which is 110 in both 1.3 and 2.04 and is what would normally have added that memory.
 KICKRESIDENTMAGIC = 0x4B524553

@@ -11,13 +11,13 @@ from . import zx0
 from .callproxy import crctable
 from .crc import Crc
 from .resources import asmdata
-#A public port is exec's own registry of things meant to outlive whoever made them, and its list dies with a reboot, which is exactly when snippet addresses stop being valid.
-#.2 for the head's pinned entries: a directory of the old layout, left by an older session in the same boot, is passed over rather than misread.
+#A port for its name alone, nothing is ever sent to it: FindPort lets a later session find the block, and exec's list of public ports goes with a reboot, as the snippets do.
+#The number is the layout's: a directory of another one, left by another version in the same boot, is passed over rather than misread.
 DIRPORTNAME = b"pyamigadebug.snippets.2\x00"
 #Written into the block before the port is published and checked before one is adopted, so a foreign port under this name, or a block that has since been scribbled on, is refused rather than believed.
 DIRMAGIC = 0x50414453
 #Port struct, then the name it points at, then the head: magic, count and the pinned entries, read in one transfer. Entries are keysum, address, size.
-#Pinned are the call proxy's code, its CRC and its workspace, so the proxy can start before the table is read and the table come through it (#339).
+#Pinned are the call proxy's code, its CRC and its workspace, so the proxy can start before the table is read and the table come through it.
 (DIRNAMEOFF, DIRHEADOFF, DIRPINOFF, DIRENTRYOFF, DIRENTRYSIZE) = (34, 64, 72, 108, 12)
 DIRPINNED = 3
 #The ports the ROMs, SetPatch and our shells add sit at 0 or below, so AddPort, which keeps exec's list in priority order, puts the directory's first, where finddirectory() looks.
@@ -25,7 +25,7 @@ DIRPRI = 1
 DIRBLOCKSIZE = 1024
 #Of its 76 entries, those a string or a tag list leaves to code and buffers, which every later session of the boot would allocate anew once they find no room.
 DIRKEPT = 40
-#Where the snippet transport starts beating AROS SAD's own memory commands, measured on a local port 2026-09-02.
+#Where the snippet transport starts beating AROS SAD's own memory commands, measured on a local port.
 #Both paths pay about 0.8s to start a snippet, so the crossover is wherever the debugger's own cost passes that: reads cost about 0.9ms per byte through RA and cross at ~930, writes about 15.7ms per byte through WL and cross at ~50.
 (AROSSAD_READ_THRESHOLD, AROSSAD_WRITE_THRESHOLD) = (896, 48)
 def finddirectory(amiga, execlib):
@@ -225,7 +225,7 @@ class AmigaSnippets(object):
         self.execlib.ClearCacheU()
         return addr
     def _dirfind(self, port=None):
-        #The name rides on FindPort's own call stack: no snippet exists yet to put it in Amiga memory, and allocating a place for it cost an AllocMem and a FreeMem, 3.6 s under ROM-Wack (#339).
+        #The name rides on FindPort's own call stack: no snippet exists yet to put it in Amiga memory, and allocating a place for it cost an AllocMem and a FreeMem, 3.6 s under ROM-Wack.
         if port is None:
             #By reads first, which find a directory at the list's head: FindPort is a call through the debugger, 2120 bytes at 9600 baud under ROM-Wack.
             port = finddirectory(self.amiga, self.execlib) or self.execlib.FindPort(DIRPORTNAME)

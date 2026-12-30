@@ -10,7 +10,7 @@ def clockfor(pal):
 def rateforserper(serper, pal):
     return clockfor(pal) // (serper + 1)
 def serperforrate(rate, pal):
-    #Rounded, not truncated: truncating is what left PAL 115200 on serper 29, 2.6% off, where serper 30 is within 0.7%.
+    #The Hardware Reference Manual's formula, but rounded: its example drops the fraction, which would put PAL 115200 on serper 29, 2.6% off, where 30 is within 0.7%.
     return max(0, round(clockfor(pal) / rate) - 1)
 def usablerate(ser, rate):
     #Probes rather than applies: the caller is mid-session at the debugger's own rate, so the port has to be left as it was found.

@@ -146,10 +146,10 @@ fault15:
     faultentry 9
 fault24:
     faultentry 10
-;THE SET IS settrap.S's, which was vetted on hardware on 2026-08-22: every fault vector exec leaves on its ladder, minus what cannot fire or is not ours. Deriving a second set here was how this module ended up hooking four vectors and trusting none.
+;THE SET IS settrap.S's, which was vetted on hardware: every fault vector exec leaves on its ladder, minus what cannot fire or is not ours.
 ;VECTOR 8 IS OUT, and not because of the stride bug: with the install already fixed, hooking it still put the machine in a reboot loop -- K H F M A, then K C H F G M A over and over, our own recorder catching each cycle's guru. $F805BA installs Supervisor()'s own entry there, so exec walks through vector 8 in ordinary control flow and chaining it is fatal.
 ;VECTOR 9 IS OUT because ROM-Wack owns the trace vector outright on 2.04, and hooking all of 2..11 put the machine in a boot loop that its own guru named, 8000 0009. 5, 6 and 7 were tarred by that same run and are back in: divide by zero, CHK and TRAPV are genuine faults, not control flow.
-;VECTOR 10 IS IN because a running 2.04 has it odd: this module displaces its even default, $F809F2, on the rig as in fs-uae, but by the time 2.04 is up it reads $F809F3 (what sets the bit is not located; SetPatch 37.28 clears it), and an unhooked Line A then takes an address error on the fetch, which is exactly what this module's first honest record was, $001809F3 accessed on an image based at $180000.
+;VECTOR 10 IS IN because a running 2.04 has it odd: this module displaces its even default, $F809F2, on real hardware as in fs-uae, but by the time 2.04 is up it reads $F809F3 (what sets the bit is not located; SetPatch 37.28 clears it), and an unhooked Line A then takes an address error on the fetch.
 ;VECTOR NUMBER AND ENTRY OFFSET IN ONE TABLE, both written by the assembler from the labels themselves, so no constant can drift from the code the way KICKFAULT_ENTRYSIZE did. The entries may be any size now.
 ;ORDERED BY WHAT IS PROVEN, because KICKFAULT_HOOKED installs a PREFIX of this table. The first four are the set that booted before today; 10 follows because an unhooked one disguises a Line A as an address error; then the arithmetic faults, then the three that have never been raised here at all.
 faulttable:

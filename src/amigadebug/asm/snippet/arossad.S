@@ -77,7 +77,7 @@ nmientry:
     nmiprobe probing,0
     movea.l (sp)+,a0
 .bounce
-;A saved mask of 7 means the edge arrived while the previous NMI was still being handled, since taking one raises the mask. A mechanical button bounces; the rig's MCU does not, but the stub cannot tell them apart.
+;A saved mask of 7 means the edge arrived while the previous NMI was still being handled, since taking one raises the mask. A mechanical button bounces.
     btst #0,(sp)
     beq.b .enter
     btst #1,(sp)

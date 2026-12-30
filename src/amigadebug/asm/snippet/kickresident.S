@@ -229,7 +229,7 @@ addboards:
     move.w d0,KICKRESIDENT_OFF_PROGRESS(a2)
     rts
 ;The stub's question at ColdCapture when nothing asks at $E80000: has the socket ROM placed every recorded board itself, where the table puts it, and nothing besides? It does that only to reach an ExecBase on a board: its expansion.library places the boards, then calls ColdCapture with that ExecBase in a6, while $4 already holds its own new one in chip.
-;Read from the socket's own ConfigDevs, so no board's RAM is touched. Z set to take the boards as they are, Z clear for the stub's reset as before; the reason goes in COLDKICK_OFF_ACCEPT beside the boot it belongs to. a1 = the kick block; d0, d1, d3, a0 and a2 are the stub's to lose.
+;Read from the socket's own ConfigDevs, so no board's RAM is touched. Z set to take the boards as they are, Z clear for the stub's reset; the reason goes in COLDKICK_OFF_ACCEPT beside the boot it belongs to. a1 = the kick block; d0, d1, d3, a0 and a2 are the stub's to lose.
 placed:
     movem.l d2/d4-d6/a3-a4,-(sp)
     lea start(pc),a2

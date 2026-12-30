@@ -15,7 +15,7 @@ from .snippets import AmigaSnippets, finddirectory
 from .callproxy import CRCSNIPPETS, CallProxy, NoProxy, ProxyMismatch, Woken, crcsnippet, fetch, untargetinto
 from .serialrate import rateforserper, serperforrate, usablerate
 from .systime import ZONEMAX, ZONESTEP, SysTime, hostutc, hostzone, rememberedzone, rememberzone, zonename
-#A registry rather than a chain of comparisons: the old form fell back to RomWack for any name it did not know, so a typo attached the wrong protocol to a live machine.
+#A registry rather than a chain of comparisons with RomWack at its end, where a typo in the name would attach the wrong protocol to a live machine.
 #Each class carries its own synctimeout, so adding a backend needs nothing here but the entry.
 DEBUGGERS = {"romwack": RomWack, "sad": SAD, "arossad": AROSSAD}
 def heldterm(fn):
@@ -126,7 +126,7 @@ class Session(object):
             print("WARNING: in some video modes, serial above 115200 might be unreliable.", file=sys.stderr)
         #Nothing below has an owner until __init__ returns: a caller that never receives the object cannot close() it.
         #The sync is INSIDE this, not before it, because a failed attach is the common case rather than the rare one: whoever is probing whether a machine is parked reaches it every time the machine is running.
-        #Leaving it outside kept the port locked for the rest of the process. The traceback holds the frame that holds the half-built session that holds the serial object, and that cycle outlives refcounting, so the fd survived until a gc pass. MEASURED 2026-09-19 on a pty: reopening failed straight after the failure and succeeded after gc.collect(). Over rfc2217 the exclusive open protects nothing and none of this showed.
+        #Leaving it outside kept the port locked for the rest of the process. The traceback holds the frame that holds the half-built session that holds the serial object, and that cycle outlives refcounting, so the fd survived until a gc pass. MEASURED on a pty: reopening failed straight after the failure and succeeded after gc.collect(). Over rfc2217 the exclusive open protects nothing and none of this showed.
         try:
             self.amiga = self._rejoin(synctimeout) if rejoin else self._wake(synctimeout) if wake else self._sync(synctimeout, first=True)
             if self.fetched:
@@ -154,7 +154,7 @@ class Session(object):
                 #A breakpoint moves code, which only a CPU with a cache has to be told about.
                 if cpu not in ("68000", "68010"):
                     self.amiga.cacheclear = self.execlib.ClearCacheU
-                #Asked of the CPU rather than assumed, since #39 and #40 were both this assumption made statically: an accelerated machine has RAM well above 24 bits and its frames are honest.
+                #Asked of the CPU rather than assumed: an accelerated machine has RAM well above 24 bits and its frames are honest.
                 self.amiga.maxpc = 0xFFFFFF if cpu in ("68000", "68010") else None
                 self.crcname = crcsnippet(cpu)
                 #lz4pack.o looks at every place by longwords on odd addresses, which these two cannot read: for them the even places only.
